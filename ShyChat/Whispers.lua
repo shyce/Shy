@@ -1,12 +1,11 @@
--- Whispers: the people you talk with. A conversation's window is the game's own whisper window (its New Whispers
--- setting, kept on while this is: ShyChat.lua). It is one of the chat's windows, so it wears the chat's look, stands
--- in the rows and is carried, docked and stood with others as any of them (Row.lua, Shells.lua, Tells.lua). Its
--- typing row, its keys and its x are the game's. What is kept here is the people:
---   - what you said to each other, a few lines a person, across reloads. Written into their window as the game
---     opens it, after a line saying who they are.
---   - who whispered you that you haven't read: the head's whispers notice, the count on the info bar, and a word on
---     the head for a whisper no window shows. Read as their window shows, or as you answer.
---   - a person's own rows in their tab's menu.
+-- Whisper conversations. Each person's window is the game's own whisper window (its whisperMode, set in ShyChat.lua).
+-- Row.lua, Shells.lua and Tells.lua place and dress it. This file keeps the people:
+--   - a few lines per person across reloads, written into their window as the game opens it.
+--   - who whispered you and isn't read yet. That feeds the header notice and the info bar count. A whisper no window
+--     shows also gets a brief pop-up.
+--   - a person's rows in their tab's menu.
+-- API: Wh.Who, Wh.Earlier, Wh.Open, Wh.PersonRows, Wh.Apply, Wh.Trim, Wh.Forget, Wh.Init, Wh.Restore, Wh.Report,
+-- Wh.State.
 
 local ADDON, ns = ...
 local UI, N = Shy.UI, Shy.Notices
@@ -16,18 +15,19 @@ local Wh = {}
 ns.Whispers = Wh
 
 local db
-local BN_LINES = 200     -- a Battle.net conversation is kept for the session only
-local LISTED = 8         -- conversations in the notice's list
+local BN_LINES = 200     -- Battle.net conversations are kept for the session only
+local LISTED = 8         -- conversations listed in the notice
 local NOTICE, VOICE = "whispers", "whisper"
 local DOT = "  \194\183  "
 
 local talks = {}         -- key -> { key, name, shown, bn, rec, unread, heardAt, fresh, said }
-local heard = {}         -- who whispered this moment, told once the game has opened their windows
-local watched = setmetatable({}, { __mode = "k" })   -- whisper windows whose showing is heard
+local heard = {}         -- whispered this frame. Checked next frame, once the game has opened their windows
+local watched = setmetatable({}, { __mode = "k" })   -- whisper windows with our OnShow hook
 
 local Post
 
--- Names: the key is the name chat gives (a first name and a surname, the realm when not yours).
+-- A key is the name chat gives. That's first name and surname, plus the realm when it isn't yours.
+-- Battle.net keys are "bn:<id>".
 
 local function Store()
 	local kept = ShyChatHistory.whispers
@@ -45,13 +45,12 @@ local function ClassOf(guid)
 	return class, race and named and (race .. " " .. named) or race
 end
 
--- Their class color as { r, g, b }, or nil.
 local function ClassColor(talk)
 	local c = talk.rec.class and RAID_CLASS_COLORS[talk.rec.class]
 	return c and { c.r, c.g, c.b }
 end
 
--- Someone, by the name chat gives. Shown, a name is whole: first name and surname.
+-- Gets or makes someone's talk. Battle.net ones aren't saved. `shown` is the whole name, first name and surname.
 local function Talk(key, name, bn)
 	local talk = talks[key]
 	if talk then return talk end
@@ -79,20 +78,17 @@ local function Named(talk)
 	return c and UI.Wrap(c, talk.shown) or talk.shown
 end
 
--- The game's window for that person, while it has one open.
 local function Frame(talk)
 	local Row = ns.Row
 	if not (Row and Row.FrameOf) then return nil end
 	return Row.FrameOf((talk.bn and "bn:" or "w:") .. talk.name)
 end
 
--- Their window is in sight: open in its row, or standing alone.
 local function Seen(talk)
 	local frame = Frame(talk)
 	return frame ~= nil and frame:IsVisible() == true
 end
 
--- When a conversation last spoke: "now", minutes, else the time of day.
 local function Ago(t)
 	local d = time() - (t or 0)
 	if d < 60 then return "now" end
@@ -100,14 +96,11 @@ local function Ago(t)
 	return date("%H:%M", t)
 end
 
--- Lines
-
--- (Its time is the window's to write: Format.lua.)
+-- No time here. The window writes it (Format.lua).
 local function Written(talk, line)
 	return (line.me and "You" or talk.shown) .. ": " .. line.m
 end
 
--- A conversation's lines cut to its newest `most`, from the old end, in place.
 local function Trim(lines, most)
 	local over = #lines - most
 	if over <= 0 then return end
@@ -123,14 +116,13 @@ local function Add(talk, line)
 	talk.heardAt = GetTime()
 end
 
--- Who a whisper window is for, as kept here: `id` is "w:Name" as the game names them.
+-- `id` is "w:Name", the game's id for a whisper window. Battle.net windows return nil.
 local function Of(id)
 	if type(id) ~= "string" or id:sub(1, 2) ~= "w:" then return nil end
 	return talks[Ambiguate(id:sub(3), "none")]
 end
 
--- Who they are, for the top of their window: their name in their class color and what is known of them. None
--- when only the name is.
+-- The line atop their window: name in class color, then level, race and zone. Returns nil when only the name is known.
 function Wh.Who(id)
 	local talk = Of(id)
 	if not talk then return nil end
@@ -143,9 +135,8 @@ function Wh.Who(id)
 	return table.concat(parts, DOT)
 end
 
--- What was said with someone before, a line at a time, oldest first, each with when it was said: for the game's
--- own window for that person, which it opens empty. The line that opened it is the game's to write: one heard this
--- very moment is left out.
+-- Calls each(text, time) for earlier lines, oldest first. The game opens the window empty. It writes the line that
+-- opened it itself, so a line heard this same frame is skipped.
 function Wh.Earlier(id, each)
 	local talk = Of(id)
 	if not talk then return end
@@ -154,8 +145,6 @@ function Wh.Earlier(id, each)
 	if talk.heardAt == GetTime() then n = n - 1 end
 	for i = 1, n do each(Written(talk, lines[i]), lines[i].t) end
 end
-
--- The head: the notice counts the people with news, and a whisper nobody sees is said for a moment.
 
 local function Rows()
 	local list = {}
@@ -180,7 +169,6 @@ local function Rows()
 	return rows
 end
 
--- The people with news.
 local function News()
 	local news = 0
 	for _, talk in pairs(talks) do
@@ -189,9 +177,8 @@ local function News()
 	return news
 end
 
--- On ShyPanel's info bars: how many people whispered you that you haven't read. A click answers the newest of them.
 if Shy.Panel then Shy.Panel.Add({ id = "whispers", group = "people", priority = 75, order = 25, bar = "left", at = "left", side = "left", glyph = "note", label = "Whispers",
-	desc = "How many people whispered you, until you read them. Hover it to see who.",
+	desc = "How many people whispered you that you haven't read yet. Hover to see who.",
 	say = function()
 		if Shy.addons.Chat ~= T or not (db and db.whispers) then return nil end
 		local news = News()
@@ -236,7 +223,7 @@ local function Speak(talk, text)
 	})
 end
 
--- Windows in sight have been read.
+-- A whisper counts as read once its window is in sight.
 local function Look()
 	local read = false
 	for _, talk in pairs(talks) do
@@ -249,16 +236,14 @@ local function Look()
 end
 Look = Shy.Clocked("chat: whispers read", Look)
 
--- A whisper window's showing is heard from then on: opened in its row, or stood where it is seen.
 local function Watch(frame)
 	if watched[frame] then return end
 	watched[frame] = true
 	frame:HookScript("OnShow", function() Look() end)
 end
 
--- You go to someone: their window opens where it stands with others, and you are typing to them. (A tab of the
--- chat's own row opens to a click on it alone.) On a gamepad chat is never opened from here: the line talks to them
--- as you next open it (Pad.HoldTell).
+-- Opens their window and starts a tell to them. A tab in the chat's row only opens to a click on it.
+-- On a gamepad code never opens chat, so the tell waits until you next open it (Pad.HoldTell).
 function Wh.Open(key)
 	local talk = talks[key]
 	if not talk then return end
@@ -278,7 +263,7 @@ function Wh.Open(key)
 	end
 end
 
--- A person's own rows in their tab's menu. True when there were any.
+-- Adds a person's rows to their tab's menu. Returns true when it added any.
 function Wh.PersonRows(root, frame)
 	local who, kind = frame.chatTarget, frame.chatType
 	if not frame.isTemporary or issecretvalue(who) or issecretvalue(kind) then return false end
@@ -291,14 +276,12 @@ function Wh.PersonRows(root, frame)
 	return true
 end
 
--- Hearing whispers
-
 local EVENTS = {
 	CHAT_MSG_WHISPER = false, CHAT_MSG_WHISPER_INFORM = true,
 	CHAT_MSG_BN_WHISPER = false, CHAT_MSG_BN_WHISPER_INFORM = true,
 }
 
--- Who whispered a moment ago, their windows opened by now: a whisper no window shows is news.
+-- Runs a frame after whispers arrive, once the game has opened their windows. A whisper no window shows is news.
 local function Told()
 	local news = false
 	for i = 1, #heard do
@@ -318,7 +301,7 @@ end
 Told = Shy.Clocked("chat: whispers told", Told)
 
 local function Heard(event, text, sender, _, _, _, _, _, _, _, _, _, guid, bnID)
-	-- What the game keeps from addons stays in chat alone.
+	-- Secret whispers stay in chat only.
 	if issecretvalue(text) or issecretvalue(sender) or type(text) ~= "string" or type(sender) ~= "string" then return end
 	local me = EVENTS[event]
 	local bn = event == "CHAT_MSG_BN_WHISPER" or event == "CHAT_MSG_BN_WHISPER_INFORM"
@@ -337,14 +320,14 @@ local function Heard(event, text, sender, _, _, _, _, _, _, _, _, _, guid, bnID)
 	Add(talk, { t = time(), m = text, me = me or nil })
 	if not db.whispers then return end
 	if me then
-		-- You answered: read.
+		-- You sent it, so it's read.
 		if talk.unread > 0 then
 			talk.unread = 0
 			Post()
 		end
 		return
 	end
-	-- (The game opens their window at this same word, before us or after: looked at once it has.)
+	-- The game opens their window on this same event, before or after us. So check next frame.
 	if not talk.fresh then
 		talk.fresh = 0
 		heard[#heard + 1] = talk
@@ -353,14 +336,20 @@ local function Heard(event, text, sender, _, _, _, _, _, _, _, _, _, guid, bnID)
 	talk.fresh, talk.said = talk.fresh + 1, text
 end
 
--- Settings and keeping
-
 function Wh.Apply()
 	if not db then return end
 	if not db.whispers then
 		for _, talk in pairs(talks) do talk.unread = 0 end
 	end
 	Post()
+end
+
+-- Each kept conversation cut to the lines asked for now.
+function Wh.Trim()
+	if not db then return end
+	for _, talk in pairs(talks) do
+		if not talk.bn then Trim(talk.rec.lines, db.whisperLines) end
+	end
 end
 
 function Wh.Forget()
@@ -371,7 +360,7 @@ end
 
 function Wh.Init(settings)
 	db = settings
-	-- (Two places now: a tab of the chat's row, or with your conversations in a whisper window.)
+	-- Old saves may say "tab". Only "chat" and "shell" are left.
 	local how = db.whisperOpen
 	db.whisperOpen = (how == "chat" or how == "tab") and "chat" or "shell"
 	for key, rec in pairs(Store()) do
@@ -385,7 +374,6 @@ function Wh.Init(settings)
 	local events = CreateFrame("Frame")
 	for event in pairs(EVENTS) do events:RegisterEvent(event) end
 	events:SetScript("OnEvent", Shy.Clocked("chat: a whisper heard", function(_, event, ...) Heard(event, ...) end))
-	-- A window the game opens for someone: its showing is heard from then on.
 	hooksecurefunc("FCF_OpenTemporaryWindow", function(chatType, chatTarget)
 		if issecretvalue(chatType) or issecretvalue(chatTarget) or type(chatTarget) ~= "string" then return end
 		local Row = ns.Row
@@ -395,13 +383,13 @@ function Wh.Init(settings)
 	end)
 end
 
--- The windows are the game's and gone with a reload. What was kept of the ones before them is let go.
+-- Whisper windows are the game's and don't survive a reload. Old saves kept a list of them, dropped here.
 function Wh.Restore()
 	ShyChatHistory.whisperWindows = nil
 	Post()
 end
 
--- /shy chat whispers: the people and their windows as they stand, to copy.
+-- For /shy chat whispers. Returns the people and their windows as text to copy.
 function Wh.Report()
 	local out = { ("whispers %s, the game's setting %s, open as %s, in a fight %s"):format(tostring(db.whispers),
 		tostring(GetCVar("whisperMode")), tostring(db.whisperOpen), tostring(InCombatLockdown())) }
@@ -413,5 +401,5 @@ function Wh.Report()
 	return table.concat(out, "\n")
 end
 
--- For tests and /shy chat whispers: the people as they stand.
+-- For tests: the people as they stand.
 function Wh.State() return talks end

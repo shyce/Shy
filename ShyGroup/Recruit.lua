@@ -37,7 +37,8 @@ local LISTING = { HEAD = COLS.TOP, STATE = COLS.TOP + 34, ROLES = COLS.TOP + 50,
 local ROWS = { ROLES = COLS.TOP, CLASSES = COLS.TOP + 34, FIND = COLS.TOP + 35 }
 local LIST_TOP = COLS.TOP + 68
 -- A candidate's row, and where the empty list's words start under the list's top.
-local LIST = { ROW = 40, EMPTY = 64, EMPTY_GAP = 8, FULL = 34, FULL_GAP = 8, FULL_WASH = 0.12, FULL_EDGE = 3 }
+local LIST = { ROW = 40, EMPTY = 64, EMPTY_GAP = 8, FULL = 34, FULL_GAP = 8, FULL_WASH = 0.12, FULL_EDGE = 3,
+	HERE_WASH = 0.07, HERE_EDGE = 2 }
 local FILTERS = { false, "tank", "healer", "dps", "groups" }
 local GROUPS = 5   -- the Groups segment
 -- Palette tables by reference, so they follow a theme change.
@@ -555,6 +556,11 @@ local function CreateListing(left)
 		if Run.IsFull() then return "Your group is full." end
 		if Listing.State() == "other" then return "Your listing is for something else. This lists you for " .. run.name .. " instead." end
 		local who = IsInGroup(LE_PARTY_CATEGORY_HOME) and "your group" or "you"
+		local zone = run.quest and Run.Dungeon()
+		if zone then
+			return "Lists " .. who .. " under " .. zone.name .. " in the Group Finder's " .. D.KindName("zone") .. ", as "
+				.. Listing.StyleName() .. ". That's where people look for " .. run.name .. "."
+		end
 		return "Lists " .. who .. " in the Group Finder for " .. run.name .. ", as " .. Listing.StyleName()
 			.. ". Groups and players listed for it show up here as they come."
 	end)
@@ -643,7 +649,8 @@ local function CreateListing(left)
 		desc:SetShown(listing == "run" and mine)
 		if listing == "run" then
 			local comment = Listing.Comment()
-			desc.text:SetText(comment or "Add a description...")
+			-- (A quest's listing names only its zone. The description is where the quest is said.)
+			desc.text:SetText(comment or (run.quest and ("Name " .. run.name .. " here...") or "Add a description..."))
 		end
 	end
 	return block
@@ -864,7 +871,8 @@ end
 -- run's levels, of a class you didn't pick, of a class not known while you picked some; groups outside the levels.
 local hidden = { outside = 0, classes = 0, unclassed = 0, role = 0, groups = 0 }
 -- How many the list would hold for each role filter, counted as it is built: all of them, then by role.
-local tally = { all = 0, tank = 0, healer = 0, dps = 0 }
+-- here: how many of the list are in the run's zone (a quest's or a zone's run).
+local tally = { all = 0, tank = 0, healer = 0, dps = 0, here = 0 }
 -- A word the status line says once: what a role took off your class picks (text, and until when).
 local notice = { text = nil, till = 0 }
 local NOTICE_SECONDS = 8
@@ -944,7 +952,7 @@ local function Build()
 	local out = {}
 	local picked = next(run.classes) and run.classes
 	hidden.outside, hidden.classes, hidden.unclassed, hidden.role = 0, 0, 0, 0
-	tally.all, tally.tank, tally.healer, tally.dps = 0, 0, 0, 0
+	tally.all, tally.tank, tally.healer, tally.dps, tally.here = 0, 0, 0, 0, 0
 	for _, row in ipairs(rows) do
 		local p = row.person
 		local status = p and People.STATUS[p.status]
@@ -952,6 +960,8 @@ local function Build()
 		row.group = (status and status.live and 0) or (p and p.status ~= "found" and 2) or 1
 		row.statusRank = status and status.rank or 99
 		row.near, row.gap = W.NearRank(row.area)
+		-- (Out in the run's zone already: the quest is a short walk for them, whatever layer they're on.)
+		row.here = Search.InRunZone(run, row.area)
 		local talking = p ~= nil and p.status ~= "found"
 		if not talking and not Board.InRange(row.level, run.min, run.max) then
 			hidden.outside = hidden.outside + 1
@@ -961,6 +971,7 @@ local function Build()
 			hidden.classes = hidden.classes + 1
 		else
 			tally.all = tally.all + 1
+			if row.here then tally.here = tally.here + 1 end
 			for _, role in ipairs(D.ROLES) do
 				if Can(row, role) then tally[role] = tally[role] + 1 end
 			end
@@ -973,6 +984,7 @@ local function Build()
 	end
 	table.sort(out, function(a, b)
 		if a.group ~= b.group then return a.group < b.group end
+		if a.here ~= b.here then return a.here end
 		if a.group ~= 1 and a.statusRank ~= b.statusRank then return a.statusRank < b.statusRank end
 		if a.rank ~= b.rank then return a.rank < b.rank end
 		local nearer = Nearer(a, b)
@@ -996,6 +1008,7 @@ local function BuildGroups()
 					area = post.area or Search.Where(post.name) or post.zone, person = People.Get(post.name),
 					from = W.Source(post), detail = post.text }
 				row.near, row.gap = W.NearRank(row.area)
+				row.here = Search.InRunZone(run, row.area)
 				rows[#rows + 1] = row
 			else
 				hidden.groups = hidden.groups + 1
@@ -1003,6 +1016,7 @@ local function BuildGroups()
 		end
 	end
 	table.sort(rows, function(a, b)
+		if a.here ~= b.here then return a.here end
 		local nearer = Nearer(a, b)
 		if nearer ~= nil then return nearer end
 		if a.post.last ~= b.post.last then return a.post.last > b.post.last end
@@ -1030,6 +1044,15 @@ end
 
 local function CreateRow(content)
 	local row = W.Row(content)
+	-- Someone in the run's zone: a faint accent wash and an edge at its left, so the near ones read as one block.
+	row.hereWash = row:CreateTexture(nil, "BACKGROUND", nil, -1)
+	row.hereWash:SetAllPoints()
+	UI.Paint(row.hereWash, C.hot, LIST.HERE_WASH)
+	row.hereEdge = row:CreateTexture(nil, "ARTWORK")
+	row.hereEdge:SetWidth(LIST.HERE_EDGE)
+	row.hereEdge:SetPoint("TOPLEFT")
+	row.hereEdge:SetPoint("BOTTOMLEFT")
+	UI.Paint(row.hereEdge, C.hot)
 	row.class = W.ClassIcon(row, DETAIL.ICON)
 	row.class:SetPoint("LEFT", DETAIL.ICON_X, 0)
 	-- The first line: the name, their level and class, the roles they'd play (a group: its seats).
@@ -1131,6 +1154,8 @@ local function Again(row) UpdateRow(row, row.item) end
 function UpdateRow(row, item)
 	-- Class color, set directly: it doesn't follow the theme.
 	local r, g, b = W.ClassColor(item.class)
+	row.hereWash:SetShown(item.here == true)
+	row.hereEdge:SetShown(item.here == true)
 	row.class:Set(item.class)
 	row.name:SetText(item.name)
 	row.name:SetTextColor(r, g, b)
@@ -1211,13 +1236,17 @@ local function SearchStatus()
 	local who, finder = Search.who, Search.finder
 	local parts = status.parts
 	wipe(parts)
-	if who.state == "searching" then parts[1] = "Searching..." return parts end
+	if who.state == "searching" then parts[1] = who.zone and ("Searching " .. who.zone .. "...") or "Searching..." return parts end
 	if who.state == "silent" then parts[1] = "The server didn't answer. Try again in a moment." return parts end
 	if who.state == "done" then
 		-- The server returns 50 at most.
-		local n = who.found
-		parts[#parts + 1] = who.total > n and ("First " .. n .. " of " .. who.total .. " online at this level") or (n .. " online at this level")
+		local n, where = who.found, who.zone and ("in " .. who.zone) or "online"
+		parts[#parts + 1] = who.total > n and ("First " .. n .. " of " .. who.total .. " " .. where .. " at this level")
+			or (n .. " " .. where .. " at this level")
 	end
+	-- (After a search everywhere, those in the run's zone are still counted: they lead the list.)
+	local zone = not who.zone and Search.RunZone(Run.Get())
+	if zone and tally.here > 0 then parts[#parts + 1] = tally.here .. " in " .. zone.name end
 	if finder.state == "done" then parts[#parts + 1] = #Search.Listed() .. " in the Group Finder" end
 	-- What the filters left out; a word about your class picks first, for a moment.
 	local run = Run.Get()
@@ -1267,7 +1296,12 @@ local function CreateRight(main)
 	find:SetHeight(24)
 	-- (On the classes' row, at its right: the role filters have the first row to themselves at the least width.)
 	find:SetPoint("TOPRIGHT", 0, -ROWS.FIND)
-	W.Tip(find, "Find people", "Runs a Who search for these levels and checks the Group Finder. With a role or classes picked, only those classes are searched.")
+	W.Tip(find, "Find people", function()
+		local zone = Search.NextZone()
+		local what = zone and ("Runs a Who search in " .. zone .. " for these levels. People there you can't see count too. The next search looks everywhere.")
+			or "Runs a Who search for these levels."
+		return what .. " Checks the Group Finder too. With a role or classes picked, only those classes are searched."
+	end)
 
 	-- An open seat clicked: the list shows who could take it. Clicked again: everyone.
 	seatPick = function(role)

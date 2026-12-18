@@ -1,7 +1,6 @@
--- ShyBuffs: your buffs and debuffs. What matters in a fight stands on your frame; the rest waits beside the minimap.
--- In a fight the game keeps what an aura is to itself, so every icon is drawn by the game's own aura
--- container (Blizzard_AuraContainer): we say which auras go where and what an icon is made of.
--- A container's buttons can't be touched while auras are secret: settings wait for the fight to end (ns.WhenFree).
+-- ShyBuffs: your buffs and debuffs. What matters in combat goes on your frame. The rest sits by the minimap.
+-- Auras are secret in combat, so every icon is drawn by the game's aura container (Blizzard_AuraContainer).
+-- Its buttons can't be changed while auras are secret, so settings wait until combat ends (ns.WhenFree).
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyBuffs\\Media\\"
@@ -12,47 +11,46 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyBuffs",
 	smallIcon = MEDIA .. "ShyBuffsSmall",
 	savedVariables = "ShyBuffsDB",
-	-- What a code of your setup carries. `mine` stays yours: who you ask for buffs, and how.
+	-- What a shared setup code carries. `mine` stays personal: who you ask for buffs, and how.
 	share = { settings = "debuffs frames frameText give look missing offer remind rows shelf size", places = "fit",
 		mine = "askAgain askBlessings askFare askNear askNext askNowThen askRank askStones askThanks askVoice never wish",
-		range = { ["rows.target.most"] = { 1, 40 }, fit = { 1, 40 }, size = { 20, 44 } },
+		range = { ["rows.target.most"] = { 4, 24 }, fit = { 1, 40 }, size = { 20, 44 } },
 		items = { remind = { "all", "group", "off" }, ["rows.target.lead"] = { "mine", "only", "all" }, ["rows.focus.lead"] = { "mine", "only", "all", "off" },
 			["rows.target.buffs"] = { "all", "magic", "off" }, ["rows.focus.buffs"] = { "all", "magic", "off" },
 			["rows.target.size"] = { "small", "normal", "large" } } },
-	-- Off with no reload: the game's own buff and debuff rows, nothing missing said, nothing of ours on the frames.
+	-- Everything off, without a reload.
 	rest = { look = "off", debuffs = false, missing = false, give = false, offer = false, frames = false },
 	defaults = {
 		shelf = true,          -- long buffs beside the minimap
 		look = "run",          -- how they stand there: "run", "pills", "bars" or "watch" (Shelf.lua)
 		debuffs = true,        -- every debuff on you in a row under them
-		frames = true,         -- buffs and debuffs on the unit frames
+		frames = true,
 		missing = true,        -- what you lack that someone with you can cast
-		-- Asking for buffs (Ask.lua)
 		askNear = true,        -- people near you can be asked too, not just your group and target
 		askRank = "close",     -- who's worth asking: "close" to your best, your "best" only, or "any"
 		askVoice = "friendly", -- how you ask: "friendly", "short" or "polite"
-		askThanks = true,      -- a thank-you once what you asked for comes
+		askThanks = true,
 		askNext = 60,          -- seconds after an ask before the ask button lights again
 		askAgain = 2,          -- minutes someone you asked stays marked in the list
-		askBlessings = true,   -- offered to ask for: blessings
+		askBlessings = true,
 		askNowThen = true,     -- breathing under water, walking on it, Fear Ward, seeing the unseen
 		askFare = true,        -- water and food
-		askStones = true,      -- healthstones
+		askStones = true,
 		give = true,           -- the buffs you can give, with how many near you need each
-		offer = true,          -- what you could cast on the friend you target, in a row under that one
+		offer = true,          -- what you can cast on your friendly target, in a row below
 		wish = "auto",         -- the blessing you'd like: "auto" (as your build has it), or "kings", "might", "wisdom"
-		size = 32,             -- an icon beside the minimap
-		frameText = 11,        -- the time on the icons over your frames, at most
-		fit = {},              -- the windows as you sized them: icons a line and lines, the buffs' and the debuffs'
+		size = 32,             -- icon size by the minimap
+		frameText = 11,        -- max size of the timers on frame icons
+		fit = {},              -- window sizes as you set them: icons per line and lines, for buffs and debuffs
 		-- What your class keeps up, each by its key (Remind.lua): "all" everywhere, "group" in dungeons and raids, "off".
 		remind = {
 			righteousFury = "all", paladinAura = "all", seal = "group", innerFire = "all", shadowguard = "off",
 			touchOfWeakness = "off", mageArmor = "all", demonArmor = "all", lightningShield = "all", hunterAspect = "all",
 			trueshotAura = "all", imbue = "all", poison = "all", coat = "group", food = "group", pet = "all",
 		},
-		-- The rows on your frames (Plates.lua). lead: whose debuffs, "mine" first, "only" yours, "all" as they come
-		-- ("off" on your focus: no row). buffs: "all", "magic" or "off". size: "small", "normal" or "large" (one big
-		-- row). most: debuffs at most. removable: only debuffs someone can take off.
+		-- The icon rows on your frames (Plates.lua). lead: whose debuffs, "mine" first, "only" yours, or "all" in order
+		-- ("off" on focus hides the row). buffs: "all", "magic" or "off". size: "small", "normal" or "large" (one big
+		-- row). most: max debuffs. removable: only debuffs someone can dispel.
 		rows = {
 			target = { lead = "mine", buffs = "all", size = "normal", most = 24 },
 			focus = { lead = "off", buffs = "off" },
@@ -60,9 +58,9 @@ local T = Shy:NewAddon(ADDON, {
 			party = { buffs = true, removable = false },
 		},
 		never = {},            -- spells never shown, by ID (Never.lua)
-		-- Learned while auras can be read, by spell: buffs that never run out.
+		-- Buffs that never expire, by spell. Learned while auras are readable.
 		known = { forever = {} },
-		wore = {},             -- of the spells that take each other's place, the one you last chose, by reminder
+		wore = {},             -- for spells that replace each other, the one you last used, by reminder
 	},
 	keep = { known = true, assign = true, wore = true },
 })
@@ -70,7 +68,7 @@ ns.T = T
 
 local started
 
--- Reported once: a container's refusals can't all be foreseen from its source.
+-- Reported once. The container can refuse things we can't predict from its source.
 local told
 function ns.Try(fn, ...)
 	local ok, err = pcall(fn, ...)
@@ -81,7 +79,7 @@ function ns.Try(fn, ...)
 	return ok
 end
 
--- The game hands auras over: no fight, and no place that keeps them.
+-- Whether auras are readable: out of combat, and not somewhere that keeps them secret.
 function ns.Free()
 	return not InCombatLockdown() and not C_Secrets.ShouldAurasBeSecret()
 end
@@ -109,9 +107,9 @@ waiter:RegisterEvent("PLAYER_REGEN_ENABLED")
 waiter:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
 waiter:SetScript("OnEvent", function() C_Timer.After(0, Run) end)
 
--- An aura icon's tooltip is the game's own and can't be replaced; it can be given the graphite of ours.
-local dressed = {}   -- the colors last given it: the same again is not given
--- (The game copies what it is told: the two colors and the table round them are made once and filled again.)
+-- Aura tooltips are the game's and can't be replaced, but we can give them our graphite colors.
+local dressed = {}   -- the colors last applied, so we don't set the same ones again
+-- The game copies what we pass, so the two colors and their table are made once and refilled.
 local tipLook
 local function DressTip()
 	local fill, edge = Shy.UI.colors.tip, Shy.UI.colors.border
@@ -127,8 +125,8 @@ local function DressTip()
 	local ok = ns.Try(AuraContainerInbound.SetTooltipNineSlice, tipLook)
 	if ok then d[1], d[2], d[3], d[4], d[5], d[6], d[7] = fill[1], fill[2], fill[3], fill[4] or 1, edge[1], edge[2], edge[3] end
 end
--- The game makes its tooltip's frame up anew at every dressing: dressed while the icons' own tooltip can show, else
--- once it may again (a fight about to begin: ns.TipDue, from Caster.lua). Out of a fight ours stands in for it.
+-- The game rebuilds its tooltip frame each time it's styled. Style it while the icons' own tooltip can show, else
+-- once it can again (combat about to start: ns.TipDue, from Caster.lua). Out of combat ours stands in for it.
 local tipDue = false
 function ns.TipDue()
 	if not tipDue then return end
@@ -156,22 +154,22 @@ function T:Apply()
 	if ns.Offer then ns.Offer.Apply() end
 	if ns.Grid then ns.Grid.Apply() end
 	if ns.Wish then ns.Wish.Changed() end
-	-- (The icons may stand elsewhere now: the one under the mouse is looked for again.)
+	-- Icons may have moved, so find the one under the mouse again.
 	if ns.Caster and ns.Caster.Stir then ns.Caster.Stir() end
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- Whether rows of icons stand on ShyFrames' frames (ShyFrames keeps a housing under your target's then).
+-- Whether icon rows sit on ShyFrames' frames (ShyFrames then keeps space under your target's).
 function T:Rows()
 	return started and ns.Plates.On() and true or false
 end
 
--- Whether a row of icons stands on your focus's frame (ShyFrames keeps room over it then).
+-- Whether an icon row sits on your focus frame (ShyFrames then keeps space above it).
 function T:FocusRow()
 	return started and ns.Plates.On() and self.db.rows.focus.lead ~= "off" or false
 end
 
--- Which unit's rows of icons the mouse is on; on the shelf, the box too ({ point, box, ... }).
+-- Which unit's icon rows the mouse is over. On the shelf, the box too ({ point, box, ... }).
 function T:AuraUnderMouse()
 	if not started then return nil end
 	local unit, at = ns.Shelf.Under()
@@ -180,25 +178,24 @@ function T:AuraUnderMouse()
 end
 
 function T:OnLoad()
-	-- A saved bars switch is read as the shelf's bars look.
+	-- Moves an old saved bars switch over to the shelf's bars look.
 	if self.db.bars ~= nil then
 		if self.db.bars == true then self.db.look = "bars" end
 		self.db.bars = nil
 	end
-	-- The shelf's icons grew: a save still at the old default takes the new one, once.
+	-- The shelf icons got bigger. A save still at the old default size gets the new one, once.
 	if not self.db.grown then
 		if self.db.size == 26 then self.db.size = 32 end
 		self.db.grown = true
 	end
 end
 
--- Another copy of ShyBuffs: which blessing someone would like (Wish.lua).
 function T:OnComm(msg, sender, channel)
 	if started and ns.Wish then ns.Wish.Heard(msg, sender, channel) end
 end
 
 function T:OnLogin()
-	-- After every addon's login: ShyFrames has made its frames by then.
+	-- Runs after every addon's login, so ShyFrames has built its frames by then.
 	Shy:On("SHY_LOGIN", function()
 		started = true
 		DressTip()
@@ -217,7 +214,7 @@ function T:OnLogin()
 	end)
 end
 
--- What the tooltip last found on a buff, to copy when it names the wrong caster. Hover one first.
+-- Copies what the tooltip last found on a buff, for when it names the wrong caster. Hover one first.
 T:Command("who", nil, function()
 	Shy.UI.ShowCopyBox("ShyBuffs: who cast a buff", ns.Caster.Report())
 end)

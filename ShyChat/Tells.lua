@@ -1,12 +1,6 @@
--- A whisper's own window of the game's: the window or tab it opens for each person you whisper with (its New
--- Whispers setting). It is one of the game's chat windows, so it wears the chat's look, stands in the rows and is
--- carried, docked and stood with others as any of them. What the game doesn't do for it is done here, as it opens:
---   - it stands where you last kept that person: with the windows they stood with, or alone where their window
---     stood. Someone new joins your conversations: a whisper window of their own, away from the chat, unless you
---     put them in the chat's row (Shells.lua). The game opens every one docked in the chat.
---   - who they are and what you said to each other before is written into it, each line at the time it was said.
---     The game opens it empty.
--- The game opens them, never we: one opened from addon code would be the addon's, and so would every whisper in it.
+-- Whisper windows. The game opens one for each person you whisper (its New Whispers setting) and docks it in the chat.
+-- This places it where you last kept that person (Shells.lua) and writes in who they are and your earlier lines.
+-- Only the game may open them. A window opened from addon code would taint every whisper in it.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -15,19 +9,15 @@ local C = UI.colors
 local Te = {}
 ns.Tells = Te
 
-local written = setmetatable({}, { __mode = "k" })   -- whisper window -> who its lines were last written for
+local written = setmetatable({}, { __mode = "k" })   -- whisper window -> id its earlier lines were written for
 
--- Where a new one goes, by the setting: with your conversations (where that person was kept, first), or left a
--- tab of the chat's row.
 local function Seat(frame)
 	local Sh, db = ns.Shells, ns.T.db
 	if not (Sh and Sh.Seat) or (db and db.whisperOpen == "chat") then return end
 	Sh.Seat(frame)
 end
 
--- Who they are, then the lines kept of that person, over what the game has put in it since it opened: older ones
--- first, in the dim ink. Once a window: the game uses a window again for someone else, and for the same person
--- after it was closed.
+-- Runs once per window and person. The game reuses a window for someone else, and for the same person after it closes.
 local function Earlier(frame, id)
 	local Wh = ns.Whispers
 	if written[frame] == id or not (Wh and Wh.Earlier) then return end
@@ -54,7 +44,6 @@ function Te.Init()
 	if Te.hooked then return end
 	Te.hooked = true
 	hooksecurefunc("FCF_OpenTemporaryWindow", Te.Opened)
-	-- (Closed: the next one it is opened for starts afresh, the same person too.)
 	hooksecurefunc("FCF_Close", function(frame, fallback)
 		local closed = fallback or frame
 		if closed then written[closed] = nil end

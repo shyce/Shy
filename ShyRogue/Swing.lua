@@ -1,10 +1,9 @@
--- On ShyDock's swing bar a poisoned weapon's bar takes its poison's color: a module of the swing bar
--- (ShyDock's T:AddSwingModule), its colors keyed by the coating kinds ShyDock reads off the weapon.
+-- Poison colors for ShyDock's swing bar (T:AddSwingModule), keyed by the coating kinds ShyDock reads off the weapon.
 
 local ADDON, ns = ...
 
--- Hand-picked: fixed for every player, independent of the theme, and clear of the bar's own white, red
--- and gold, and of the steel a sharpening stone gives it.
+-- Fixed for every player and independent of the theme. They stay clear of the bar's white, red and gold, and of the
+-- steel a sharpening stone gives it.
 ns.POISON_COLORS = {
 	instant     = { 0.74, 1.00, 0.26 },   -- lime
 	deadly      = { 0.22, 0.86, 0.48 },   -- emerald

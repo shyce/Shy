@@ -1,20 +1,16 @@
--- What a recipe is worth to make, at this auction house's prices. What it makes is worth its market, or, where the auction house can't
--- sell it (bound when picked up, or never listed), what a vendor pays. Each reagent costs the cheaper of a vendor's price
--- (Data/Vendor.lua: what vendors sell, by the stack they sell it in) and its market. Sold at the auction house, the auction house keeps
--- its cut (5% at a faction's, 15% at a goblin's), so the profit is what you get less the reagents; the deposit comes
--- back when it sells, so it isn't counted. The profit counts every reagent at
--- its price, the ones you hold too (making it spends what you could sell); what you lack is apart: what it costs to buy
--- and whether your gold covers it. A recipe you don't know yet carries its own price and how many crafts pay it back.
--- Nothing is guessed: anything without a price leaves the profit unknown and says so.
+-- What a recipe is worth to make, at this auction house's prices. The item is worth its market price, or a vendor's
+-- price when the auction house can't sell it. Each reagent costs the cheaper of vendor and market (Data/Vendor.lua).
+-- The house's cut (5% faction, 15% goblin) comes off the sale. The deposit comes back, so it isn't counted.
+-- Reagents you hold count at their price, since you could sell them. A missing price leaves the profit unknown.
 --
---   Craft.Unit(item)        copper one costs you to get, and from where: "vendor" | "auction" | nil, "none"
---   Craft.Worth(item)       copper one fetches, and how: "auction" | "vendor" | nil
+--   Craft.Unit(item)        copper to get one, and from where: "vendor" | "auction" | nil, "none"
+--   Craft.Worth(item)       copper one sells for, and where: "auction" | "vendor" | nil
 --   Craft.Plan(r)           r = { item, count (what one craft makes, a range's middle), reagents = { { item, need } },
 --                           have = function(item) -> count, gold, recipe (the item that teaches it) } ->
 --                           { value, worth, cut (the auction house's share of value), rate, cost, profit, unpriced, buy, afford,
 --                           reagents = { { item, need, have, short,
 --                           unit, from, buy } }, learn = { cost, from, crafts } }
---   Craft.Rank(plans)       the best profit first, a loss after the profits, the unpriced last
+--   Craft.Rank(plans)       best profit first, then losses, then the unpriced
 
 local ADDON, ns = ...
 

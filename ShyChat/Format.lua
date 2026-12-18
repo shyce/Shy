@@ -1,5 +1,5 @@
--- Chat lines in ShyChat's words: the game keeps each line as it came, and its visible lines are given
--- our text as the game draws them (Lines, below). A secret line is only composed (its timestamp), never read.
+-- Rewrites chat lines. The game's history keeps each line as it came. Our text is set on the visible lines as they're
+-- drawn. A secret line only gets a timestamp put before it, and is never read.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -44,8 +44,8 @@ local function Tag(label)
 	return "[" .. label .. "]"
 end
 
--- Channel short names are derived: "General" -> G (taken by Guild) -> Gen, "LookingForGroup" -> LFG.
--- The lowest channel number gets the shortest free name; a custom name wins.
+-- Channel short names are derived. "General" -> G (taken by Guild) -> Gen, "LookingForGroup" -> LFG.
+-- Lower channel numbers get the shorter free names. A custom name wins.
 
 local auto = {}          -- channel number -> automatic short name
 F.channels = {}          -- { { num = 1, name = "General", off = false }, ... } currently joined (off: not where you are)
@@ -103,7 +103,7 @@ function F.RebuildChannels()
 		choice = choice or (Candidates(base)[1] .. num)
 		taken[lower(choice)] = true
 		auto[num] = choice
-		-- (off: the game lists it but you can't talk in it where you are: Trade outside a city.)
+		-- off: listed, but you can't talk in it here. Trade outside a city is one.
 		F.channels[#F.channels + 1] = { num = num, name = base, off = list[i + 2] == true }
 	end
 end
@@ -142,7 +142,7 @@ local function Channels(msg, event)
 	return msg
 end
 
--- Compact wording: "Thrall says: hi" -> "Thrall: hi", whispers get a tag
+-- "Thrall says: hi" -> "Thrall: hi". Whispers get a tag.
 
 local SPEECH = {
 	CHAT_MSG_SAY = { CHAT_SAY_GET },
@@ -205,8 +205,6 @@ local function Names(msg)
 	end))
 end
 
--- Links, mentions and timestamps: only text outside hyperlinks is touched
-
 local function OutsideLinks(msg, fn)
 	local out, pos = {}, 1
 	while true do
@@ -228,7 +226,7 @@ local function LinkURL(url)
 	return "|cff" .. UI.Hex(UI.colors.hot) .. "|Haddon:ShyChat:url:" .. url .. "|h" .. url .. "|h|r" .. (trail or "")
 end
 
--- One pass per pattern; each skips links the pass before made.
+-- One pass per pattern. Each skips links the pass before made.
 local function URLs(msg)
 	for _, pattern in ipairs(URL_PATTERNS) do
 		msg = OutsideLinks(msg, function(text) return (gsub(text, pattern, LinkURL)) end)
@@ -264,7 +262,7 @@ local function Stamp(t, id)
 	return color .. text .. "|r "
 end
 
--- A line's time as chat shows it, with a space after; "" while timestamps are off.
+-- A line's time as chat shows it, with a trailing space. Returns "" while timestamps are off.
 function F.Time(t)
 	if db.timestamps == "none" then return "" end
 	local text = date(TIME_FORMATS[db.timestamps], t)
@@ -272,13 +270,13 @@ function F.Time(t)
 	return "|cff" .. UI.Hex(db.timeColor) .. text .. "|r "
 end
 
--- What someone said, as chat would show it (web links made clickable).
+-- What someone said, as chat would show it, with web links clickable.
 function F.Words(msg)
 	if db.enabled then return URLs(msg) end
 	return msg
 end
 
--- The pipeline: returns the new line, and true if it mentions you.
+-- Returns the new line, and true if it mentions you.
 function F.Format(msg, event, t, id, author)
 	if not db.enabled then return msg end
 	if db.channelStyle ~= "blizzard" then msg = Channels(msg, event) end
@@ -305,27 +303,23 @@ function F.Format(msg, event, t, id, author)
 	return msg, mentioned
 end
 
--- Lines: what each said, and how it is shown
---
--- Nothing is written into the game's history: each line it keeps (an entry of the message frame's
--- history buffer) is noted as it comes, in tables of our own, and its restyled text is set on the
--- frame's visible lines each time the game draws them (its display callback). A line is formatted once
--- and kept until a setting changes; then the frames are only told to draw again. A line goes from
--- these tables when the game lets its entry go.
+-- Nothing is written into the game's history. Each history entry is noted in our own tables as it comes. Its restyled
+-- text is set on the frame's visible lines on every draw (the display callback). A line is formatted once and kept
+-- until a setting changes. Then the frames only redraw. A line leaves these tables when the game drops its entry.
 
 local meta = setmetatable({}, { __mode = "k" })     -- the game's entry -> what we know of its line
-local byArgs = setmetatable({}, { __mode = "kv" })  -- a line's event arguments -> the same (kept by copies and remade lines)
--- (Weak both ways: the line holds its args, and the game's Lua never lets a weak key go while its own value
--- holds it. The line stays while the game's entry does, through `meta`.)
+local byArgs = setmetatable({}, { __mode = "kv" })  -- event args table -> line. Copies and remade lines keep the args
+-- Weak both ways because the line holds its args. The game's Lua never frees a weak key while its own value holds it.
+-- The line lives as long as the game's entry does, through `meta`.
 local byId = setmetatable({}, { __mode = "v" })     -- a timestamp link's id -> the line
 local TEXTS = 512
 local byText, ring, ringAt = {}, {}, 0              -- the newest lines by their words, for copies that carry nothing else
 local watched = setmetatable({}, { __mode = "k" })  -- message frame -> "chat" (the game's windows) | "copy" (another's)
-local version = 1                                   -- the settings lines were formatted with
+local version = 1                                   -- settings version the lines were formatted with
 local nextId = 0
 local Secret = issecretvalue
 
--- A line as it came: { original, t, event, author, args, id, text (as shown), version }.
+-- Returns { original, t, event, author, args, id, text, version }. `text` is set once shown.
 local function Note(original, t, event, author, args)
 	nextId = nextId + 1
 	local line = { original = original, t = t, event = event, author = author, args = args, id = nextId }
@@ -341,9 +335,8 @@ local function Note(original, t, event, author, args)
 	return line
 end
 
--- The line as it is shown with today's settings, formatted on first need. A secret line is only
--- composed: its timestamp put before it, nothing inside it read. Returns the text (nil: as the game has
--- it) and whether it mentions you.
+-- The line as shown with current settings, formatted on first need. A secret line only gets its timestamp, and
+-- nothing in it is read. Returns the text (nil keeps the game's) and whether it mentions you.
 local function Shown(line)
 	if line.version == version then return line.text end
 	local text, hit
@@ -356,8 +349,8 @@ local function Shown(line)
 	return text, hit
 end
 
--- A line said at another time, written into a window now (a whisper of before): its time is the time it was said,
--- shown once. Where lines aren't given their time here, it is written before the words.
+-- Writes an earlier line into a window now, like an old whisper. It is stamped with the time it was said. When our
+-- timestamps are off, that time goes before the words.
 local saidAt
 function F.AddAt(frame, text, r, g, b, t)
 	if not (db.enabled and db.timestamps ~= "none") then text = F.Time(t) .. text end
@@ -366,8 +359,8 @@ function F.AddAt(frame, text, r, g, b, t)
 	saidAt = nil
 end
 
--- Post-hook on each chat frame's AddMessage: the entry the game has just put at the front of its
--- history is this line's. The message, the author and the event can be secret.
+-- Post-hook on each chat frame's AddMessage. The entry now at the front of the history is this line's.
+-- The message, the author and the event can be secret.
 function F.OnAddMessage(frame, message, r, g, b, infoID, accessID, typeID, event, eventArgs)
 	if not Secret(message) and type(message) ~= "string" then return end
 	local history = frame.historyBuffer
@@ -384,8 +377,8 @@ function F.OnAddMessage(frame, message, r, g, b, infoID, accessID, typeID, event
 	if hit then ns.OnMention(args and args[11]) end
 end
 
--- What we know of an entry's line: noted as it came, else one the game made again from it (a censored
--- line shown, which keeps its event arguments) and, in another addon's copy, a line it copied.
+-- Finds an entry's line. First as noted, then by event args for a line the game remade (a censored line shown).
+-- Then by text, for a line in another addon's copy.
 local function LineOf(entry, copy)
 	local line = meta[entry]
 	if line then return line end
@@ -395,7 +388,7 @@ local function LineOf(entry, copy)
 	local args = type(extra) == "table" and extra[5]
 	if not Secret(args) and type(args) == "table" then line = byArgs[args] end
 	if line and line.original ~= message then
-		-- The same line in other words (the game uncensored it): noted afresh, at the time it came.
+		-- The game uncensored it. Note it again with its first time.
 		line = Note(message, line.t, line.event, line.author, args)
 	end
 	if not line and copy then line = byText[message] end
@@ -403,7 +396,6 @@ local function LineOf(entry, copy)
 	return line
 end
 
--- The frame's display callback: each visible line in our words.
 local function Draw(frame)
 	local lines = frame.visibleLines
 	if not lines then return end
@@ -424,8 +416,8 @@ local function Drawn(frame)
 	if not ok then geterrorhandler()(err) end
 end
 
--- A message frame whose lines are shown in our words: the game's chat windows ("chat"), or another
--- addon's frame showing lines copied from them ("copy").
+-- Shows a message frame's lines in our words. `kind` is "chat" for the game's windows, or "copy" for another addon's
+-- frame of copied lines.
 function F.Watch(frame, kind)
 	if watched[frame] then return end
 	if not frame.AddOnDisplayRefreshedCallback then return end
@@ -434,14 +426,13 @@ function F.Watch(frame, kind)
 	frame:MarkDisplayDirty()
 end
 
--- A setting changed: every line is formatted again as it is next shown.
 function F.RerenderAll()
 	version = version + 1
 	for frame in pairs(watched) do frame:MarkDisplayDirty() end
 end
 
--- A line of a frame's history, as GetMessageInfo counts them (1 the oldest): the game's entry and
--- what we know of it (nil for a line that isn't ours).
+-- Line `i` of a frame's history, counted as GetMessageInfo does (1 is the oldest). Returns the game's entry and our
+-- line, or nil for a line that isn't ours.
 function F.Line(frame, i)
 	local history = frame.historyBuffer
 	if not history then return nil end
@@ -450,12 +441,12 @@ function F.Line(frame, i)
 	return entry, LineOf(entry, watched[frame] == "copy")
 end
 
--- A line's original words and facts, and how it is shown: original, t, event, author, text.
+-- Returns original, t, event, author and the shown text.
 function F.About(line)
 	return line.original, line.t, line.event, line.author, (Shown(line))
 end
 
--- A kept line put back at the top of a window's history (history across a reload), noted as it was.
+-- Puts a saved line back at the top of a window's history after a reload, and notes it.
 function F.BackFill(frame, original, r, g, b, t, event, author)
 	frame:BackFillMessage(original, r, g, b)
 	local history = frame.historyBuffer
@@ -463,7 +454,6 @@ function F.BackFill(frame, original, r, g, b, t, event, author)
 	if entry and not meta[entry] and entry.message == original then meta[entry] = Note(original, t, event, author) end
 end
 
--- The shown text of the line whose timestamp link carries `id`.
 function F.FindLine(_, id)
 	local line = id and byId[id]
 	return line and (Shown(line)) or nil

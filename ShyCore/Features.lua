@@ -613,6 +613,16 @@ end
 -- (h: a row; seg, segH: its control, `top` under the row's top, level with the name and its sentence; had: "As it was",
 -- `under` the control, with room kept under it above the row's foot.)
 -- (tight: the control in a narrow row (narrow or less), whose sentence may take two lines.)
+-- NEW: a part new to you (Shy.IsNew): the mark after its row's name, the gap before it, what its group's line adds.
+local NEW = { word = "New", gap = 6, count = " · %d new" }
+-- How many of a group's rows are parts new to you.
+local function Fresh(items)
+	local n = 0
+	for _, item in ipairs(items) do
+		if item.part and Shy.IsNew and Shy.IsNew(item.part.name) then n = n + 1 end
+	end
+	return n
+end
 local ROW = { h = 54, seg = 252, tight = 204, narrow = 510, segH = 24, top = 8, had = 10, under = 3, mark = 28 }
 -- (A part comes and goes out of a fight only: said, and the pick left as it was.)
 local function Fighting()
@@ -664,6 +674,9 @@ local function Row(parent, width, item, plan, changed)
 	b.name:SetPoint("TOPLEFT", x, -(ROW.top + 2))
 	b.name:SetWidth(words)
 	b.name:SetWordWrap(false)
+	-- (A part new to you that your start left off, Shy.IsNew: marked after its name until you turn it on or off.)
+	b.new = UI.Badge(b)
+	b.new:Hide()
 	b.say = UI.Text(b, "", UI.TYPE.note, false, C.dim)
 	b.say:SetPoint("TOPLEFT", b.name, "BOTTOMLEFT", 0, -4)
 	b.say:SetWidth(words)
@@ -676,11 +689,24 @@ local function Row(parent, width, item, plan, changed)
 	b:EnableMouse(true)
 	b:SetScript("OnEnter", function(self) self.over = true self:Refresh() end)
 	b:SetScript("OnLeave", function(self) self.over = nil self:Refresh() end)
-	function b:Fit(wide)
-		local room = wide - x - control - 12 - 16
-		self:SetWidth(wide)
+	-- (The name gives up room to the mark, which stands just after it.)
+	function b:Mark()
+		local new = self.fresh
+		self.new:SetShown(new)
+		self.name:SetWidth(words)
+		if not new then return end
+		self.new:Set({ text = NEW.word, color = Theme.Accent })
+		local room = words - self.new:GetWidth() - NEW.gap
+		local wide = math.min(self.name:GetUnboundedStringWidth(), room)
 		self.name:SetWidth(room)
-		self.say:SetWidth(room)
+		self.new:ClearAllPoints()
+		self.new:SetPoint("LEFT", self.name, "LEFT", wide + NEW.gap, 0)
+	end
+	function b:Fit(wide)
+		words = wide - x - control - 12 - 16
+		self:SetWidth(wide)
+		self.say:SetWidth(words)
+		self:Mark()
 	end
 	function b:Refresh()
 		local at = Choice(item, plan)
@@ -693,9 +719,12 @@ local function Row(parent, width, item, plan, changed)
 		local had = ChoiceOf(item, First())
 		-- (Set again only when something it shows changed: every row is asked as the room is read again.)
 		local lit = self.over or false
-		if self.at == at and self.going == going and self.was == had and self.lit == lit and self.inked == read.ink then return end
-		self.at, self.going, self.was, self.lit, self.inked = at, going, had, lit, read.ink
+		local new = part ~= nil and Shy.IsNew ~= nil and Shy.IsNew(part.name) or false
+		if self.at == at and self.going == going and self.was == had and self.lit == lit and self.inked == read.ink
+			and self.fresh == new then return end
+		self.at, self.going, self.was, self.lit, self.inked, self.fresh = at, going, had, lit, read.ink, new
 		self.seg:Refresh()
+		self:Mark()
 		if part then
 			self.say:SetText(going and GONE or (special and special.says[at]) or part.words or "")
 			UI.Ink(self.say, going and C.alert or C.dim)
@@ -768,6 +797,16 @@ local folds = {}
 -- A start, or everything off, picked on Home by a character set up waits here ("off", or the start's key): the walk
 -- opens on its own Home (Shy.Setup.Again) and that page does it as it comes up, so nothing is kept until Save changes.
 local pending
+-- A group with a part new to you stands open the first time a page lists it this session, so the part is in sight.
+local unfolded = {}   -- part name -> its group opened for it once
+local function Unfold(key, items)
+	for _, item in ipairs(items) do
+		local name = item.part and item.part.name
+		if name and not unfolded[name] and Shy.IsNew and Shy.IsNew(name) then
+			unfolded[name], folds[key] = true, true
+		end
+	end
+end
 
 -- A group's line (UI.FoldHead): a caret, its name, how many of it are on, and at its right end a mark for each of its
 -- rows, lit for one that's on. Open, its rows stand under it and say that themselves: the marks give way to the button that turns
@@ -806,7 +845,10 @@ local function Head(parent, width, group, onFold, onAll)
 			if lit then n = n + 1 end
 			self:Light(i, lit)
 		end
-		self:Lay(open, ("%d of %d on"):format(n, #self.items))
+		local said = ("%d of %d on"):format(n, #self.items)
+		local new = Fresh(self.items)
+		if new > 0 then said = said .. NEW.count:format(new) end
+		self:Lay(open, said)
 		if self.full ~= full then
 			self.full = full
 			self.all.text:SetText(full and "Turn all off" or "Turn all on")
@@ -1030,6 +1072,7 @@ local function Page(parent, width, plan, bare)
 		for _, group in ipairs(Shy.CATEGORIES) do
 			local items = Items(group.key)
 			if #items > 0 then
+				Unfold(group.key, items)
 				queue[#queue + 1] = { group = group, items = items }
 				if folds[group.key] then
 					for _, item in ipairs(items) do queue[#queue + 1] = { item = item } end
@@ -1460,3 +1503,42 @@ function Shy.Setup.Defaults()
 	SPECIAL.ShySkin.Set(STARTS[2].look)
 	-- (What you see in a fight is left as you have it: it changes only as you pick on the page, or a start there.)
 end
+
+-- New parts on the family's change card (Shy.Changes): those new to you that your start left off (Shy.NewParts).
+-- Ticked to begin with: "Turn on" brings in the ticked ones and the rest stay off; "Not now" leaves them all off.
+-- Either way they're answered, and no longer marked new. One alone is the card's question, with no box.
+local OFFER = { title = "New in Shy", yes = "Turn on", keep = "Not now",
+	one = "%s is new. It's off for you for now.",
+	many = "These are new, and off for you for now. Untick any you'd rather skip." }
+-- (Where the family has no change card, Home marks them alone.)
+if Shy.Changes then Shy.Changes.Add({
+	id = "parts", order = 20, title = OFFER.title, yes = OFFER.yes, keep = OFFER.keep,
+	words = function(rows) return #rows > 1 and OFFER.many or nil end,
+	rows = function()
+		if not Shy.NewParts then return nil end
+		local rows = {}
+		for _, name in ipairs(Shy.NewParts()) do
+			local part = Find(name)
+			if part then rows[#rows + 1] = { id = name, label = part.title, words = part.words ~= "" and part.words or nil } end
+		end
+		if #rows == 0 then return nil end
+		if #rows == 1 then
+			local row = rows[1]
+			row.main, row.says, row.label = true, OFFER.one:format(row.label), OFFER.yes .. " " .. row.label
+		end
+		return rows
+	end,
+	apply = function(chosen, rows)
+		for _, row in ipairs(rows) do
+			if chosen[row.id] then Put(row.id, true) else Shy.Unnew(row.id) end
+		end
+		return true
+	end,
+	skip = function(rows)
+		for _, row in ipairs(rows) do Shy.Unnew(row.id) end
+	end,
+}) end
+-- A setup just saved: every part was there to pick.
+Shy:On("SHY_SETUP_SAVED", function()
+	if Shy.Unnew then Shy.Unnew() end
+end)

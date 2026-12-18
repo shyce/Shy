@@ -1,7 +1,5 @@
--- The scan bar, along the window's foot: your market at the left (its side's emblem, the auction house, region and ruleset, how
--- fresh its prices are), one bar across the middle that fills as the listings are read (the count and what is left in
--- it, a light at its tip), what the scan has found so far under it, and the button at its end: Scan the auction house, Stop,
--- Scanned, or waiting with the next scan's countdown in the bar.
+-- The scan bar along the bottom of the window: your market at the left, the scan's progress bar in the middle,
+-- and the scan button at the right.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -13,25 +11,22 @@ local Shop = Shy.Shop
 local F = {}
 ns.Foot = F
 
--- market: what stands at the left; button: the one at the right end (and its height); a page's own foot keeps to these.
+-- market: the left part's width. button: the right button's width and height. A page's own foot uses these too.
 local L = { market = 200, button = 132, buttonHeight = 26, bar = 18, pad = 12 }
 F.L = L
 local foot, ticker
-local Ticking   -- (below: the footer's hide stops it)
+local Ticking
 
 local EMBLEM = { Alliance = "communities-icon-faction-alliance", Horde = "communities-icon-faction-horde" }
 local SIDE = { Alliance = "Alliance auction house", Horde = "Horde auction house", Neutral = "Neutral auction house" }
 
--- The band every foot of the window stands in (the scan bar's, a page's own): the family's foot band (UI.FootBand). On
--- the window's body (UI.Body), inside the look's frame and its work round the edge, its top `tall` over the body's foot
--- (UI.PlaceFoot).
+-- The band every foot of the window sits in, the scan bar's and a page's own. Its top is `tall` above the body's foot.
 function F.Band(body, tall)
 	local band = UI.FootBand(CreateFrame("Frame", nil, body))
 	UI.PlaceFoot(band, body:GetParent(), 0, tall)
 	return band
 end
 
--- The scan bar shown, or put aside for a page's own foot.
 function F.Shown(on)
 	if foot then foot:SetShown(on) end
 end
@@ -39,7 +34,6 @@ end
 function F.Build(body, tall)
 	foot = F.Band(body, tall)
 
-	-- Your market.
 	foot.emblem = foot:CreateTexture(nil, "ARTWORK")
 	foot.emblem:SetSize(26, 26)
 	foot.emblem:SetPoint("LEFT", L.pad, 0)
@@ -48,7 +42,6 @@ function F.Build(body, tall)
 	foot.where = Shop.Text(foot, UI.TextFont(UI.TYPE.small), C.dim)
 	foot.where:SetPoint("TOPLEFT", foot.house, "BOTTOMLEFT", 0, -2)
 
-	-- The bar: a well, its fill hatched, a light at the fill's tip, the words over it, a line of facts under it.
 	foot.bar = CreateFrame("Frame", nil, foot)
 	foot.bar:SetHeight(L.bar)
 	foot.bar:SetPoint("LEFT", L.market, 0)
@@ -84,7 +77,6 @@ function F.Build(body, tall)
 	foot.button:SetHeight(L.buttonHeight)
 	foot.button:SetPoint("RIGHT", -L.pad, 0)
 
-	-- (While a scan runs or the next one is counted down, the bar is drawn again a few times a second; otherwise not.)
 	foot:SetScript("OnShow", function() F.Draw() end)
 	foot:SetScript("OnHide", function() Ticking(nil) end)
 end
@@ -104,7 +96,7 @@ local function Count(n)
 	return BreakUpLargeNumbers(math.floor(n + 0.5))
 end
 
--- Words set only where they are other than they were (the bar is drawn again often while it moves).
+-- Text is set only when it changed, since the bar redraws often while it moves.
 local said = setmetatable({}, { __mode = "k" })
 local function Say(fs, text)
 	if said[fs] == text then return end
@@ -112,8 +104,7 @@ local function Say(fs, text)
 	fs:SetText(text)
 end
 
--- Drawn again five times a second while the listings are read, once a second while the next scan is counted down,
--- not at all otherwise.
+-- Redraws 5 times a second while listings are read, once a second while the next scan counts down, otherwise never.
 local tickEvery
 function Ticking(every)
 	if every == tickEvery then return end
@@ -124,7 +115,6 @@ end
 
 function F.Draw()
 	if not (foot and foot:IsVisible()) then return end
-	-- Your market.
 	local key, at = ns.Book.Key(), ns.Book.ScannedAt()
 	local region, ruleset, side = (key or ""):match("^(%a+)%-(%a+)%-(%a+)$")
 	side = side or UnitFactionGroup("player") or "Neutral"
@@ -140,7 +130,6 @@ function F.Draw()
 	local age = at and UI.Ago(at) or "no prices yet"
 	Say(foot.where, ("%s · %s  ·  |cff%s%s|r"):format(region or "", ruleset or "", fresh and "66ffc7" or "ffcf61", age))
 
-	-- The scan.
 	local state, wait, last = ns.Scan.State(), ns.Scan.Wait(), ns.Scan.Last()
 	local button = foot.button
 	if not ns.Scan.CAN then
@@ -181,7 +170,7 @@ function F.Draw()
 		Ticking(nil)
 	elseif wait > 0 then
 		Fill(1 - wait / ns.Scan.K.EVERY, C.dim)
-		Say(foot.words, ("Next scan in %d:%02d  |cffc8c8c8the server allows one each 15 min|r"):format(math.floor(wait / 60), wait % 60))
+		Say(foot.words, ("Next scan in %d:%02d  |cffc8c8c8the server allows one per 15 min|r"):format(math.floor(wait / 60), wait % 60))
 		Say(foot.left, ("%s items priced"):format(Count(ns.Book.Count())))
 		Say(foot.right, at and ("Scanned %s"):format(UI.Ago(at)) or "")
 		button:SetLabel(last and time() - last.at < 60 and "Prices Fresh" or "Scan Prices")
@@ -201,7 +190,7 @@ function F.Draw()
 	if last and time() - last.at < 60 and not state then
 		Fill(1, C.good)
 		Say(foot.words, ("%s items priced  |cffc8c8c8just now|r"):format(Count(last.count)))
-		Say(foot.left, ("|cff66ffc7%s|r new to the book"):format(Count(last.new)))
+		Say(foot.left, ("|cff66ffc7%s|r newly priced"):format(Count(last.new)))
 		Say(foot.right, ("|cff66ffc7%s|r cheaper than before"):format(Count(last.deals)))
 	end
 end

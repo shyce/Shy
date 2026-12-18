@@ -1,9 +1,6 @@
--- Asking for buffs: a whisper to someone who can cast what you lack, or a line to your party, your raid or everyone
--- near. A grey icon beside the minimap opens whom to ask for it, best first: free before busy, close before far. One
--- whisper asks a person for every lasting buff they could give you, so nobody is whispered twice; one you need now
--- and then (Water Walking) is asked for alone. The ask button beside the icons asks your party, raid or everyone
--- near for the buffs that matter. The words are a player's own, in a few shapes taken in turn. Nobody is asked again
--- soon after. It's plain chat, so anyone can answer. Also "Ask for ..." in a player's menu on their frame.
+-- Asking for buffs: a whisper to someone who can cast what you're missing, or a line to your party, raid or
+-- everyone nearby. One whisper asks a person for every long buff they could give you, so nobody gets whispered
+-- twice. It's plain chat, so anyone can answer.
 
 local ADDON, ns = ...
 local B = ns.GroupBuffs
@@ -11,20 +8,18 @@ local B = ns.GroupBuffs
 local A = {}
 ns.Ask = A
 
--- Seconds before a buff is asked of someone else (askNext), or a person asked again (askAgain, in minutes).
+-- Seconds before a buff is asked of someone else (askNext), or before a person is asked again (askAgain, in minutes).
 local AGAIN = {}
 local function Waits()
 	local db = ns.T.db
 	AGAIN.buff, AGAIN.person = db.askNext or 60, (db.askAgain or 2) * 60
 	return AGAIN
 end
-local MENUS = { "PLAYER", "PARTY", "RAID_PLAYER", "RAID", "TARGET", "FOCUS" }   -- the game's menus for a player
+local MENUS = { "PLAYER", "PARTY", "RAID_PLAYER", "RAID", "TARGET", "FOCUS" }
 
 -- How players ask, in the voice you pick (askVoice): {name} is their first name, {what} the buffs. Whispers and
--- thanks are taken in turn, so it never reads like a machine. one: to your party or raid, when one of them gives
--- it all; all: to your party or raid, or everyone near. A thank-you waits till what you asked for has come.
--- The "Many" lines are for three buffs or more: nobody says four names mid-sentence, so they ask for buffs, then
--- list them by their short names.
+-- thanks rotate so it never reads like a bot. one: to your group when one person can give it all. all: to your
+-- group or everyone nearby. The "Many" lines are for MANY buffs or more: nobody types four buff names mid-sentence.
 local VOICES = {
 	friendly = {
 		whisper = { "Hi {name}, can I get {what} from you?", "Hey {name}, could I get {what}, please?",
@@ -70,10 +65,10 @@ local function Fill(line, name, what)
 	end))
 end
 
-local MANY = 3   -- from this many buffs on, a line asks for buffs, then lists them
+local MANY = 3   -- at this many buffs, a line asks for buffs and then lists them
 
--- The voice's line of this kind ("whisper", "one", "all") for `list`, filled in. `turn` picks among the
--- whispers. Buffs go in lower case, the way people type them. (A.Says is further down: it's handed in.)
+-- The voice's line of this kind ("whisper", "one", "all") for `list`, filled in. `turn` picks among the whispers.
+-- Buffs go in lower case, the way people type them. A.Says is defined further down, so it's passed in.
 local function Line(kind, list, name, says, turn)
 	local voice = Voice()
 	local many = #list >= MANY
@@ -98,14 +93,14 @@ end
 
 local function Is(value) return not Secret(value) and value and true or false end
 
--- What keeps someone from answering now: "fight", "away", or nil. A word kept from us counts as free.
+-- What stops someone answering now: "fight", "away", or nil. A secret value counts as free.
 local function Busy(unit)
 	if Is(UnitAffectingCombat(unit)) then return "fight" end
 	if Is(UnitIsAFK(unit)) or Is(UnitIsDND(unit)) then return "away" end
 end
 
--- Whether this person was asked a moment ago: for `buff`, or (none given) for anything. Someone can be asked
--- for something new; never twice running for the same.
+-- Whether this person was just asked, for `buff` or (if nil) for anything. They can be asked for something new, but
+-- never twice in a row for the same thing.
 local function Recent(name, buff)
 	local asked = name and byPerson[name]
 	if not asked then return false end
@@ -118,25 +113,24 @@ local function Recent(name, buff)
 	return false
 end
 
--- Close enough to come over at once. (The game tells reach this way for anyone; a spell's reach, for your group.)
+-- Close enough to come over right away. The game checks this range for anyone; spell range only works on your group.
 local function Close(unit)
 	if not (unit:find("^party") or unit:find("^raid")) then return Is(CheckInteractDistance(unit, 4)) end
 	local inRange, checked = UnitInRange(unit)
 	return not Secret(inRange, checked) and checked and inRange or false
 end
 
--- THANK: a thank-you goes only for what came within `within` seconds of the ask. It waits like a quick typist: never
--- in the same breath, but before you'd think to type one yourself. `notice` seconds, `letter` more a letter, and up
--- to `loose` more at random, so no two come at the same beat.
+-- THANK: a thank-you only goes out for buffs that arrived within `within` seconds of the ask. It's timed like a quick
+-- typist: never instant, but before you'd think to type one yourself. `notice` seconds, plus `letter` per letter,
+-- plus up to `loose` at random, so no two land on the same beat.
 local THANK = { within = 300, notice = 1, letter = 0.03, loose = 0.5 }
 
--- How long a person would take to send `text`. -> seconds
+-- How long a person would take to type `text`, in seconds.
 local function Typing(text)
 	return THANK.notice + #text * THANK.letter + math.random() * THANK.loose
 end
-A.Typing = Typing   -- (for tests)
+A.Typing = Typing   -- for tests
 
--- The first name of a full one ("First Surname").
 local function FirstOf(name)
 	local at = name:find(Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR, 1, true)
 	return at and name:sub(1, at - 1) or name
@@ -149,7 +143,7 @@ local function First(unit)
 	return name
 end
 
--- The spell a buff is asked for by: for a blessing, the one that suits you.
+-- The spell a buff is asked for by. For a blessing, the one that suits you.
 local function Spell(buff)
 	if buff.item then return buff.say end
 	if buff.blessing then return B.Name(B.BLESSINGS[B.AskKind() or "might"].spells[1]) end
@@ -162,14 +156,14 @@ local function Joined(list)
 	return table.concat(list, ", ", 1, #list - 1) .. " and " .. list[#list]
 end
 
--- A buff as players say it: "Fortitude", "Kings".
+-- A buff the way players say it: "Fortitude", "Kings".
 local function Say(buff)
 	if buff.blessing then return B.BLESSINGS[B.AskKind() or "might"].say end
 	return buff.say or Spell(buff)
 end
 
--- The buffs in a list, as players say them: "Fortitude and Spirit". `how`: "chat", by the names typed in chat
--- ("int"); "many", by the short names a list of several uses too ("Stamina, Mark, int and Might").
+-- The buffs in a list, the way players say them: "Fortitude and Spirit". `how`: "chat" uses chat shorthand ("int");
+-- "many" uses the short names a longer list uses too ("Stamina, Mark, int and Might").
 function A.Says(list, how)
 	local words = {}
 	for _, buff in ipairs(list) do
@@ -183,12 +177,12 @@ local function Fresh(buff)
 	return not (was and GetTime() - was.at < Waits().buff)
 end
 
--- The buffs you lack that someone could give you and you haven't just asked for: the lasting ones, or with
--- `only` (key -> true) just those (one you need now and then among them). -> list of buffs
+-- Buffs you're missing that someone could give you and you haven't just asked for: the long ones, or with `only`
+-- (key -> true) just those, situational ones included. Returns a list of buffs.
 local function Wanted(only)
 	local out = {}
 	for _, buff in ipairs(B.LIST) do
-		-- (A paladin can be given a blessing by another.)
+		-- A paladin can get a blessing from another paladin.
 		local mine = B.Yours(buff) and not buff.blessing
 		local take = only and only[buff.key] or (not only and not buff.ask)
 		if take and not buff.self and not mine and B.Asking(buff) and Fresh(buff) and B.Lacks("player", buff) then
@@ -198,19 +192,19 @@ local function Wanted(only)
 	return out
 end
 
--- What you'd ask for now: every lasting one, or with `only` (key -> true) just those. -> list of buffs
+-- What you'd ask for now: every long buff, or with `only` (key -> true) just those. Returns a list of buffs.
 function A.Wanted(only)
 	return Wanted(only)
 end
 
--- Whether a buff is one the ask button asks for: a lasting one cast on you (Stamina, Intellect, a blessing; Thorns
--- while you tank). Not something made and handed over, nor one wanted now and then: those have their own icons.
+-- Whether the ask button asks for this buff: a long one cast on you (Stamina, Intellect, a blessing; Thorns while
+-- you tank). Not conjured items or situational buffs, which have their own icons.
 function A.Matters(buff)
 	if buff.self or buff.ask or buff.item then return false end
 	return not buff.tank or B.Tanking()
 end
 
--- What the ask button asks for: the buffs that matter you lack and haven't just asked for. -> list of buffs
+-- What the ask button asks for: important buffs you're missing and haven't just asked for. Returns a list of buffs.
 function A.Major()
 	local out = Wanted()
 	for i = #out, 1, -1 do
@@ -219,27 +213,26 @@ function A.Major()
 	return out
 end
 
--- Who has blessed you, and the blessing you'd ask for: read once for a whole look at who to ask, not again for
--- every paladin near.
+-- Who has blessed you, and the blessing you'd ask for. Read once per pass over who to ask, not for every paladin.
 local blessers, kind
 local function Blessed(unit)
 	blessers = blessers or B.Blessers("player")
 	return B.Gave(unit, blessers)
 end
 
--- Whether what this person would cast is worth asking for: not a rank far below what you can take.
+-- Whether what this person would cast is worth asking for, so not a rank far below what you can take.
 local function Worth(unit, buff)
 	if buff.blessing then kind = kind or B.AskKind() or "might" end
 	return B.Worth(unit, buff, "player", kind)
 end
 
--- A new look: what was read for the last one is read again.
+-- Starts a new pass, so the cached reads get refreshed.
 local function Look()
 	blessers, kind = nil, nil
 end
 
--- Of `wanted`, what this person could give you and wasn't just asked for. (One who blessed you already has no
--- blessing left for you.)
+-- Of `wanted`, what this person could give you that you haven't just asked them for. Someone who already blessed
+-- you has no blessing left for you.
 local function From(unit, wanted)
 	local out, name = {}, B.FullName(unit)
 	for _, buff in ipairs(wanted) do
@@ -250,13 +243,13 @@ local function From(unit, wanted)
 	return out
 end
 
--- Every lasting buff this person could give you that you lack and haven't just asked for. -> list of buffs
+-- Every long buff this person could give you that you're missing and haven't just asked for. Returns a list of buffs.
 function A.What(unit)
 	Look()
 	return From(unit, Wanted())
 end
 
--- The ones you need now and then this person could give you: not on you, not just asked for. -> list of buffs
+-- Situational buffs this person could give you that you don't have and haven't just asked for. Returns a list.
 function A.Now(unit)
 	local out = {}
 	Look()
@@ -269,8 +262,8 @@ function A.Now(unit)
 	return out
 end
 
--- Who to ask for a buff: your target first, then the nearest in your group, then anyone near you. -> unit, or nil
--- and the best one that can't answer now and why ("fight", "away", "asked")
+-- Who to ask for a buff: your target first, then the nearest in your group, then anyone nearby. Returns a unit, or
+-- nil plus the best person who can't answer now and why ("fight", "away", "asked").
 function A.Pick(buff)
 	local held, why
 	Look()
@@ -305,8 +298,8 @@ function A.Pick(buff)
 	return nil, held, why
 end
 
--- Whether this person could give you `buff` now: of its class and level, a rank worth having, no blessing of
--- theirs on you yet, and (reach) able to come to you.
+-- Whether this person could give you `buff` now: right class and level, a rank worth having, none of their blessings
+-- on you yet, and (with reach) close enough to come over.
 local function Gives(unit, buff, reach)
 	if not (unit and B.Can(unit, buff)) then return false end
 	if reach and not B.Reach(unit) then return false end
@@ -315,8 +308,7 @@ end
 
 -- Everyone who could give you `buff`, best first: free before busy, close before far, high level before low.
 -- Each: { unit, name (full), first, class, level, busy ("fight", "away"), asked (when you last asked them for it,
--- inside the wait), close, near (not in your group), also (what a whisper to them asks for, when it's more) }.
--- Made when its list opens, not with the row.
+-- within the wait), close, near (not in your group), also (what else a whisper to them asks for) }.
 function A.Givers(buff)
 	Look()
 	local out, seen, wanted = {}, {}, nil
@@ -332,7 +324,7 @@ function A.Givers(buff)
 		local g = { unit = unit, name = name, first = First(unit) or FirstOf(name), class = not Secret(class) and class or nil,
 			level = not Secret(level) and level or 0, busy = Busy(unit), asked = asked, close = Close(unit), near = near }
 		if not buff.ask then
-			-- (A whisper asks for every lasting buff they could give you. also: what else it asks for.)
+			-- A whisper asks for every long buff they could give you. `also` is what else it asks for.
 			wanted = wanted or Wanted()
 			local others = {}
 			for _, b in ipairs(From(unit, wanted)) do
@@ -356,14 +348,14 @@ function A.Givers(buff)
 	return out
 end
 
--- Your last ask for `buff`, while you'd still wait before asking them again. -> { at, who, name, class }, or nil
+-- Your last ask for `buff`, while you'd still wait before asking again. Returns { at, who, name, class }, or nil.
 function A.Last(buff)
 	local was = byBuff[buff.key]
 	if was and GetTime() - was.at < Waits().person then return was end
 	return nil
 end
 
--- How long ago, as players say it: "just now", "40 s ago", "2 min ago".
+-- How long ago, the way players say it: "just now", "40 s ago", "2 min ago".
 function A.Ago(at)
 	local s = math.floor(GetTime() - at)
 	if s < 5 then return "just now" end
@@ -371,7 +363,7 @@ function A.Ago(at)
 	return ("%d min ago"):format(math.floor(s / 60))
 end
 
--- When what A.Ago says of `at` next changes.
+-- When A.Ago's text for `at` next changes.
 function A.AgoTurns(at)
 	local s = math.floor(GetTime() - at)
 	if s < 5 then return at + 5 end
@@ -379,7 +371,7 @@ function A.AgoTurns(at)
 	return at + (math.floor(s / 60) + 1) * 60
 end
 
--- Whether someone outside your group near you could give you any of `list`: then it's worth saying aloud.
+-- Whether someone nearby outside your group could give you any of `list`. If so, it's worth saying out loud.
 function A.Nearby(list)
 	Look()
 	local outside = B.Outside()
@@ -392,7 +384,8 @@ function A.Nearby(list)
 	return false
 end
 
--- Of `wanted`, what someone in your group could give you, and who if it's one person. -> list, unit or nil
+-- Of `wanted`, what someone in your group could give you, and who if it's one person.
+-- Returns a list, and a unit or nil.
 function A.InGroup(wanted)
 	local out, giver, one = {}, nil, true
 	Look()
@@ -409,8 +402,8 @@ function A.InGroup(wanted)
 	return out, one and giver or nil
 end
 
--- The line to your party or raid for `wanted`: what they can give, by name when one of them gives it all.
--- -> text, the buffs it asks for, who it asks; or nil
+-- The line to your party or raid for `wanted`: what they can give, naming them when one person gives it all.
+-- Returns the text, the buffs it asks for and who it asks, or nil.
 function A.GroupLine(wanted)
 	local list, giver = A.InGroup(wanted)
 	if #list == 0 then return nil end
@@ -419,26 +412,26 @@ function A.GroupLine(wanted)
 	return text, list, name or (IsInRaid() and "your raid" or "your party")
 end
 
--- The line said aloud to everyone near you for `wanted`.
+-- The line said out loud to everyone nearby for `wanted`.
 function A.SayLine(wanted)
 	return Line("all", wanted, nil, A.Says)
 end
 
--- An ask went out by the game's own chat (a secure row of the menu): kept, as a whisper's is.
+-- An ask went out through the game's own chat (a secure menu row). Recorded the same way as a whisper.
 function A.Said(list, who)
 	local now = GetTime()
 	for _, b in ipairs(list) do byBuff[b.key] = { at = now, who = who } end
 end
 
--- Whether there's anyone to ask for `wanted` now, in chat: your party or raid, or someone near. -> true, or false
+-- Whether there's anyone to ask for `wanted` in chat right now: your party or raid, or someone nearby.
 function A.Ready(wanted)
 	if #wanted == 0 then return false end
 	if IsInGroup() and #A.InGroup(wanted) > 0 then return true end
 	return A.Nearby(wanted)
 end
 
--- While nobody's left to ask: whom you're waiting on, and when the first of those asks runs out (then the next
--- person can be asked). -> names, start, seconds; or nil
+-- While there's nobody left to ask: who you're waiting on, and when the first of those asks expires so the next
+-- person can be asked. Returns names, start and seconds, or nil.
 function A.Waiting()
 	local start, names, seen = nil, {}, {}
 	for _, buff in ipairs(B.LIST) do
@@ -455,7 +448,6 @@ function A.Waiting()
 	return names, start, AGAIN.buff
 end
 
--- The button's hover: what it asks for and whom, or whom you're waiting on.
 function A.ButtonTip()
 	local wanted = A.Major()
 	if A.Ready(wanted) then
@@ -463,16 +455,14 @@ function A.ButtonTip()
 		return ("Asks %s for %s."):format(who, A.Says(wanted))
 	end
 	local names, start, length = A.Waiting()
-	if not names then return "Nobody near can give you these just now." end
+	if not names then return "Nobody nearby can give you these right now." end
 	local left = math.max(1, math.ceil(start + length - GetTime()))
 	return ("Waiting on %s. The next ask is ready in %d seconds."):format(Joined(names), left)
 end
 
--- Asks this person in one whisper: for `buff` and every lasting buff they could give you (one you need now and
--- then alone), or for exactly the buffs in a list. -> true, or false
---
--- `name` is who you meant, read when the choice was put to you. A plate passes to whoever comes next once its
--- person walks off: then the unit is someone else, and only the name is trusted.
+-- Asks this person in one whisper: for `buff` plus every long buff they could give you, or exactly the buffs in a
+-- list. Returns true or false. `name` is who you meant: a nameplate unit can move on to someone else once its
+-- person walks off, so only the name is trusted.
 function A.Person(unit, buff, name)
 	if name and B.FullName(unit) ~= name then unit = nil end
 	name = name or B.FullName(unit)
@@ -492,7 +482,7 @@ function A.Person(unit, buff, name)
 	end
 	if #list == 0 then return false end
 	local first = First(unit) or FirstOf(name)
-	-- (A whisper is the one chat an addon may send itself: say, party and raid go through the game's own.)
+	-- Whispers are the only chat an addon may send by itself. Say, party and raid go through the game's own chat.
 	said = said + 1
 	C_ChatInfo.SendChatMessage(Line("whisper", list, first, A.Says, said), "WHISPER", nil, name)
 	local now, who, class = GetTime(), first, nil
@@ -510,7 +500,7 @@ function A.Person(unit, buff, name)
 	return true
 end
 
--- Asks the best person for a buff. -> true, or false
+-- Asks the best person for a buff. Returns true or false.
 function A.Ask(buff)
 	local was = byBuff[buff.key]
 	if was and GetTime() - was.at < Waits().buff then return false end
@@ -518,19 +508,19 @@ function A.Ask(buff)
 	return unit ~= nil and A.Person(unit, buff)
 end
 
--- Who you asked for a buff a moment ago.
+-- Who you just asked for a buff.
 function A.Asked(buff)
 	local was = byBuff[buff.key]
 	return was and GetTime() - was.at < Waits().buff and was.who or nil
 end
 
--- A grey icon's hover: who you asked, who can cast it, or why they can't just now.
+-- A grey icon's tooltip: who you asked, who can cast it, or why they can't right now.
 function A.Tip(buff)
 	local who = A.Asked(buff)
 	if who then return ("You asked %s."):format(who) end
 	local unit, held, why = A.Pick(buff)
 	local name = First(unit or held)
-	if not name then return "Someone near you can cast it." end
+	if not name then return "Someone nearby can cast it." end
 	if unit then return ("%s can cast it."):format(name) end
 	if why == "fight" then return ("%s can cast it after this fight."):format(name) end
 	if why == "away" then return ("%s can cast it, but is away."):format(name) end
@@ -559,8 +549,8 @@ local function Extend(_, root, context)
 	end
 end
 
--- Whether what you asked `name` for has come from them. A blessing: theirs is on you. Something made: it's in your
--- bags. Else: it's on you, and from them, as far as can be told.
+-- Whether what you asked `name` for came from them. A blessing: theirs is on you. A conjured item: it's in your bags.
+-- Otherwise: it's on you, and from them, as far as we can tell.
 local function Came(buff, name)
 	if buff.item then return B.Has(buff) end
 	if buff.blessing then
@@ -571,8 +561,7 @@ local function Came(buff, name)
 	return worn and (giver == nil or giver == name)
 end
 
--- After an ask, once what you asked someone for comes from them: a thank-you, once, a moment later (askThanks).
--- Read with your buffs, out of a fight.
+-- Sends one thank-you, a moment after the buff arrives from whoever you asked (askThanks). Out of combat.
 function A.Thank()
 	if not ns.T.db.askThanks then return end
 	local now = GetTime()

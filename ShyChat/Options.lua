@@ -1,4 +1,4 @@
--- Settings: how chat lines are written, then the text, the windows, bubbles, whisper windows and what is kept.
+-- The settings page. Line wording first, then text, windows, bubbles, whisper windows and saved chat.
 
 local ADDON, ns = ...
 local T, F = ns.T, ns.Format
@@ -20,14 +20,14 @@ local function Windowed() return T.db.whispers end
 local function Saving() return T.db.history end
 local function Seconds(v) return v .. "s" end
 
--- What a change reaches: the lines' wording, whose names are colored, the windows' text, the bubbles, or
--- nothing (read where it is used). The rest goes through T:Apply.
+-- Apply hooks. Nothing means the value is read where it's used. A setting without one goes through T:Apply.
 local function Lines() ns.ApplyLines() end
 local function Names() ns.ApplyNames() end
 local function Text() ns.Window.ApplyText() end
 local function Bubbles() if ns.Bubbles then ns.Bubbles.Apply() end end
 local function Nothing() end
 local function WhisperSound() ns.ApplyWhisperSound() end
+local function WhisperLines() if ns.Whispers then ns.Whispers.Trim() end end
 
 local SHOWN = {
 	{ value = "show", text = "Always" },
@@ -46,7 +46,6 @@ local function Add(entries)
 	for _, entry in ipairs(entries) do list[#list + 1] = entry end
 end
 
--- A preset is in use while every setting it sets still holds its value.
 local function Wearing(preset)
 	for key, value in pairs(preset.values) do
 		if T.db[key] ~= value then return false end
@@ -55,7 +54,8 @@ local function Wearing(preset)
 end
 
 for _, preset in ipairs(ns.PRESETS) do
-	Add({ { label = preset.text, button = "Use", words = "preset style look", desc = preset.desc,
+	Add({ { id = "preset." .. (preset.text:lower():gsub("%W", "")), label = preset.text, button = "Use",
+		words = "preset style look", desc = preset.desc,
 		says = function() return Wearing(preset) and "In use" or "" end,
 		run = function() T:ApplyPreset(preset) end } })
 end
@@ -71,7 +71,7 @@ Add({
 			{ value = "blizzard", text = "Game default" },
 		},
 		desc = "How a channel is named on a line: [Gen], [1], [1" .. DOT .. "Gen] or [General]." },
-	{ key = "brackets", label = "Brackets", enabled = Rewriting, apply = Lines,
+	{ key = "brackets", label = "Tag brackets", enabled = Rewriting, apply = Lines,
 		items = { { value = "square", text = "[G]" }, { value = "round", text = "(G)" }, { value = "none", text = "G" } },
 		desc = "What goes around a tag." },
 
@@ -79,7 +79,6 @@ Add({
 	{ note = "Leave one empty for the usual tag. A dimmed row's tag isn't in use right now." },
 })
 
--- A channel you are in, by its number.
 local function Joined(num)
 	for _, channel in ipairs(F.channels) do
 		if channel.num == num then return channel end
@@ -87,7 +86,8 @@ local function Joined(num)
 end
 
 for num = 1, Constants.ChatFrameConstants.MaxChatChannels do
-	Add({ { label = "Channel " .. num, text = true, sub = true, default = "", maxLetters = 12, placeholder = "Automatic",
+	Add({ { id = "channel." .. num, label = "Channel " .. num, text = true, sub = true, default = "", maxLetters = 12,
+		placeholder = "Automatic",
 		words = "channel tag short name rename", enabled = Shortened, apply = Lines,
 		shown = function() return Joined(num) ~= nil end,
 		says = function()
@@ -115,7 +115,8 @@ local TYPES = {
 
 for _, entry in ipairs(TYPES) do
 	local key = entry[1]
-	Add({ { label = entry[2], text = true, sub = true, default = "", maxLetters = 8, placeholder = F.TYPE_DEFAULTS[key],
+	Add({ { id = "tag." .. key, label = entry[2], text = true, sub = true, default = "", maxLetters = 8,
+		placeholder = F.TYPE_DEFAULTS[key],
 		words = "chat type tag short name rename", enabled = entry[3] and Whispered or Typed, apply = Lines,
 		get = function() return T.db.typeNames[key] or "" end,
 		set = function(v)
@@ -130,7 +131,7 @@ Add({
 		desc = "Player names in chat get their class color. Lines already in chat stay as they are." },
 	{ key = "hideRealm", label = "Hide realms", enabled = Rewriting, apply = Lines,
 		desc = "Drops the realm after the name of someone from another realm." },
-	{ key = "nameBrackets", label = "Brackets round names", enabled = Rewriting, apply = Lines,
+	{ key = "nameBrackets", label = "Brackets around names", enabled = Rewriting, apply = Lines,
 		desc = "Names show as [Thrall], like the game writes them." },
 
 	{ section = "Wording" },
@@ -151,7 +152,7 @@ Add({
 			{ value = "12", text = "2:05 PM" },
 			{ value = "12s", text = "2:05:09 PM" },
 		},
-		desc = "Shows the time before each line. With this off, you get the game's back if you had them on." },
+		desc = "Shows the time before each line. Turn it off and the game's timestamps come back, if you had them on." },
 	{ key = "timeColor", label = "Timestamp color", color = true, sub = true, enabled = Stamped, apply = Lines },
 	{ key = "timeCopy", label = "Click to copy", sub = true, enabled = Stamped, apply = Lines,
 		desc = "Click a timestamp to copy its line." },
@@ -162,7 +163,7 @@ Add({
 	{ key = "keywords", label = "Other words", text = true, placeholder = "heal, tank, Onyxia", enabled = Rewriting, apply = Lines,
 		words = "keywords highlight", desc = "More words to highlight, with commas between them." },
 	{ key = "mentionColor", label = "Highlight color", color = true, enabled = Rewriting, apply = Lines,
-		desc = "The color they stand out in." },
+		desc = "The color your name and words show in." },
 	{ key = "mentionSound", label = "Mention sound", enabled = Rewriting, apply = Nothing,
 		desc = "Plays a sound when a line mentions you." },
 
@@ -197,7 +198,7 @@ Add({
 	{ key = "autoBottom", label = "Back to newest", min = 0, max = 120, step = 5, apply = Nothing,
 		format = function(v) return v == 0 and "Off" or Seconds(v) end,
 		desc = "After you scroll up, chat jumps back down once you leave it alone this long." },
-	{ key = "arrowKeys", label = "Up arrow recalls", apply = Text, words = "history sent alt",
+	{ key = "arrowKeys", label = "Arrow key history", apply = Text, words = "history sent alt",
 		desc = "While typing, Up and Down step through lines you sent, without holding Alt." },
 	{ key = "spam", label = "Hide repeats", apply = Nothing, words = "spam duplicate",
 		desc = "Hides a say, yell or channel line the same player just sent. Guild, group and whispers always show." },
@@ -217,14 +218,15 @@ Add({
 	{ key = "whispers", label = "Whisper windows", words = "tells conversations",
 		desc = "Everyone you whisper with gets a chat window of their own. Drag its tab like any other." },
 	{ key = "whisperInChat", label = "Whispers in chat too", sub = true, enabled = Windowed,
-		desc = "Whispers show in your chat as well as in their own window. Off, only the window has them." },
-	{ key = "whisperOpen", label = "New whispers open", enabled = Windowed, apply = Nothing,
+		desc = "Whispers show in your chat and in their own window. Turn it off to keep them in the window only." },
+	{ key = "whisperOpen", label = "New whispers open", sub = true, enabled = Windowed, apply = Nothing,
 		items = {
 			{ value = "shell", text = "In a whisper window" },
 			{ value = "chat", text = "As a tab in chat" },
 		},
-		desc = "A whisper window holds your conversations as tabs, away from the chat. Anyone you move comes back where you put them." },
-	{ key = "whisperLines", label = "Lines per person", min = 10, max = ns.HISTORY, step = 10, enabled = Windowed, apply = Nothing,
+		desc = "A whisper window keeps conversations as tabs, apart from chat. Move someone's tab and they'll open there next time." },
+	{ key = "whisperLines", label = "Lines per person", sub = true, min = 10, max = ns.HISTORY, step = 10, enabled = Windowed,
+		apply = WhisperLines,
 		desc = "How many lines of each conversation you keep, even after a reload." },
 	{ note = "Drop a tab on another window's tabs to join it, or anywhere else for a window of its own. Right-click a person's tab to invite them or add a friend." },
 	{ key = "whisperSound", label = "Sound on every whisper", apply = WhisperSound, words = "tell ding alert",
@@ -234,12 +236,13 @@ Add({
 	{ key = "history", label = "Keep chat", apply = Nothing, words = "save reload relog",
 		desc = "Recent chat and the lines you sent come back after a reload or relog." },
 	{ key = "historyLines", label = "Lines per window", sub = true, min = 10, max = ns.HISTORY, step = 10, enabled = Saving, apply = Nothing },
-	{ label = "Saved chat", button = "Forget", confirm = true, words = "clear history", run = function() ns.ForgetHistory() end,
+	{ id = "forget", label = "Saved chat", button = "Forget", confirm = true, words = "clear history",
+		run = function() ns.ForgetHistory() end,
 		desc = "Forgets saved chat, the lines you sent and every whisper conversation." },
-	{ note = "/clear empties the chat window you're on, /clear all every one. /rl reloads." },
+	{ note = "/clear empties the chat window you're on. /clear all empties every one. /rl reloads." },
 })
 
--- When chat shows: its rows under Windows, after the layout row.
+-- The chat's Shows rows go under Windows, after the layout row.
 if Shy.Settings.Shows then
 	local rows = Shy.Settings.Shows({}, "game.ChatFrame1", "Chat", { words = "chat window tabs",
 		shown = function() return ns.Look ~= nil and ns.Look.Ruled ~= nil and ns.Look.Ruled() end })

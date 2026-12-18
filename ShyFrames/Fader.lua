@@ -1,6 +1,6 @@
--- Your frame and your target's away at rest: up for a fight or a target, faint while you're hurt, gone otherwise.
--- Off by default. The fading itself is the core's (Shy.Visible): alpha and nothing else, the one property of a
--- secure frame that may change in a fight. What the game keeps of your health or power counts as hurt.
+-- Fades your frame and your target's when idle (ns.Fader, T.db.fade). Off by default.
+-- Shy.Visible fades through alpha only, the one secure frame property that can change in combat.
+-- Secret health or power counts as hurt.
 
 local ADDON, ns = ...
 local T, L, F = ns.T, ns.Layout, ns.Frames
@@ -11,11 +11,11 @@ ns.Fader = Fd
 local ID = "shyframes.fade"
 local RULE = { when = { fight = true, target = true, hurt = true }, levels = { hurt = 0.75 }, rest = 0 }
 
-local piece         -- the core's piece: the frames that fade, as one
-local wanted = 1    -- how much of them it is heading for (the bus says)
+local piece         -- Shy.Visible piece for all fading frames
+local wanted = 1    -- target alpha, from SHY_VISIBLE
 local buttons = {}
 
--- The whole HUD fading when idle takes your frame with it: this fade stands down while that one is on.
+-- The HUD's idle fade takes your frame with it, so this one stands down while that's on.
 function Fd.Yields()
 	local hud = Shy.Immersion
 	return hud ~= nil and hud.Fade ~= nil and hud.Fade() == true
@@ -29,12 +29,11 @@ local function Fades(frame)
 	return L.LAYOUTS[L.UNITS[frame.kind].layout].fades == true
 end
 
--- Whether a frame is mid-fade.
 function Fd.Busy()
 	return piece ~= nil and piece:Level() ~= wanted
 end
 
--- How much of a frame shows once its fade is done.
+-- Returns the frame's alpha once its fade is done.
 function Fd.Final(frame)
 	if not piece or not Fades(frame) then return 1 end
 	return wanted
@@ -45,7 +44,6 @@ local function Heads()
 	if ns.Portrait then ns.Portrait.Follow() end
 end
 
--- A frame come on screen: what it shows of itself just now.
 function Fd.Shown(frame)
 	frame.alpha = (piece and Fades(frame)) and piece:Level() or 1
 	Heads()
@@ -79,7 +77,7 @@ function Fd.Start()
 		piece = V.Wear(ID, { title = "Your frames", frames = Buttons, rule = function() return RULE end, shown = Fd.On,
 			onLevel = Level })
 	end
-	-- The HUD's own fade switched: this one takes over or stands down, and its setting comes or goes.
+	-- The HUD's fade toggled. This one takes over or stands down, and its setting shows or hides.
 	Shy:On("SHY_IMMERSION", function(what)
 		if what ~= "fade" then return end
 		Fd.Apply()

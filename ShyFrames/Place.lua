@@ -1,17 +1,14 @@
--- Frame positions: one Shy.HUD box per frame (the party and its pets share one).
--- The HUD hides a secure box in combat, so in play each button is parented to UIParent and only anchored to its box.
--- While the screen is arranged (never in a fight) each stands in its box: a piece is then one frame, lifted whole.
--- Default positions: on ShyDock's housing while its console is in use; where the game's own frames stand while it
--- isn't yet (GameHomes); without ShyDock, fixed offsets scaled by screen height.
--- The party stands in the room the console gives it (Dock:PartyRoom: never in your character's room), in the shape
--- you pick (T.db.partyShape) or the room's own. Without a console it hangs where the game's party hangs, or without
--- ShyDock at the screen's left edge (the healing grid a row over the plates).
+-- Frame positions. One Shy.HUD box per frame; the party and its pets share one.
+-- The HUD hides a secure box in combat. So in play each button is parented to UIParent and only anchored to its box.
+-- While the screen is arranged (never in combat) each sits in its box, so a piece moves as one frame.
+-- Default positions: ShyDock's housing while its console is in use, the game's own frame spots before that
+-- (GameHomes), or fixed offsets scaled by screen height without ShyDock.
+-- The party sits in the room the console gives it (Dock:PartyRoom), never in your character's room.
 --
--- The party's box is sized by its cells' width and height, not by a scale alone: in layout mode every corner and
--- side of it makes the cells wider or taller, and its panel there has a Width and a Height (by scale
--- alone, a tank's column could only be made narrower by making everything on it smaller). The size is kept with the box's place (its entry, as `w` and `h` in layout units, with `cell`
--- the kind it was given to: the row's and column's "squad", or the healing grid's, which are made differently),
--- so "Reset size", another Edit Mode layout and a setup that forgets sizes all give the planned cells back.
+-- The party's box is sized by cell width and height, not by scale. Scale alone could only narrow a tank's column by
+-- shrinking everything on it. The size is kept in the box's entry as `w` and `h` in layout units. `cell` names the
+-- kind it was set for ("squad" or "grid", which are built differently). So "Reset size", another Edit Mode layout
+-- and a setup that forgets sizes all bring back the planned cells.
 
 local ADDON, ns = ...
 local T, L, F = ns.T, ns.Layout, ns.Frames
@@ -23,7 +20,7 @@ ns.Place = P
 local BASE_HEIGHT = 1200      -- the screen height the offsets below were measured on
 local MEET_X, MEET_Y = 29, 160.6    -- where player and target meet: right of center, above the bottom
 P.SEAM = Shy.HUD.SEAM         -- between two party cells, and from their row to what rises under it
-P.HAIR = 0.5                  -- less than this apart is rounding, not one thing standing over another
+P.HAIR = 0.5                  -- closer than this is rounding, not one frame above another
 
 local BOXES = {
 	{ id = "shyframes-player", title = "Player frame", kind = "player", keys = { "player" }, group = "screen" },
@@ -44,8 +41,8 @@ local PARTY = BOXES[#BOXES]
 local NO_HANDLES = {}   -- the handles the party's box offers out of layout mode
 local partied = {}      -- the party's buttons, as last listed for the "when it shows" rule
 
--- The party's cells as the player made them: width, height in layout units, or nil while they are as planned.
-local held    -- a handle's drag: the cells as it began, how many share it, the role's plan as it stood (Reshape)
+-- Own() returns the party cell size the player set, in layout units, or nil while it's as planned.
+local held    -- a handle drag in progress: start size, cells sharing it, the role plan then (Reshape)
 local wornW, wornH   -- the ones the box was last laid out with, or nil
 local function Kept()
 	local hud = Shy.core and Shy.core.db and Shy.core.db.hud
@@ -57,31 +54,30 @@ local function Own()
 	return nil
 end
 
--- Where the player's and target's plates meet, from the screen's bottom center; half the gap between them;
--- the console's seam (0 without one); and the console, when there is one.
+-- Returns where the player and target plates meet from the screen's bottom center, half the gap between them, the
+-- console's seam (0 without one), and whether there's a console.
 local function Meet()
 	local size = T.db.size
 	local width = L.Size("player") * size
 	local k = UIParent:GetHeight() / BASE_HEIGHT
 	local left, bottom, dockWidth, dockHeight = Shy.Console.Housing()
 	if not left then return MEET_X * k, MEET_Y * k, 0, 0, false end
-	-- On the console every piece keeps its seam from the next: the plates from the bars under them,
-	-- from each other (as far as the housing's width allows) and from the small frames.
+	-- On the console every piece keeps a seam from the next. The plates keep it from the bars under them, from each
+	-- other (as far as the housing's width allows) and from the small frames.
 	local seam = Shy.Console.Seam() or 0
 	local half = math.max(0, math.min(seam, dockWidth - 2 * width)) / 2
 	return left + dockWidth / 2 - UIParent:GetWidth() / 2, bottom + dockHeight + seam, half, seam, true
 end
 
--- Where a point of a rectangle stands: its x and y.
 local function Spot(left, bottom, width, height, point)
 	local x = point:find("LEFT") and left or point:find("RIGHT") and left + width or left + width / 2
 	local y = point:find("BOTTOM") and bottom or point:find("TOP") and bottom + height or bottom + height / 2
 	return x, y
 end
 
--- A frame's rectangle from its anchors, each up to the screen, at its size and scale: left, bottom, width, height in
--- UIParent units. For a frame the engine doesn't draw (ours stand in for the game's: Blizzard.lua), which has no
--- rectangle of its own to read, while Edit Mode still anchors it where its layout says. nil where one can't be read.
+-- A frame's rectangle from its anchors, walked up to the screen, at its size and scale. Returns left, bottom, width,
+-- height in UIParent units, or nil. It's for frames the engine doesn't draw (ours stand in for them: Blizzard.lua).
+-- Those have no rectangle to read, but Edit Mode still anchors them where its layout says.
 local function Anchored(frame, depth)
 	if frame == UIParent then return 0, 0, UIParent:GetWidth(), UIParent:GetHeight() end
 	if not frame or depth > 6 or frame:GetNumPoints() < 1 then return nil end
@@ -89,7 +85,7 @@ local function Anchored(frame, depth)
 	if type(rel) == "string" then rel = _G[rel] end
 	local l, b, w, h = Anchored(rel or frame:GetParent() or UIParent, depth + 1)
 	if not l then return nil end
-	-- (Its size and offsets are in its own scale.)
+	-- Size and offsets are in the frame's own scale.
 	local s = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	local fw, fh = frame:GetWidth(), frame:GetHeight()
 	if ns.Units.Secret(s, fw, fh, x, y) or not (s and fw and fh and x and y) then return nil end
@@ -99,16 +95,16 @@ local function Anchored(frame, depth)
 	return ax + x * s - px, ay + y * s - py, fw, fh
 end
 
--- A game frame's rectangle on the screen, in UIParent units from its bottom left: left, bottom, right, top. Drawn,
--- as it is drawn; else where its anchors put it. nil while it can't be read.
+-- A game frame's screen rectangle in UIParent units: left, bottom, right, top. A drawn frame reads as drawn, others
+-- from their anchors. nil while it can't be read.
 local function GameRect(name)
 	local frame = type(name) == "string" and _G[name] or name
 	if not frame then return nil end
 	local left, bottom, right, top = Shy.UI.ScreenRect(frame, true)
 	if left == false then return nil end
 	local drawn = left ~= nil
-	-- (Drawn and with a size: as it is drawn. A frame with none, not drawn or empty, where its anchors put it; an empty
-	-- one the anchors can't place keeps its corner, as the game's party frame with nobody in it.)
+	-- A frame with no size, undrawn or empty, falls back to its anchors. An empty one they can't place keeps its
+	-- corner, like the game's party frame with nobody in it.
 	if not drawn or (right <= left and top <= bottom) then
 		local l, b, w, h = Anchored(frame, 0)
 		if l and (w > 0 or h > 0 or not drawn) then return l, b, l + w, b + h end
@@ -117,10 +113,9 @@ local function GameRect(name)
 	return left, bottom, right, top
 end
 
--- The game's Edit Mode layout in use (Modern, Classic or one of the player's), as the game keeps it: its systems, each
--- with its anchor and settings. nil where it can't be read.
--- (The game hands out a whole copy at every asking: the layouts are read as Shy.Layouts keeps them. The presets are
--- the game's own, made as it loads and never changed: copied once, from the one keeper of them.)
+-- The game's Edit Mode layout in use (Modern, Classic or the player's): its systems, each with anchor and settings.
+-- nil where it can't be read. C_EditMode.GetLayouts copies everything on every call, so layouts come from Shy.Layouts.
+-- The presets never change after load, so they're copied once.
 local presetsKept, presetsOf
 local function GameLayout()
 	if not (C_EditMode and C_EditMode.GetLayouts and EditModePresetLayoutManager and Enum.EditModeSystem) then return nil end
@@ -137,16 +132,15 @@ local function GameLayout()
 	return info.layouts and info.layouts[active - #presets]
 end
 
-P.GameLayout, P.GameRect, P.Spot = GameLayout, GameRect, Spot   -- the raid stands by them too (Raid.lua)
+P.GameLayout, P.GameRect, P.Spot = GameLayout, GameRect, Spot   -- Raid.lua places by them too
 
--- Each unit frame's system in it, by our kind: the game's frame and its index.
 local SYSTEM = { player = { "PlayerFrame", "Player" }, target = { "TargetFrame", "Target" }, focus = { "FocusFrame", "Focus" },
 	pet = { "PetFrame", "Pet" }, party = { "PartyFrame", "Party" } }
 local FRAME_SIZE = { least = 100, step = 5 }   -- the frame size slider's stored steps (EditModeSettingDisplayInfo)
 
--- Where the game's layout puts one of its unit frames: left, bottom, right, top in UIParent units, from its anchor,
--- its frame's size and its Frame Size setting. A pet at its default place stands where the game seats it under your
--- frame (nil here). nil where it can't be read.
+-- Where the game's layout puts one of its unit frames, from its anchor, size and Frame Size setting. Returns left,
+-- bottom, right, top in UIParent units, or nil. A pet in its default place returns nil because the game seats it
+-- under your frame.
 local function LayoutRect(layout, kind)
 	local def = SYSTEM[kind]
 	local index = def and Enum.EditModeUnitFrameSystemIndices and Enum.EditModeUnitFrameSystemIndices[def[2]]
@@ -179,43 +173,41 @@ local function LayoutRect(layout, kind)
 	return left, bottom, left + w, bottom + h
 end
 
--- A console that isn't in use (ShyDock is on, the Edit Mode layout in use is the game's, Modern or Classic, or the
--- player's own): nothing was laid out round these frames, so each stands where that layout has the game's own, on
--- its middle: yours, your target's, your pet's, your focus's, your target's target's; the party a column hung where
--- the game's hangs. A small one the game hasn't laid out stands as before: your pet under your frame and your
--- target's target under your target's, each at the end nearest the middle, your focus under your pet. nil with the
--- console in use, without ShyDock, or while the game's frames can't be read. (Homes are in UIParent units: a box's
--- scale, `fit`, is taken off by Shy.HUD.)
+-- Homes while ShyDock is on but its console isn't in use (the Edit Mode layout is Modern, Classic or the player's).
+-- Nothing was laid out round these frames, so each sits centered where that layout has the game's own. The party is a
+-- column where the game's hangs. A small frame the game hasn't laid out goes as before: your pet under your frame,
+-- your target's target under your target's, each at the end nearest the middle, your focus under your pet.
+-- nil with the console in use, without ShyDock, or while the game's frames can't be read. Homes are in UIParent units.
+-- Shy.HUD takes off the box's scale (`fit`).
 local GAME = { player = "PlayerFrame", target = "TargetFrame", party = "PartyFrame" }
-P.GAME_AT = "game: "   -- how what was read of the game's places begins (GiveWay)
--- (The small ones by their frames: your target's target is your target frame's own.)
+P.GAME_AT = "game: "   -- prefix of a saved string of the game's places (GiveWay)
 local SMALL = {
 	pet = function() return PetFrame end,
 	focus = function() return FocusFrame end,
 	targettarget = function() return TargetFrame and TargetFrame.totFrame end,
 }
 
-local PAIR = { "player", "target" }   -- your frame and your target's
--- FIT: how far from the game's own width your frame may be sized to stand in for it.
+local PAIR = { "player", "target" }
+-- How far your frame may scale from the game's width to stand in for it.
 local FIT = { least = 0.6, most = 1.6 }
--- The game's pet in its default place: the first frame in the column hung under your frame (PlayerFrame.xml's bottom
--- container: its top 25 over your frame's foot). In your frame's scale, on your frame's 232.
+-- The game's pet in its default place: first in the column under your frame (PlayerFrame.xml's bottom container, its
+-- top 25 over your frame's foot). In your frame's scale, on your frame's 232 width.
 local PET = { Y = 25, PLAYER = 232 }
 
--- Where a kind's box stands in the game's frame it is shaped as (L.GAME_ART's box), in that frame's units: its middle
--- off the frame's (right, up), and how far in it is from the frame's left, right and top.
+-- Where a kind's box sits in the game frame it's shaped as (L.GAME_ART's box), in that frame's units. Returns its
+-- middle's offset from the frame's (right, up), then its inset from the frame's left, right and top.
 local function ArtBox(kind)
 	local art = L.GameArt(kind)
 	local f, b = art.frame, art.box
 	return b[1] + b[3] / 2 - f[1] / 2, f[2] / 2 - (b[2] + b[4] / 2), b[1], f[1] - b[1] - b[3], b[2]
 end
 
--- (Its answer is one table, its places one each, filled again at every asking: whoever keeps a place copies it.)
+-- One reused table, a place per kind, refilled every call. Callers that keep a place copy it.
 local gamed = { homes = { player = {}, target = {}, party = {}, pet = {}, focus = {}, targettarget = {} },
 	ends = { player = {}, target = {} }, layout = nil }
--- (What was read of the game's places, for GiveWay: they alone, not our frames' looks or sizes. Five a place, in the
--- order they are read: kind, left (false: not read), bottom, right, top. `said`: the same as the words were last made
--- from, and `saidAs` those words: made again only when one of them is another.)
+-- What was read of the game's places, for GiveWay. Only those, not our frames' looks or sizes. Five values a place in
+-- read order: kind, left (false if unread), bottom, right, top. `said` and `saidAs` cache the last string. It's
+-- rebuilt only when a value changes.
 local seen, said = { n = 0 }, { n = 0 }
 local saidAs
 local function Saw(kind, l, b, r, t)
@@ -254,25 +246,23 @@ end
 local function GameHomes()
 	if Shy.Console.Active() then return nil end
 	local half = UIParent:GetWidth() / 2
-	-- (Each frame where the game's layout puts it, read from the layout itself: the game doesn't draw its frames while
-	-- ours stand in for them. Where the layout can't be read, where the game's frame stands.)
+	-- Read where the layout puts each frame. The game doesn't draw its frames while ours stand in for them. Without a
+	-- layout, read where the game's frame sits.
 	local layout = GameLayout()
 	gamed.layout, seen.n = layout, 0
-	-- (As wide as the game's player frame, so yours takes its place at its size: `fit`, the boxes' given scale.)
+	-- Your frame takes the game's player frame's width, so it fills its place. `fit` is the boxes' scale.
 	local pl, _, pr = GameAt("player")
 	if not pl or pr <= pl then return nil end
-	-- (As wide as its art's box.)
 	local k = (pr - pl) / PET.PLAYER
 	local across = L.GameArt("player").box[3] * k
 	local fit = math.max(FIT.least, math.min(FIT.most, across / (L.Size("player") * T.db.size)))
 	local size = T.db.size * fit
 	local homes = gamed.homes
 	homes.partyShape, homes.partyWidth, homes.fit = "column", L.CELL.squad[1] * T.db.size, fit
-	local ends = gamed.ends   -- by kind: the plate's left, bottom and right as it stands there
+	local ends = gamed.ends   -- by kind: the plate's left, bottom and right as it sits there
 	for _, kind in ipairs(PAIR) do
 		local left, bottom, right, top = GameAt(kind)
 		if not left or right <= left or top <= bottom then return nil end
-		-- (On its art's box: its middle, not the frame's.)
 		local dx, dy = ArtBox(kind)
 		local x, y = (left + right) / 2 + dx * k, (bottom + top) / 2 + dy * k
 		local width, height = L.Size(kind)
@@ -280,16 +270,16 @@ local function GameHomes()
 		local e = ends[kind]
 		e[1], e[2], e[3] = x - width * size / 2, y - height * size / 2, x + width * size / 2
 	end
-	local left, _, _, top = GameAt("party")   -- (with nobody in it the game's has no size: its corner is enough)
+	local left, _, _, top = GameAt("party")   -- empty, the game's has no size. Its corner is enough
 	if not left then return nil end
 	Put(homes.party, "TOPLEFT", "BOTTOM", left - half, top)
 	local _, pet = L.Size("pet")
-	-- Your pet where the game's stands: hung under your frame as the game hangs it, its box where the game draws its
-	-- art; its right end on yours. Moved in Edit Mode, it stands where you put it.
+	-- Your pet where the game's sits: under your frame as the game hangs it, its box where the game draws its art, its
+	-- right end on yours. If you moved it in Edit Mode, it sits where you put it.
 	local _, _, _, petIn, petTop = ArtBox("pet")
 	local _, fb = GameAt("player")
 	local top = fb + (PET.Y - petTop) * k
-	local drop = ends.player[2] - top   -- (how far under your frame it hangs: your target's target as far)
+	local drop = ends.player[2] - top   -- how far under your frame it hangs. Your target's target drops the same
 	local right = ends.player[3]
 	do
 		local l, _, r, t = Saw("pet", LayoutRect(layout, "pet"))
@@ -297,25 +287,24 @@ local function GameHomes()
 	end
 	Put(homes.pet, "TOPRIGHT", "BOTTOM", right - half, top)
 	Put(homes.focus, "TOPLEFT", "BOTTOM", ends.player[1] - half, ends.player[2] - 2 * P.SEAM - pet * size)
-	-- Your target's target its mirror under your target's: its left end on your target's, as far under.
+	-- Your target's target mirrors your pet under your target.
 	Put(homes.targettarget, "TOPLEFT", "BOTTOM", ends.target[1] - half, ends.target[2] - drop)
 	for kind, frame in pairs(SMALL) do
-		if kind == "pet" then frame = nil end   -- (seated above, by its right end)
+		if kind == "pet" then frame = nil end   -- placed above, by its right end
 		local l, b, r, t
 		if frame then l, b, r, t = LayoutRect(layout, kind) end
-		-- (The layout read and silent on it: the game seats it by your frame or your target's, at its default place,
-		-- as the homes above have it. Its own frame, hidden while ours stands in, is read only with no layout to go by:
-		-- right after a setup it may not stand where it will yet.)
+		-- A layout that's silent on it means the game seats it at its default place, as the homes above have it.
+		-- Its own frame is read only with no layout. It's hidden while ours stands in. Right after a setup it may not
+		-- be in place yet.
 		if frame and not l and not layout then l, b, r, t = GameRect(frame()) end
-		-- (Your target's target's own follows your target's: it says nothing of the layout, and hidden reads anywhere.)
+		-- Only the focus is recorded for GiveWay. Your target's target follows your target. Hidden, it reads anywhere.
 		if kind == "focus" then Saw(kind, l, b, r, t) end
-		-- (Your focus on its art's box, as your target's, at its own scale.)
+		-- Your focus centers on its art's box like your target, at its scale.
 		local dx, dy = 0, 0
 		if kind == "focus" then
 			dx, dy = ArtBox(kind)
 			dx, dy = dx * k * L.Scale(kind), dy * k * L.Scale(kind)
 		end
-		-- (Your target's target hangs under your target's, above: the game's own is read only to know it's there.)
 		if kind == "targettarget" then l = nil end
 		if l and r > l and t > b then Put(homes[kind], "CENTER", "BOTTOM", (l + r) / 2 + dx - half, (b + t) / 2 + dy) end
 	end
@@ -324,14 +313,12 @@ local function GameHomes()
 	return homes
 end
 
--- Where every frame is stood by something that planned the whole screen: ShyDock's layout by role
--- (Dock:UnitHomes), or the game's own places while the console isn't in use (GameHomes). nil in a classic
--- layout, or with no console: the plates stand on the housing, or at their own place.
--- (Working out every home asks this twice, the second time for the party's room: `standing` keeps the first answer
--- while P.Homes works.)
+-- Homes from something that planned the whole screen: ShyDock's layout by role (Dock:UnitHomes), or the game's own
+-- places while the console isn't in use (GameHomes). nil in a classic layout or with no console.
+-- P.Homes asks twice, the second time for the party's room. `standing` keeps the first answer meanwhile.
 local standing = { on = false, homes = nil }
 local function RoleHomes()
-	-- (ShyDock builds its plan anew at every asking: while a handle is dragged, the one it began with serves.)
+	-- ShyDock builds a new plan on every call. During a handle drag the plan from its start is used.
 	if held and HUD.Sizing and HUD.Sizing() then return held.role end
 	if standing.on and standing.homes ~= nil then return standing.homes or nil end
 	local homes = Shy.Console.UnitHomes() or GameHomes()
@@ -339,13 +326,13 @@ local function RoleHomes()
 	return homes
 end
 
--- The party's room: where it stands and as what. ShyDock's for the layout in use (Dock:PartyRoom); the game's party's
--- place while the console isn't in use (a column, GameHomes); else our own (OwnRoom). { shape, shapes, wide (UIParent
--- units, the room's width; nil: the cells keep their made width), home (nil: OwnRoom's, laid by the box's size) }.
--- (ShyDock plans anew at every asking: while a handle is dragged, the one it began with serves.)
-local OWN = { edge = 30, wide = 165 }   -- our own column: in from the screen's left edge past the raid manager's tab, its width
+-- The party's room: where it sits and as what. ShyDock's for the layout in use (Dock:PartyRoom), the game's party
+-- place while the console isn't in use (a column, GameHomes), else our own. Returns { shape, shapes, wide, home }.
+-- `wide` is the room's width in UIParent units (nil: cells keep their made width). A nil `home` means ours, laid out
+-- by the box's size. During a handle drag the room from its start is used, since ShyDock replans on every call.
+local OWN = { edge = 30, wide = 165 }   -- our own column: in past the raid manager's tab, and its width
 local COLUMN, ROW = { "column" }, { "row" }
--- (One table, filled again at every asking: whoever keeps it copies it.)
+-- Reused and refilled every call. Callers that keep it copy it.
 local roomed = {}
 local function Roomed(shape, shapes, wide, home)
 	roomed.shape, roomed.shapes, roomed.wide, roomed.home = shape, shapes, wide, home
@@ -353,8 +340,8 @@ local function Roomed(shape, shapes, wide, home)
 end
 local function Room()
 	if held and HUD.Sizing and HUD.Sizing() and held.room then return held.room end
-	-- (A column or a grid you pick never stands in a row's room under your character: it would grow up into it.
-	-- The console names a column's place for it; our own is the left edge's.)
+	-- A column or grid you pick never goes in a row's room under your character. It would grow up into it. The console
+	-- names a column's place for it. Ours is the left edge.
 	local pick = T.db.partyShape
 	local upright = pick == "column" or pick == "grid"
 	local room = Shy.Console.PartyRoom()
@@ -364,40 +351,32 @@ local function Room()
 	end
 	local role = RoleHomes()
 	if role then return Roomed("column", COLUMN, role.partyWidth, role.party) end
-	-- (Our own: the healing grid a row over the plates' meeting, else a column at the left edge.)
 	if ns.Grid() and not upright then return Roomed("row", ROW, nil, nil) end
 	return Roomed("column", COLUMN, OWN.wide, nil)
 end
 
--- The party's shape as it stands: the one you picked, else the room's.
 local function Shape(room)
 	local pick = T.db.partyShape
 	if pick == "row" or pick == "column" or pick == "grid" then return pick end
 	return room.shapes[1] or room.shape
 end
 
--- How many seats the party has: four, and you where you have a cell (ns.YouIn).
 function P.SeatCount()
 	return 4 + (ns.YouIn() and 1 or 0)
 end
 
--- A box's size in layout units, and each frame's offset in it (from its top left, y downward). The party stands as a
--- row, a column or a grid (L.SQUARE across, one more with five seats), filled from the top left. Cells keep their
--- made width but where they stand as their room has them: a column as wide as its room, a row's shared out along it.
--- Each cell's row of icons (ns.CellRise) is in the box, over the cell: in a column it stands between one cell and the
--- next.
--- The healing grid is as many cells as hold someone, each its own width, the box no wider (or taller) than they
--- are: it is centred on its home, so it stays in the middle whoever comes and goes. A seat nobody holds stands
--- on past the box's end, where its cell shows should someone join in a fight.
--- Cells the player sized (Own) are that size whatever the plan: the box is as wide and tall as they make it.
--- The party as Plan last laid it, for a step that only sizes its cells (Flow): its shape, who sits where, how many
--- hold someone, the seats there are, the cells it counts, how many across a grid, whether a row stands in its box's
--- middle, and the room over and between cells.
+-- Plan returns a box's size in layout units and each frame's offset in it (from its top left, y down). The party is
+-- a row, a column or a grid (L.SQUARE across, one more with five seats), filled from the top left. A column is as
+-- wide as its room. A row shares out the room's width. Each cell's icon row (ns.CellRise) sits in the box above it.
+-- The healing grid has only as many cells as hold someone, and the box fits them. It's centered on its home, so it
+-- stays in the middle as people come and go. An empty seat sits past the box's end, so its cell can show if someone
+-- joins in combat.
+-- Cells the player sized (Own) keep that size whatever the plan.
+-- `laid` is the party as Plan last laid it, for Flow, which only resizes cells.
 local laid = { seats = {} }
--- (What Plan hands Fit for the party, filled again at each plan: who is seated, and a spot a frame, kept.)
+-- What Plan hands Fit for the party, refilled each plan. Spots are kept per frame.
 local planned = { seats = {}, spots = {}, at = {} }
 
--- Where seat `seat` stands in the party's box, from its top left, y downward.
 local function SeatAt(seat, width, height)
 	local shape, rise, gap = laid.shape, laid.rise, laid.gap
 	if shape == "column" then return 0, rise + (seat - 1) * (rise + height + gap) end
@@ -406,14 +385,13 @@ local function SeatAt(seat, width, height)
 		local col, row = (seat - 1) % across, math.floor((seat - 1) / across)
 		return col * (width + gap), rise + row * (rise + height + gap)
 	end
-	-- (A row only some fill: whoever is in it stands in its middle, as all of them do. A seat nobody holds stands on
-	-- past them, where its cell shows should someone join in a fight. With nobody in it, the row from its start.)
+	-- A partly filled row centers whoever is in it. Empty seats sit past them, so a cell can show if someone joins in
+	-- combat. An empty row starts at its beginning.
 	local full = laid.total
 	local shift = laid.middle and (full - math.min(full, laid.count)) * (width + gap) / 2 or 0
 	return shift + (seat - 1) * (width + gap), rise
 end
 
--- The party's box round cells that wide and tall.
 local function Span(width, height)
 	local shape, cells, rise, gap = laid.shape, laid.cells, laid.rise, laid.gap
 	if shape == "column" then return width, cells * (rise + height) + (cells - 1) * gap end
@@ -443,7 +421,7 @@ local function Plan(def)
 	local total = #seats
 	local room = Room()
 	local shape = Shape(room)
-	-- Each kind of cell as it is made; the row's and the column's as wide as their room where they stand as it has them.
+	-- Each cell kind at its made size. Row and column cells then take their room's width when the shape matches.
 	for name, made in pairs(L.CELL) do
 		local layout = L.LAYOUTS[name]
 		layout.width, layout.height = made[1], made[2]
@@ -467,7 +445,7 @@ local function Plan(def)
 		kept[key], spots[key] = spot, spot
 		spot[1], spot[2] = SeatAt(seat, width, height)
 	end
-	if not spots[F.SELF] then   -- (without a seat it never shows)
+	if not spots[F.SELF] then   -- without a seat it never shows
 		local spot = kept[F.SELF] or {}
 		kept[F.SELF], spots[F.SELF] = spot, spot
 		spot[1], spot[2] = 0, laid.rise
@@ -476,7 +454,6 @@ local function Plan(def)
 	return w, h, spots
 end
 
--- How many cells the party's box holds across and down, as last laid.
 local function Cells()
 	local cells = laid.cells or 4
 	if laid.shape == "column" then return 1, cells end
@@ -484,10 +461,10 @@ local function Cells()
 	return cells, 1
 end
 
--- What the party's box was last laid out by: the grid or the row, the test party or not, and who stands where. The
--- roster asks at every change, mostly to hear nothing changed: it is compared in place, nothing made.
+-- What the party's box was last laid out by: grid or row, test party or not, and who sits where. The roster asks on
+-- every change, mostly to hear nothing changed. So it compares in place and builds nothing.
 local seated = { seats = {} }
-local asked = {}   -- who stands where now, as last asked
+local asked = {}   -- who sits where now, as last asked
 local function Make()
 	return ns.GridWanted() and true or false, ns.SampleWanted() and true or false
 end
@@ -496,8 +473,8 @@ local function Seat()
 	local _, count = F.Seats(grid, sample, seated.seats)
 	seated.grid, seated.sample, seated.count = grid, sample, count
 end
--- How it stands now against that: nil (the same), "seats" (only who sits where, or the test party came or went: the
--- party alone), "make" (the grid or the row).
+-- Returns nil if nothing changed, "seats" if only who sits where or the test party changed (the party alone), or
+-- "make" if the grid or row changed.
 local function Reseated()
 	local grid, sample = Make()
 	if grid ~= seated.grid then return "make" end
@@ -511,14 +488,13 @@ local function Reseated()
 	return nil
 end
 
--- How far the party's row stands over the plates' top edge: clear of what rises from it.
 function P.Lift()
 	return ns.Rise() * T.db.size + P.SEAM
 end
 
--- Each box's default position: { boxPoint, screenPoint, x, y }. In ShyDock's layouts by role, where the role
--- stands each frame round your character; with the console not in use yet, where the game's frames stand.
-local Homes   -- (below: where every frame stands before the two are levelled)
+-- Each box's default position: { boxPoint, screenPoint, x, y }. In ShyDock's layouts by role, where the role places
+-- each frame round your character. With the console not in use yet, where the game's frames sit.
+local Homes   -- defined below. These are the homes before Level
 
 local function Copy(homes)
 	local out = {}
@@ -526,11 +502,10 @@ local function Copy(homes)
 	return out
 end
 
--- Your frame and your target's side by side: the one whose bars stand lower in its box raised so the two frames' bars
--- meet on one line (raised, so neither comes nearer what stands under them), the same in every look (L.GameSink). The
--- game's own layouts stand them where Edit Mode has them.
--- (Each step's answer a table of its own, filled again at every asking, with its own place for what it moves: a
--- step reads the one before and never writes into it.)
+-- Your frame and your target's side by side. The one whose bars sit lower in its box is raised so both bars meet on
+-- one line. Raised, not lowered, so neither gets closer to what's below. Same in every look (L.GameSink). The game's
+-- own layouts leave them where Edit Mode has them.
+-- Each step returns a separate reused table. A step reads the one before and never writes into it.
 local levelled, raised = {}, {}
 local function Into(out, homes)
 	wipe(out)
@@ -556,12 +531,12 @@ local function Share(point, low, high)
 	return 0.5
 end
 
--- Every box on whole screen pixels: its home moved to the nearest pixel corner by its size as it stands (Fit sizes it
--- to whole pixels at its scale). So its frames, their art and their borders fall on pixels in every layout. A frame
--- hung by its end from your frame's or your target's (within a pixel of it) keeps that end on theirs.
+-- Every box on whole screen pixels. Its home moves to the nearest pixel corner by its current size (Fit sizes it to
+-- whole pixels at its scale). So frames, art and borders fall on pixels in every layout. A frame hung by its end from
+-- your frame or your target's (within a pixel) keeps that end on theirs.
 local ORDER = { "player", "target", "party", "pet", "targettarget", "focus" }
-local ends = {}   -- (Whole's: where and where it stands now, in pairs, of each end of the boxes stood before)
-local wholed, moved = {}, {}   -- (Whole's answer, and its place for each kind it moves)
+local ends = {}   -- for each end of the boxes placed so far: where it was, then where it is now
+local wholed, moved = {}, {}   -- Whole's answer, and a table per kind it moves
 for _, kind in ipairs(ORDER) do moved[kind] = {} end
 local function Whole(homes)
 	local per = UI.Per(UIParent)
@@ -599,12 +574,12 @@ function P.Homes()
 	return Whole(Level(homes))
 end
 
--- Where the party's box stands: its room's home, else (our own room) a row on what rises over the plates' meeting, a
--- column at the screen's left edge with its middle at the screen's. Only a party laid (Plan) has a room.
-local partyAt = {}   -- (our own room's home for it, filled again at every asking)
+-- Where the party's box sits: its room's home, else our own. That's a row over where the plates meet, or a column at
+-- the screen's left edge, centered up and down. Only a party laid out by Plan has a room.
+local partyAt = {}   -- our own room's home, refilled each call
 local function PartyHome(x, over)
 	local room = Room()
-	-- (Another room than the cells were laid for: P.Home lays them again, out of a fight.)
+	-- A different room than the cells were laid for. P.Home lays them out again, out of combat.
 	if laid.roomed and (laid.roomShape ~= room.shape or laid.roomWide ~= room.wide) then laid.stale = true end
 	if room.home then return room.home end
 	if room.shape == "row" then return Put(partyAt, "BOTTOM", "BOTTOM", x, over) end
@@ -613,14 +588,14 @@ local function PartyHome(x, over)
 	return Put(partyAt, "TOPLEFT", "BOTTOM", OWN.edge - UIParent:GetWidth() / 2, (UIParent:GetHeight() + tall) / 2)
 end
 
--- (Homes' answers, filled again at every asking: by role, and our own with a place for each kind.)
+-- Homes' answers, refilled each call: by role, and our own with a table per kind.
 local byRole = {}
 local ours = { player = {}, target = {}, pet = {}, focus = {}, targettarget = {} }
 function Homes()
 	local role = RoleHomes()
 	if role then
-		-- (A row comes centred on its place, a column hung from it by the side your frames are on: cells narrower or
-		-- wider than planned stay in the middle, or by your frames.)
+		-- A row is centered on its place. A column hangs from it on your frames' side. So cells narrower or wider than
+		-- planned stay centered, or by your frames.
 		local out = byRole
 		out.player, out.target, out.targettarget, out.focus = role.player, role.target, role.targettarget, role.focus
 		out.pet, out.party, out.fit, out.game, out.gameAt = role.pet, PartyHome(0, 0), role.fit, role.game, role.gameAt
@@ -631,25 +606,23 @@ function Homes()
 	width, height = width * size, height * size
 	local x, y, half, seam, docked = Meet()
 	local out = half + width + seam
-	local across = half + L.Size("target") * size + seam   -- (your target's is a little narrower than yours)
+	local across = half + L.Size("target") * size + seam   -- your target's is a little narrower than yours
 	local _, small = L.Size("pet")
 	small = small * size
-	-- Beside the plates the small frames stand on their foot: your target's target down at your target's outer
-	-- end, your pet its mirror at yours, your focus over your pet.
+	-- Beside the plates the small frames sit on their bottom edge. Your target's target sits at your target's outer
+	-- end. Your pet mirrors it at yours, and your focus sits above your pet.
 	local homes = ours
 	Put(homes.player, "BOTTOMRIGHT", "BOTTOM", x - half, y)
 	Put(homes.target, "BOTTOMLEFT", "BOTTOM", x + half, y)
 	Put(homes.pet, "BOTTOMRIGHT", "BOTTOM", x - out, y)
 	Put(homes.focus, "BOTTOMRIGHT", "BOTTOM", x - out, y + small + seam)
 	Put(homes.targettarget, "BOTTOMLEFT", "BOTTOM", x + across, y)
-	-- In its room: the console's, or our own (a row over where your plate and your target's meet, clear of what rises
-	-- from them).
 	homes.party = PartyHome(x, y + height + P.Lift())
-	-- When what stands beside the bars rises over their top (the console's wings, the flanks' racks), the small frames
-	-- go on its roof: beside the plates they'd stand on it.
+	-- When what's beside the bars rises above them (the console's wings, the flanks' racks), the small frames go on its
+	-- roof. Beside the plates they'd sit on it.
 	local roof = docked and Shy.Console.Roof()
 	if roof and roof > y - seam + P.HAIR then
-		-- Flush with the wing they stand on, not with the plate beside it.
+		-- Flush with the wing they sit on, not with the plate beside it.
 		local leftEdge, rightEdge = Shy.Console.WingEdges()
 		if not leftEdge then leftEdge, rightEdge = x - half - width, x + across - seam end
 		Put(homes.pet, "BOTTOMRIGHT", "BOTTOM", leftEdge, roof + seam)
@@ -664,20 +637,19 @@ local function Boxed(width, height, k, s, per)
 	return UI.Px(width * k * s, per, 1) / s, UI.Px(height * k * s, per, 1) / s
 end
 
--- Sizes a box and anchors its frames in it. Out of combat only. A party member's pet has its bar at the end of its
--- owner's health bar, hung from the cell: it goes where the cell goes.
--- Each is told only what is another than it was last told (`all`: everything again): the box its size (`fitW`,
--- `fitH`), a frame its scale (`fitS`), its size (`fitW`, `fitH`, as Flow keeps them too) and its anchor (`fitTo`,
--- `fitX`, `fitY`). A frame drawn at another size or scale owes a redraw (`owed`: Owed draws it). -> whether anything
--- was told.
-local housed = false   -- the frames stand in their boxes (House)
-local SLACK = 0.01     -- a box read back this near the size it was given has it (the game keeps sizes less exactly)
+-- Sizes a box and anchors its frames in it. Out of combat only. A party member's pet bar hangs from its owner's cell,
+-- so it goes where the cell goes.
+-- Each gets only what changed since last time (`all`: everything). The box gets its size (`fitW`, `fitH`). A frame
+-- gets its scale (`fitS`), size (`fitW`, `fitH`, kept by Flow too) and anchor (`fitTo`, `fitX`, `fitY`). A frame
+-- drawn at a new size or scale sets `owed` for Owed to redraw. Returns whether anything changed.
+local housed = false   -- the frames sit in their boxes (House)
+local SLACK = 0.01     -- the game stores sizes inexactly. This close counts as the same
 local function Fit(def, all)
 	local box, size = P.boxes[def.kind], T.db.size
 	local width, height, spots = Plan(def)
-	-- (A kind the game draws smaller, standing in for its frame: its box and its frame at that scale. L.Scale)
+	-- A kind the game draws smaller (L.Scale) gets its box and frame at that scale.
 	local small = def.party and 1 or L.Scale(def.kind)
-	-- (On whole screen pixels at the box's scale, and a lone frame as large as its box: Whole stands it on them too.)
+	-- Sized on whole pixels at the box's scale. A lone frame fills its box, so Whole puts it on pixels too.
 	local s, per = box:GetScale(), UI.Per(UIParent)
 	local w, h = Boxed(width, height, size * small, s, per)
 	local told = all and true or false
@@ -688,7 +660,7 @@ local function Fit(def, all)
 	end
 	box.fitScale = s
 	local scale = size * small * s
-	-- (In its box a frame wears the box's scale already.)
+	-- Inside its box a frame already inherits the box's scale.
 	local wears = housed and size * small or scale
 	local pad = def.party and L.Of("party").pad
 	for _, key in ipairs(def.keys) do
@@ -720,13 +692,12 @@ local function Fit(def, all)
 	end
 	if told then
 		HUD.Update(box)
-		-- (The frames drawn at another scale: their heads framed again for it.)
 		if ns.Portrait then ns.Portrait.Refocus() end
 	end
 	return told
 end
 
--- The frames Fit sized or scaled anew, drawn again: laid whole now where they are in sight, else as each comes.
+-- Redraws the frames Fit resized or rescaled. Ones in sight are laid out whole now, the rest as each comes.
 local function Owed()
 	for _, frame in ipairs(F.list) do
 		if frame.owed then
@@ -736,8 +707,8 @@ local function Owed()
 	end
 end
 
--- The party's frames drawn for who they hold: laid whole where Fit sized them anew (or `whole`), else only filled
--- (F.Fill): who sits where changes nothing of a plate's own.
+-- Draws the party's frames for who they hold. Frames Fit resized (or all, with `whole`) are laid out whole. The rest
+-- are only filled (F.Fill), since who sits where changes nothing of a plate itself.
 local function DrawParty(whole)
 	for _, key in ipairs(PARTY.keys) do
 		local frame = F.byKey[key]
@@ -750,9 +721,9 @@ local function DrawParty(whole)
 	end
 end
 
--- The frames into their boxes as the screen is arranged, and out again as it no longer is: fitted for where they
--- stand, at the size they had, in play's own layer whatever their box wore. Out of combat only (a fight closes Edit
--- Mode before it locks anything). `on`: in or out, whatever Edit Mode says.
+-- Moves the frames into their boxes while the screen is arranged, and out again after. They keep their size and stay
+-- in play's layer whatever their box wore. Out of combat only. Combat closes Edit Mode before it locks anything.
+-- `on` forces in or out. nil follows Edit Mode.
 local function House(on)
 	if on == nil then on = HUD.IsUnlocked() and true or false end
 	if housed == on then return end
@@ -764,39 +735,39 @@ local function House(on)
 	end
 end
 
--- Every frame out of its box, whatever Edit Mode says: a fight is beginning (ShyFrames.lua). Out of combat only.
+-- Takes every frame out of its box as combat starts (ShyFrames.lua), whatever Edit Mode says. Out of combat only.
 function P.Out()
 	if housed then House(false) end
 end
 
--- In or out as Edit Mode says: a fight is over (ShyFrames.lua). One that took them out with Edit Mode still open
--- puts them back in their boxes, so closing it later fits them to play again.
+-- In or out as Edit Mode says, after combat (ShyFrames.lua). If combat took them out with Edit Mode open, this puts
+-- them back. So closing Edit Mode later fits them for play again.
 function P.House()
 	House()
 end
 
--- Standing in for the game's frames, the game's Edit Mode places them: when its layout puts its frames somewhere new
--- (Modern or Classic picked, one moved in Edit Mode, or the first time they stand in), a place kept for one in ours
--- gives way. One you place yourself after stays, until the game's layout moves its frames again. (Kept with the places,
--- in the profile: `gameAt`, where the game's layout had them.)
+-- While ours stand in for the game's frames, the game's Edit Mode places them. When its layout moves its frames
+-- (Modern or Classic picked, one moved in Edit Mode, or the first time ours stand in), our saved places give way. A
+-- place you set after that stays until the game's layout moves its frames again. `gameAt` in the profile records
+-- where the game's layout had them.
 local function GiveWay(homes)
 	local at = homes.game and homes.gameAt
 	if not at or T.db.gameAt == at then return end
 	local was = T.db.gameAt
 	T.db.gameAt = at
-	-- (Kept before by where ours stood, not by the game's places: nothing of the game's moved, so nothing gives way.)
+	-- The old value records where ours sat, not the game's places. Nothing of the game's moved, so nothing gives way.
 	if type(was) == "string" and was:sub(1, #P.GAME_AT) ~= P.GAME_AT then return end
 	for _, box in pairs(P.boxes) do
 		if HUD.IsPlaced(box) then HUD.Forget(box) end
 	end
 end
 
--- How the boxes were last stood (P.Home): `kind`, "game" (the game's own places) or "planned" (the console's, or
--- our own).
+-- How the boxes were last placed (P.Home). `kind` is "game" (the game's own places) or "planned" (the console's
+-- or ours).
 local stood = {}
 
--- A box given its home, told only when it is another than the one it was given here and still has: the cockpit says
--- it moved at every row that opens or shuts in a fight, and mostly nothing of ours moves with it.
+-- A box gets a home only when it differs from the one it was given here and still has. The cockpit reports a move
+-- every time a row opens or shuts in combat, and mostly nothing of ours moves.
 local given = {}   -- kind -> { the home given, as given, then its numbers; the scale }
 local function Give(kind, box, at, fit)
 	local was = given[kind]
@@ -813,21 +784,21 @@ local function Give(kind, box, at, fit)
 		was[1] = nil
 	end
 	was.fit = fit
-	-- (The box keeps the home it is given: a copy of its own, as the homes are filled again at every asking.)
+	-- Pass a copy. HUD.SetHome keeps it, and the homes are refilled on every call.
 	HUD.SetHome(box, at and { at[1], at[2], at[3], at[4] }, fit)
 	was.at = box.defaultPoint
 end
 
--- Frames whose home is on the bars follow them wherever you carry them. So the bars never dock to one of those frames:
--- each would move the other.
+-- Frames whose home is on the bars follow them when you move the bars. So the bars never dock to one of those frames,
+-- or each would move the other.
 local function Follows()
 	local on = not RoleHomes() and Shy.Console.Housing() ~= nil
 	local bars = on and HUD.Docks and HUD.Docks.Piece("bar1") or nil
 	for kind, box in pairs(P.boxes) do HUD.GoesWith(box, kind ~= "party" and bars or nil) end
 end
 
--- Each box at its home; standing in for the game's frames, at their size (the party keeps its own). A frame sized or
--- scaled anew is drawn again (Owed), unless `later`: the caller draws.
+-- Puts each box at its home. Standing in for the game's frames, boxes take their size (the party keeps its size). A
+-- resized or rescaled frame is redrawn (Owed), unless `later`, when the caller draws.
 local before = {}   -- kind -> { scale, width, height } as P.Home found the box
 function P.Home(later)
 	for kind, box in pairs(P.boxes) do
@@ -842,8 +813,8 @@ function P.Home(later)
 	stood.kind = homes.game and "game" or "planned"
 	for kind, box in pairs(P.boxes) do Give(kind, box, homes[kind], kind ~= "party" and homes.fit or nil) end
 	Follows()
-	-- (A box given another scale is fitted to whole pixels at it, its SetScale hook's or here, and stood again by its
-	-- new size: its home was put on whole pixels by the size it had.)
+	-- A box given a new scale is fitted to whole pixels at it, by its SetScale hook or here. Then it's placed again by
+	-- its new size, since its home was snapped to pixels by the old one.
 	if not InCombatLockdown() then
 		local again
 		for _, def in ipairs(BOXES) do
@@ -864,9 +835,9 @@ function P.Home(later)
 	GiveWay(homes)
 end
 
--- The cockpit came, went or moved (it says so at every row that opens or shuts in a fight). The game's own places go
--- by nothing of it; else every frame stands where the console plans it round the cockpit (the party's row on it, as a
--- fight shows it), laid again where its room is another (P.Home).
+-- The cockpit came, went or moved. It reports this every time a row opens or shuts in combat. The game's own places
+-- ignore it. Otherwise every frame goes where the console plans it round the cockpit, laid out again if its room
+-- changed (P.Home).
 local function Moved()
 	local active = Shy.Console.Active()
 	if stood.kind == "game" and not active then return end
@@ -874,7 +845,7 @@ local function Moved()
 	P.Home()
 end
 
--- A frame switched on or off, wherever that was done: its piece is told, so Edit Mode has it up or down.
+-- A frame switched on or off from anywhere. HUD.Switched tells Edit Mode to show it or not.
 local switched = {}
 local function Switched()
 	for _, def in ipairs(BOXES) do
@@ -886,9 +857,8 @@ local function Switched()
 	end
 end
 
--- The party laid whole, and nothing else: its box fitted to its cells, its plates drawn again, and whoever fits
--- something to its cells told ("SHY_FRAMES_FIT" says whose: "party"). The rest of the screen hears that the frames
--- changed, as after any setting. Out of combat only.
+-- Lays out the party alone: fits its box to its cells, redraws its plates and fires "SHY_FRAMES_FIT" with "party".
+-- SHY_FRAMES then tells the rest of the screen the frames changed, as after any setting. Out of combat only.
 local function Relay()
 	Seat()
 	if not Fit(PARTY) then HUD.Update(P.boxes.party) end
@@ -900,15 +870,14 @@ local function Relay()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- Who sits where in the party changed, and nothing else: its box fitted to them, its plates drawn for who they hold
--- (laid whole only where a cell is another size), and whoever fits something to its cells told. The rest of the
--- frames stand as they were. Out of combat only.
--- (The test party taken up or put away is only that: an empty seat holds a sample member or nobody.)
+-- Who sits where in the party changed, and nothing else. Fits the box, fills the plates (laid out whole only where a
+-- cell changed size) and fires "SHY_FRAMES_FIT". Other frames stay as they were. Out of combat only.
+-- The test party only means an empty seat holds a sample member or nobody.
 local drawnBy = {}   -- the grid and the test party as the party's frames were last laid (Lay)
 local function Shuffle()
 	drawnBy.sample = ns.TakeSample() and true or false
 	Seat()
-	-- (Whether the box shows goes by who is in the group: asked again even where nothing of it moved.)
+	-- Whether the box shows depends on who's in the group. So update it even when nothing moved.
 	if not Fit(PARTY) then HUD.Update(P.boxes.party) end
 	P.Home(true)
 	DrawParty()
@@ -916,17 +885,14 @@ local function Shuffle()
 	Shy:Fire("SHY_FRAMES_FIT", "party")
 end
 
--- Every frame laid out as the settings and the console have it. Each box and frame is told only what is another
--- (Fit), and only a frame sized or scaled anew is drawn again: a console or a group that changes nothing of the frames
--- sets nothing. The party's frames are laid again whole when the grid or the row is taken up, and drawn for who they
--- hold when the test party comes or goes.
--- `all`: everything told and drawn again (a setting changed); `alone`: the raid's cells not drawn with them. Out of
--- combat only.
+-- Lays out every frame as the settings and the console have it. Fit changes only what differs, and only resized or
+-- rescaled frames redraw. So a console or group change that moves no frame sets nothing. Party frames are laid out
+-- whole when the grid or row is switched, and refilled when the test party comes or goes.
+-- `all` redoes and redraws everything (a setting changed). `alone` leaves the raid's cells undrawn. Out of combat only.
 local function Lay(all, alone)
-	-- Your frame's height and your target's, with the buttons that carry them: never one without the other.
+	-- The main height is set here, with the buttons that carry it. Never one without the other.
 	L.MainHeight(T.db.height)
-	-- The party's cells take the grid's make or the row's here, with the frames that carry them: never one
-	-- without the other.
+	-- Same for the party's cell kind, grid or row.
 	L.Party(ns.TakeGrid())
 	local grid = ns.Grid() and true or false
 	local sample = ns.TakeSample() and true or false
@@ -945,25 +911,24 @@ local function Lay(all, alone)
 		if filled then DrawParty() end
 		Owed()
 	end
-	-- The cells may be wider or narrower: ShyBuffs fits its rows to them.
+	-- The cells may have changed width. ShyBuffs fits its rows to them.
 	Shy:Fire("SHY_FRAMES_FIT")
 end
 
--- -> whether it was laid now (out of a fight), its frames drawn with it. `alone`: laid now, the raid's cells are the
--- caller's to draw (after a fight they are drawn with the frames).
+-- Returns whether it was laid out now (out of combat), with its frames drawn. With `alone`, if laid out now, the raid's
+-- cells are the caller's to draw. After combat they're drawn with the frames.
 function P.Apply(alone)
 	Switched()
 	local now = not InCombatLockdown()
 	return ns.AfterCombat("place", function() Lay(true, alone and now) end)
 end
 
--- Laid again where something is another (Lay): after the fight, in one.
 local function Relaid()
 	ns.AfterCombat("place-lay", Lay)
 end
 
--- Someone came or went, a role was given, you became the healer, or the test party was asked for: the party's box
--- is laid out again if who stands where changed (after the fight, in one). Only who sits where: the party alone.
+-- Someone came or went, a role was given, you became the healer, or the test party was asked for. The party's box is
+-- laid out again if who sits where changed. After combat, once.
 function P.Reseat()
 	local change = Reseated()
 	if change == "seats" then
@@ -973,16 +938,12 @@ function P.Reseat()
 	end
 end
 
--- The party's cells, sized by the player
-
--- A cell's width and height within what its kind allows, in whole layout units.
 local function Within(width, height)
 	local least, most = L.CELL_LEAST[L.UNITS.party.layout], L.CELL_MOST
 	return math.floor(math.max(least[1], math.min(most[1], width)) + 0.5), math.floor(math.max(least[2], math.min(most[2], height)) + 0.5)
 end
 
--- The party's cells are that wide and tall from now on, kept for their kind; the party is laid again by them (after
--- the fight, in one).
+-- Sets the party cell size from now on, kept for the cell kind. The party is laid out again by it, after combat.
 function P.SetCell(width, height)
 	width, height = Within(width, height)
 	local kept = HUD.Act.Keep(P.boxes.party)
@@ -990,9 +951,9 @@ function P.SetCell(width, height)
 	ns.AfterCombat("party-cell", Relay)
 end
 
--- The party's cells that wide and tall and nothing else another: the box round them, each cell at its seat, each
--- plate told its frame's new size (Plate:Flow). Who sits where, the shape and the room over a cell are as Plan left
--- them (`laid`). A cell and its place are told only when they are others. Out of combat only.
+-- Resizes the party's cells and nothing else: the box round them, each cell at its seat, each plate's size
+-- (Plate:Flow). Who sits where, the shape and the room over a cell are as Plan left them (`laid`). Only changed cells
+-- and places are set. Out of combat only.
 local function Flow(s, width, height)
 	L.Cell(width, height)
 	local box = P.boxes.party
@@ -1011,11 +972,10 @@ local function Flow(s, width, height)
 			frame.fitX, frame.fitY = x, y
 			button:SetPoint("TOPLEFT", box, "TOPLEFT", x, -y)
 		end
-		-- (A plate still to be built is laid as it is.)
+		-- A plate not built yet gets its size when it's built.
 		local plate = F.Built(frame)
 		if plate then plate:Flow() end
-		-- (Its pet's bar, as tall as its health bar now.)
-		local pet = plate and plate.trim and frame.pet   -- (while it has one: Plate:PetTrim)
+		local pet = plate and plate.trim and frame.pet   -- while it has one (Plate:PetTrim)
 		if pet and pet.fitH ~= sliver.height then
 			pet.fitH = sliver.height
 			pet.button:SetHeight(sliver.height)
@@ -1023,10 +983,9 @@ local function Flow(s, width, height)
 	end
 end
 
--- A handle of the party's box dragged (Shy.HUD.Grip's shape): the box so much wider and taller than it was when
--- pressed, shared out among the cells across it and down it. The cells follow the mouse, a whole unit at a time:
--- a step sizes them and the box round them and nothing more (Flow). As the handle is let go the size is kept and
--- the party laid whole, once. No drag begins in a fight, and a fight ends one.
+-- A party box handle is dragged (Shy.HUD.Grip's shape). The box's growth since the press is shared among the cells
+-- across and down. Cells follow the mouse a whole unit at a time. A step resizes only them and the box (Flow). On
+-- release the size is kept and the party is laid out whole, once. No drag starts in combat, and combat ends one.
 local function Reshape(wider, taller, phase, point)
 	local box = P.boxes.party
 	if phase == "start" then
@@ -1034,35 +993,35 @@ local function Reshape(wider, taller, phase, point)
 		if InCombatLockdown() then return end
 		local width, height = L.Size("party")
 		local across, down = Cells()
-		-- (Read once: a step asks nothing of the game.)
+		-- Read once, so a step doesn't query the game.
 		held = { w = width, h = height, across = across, down = down, hold = HUD.Hold(box, point), placed = HUD.IsPlaced(box),
 			role = RoleHomes(), room = Copy(Room()), size = T.db.size, scale = box:GetScale(), per = UI.Per(UIParent) }
-		held.w0, held.h0 = Within(width, height)   -- in whole units, as a drag that came to nothing would leave them
+		held.w0, held.h0 = Within(width, height)   -- whole units, as a drag that went nowhere leaves them
 	end
 	local s = held
 	if not s then return end
 	local width, height = Within(s.w + (wider or 0) / s.size / s.across, s.h + (taller or 0) / s.size / s.down)
 	local free = not InCombatLockdown()
 	if free and (s.width ~= width or s.height ~= height) and (s.width or width ~= s.w0 or height ~= s.h0) then
-		s.width, s.height = width, height   -- (the panel's Width and Height read them as the handle goes)
+		s.width, s.height = width, height   -- the panel's Width and Height read these during the drag
 		Flow(s, width, height)
 		s.hold()
 	end
 	if phase ~= "stop" then return end
 	held = nil
-	if not (free and s.width) then return end   -- (it never moved, or a fight took it: the cells stay as planned)
-	-- (A drag that came back to where it began keeps nothing: the cells are as planned again, to the fraction.)
+	if not (free and s.width) then return end   -- it never moved, or combat ended it. Cells stay as planned
+	-- A drag back to where it began keeps nothing. The cells go back to the plan, to the fraction.
 	if width ~= s.w0 or height ~= s.h0 then
 		local kept = HUD.Act.Keep(box)
 		kept.w, kept.h, kept.cell = width, height, L.UNITS.party.layout
 	end
 	Relay()
-	-- A box the player placed keeps the edges the handle never moved; one at its home stands there at its new size.
+	-- A placed box keeps the edges the handle didn't move. One at its home stays there at its new size.
 	if s.placed then s.hold(true) else HUD.Apply(box) end
 end
 
--- The box's own controls on the layout editor's panel: its cells' width and height, each taken as its knob is let
--- go (the frames are fitted again by them, and the panel stands beside them).
+-- The box's own controls on the layout editor's panel: its cells' width and height. Each applies when its slider is
+-- released, since the frames refit by them and the panel sits beside them.
 local function Panel(panel, Put, group, width)
 	local own = panel.partyCells
 	if not own then
@@ -1093,7 +1052,7 @@ local function Panel(panel, Put, group, width)
 	Put(own.height, 38)
 end
 
--- The stance bar is placed by Edit Mode; an older console layout may leave it under a plate.
+-- Edit Mode places the stance bar. An older console layout may leave it under a plate.
 
 local function Rect(frame)
 	local left, bottom, width, height = frame:GetScaledRect()
@@ -1130,34 +1089,30 @@ function P.Start()
 	local homes = P.Homes()
 	for _, def in ipairs(BOXES) do
 		local width, height = Plan(def)
-		-- (A box keeps the home it is given: a copy of its own.)
 		local at = homes[def.kind]
 		at = at and { at[1], at[2], at[3], at[4] }
 		local box = HUD.Create({
 			id = def.id, title = def.title, secure = true, group = def.group,
-			-- (A click on a frame is a target taken: it rises only when carried.)
+			-- A click targets the unit, so the box rises only when dragged.
 			layer = { raiseOnPress = false },
 			width = width * T.db.size, height = height * T.db.size,
 			point = at,
 			shown = function() return T.db.units[def.kind] end,
-			-- (Its own setting, under Frames: switched off, it isn't a piece of the screen.)
+			-- Its own setting under Frames. Switched off, it isn't a piece of the screen.
 			switch = {
 				get = function() return T.db.units[def.kind] == true end,
 				set = function(on) Shy.Settings.Change("Frames", "units." .. def.kind, on and true or false) end,
 			},
-			-- (Nobody stands in it just now: no target, no pet, no party.)
 			empty = def.empty,
-			-- The test party stands while the screen is being arranged.
 			sample = def.party and function() P.Reseat() end or nil,
-			-- The party's box is held by every corner and side while the screen is being arranged, and only then:
-			-- in play its cells are clicked right to their edges. A drag makes the cells wider or taller.
+			-- Handles on every corner and side only while the screen is arranged. In play the cells are clickable to
+			-- their edges.
 			grip = def.party and {
 				shape = Reshape, corners = "slim",
 				points = function() return not HUD.IsUnlocked() and NO_HANDLES or nil end,
 				tip = "Drag to make the party's frames wider or taller.",
 			} or nil,
-			-- When the party shows (Shy.Visible): its cells are faded, and hidden outright while all the way gone.
-			-- Never asked in a fight.
+			-- When the party shows (Shy.Visible): faded, and hidden outright when fully faded. Never asked in combat.
 			shows = def.party and {
 				frames = function()
 					wipe(partied)
@@ -1178,25 +1133,25 @@ function P.Start()
 			} or nil,
 		})
 		P.boxes[def.kind] = box
-		-- (Standing in for the game's frames: at their size, where its Edit Mode places them.)
+		-- Standing in for the game's frames, at their size, where Edit Mode places them.
 		if homes.fit and not def.party then HUD.SetHome(box, at, homes.fit) end
 		if def.party then
-			-- The party keeps watch while the HUD is faded.
+			-- Immersion watches the party's box while the HUD is faded.
 			local immersion = Shy.Immersion
 			if immersion and immersion.Watch then immersion.Watch("group", box) end
 			box.panel = Panel
 		end
-		-- Layout mode resizes a box by its scale: the frames follow.
+		-- Layout mode resizes a box by its scale. The frames follow.
 		hooksecurefunc(box, "SetScale", function()
 			ns.AfterCombat("fit-" .. def.kind, function() Fit(def) end)
 		end)
 	end
 	GiveWay(homes)
-	-- The console moved or changed width: the party's cells are cut to the plates' span. Only what that changed is
-	-- told, and only a frame sized anew drawn again (Lay): the console says so at every change of its own.
+	-- The console moved or changed width, so the party's cells are cut to the plates' span. The console fires this on
+	-- every change it makes, so Lay sets only what changed.
 	Shy:On("SHY_CONSOLE", Relaid)
-	-- Another look: the frames stand again (P.Home). Another color in the same look moves nothing of ours, unless the
-	-- console planned your frames anew with it (ShyDock hands back the same homes while its plan stands).
+	-- A new look moves the frames (P.Home). A new color in the same look moves nothing, unless the console replanned
+	-- your frames with it. ShyDock returns the same homes while its plan holds.
 	local looked = {}
 	Shy:On("SHY_THEME", function()
 		local theme = Shy.Theme
@@ -1206,32 +1161,30 @@ function P.Start()
 		looked.look, looked.stamp, looked.homes = look, stamp, homes
 		if not same then ns.AfterCombat("home", P.Home) end
 	end)
-	-- In a layout by role your frames stand clear of the cooldown manager: it grew or shrank, they follow.
-	-- (The cooldown manager came, went or changed size: your frames by role stand round it, and the party's row over
-	-- the plates of a classic layout stands clear of it. Either way, laid again.)
+	-- The cooldown manager came, went or changed size. By role your frames sit round it. A classic layout's party
+	-- row over the plates keeps clear of it. Either way, lay out again.
 	Shy:On("SHY_COCKPIT", function()
 		ns.AfterCombat("moved", Moved)
 	end)
-	-- A part turned off or on (ShyBuffs: its icons over the plates): laid out again.
+	-- A part turned off or on (ShyBuffs puts icons over the plates), so lay out again.
 	Shy:On("SHY_SLEPT", function(a) if a ~= T and not T.asleep then P.Apply() end end)
 	Shy:On("SHY_JOINED", function() if not T.asleep then P.Apply() end end)
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("UI_SCALE_CHANGED")
 	events:RegisterEvent("DISPLAY_SIZE_CHANGED")
 	events:SetScript("OnEvent", Shy.Clocked("frames: the screen's size", function() P.Home() end))
-	-- Another Edit Mode layout came into use, or the one in use was changed: the game's frames may stand elsewhere,
-	-- and the console may be in use now or no longer. Next frame, once the game has laid its frames out.
+	-- Another Edit Mode layout is in use, or the current one changed. The game's frames may have moved, and the console
+	-- may have started or stopped. Wait a frame for the game to lay its frames out.
 	local layouts = CreateFrame("Frame")
 	layouts:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
 	local again = Shy.Clocked("frames: another layout", P.Apply)
 	layouts:SetScript("OnEvent", Shy.Clocked("frames: another layout", function() C_Timer.After(0, again) end))
-	-- Who stands where in the party's box, and whether it is the healing grid.
 	local roster = CreateFrame("Frame")
 	roster:RegisterEvent("GROUP_ROSTER_UPDATE")
 	roster:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 	roster:SetScript("OnEvent", Shy.Clocked("frames: who is in your group", P.Reseat))
 	Shy:On("SHY_ROLE", P.Reseat)
-	-- ShyBuffs' row on your focus came or went: whoever planned the screen keeps room over it, or takes it back.
+	-- ShyBuffs' row on your focus came or went. Whoever planned the screen keeps room over it, or gives it back.
 	local focusRow = false
 	Shy:On("SHY_BUFFS_ROWS", function()
 		local buffs = Shy.addons.Buffs
@@ -1240,17 +1193,17 @@ function P.Start()
 		focusRow = on
 		ns.AfterCombat("home", P.Home)
 	end)
-	-- The screen is being arranged, or no longer: the test party comes and goes with it, and the party's handles.
+	-- The screen is arranged, or no longer. The test party and the party's handles come and go with it.
 	Shy:On("SHY_HUD_LAYOUT", function()
 		ns.AfterCombat("house", House)
 		P.Reseat()
 		local grip = HUD.Grip and HUD.Grip(P.boxes.party)
 		if grip then grip:Follow() end
 	end)
-	-- Edit Mode is closing: the frames leave their boxes while those still stand, before anything is put away.
+	-- Edit Mode is closing. The frames leave their boxes while the boxes still exist, before anything is put away.
 	Shy:On("SHY_HUD_CLOSING", function() ns.AfterCombat("house", House) end)
-	-- The party's box placed again (a reset of its size, another Edit Mode layout, a setup that forgets sizes): its
-	-- cells as they are kept for it now.
+	-- The party's box was placed again (size reset, another Edit Mode layout, a setup that forgets sizes). Its cells
+	-- take their kept size now.
 	hooksecurefunc(HUD, "Apply", function(box)
 		if box ~= P.boxes.party or held then return end
 		local w, h = Own()

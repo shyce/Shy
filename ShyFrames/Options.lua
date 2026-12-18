@@ -1,9 +1,9 @@
--- Settings: how your frames look, which ones you have, the party's, the raid's, and click casting.
+-- ShyFrames settings: looks, which frames you have, party, raid and click casting.
 
 local ADDON, ns = ...
 
--- Every frame laid out again (a part worn changed), and seated again out of a fight: in the game's art your pet
--- stands where the game hangs its own.
+-- Redraws every frame after a worn part changes. Place.Home runs out of combat only.
+-- In the game's art your pet sits where the game hangs its own.
 local function Redrawn()
 	if ns.Frames and ns.Frames.list then ns.Frames.Redraw() end
 	if ns.Place and not InCombatLockdown() then ns.Place.Home() end
@@ -12,7 +12,6 @@ local T = ns.T
 
 ns.RefreshOptions = Shy.Settings.Refresh
 
--- Refreshes only the bar words and hover state across every built frame and raid cell.
 local function RefreshNumbers()
 	if ns.Frames and ns.Frames.list then
 		for _, frame in ipairs(ns.Frames.list) do
@@ -29,7 +28,7 @@ local function RefreshNumbers()
 	end
 end
 
--- Re-anchors bar words after a change of alignment, and re-letters after a change of number size or outline.
+-- Re-anchors bar texts after an alignment change. Re-letters after a number size or outline change.
 local function Rehang()
 	ns.Plate.Reboost()
 	if ns.Frames and ns.Frames.list then
@@ -57,13 +56,12 @@ local HOVER_ITEMS = {
 
 local function Percent(v) return math.floor(v * 100 + 0.5) .. "%" end
 local function Partied() return T.db.units.party end
--- Whether the addon that counts what is still to come is there and switched on.
 local function Counting(suffix)
 	local addon = Shy.addons[suffix]
 	return addon ~= nil and addon.IsOn ~= nil and addon:IsOn()
 end
 
--- The portrait is a file of its own: a client that has not loaded it yet shows none of these.
+-- The portrait is its own file. A client that hasn't loaded it yet shows none of these rows.
 local function Portraits() return ns.Portrait ~= nil end
 local function Pictured()
 	local db = T.db.portrait
@@ -96,8 +94,8 @@ local rows = {
 	{ key = "size", label = "Size", min = 0.6, max = 1.4, step = 0.02, settle = true, format = Percent, words = "scale big small",
 		desc = "How big every frame is." },
 	{ note = "At 94% your frame and your target's are as wide as your action bars.", shown = function() return Shy.Console.Present() end },
-	-- (Until you pick, the theme picks a size that suits its letters, and that size shows. Any other is yours, kept
-	-- whatever the theme.)
+	-- Until you pick, the theme picks a size to suit its letters, and that shows.
+	-- Any other pick is yours in every theme.
 	{ key = "nameSize", piece = { "shyframes-player", "shyframes-target", "shyframes-targettarget", "shyframes-pet", "shyframes-focus", "shyframes-party" }, label = "Name size", words = "names text font big bigger larger readable see read pet small",
 		shows = function(v) if v == "theme" then return Shy.Theme.NameBoost() end return v end,
 		items = {
@@ -112,9 +110,10 @@ local rows = {
 					if plate then plate:Arrange() end
 				end
 			end
+			if ns.Raid then ns.Raid.Redraw() end
 		end,
 		desc = "How big names are on your frames, your pet's too." },
-	-- (The whole HUD fading when idle fades your frame too: this one is left out while that is on.)
+	-- The HUD's idle fade fades your frame too, so this row hides while that's on.
 	{ key = "fade", piece = "shyframes-player", label = "Fade out of combat", words = "hide transparent",
 		shown = function() return not ns.Fader.Yields() end,
 		apply = function() ns.Fader.Apply() end,
@@ -122,7 +121,7 @@ local rows = {
 	{ key = "height", label = "Frame height", words = "tall taller stock default size portrait",
 		items = { { value = "compact", text = "Compact" }, { value = "game", text = "Like the game's" } },
 		desc = "How tall your frame and your target's are. Your layout makes room either way." },
-	-- (Whether the marks are tracked is the other addon's switch. These two say where they show.)
+	-- Tracking the marks is the other addon's switch. These rows say where they show.
 	{ key = "doom", label = "DoT marks", needs = "Dots", words = "dots damage over time kill dead",
 		shown = function() return Counting("Dots") end,
 		apply = function() if ns.Doom then ns.Doom() end end,
@@ -187,7 +186,7 @@ local rows = {
 			{ value = "exact", text = "Commas (32,000)" },
 			{ value = "plain", text = "Plain (32000)" },
 		},
-		desc = "How resting numbers are written. Exact hover choices always show every digit." },
+		desc = "How numbers are written at rest. Exact hover choices always show every digit." },
 	{ key = "decimals", label = "Percent decimals", words = "precision decimal tenths execute whole round",
 		apply = RefreshNumbers,
 		items = {
@@ -214,7 +213,7 @@ local rows = {
 			{ value = "inner", text = "Near portrait" },
 			{ value = "split", text = "Split ends" },
 		},
-		desc = "Where numbers stand on your bars. Split ends puts percent at one end and values at the other." },
+		desc = "Where numbers sit on your bars. Split ends puts percent at one end and values at the other." },
 	{ key = "numberSize", piece = SINGLE_PIECES, label = "Number size", min = -2, max = 4, step = 1, settle = true, widest = 0,
 		words = "font size bigger smaller text digits",
 		format = function(v) return v == 0 and "Normal" or (v > 0 and "+" .. v or tostring(v)) end,
@@ -253,8 +252,9 @@ local rows = {
 		enabled = function() return T.db.units.player end,
 		apply = function() if ns.Rest then ns.Rest.Update() end end,
 		desc = "A zzz floats over your frame in an inn or a city. Log out there and you build rested XP." },
+	-- Your pet's frame glows red while it attacks, so the switch works with either frame on.
 	{ key = "glow", label = "Rest and fight glow", sub = true, words = "status glow resting attacking combat gold red pulse",
-		enabled = function() return T.db.units.player end,
+		enabled = function() return T.db.units.player or T.db.units.pet end,
 		apply = function() if ns.Glow then ns.Glow.All() end end,
 		desc = "Your frame glows gold while you rest and red while you attack, like the game's." },
 	{ key = "units.target", label = "Target", words = "combo points",
@@ -265,10 +265,10 @@ local rows = {
 		shown = function() return UnitClassBase("player") == "HUNTER" end,
 		enabled = function() return T.db.units.pet end,
 		apply = function() if ns.Mood then ns.Mood.Update() end end,
-		desc = "Your pet's mood leads its name. Its ring turns gold when it's content and red when it's unhappy." },
+		desc = "Your pet's mood shows before its name. Its ring turns gold when it's content, red when it's unhappy." },
 	{ key = "units.focus", label = "Focus", desc = "Your focus, in a small frame beside yours." },
-	-- Each part Forever's or ours, where your frames stand in the game's places. Until you pick, it follows your theme
-	-- ("look": Forever's with a Native one) and shows what that gives; the row's way back returns to it.
+	-- Each part uses Forever's art or ours, where your frames sit in the game's places. Until you pick, it follows your
+	-- theme ("look": Forever's with a Native one). The row's way back returns to that.
 	{ key = "border", label = "Border", words = "frame art game blizzard native theme forever shyui", apply = Redrawn,
 		dropdown = true, shows = function(v) return Shy.UI.LookPart(v) end,
 		items = {
@@ -276,7 +276,7 @@ local rows = {
 			{ value = "theme", text = "ShyUI" },
 			{ value = "none", text = "None" },
 		},
-		desc = "What frames yours, your target's and your pet's." },
+		desc = "The border around your frame, your target's and your pet's." },
 	{ key = "fill", label = "Bars", words = "fill texture game blizzard native hatch theme forever shyui", apply = Redrawn,
 		dropdown = true, shows = function(v) return Shy.UI.LookPart(v) end,
 		items = {
@@ -308,12 +308,12 @@ local rows = {
 		desc = "Your level and your target's sit in a small ring of their own on the picture." },
 	{ key = "control", label = "Crowd control", words = "sheep polymorph fear stun cc loss of control",
 		shown = Portraits, enabled = Pictured,
-		desc = "A sheeped, feared or stunned unit shows what holds it, and for how long, over its picture." },
+		desc = "When someone's sheeped, feared or stunned, their picture shows what's holding them and for how long." },
 
 	{ section = "Party" },
 	{ key = "units.party", label = "Party frames", words = "group range aggro",
 		desc = "Your party, where your layout has room for it. Someone out of range fades, and aggro turns their edge red." },
-	-- (First of the party's panel: what the handles and the panel's Width and Height don't change.)
+	-- First row of the party panel: what the handles and the panel's Width and Height don't change.
 	{ key = "partyShape", piece = "shyframes-party", label = "Shape", enabled = Partied,
 		words = "row column grid horizontal vertical layout direction stack square",
 		items = {
@@ -330,7 +330,7 @@ local rows = {
 			{ value = "on", text = "Always" },
 			{ value = "off", text = "Never" },
 		},
-		desc = "Your own frame stands first among your party's, so you can click it to heal yourself." },
+		desc = "Your own frame goes first in your party, so you can click it to heal yourself." },
 	{ key = "units.partypet", piece = "shyframes-party", label = "Party pets", sub = true, enabled = Partied,
 		desc = "Each pet gets a green bar at the end of its owner's health. Click it to target the pet." },
 	{ key = "grid", piece = "shyframes-party", label = "Healing grid", enabled = Partied, words = "healer raid cells",
@@ -342,20 +342,19 @@ local rows = {
 		desc = "Your party in tight cells, tanks first. You count as the healer by your group role or a healing layout." },
 	{ note = "In the grid your own heals show along the bottom of each frame, and a debuff you can remove lights the whole frame.",
 		needs = "Buffs" },
-	{ label = "Test party", button = "Show / hide", enabled = Partied, words = "sample preview",
+	{ id = "testParty", label = "Test party", button = "Show / hide", enabled = Partied, words = "sample preview",
 		says = function() return T:Testing() and "On" or "Off" end,
 		run = function() T:Test() end,
 		desc = "Fills the empty party seats with samples, so you can set them up without a group. Edit Mode shows them too." },
 	{ note = "Party frames hide while you're in a raid." },
 }
 local function Add(row) rows[#rows + 1] = row end
--- When the party shows, by the core's rules.
 if Shy.Settings.Shows then
 	Shy.Settings.Shows(rows, "shyframes-party", "Your party", { enabled = Partied, words = "party group frames" })
 end
 
 for _, row in ipairs({
-	-- (A party member's frame, the healing grid's cells and the raid's say health one way: one choice for them all.)
+	-- Party frames, grid cells and raid cells show health one way, so one choice covers them all.
 	{ section = "Grid and raid cells" },
 	{ key = "cell.text", piece = { "shyframes-party", "shyframes-raid" }, label = "Health numbers", words = "health text missing deficit percent current raid grid cell", apply = RefreshNumbers,
 		items = { { value = "missing", text = "What's missing" }, { value = "percent", text = "Percent" }, { value = "current", text = "Current" }, { value = "none", text = "None" } },
@@ -373,7 +372,7 @@ for _, row in ipairs({
 	Add(row)
 end
 
--- The raid is a file of its own: a client that has not loaded it yet shows none of these.
+-- The raid is its own file. A client that hasn't loaded it yet shows none of these rows.
 local Raid = ns.Raid
 if Raid then
 	local RAID = ns.Layout.RAID
@@ -396,14 +395,15 @@ if Raid then
 	Add({ key = "raid.on", label = "Raid frames", words = "raid group cells 40 forty healer grid",
 		preset = { all = "ours", default = "game" },
 		items = { { value = "game", text = "The game's" }, { value = "ours", text = "Ours" } },
-		desc = "Ours stand where the game's raid frames stood and wear your theme. The game's hide while ours are on." })
-	Add({ label = "Arrangements", button = "Pick", shown = Ours, words = "preset ready made healer tank damage compact layout",
+		desc = "Ours sit where the game's raid frames were and match your theme. The game's hide while ours are on." })
+	Add({ id = "arrangement", label = "Arrangements", button = "Pick", shown = Ours,
+		words = "preset ready made healer tank damage compact layout",
 		says = function()
 			local _, picked = Raid.Arranged()
 			return picked and picked.title or "Your own"
 		end,
 		run = function() Raid.Pick() end,
-		desc = "Ready-made raids for healing, tanking and damage, each drawn as it would stand. Pick one, then change what you like." })
+		desc = "Ready-made raids for healing, tanking and damage, each with a preview. Pick one, then change what you like." })
 	Add({ key = "raid.order", piece = "shyframes-raid", label = "Order", shown = Ours, words = "sort group role class tanks first healers",
 		items = { { value = "group", text = "By group" }, { value = "role", text = "Tanks first" }, { value = "class", text = "By class" } },
 		desc = "By group keeps each group in a line of its own. Tanks first goes tanks, healers, then everyone else." })
@@ -420,13 +420,13 @@ if Raid then
 		get = tall.get, set = tall.set, default = tall.default, words = "size tall taller short raid",
 		desc = "How tall each raid member's frame is." })
 	Add({ key = "raid.pets", piece = "shyframes-raid", label = "Raid pets", shown = Ours, words = "hunter warlock pet",
-		desc = "Pets get a line of small frames of their own under the raid." })
+		desc = "Pets get their own line of small frames under the raid." })
 	Add({ id = "raid.test", label = "Test raid", items = sizes, shown = Ours, words = "sample preview 5 10 20 25 40",
 		get = function() return Raid.Testing() end,
 		set = function(v) Raid.Test(v) end,
 		default = 0,
 		desc = "Fills the raid with that many samples, so you can set it up without one. Edit Mode shows twenty." })
-	Add({ note = "A debuff you can remove lights the whole cell, and your own heals show along its foot.", needs = "Buffs", shown = Ours })
+	Add({ note = "A debuff you can remove lights the whole cell, and your own heals show along its bottom.", needs = "Buffs", shown = Ours })
 	if Shy.Settings.Shows then
 		Shy.Settings.Shows(rows, "shyframes-raid", "Your raid", { shown = Ours, words = "raid frames cells" })
 	end
@@ -434,9 +434,10 @@ end
 
 for _, row in ipairs({
 	{ section = "Click casting" },
-	{ label = "Clicks and keys", button = "Set up", words = "bind mouse heal spell spellbook", says = Bound,
+	{ id = "clicks", label = "Clicks and keys", button = "Set up", words = "bind mouse heal spell spellbook",
+		says = Bound,
 		run = function() ns.Clicks.Open() end,
-		-- (The game's spellbook button opens the book, only while it is shut: then the click casting tab.)
+		-- The secure spellbook button opens the book only while it's shut. Then it shows the click casting tab.
 		secure = function() return ns.Clicks.Paged() and "spellbook" or nil end, open = true,
 		desc = function()
 			if ns.Clicks.Paged() then return "Opens your spellbook at its click casting page. Pick a spell there, then give it a click or a key." end
@@ -444,7 +445,7 @@ for _, row in ipairs({
 		end },
 	{ key = "press", label = "Cast on press", words = "mouse down release",
 		apply = function() ns.Clicks.Apply() end,
-		desc ="A bound click casts as the button goes down, not when you let go. One that opens the menu still waits." },
+		desc ="A bound click casts as the button goes down, not when you let go. A menu click still waits." },
 
 	{ note = "Left-click a frame to target it, right-click for its menu. If you change these in a fight, they kick in after it." },
 }) do

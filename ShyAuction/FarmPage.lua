@@ -1,11 +1,6 @@
--- Farm: ShyFarm's farm finder at the auction house, priced by this auction house. Three views, picked along the top:
---   Best gold an hour   every farm you could farm, ranked by gold an hour with the trip by the flights you know taken out;
---   For an item         the farms for the item last picked on Buy or Sell (or a favorite clicked), by how many an hour;
---   Your favorites      what you farm again and again, and what your own farming of each came to.
--- A farm's row: its rank, the creature and its levels, where it is and how long the way, its camp, what brings most of
--- its worth (each drop's card on hover, with this auction house's price), its gold an hour with a meter of it against the best,
--- and Farm this (ShyFarm farms it and ShyQuest leads to that camp). The best is lit in gold. At the right of the views:
--- your level, the flights and your pace the ranking went by. Without ShyFarm the tab says what it needs.
+-- Farm: ShyFarm's farm finder at the auction house, priced by this auction house. Three views: Best gold an hour (by
+-- the flights you know), For an item (last picked on Buy or Sell, or a clicked favorite) and Your favorites.
+-- Without ShyFarm the tab says what it needs.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -27,7 +22,7 @@ local WORDS = {
 	pick = "Pick an item on Buy or Sell, or find one to farm, and you'll see the best places to get it.",
 	find = "Find an item to farm",
 	noFavorites = "No favorites yet. Star an item in the finder and it'll show up here.",
-	context = "For level %d, your flights, and about %d s a kill",
+	context = "For level %d, your flight paths and about %d sec a kill",
 	tripped = "an hour, travel included", allDrops = "%s an hour from everything it drops", items = "%s an hour",
 	away = "%d min away", camp = "%d in the camp", farmThis = "Farm this", wayWorking = "finding the way there...",
 	notFarmed = "you haven't farmed it yet", farmed = "%d looted in %d sessions  \194\183  at best %d an hour",
@@ -36,20 +31,19 @@ local WORDS = {
 
 local page, views, context, listWell, scroll, rows, missing, lead, finder
 local view = "best"
-local want                 -- the item For an item shows, when a favorite was clicked
+local want                 -- the item For an item shows after a favorite was clicked
 
 local function Farm()
 	local farm = Shy.addons.Farm
 	return farm and farm.Farms and farm or nil
 end
 
--- Back to the top of the list (another view in it).
 local function Top()
 	scroll:SetVerticalScroll(0)
 	scroll:Update()
 end
 
--- The item For an item shows: a favorite clicked, else the one last picked on Buy or Sell.
+-- The item For an item shows: a clicked favorite, else the one last picked on Buy or Sell.
 local function Wanted() return want or ns.lastPick end
 
 local function Where(f)
@@ -65,7 +59,6 @@ local function Where(f)
 	return table.concat(parts, "  \194\183  ")
 end
 
--- A drop: its picture in a slot and how often it comes; its card (with this auction house's price) on hover.
 local function Drop(row, d)
 	local piece = CreateFrame("Frame", nil, row)
 	piece:SetSize(L.tile, L.tile)
@@ -102,7 +95,6 @@ local function Row(i)
 	row = CreateFrame("Button", nil, scroll.content)
 	row:SetHeight(L.row)
 	ns.Parts.Wash(row)
-	-- The best: a wash of gold from the left.
 	row.gold = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 	row.gold:SetAllPoints()
 	row.gold:SetColorTexture(1, 1, 1, 1)
@@ -113,7 +105,6 @@ local function Row(i)
 	row.rank:SetPoint("LEFT", 4, 0)
 	row.rank:SetWidth(20)
 	row.rank:SetJustifyH("CENTER")
-	-- A favorite's picture (a farm's row has none).
 	row.pic = CreateFrame("Frame", nil, row)
 	row.pic:SetSize(36, 36)
 	row.pic:SetPoint("LEFT", 30, 0)
@@ -135,7 +126,6 @@ local function Row(i)
 	row.note = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.note:SetJustifyH("RIGHT")
 	row.note:SetPoint("TOPRIGHT", -L.right, -26)
-	-- The meter: gold an hour against the best.
 	row.track = row:CreateTexture(nil, "ARTWORK")
 	row.track:SetSize(L.meter, 5)
 	row.track:SetPoint("TOPRIGHT", -L.right, -41)
@@ -150,7 +140,6 @@ local function Row(i)
 	row:SetScript("OnEnter", function(self) self.hot:Show() end)
 	row:SetScript("OnLeave", function(self) self.hot:Hide() end)
 	row:SetScript("OnClick", function(self)
-		-- A favorite: its farms.
 		if view ~= "favorites" or not self.item then return end
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		want, view = self.item, "item"
@@ -172,7 +161,6 @@ local function Meter(row, share, best)
 	end
 end
 
--- Lit as the best (the first of a ranking) or not.
 local function Lit(row, best, i)
 	row.rank:SetText(i or "")
 	UI.Ink(row.rank, best and C.alert or C.dim)
@@ -195,7 +183,7 @@ local function DrawFarm(row, i, f, farm, item, top)
 	row.where:SetText(Where(f))
 	local _, best = farm:KillWorth(f.npc)
 	row.item = item or (best and best[1] and best[1].item)
-	-- The item asked for first (why the creature is here), then what else brings most of a kill's worth.
+	-- The item you asked for comes first, since it's why the creature is listed. Then the drops worth most per kill.
 	local drops = {}
 	if item and f.chance then drops[1] = { item = item, per = f.chance } end
 	for _, drop in ipairs(best or {}) do
@@ -258,10 +246,9 @@ local function DrawFavorite(row, fav)
 	row:Pick(false)
 end
 
--- Made in steps, a group of widgets each, so the window can make it in turns while another page is up (Window.lua):
--- the views, the words, the list, the finder, then a ranking's rows. Drawn only once whole.
+-- Built in steps of a few widgets each, so the window can build it in turns (Window.lua). Drawn only once complete.
 local Steps = {}
-local FIRST = 15  -- rows made ahead: a whole ranking (the farm finder keeps 15), so a first pick makes none
+local FIRST = 15  -- rows built ahead for a whole ranking (the farm finder keeps 15), so the first pick builds none
 
 Steps[1] = function(frame)
 	page = frame
@@ -286,7 +273,6 @@ Steps[#Steps + 1] = function()
 	listWell = ns.Parts.Well(page)
 	listWell:SetPoint("TOPLEFT", 10, -34)
 	listWell:SetPoint("BOTTOMRIGHT", -10, 6)
-	-- For an item: the item, its market here, above its farms.
 	lead = Shop.Kicker(listWell)
 	lead:SetPoint("TOPLEFT", 10, -8)
 	lead:SetPoint("RIGHT", -10, 0)
@@ -301,8 +287,7 @@ end
 Steps[#Steps + 1] = function()
 	missing = Shop.Text(listWell, UI.TextFont(UI.TYPE.body), C.dim)
 	missing:SetPoint("CENTER")
-	-- For an item, with none picked: the finder's farm side as a picker (ShyQuest). A creature picked stands for
-	-- what brings most of its worth.
+	-- With nothing picked: the finder (ShyQuest) as a picker. A picked creature stands in for its best drop.
 	finder = UI.Button(listWell, WORDS.find, 170, function()
 		local quest = Shy.addons.Quest
 		if not (quest and quest.FindFarm) then return end
@@ -327,7 +312,7 @@ for i = 1, FIRST do
 	Steps[#Steps + 1] = function() Row(i):Hide() end
 end
 
--- (Build: every step at once, for whatever asks for the page whole.)
+-- Build runs every step at once, for anything that needs the whole page.
 local function Build(frame)
 	for _, step in ipairs(Steps) do step(frame) end
 end
@@ -365,8 +350,7 @@ local function Draw(frame, width, height)
 		entries = 0
 		Say(WORDS.rare:format(ns.Parts.Name(item) or "it"))
 	else
-		-- Ranked for what this view shows (weighed again, over a few frames, when it isn't).
-		-- (Weighed again too once ShyQuest is there for a weighing that went without it.)
+		-- Ranked for this view, or again over a few frames. Also again once ShyQuest loads, if it was missing.
 		local stalled = state == "missing" and Shy.addons.Quest ~= nil
 		if stalled or (state ~= "working" and state ~= "missing" and (state == nil or ranked ~= item)) then
 			farm:RankFarms(item)
@@ -408,7 +392,7 @@ local function Draw(frame, width, height)
 end
 
 ns.AddPage({ key = "farm", label = "Farm", order = 4, Steps = Steps, Build = Build, Draw = Draw })
--- Where to farm an item (Buy's card): For an item, with it.
+-- Where to farm an item (from Buy's card). Opens For an item with it.
 local function For(item)
 	if not item then return end
 	want, view = item, "item"
@@ -420,7 +404,7 @@ local function For(item)
 	ns.Window.Stale()
 end
 
--- (Parts exposed for inspection.)
+-- For tests.
 ns.FarmPage = { For = For, Parts = function() return views, rows, context, lead, missing end }
 
 Shy:On("SHY_FARM", function(why)

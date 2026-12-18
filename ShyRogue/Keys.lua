@@ -1,31 +1,30 @@
--- A rogue's keys (Shy.Keys lays them out): one job a key, each a macro that chooses the ability by stealth and
--- by what you have learned, so an ability arrives on its key as you train it.
+-- A rogue's keys, laid out by Shy.Keys. One job a key. Each key is a macro that picks the ability by Stealth and by
+-- what you've learned, so an ability lands on its key as you train it.
 --
---   ns.Keys.Run()     lays them out and says what was done (/shy rogue keys)
+--   ns.Keys.Run()         lays them out and says what was done (/shy rogue keys)
 --   ns.Keys.Run("force")  every key, even ones you kept or moved (/shy rogue keys force)
---   ns.Keys.List()    every key and what it does, as text
+--   ns.Keys.List()        every key and what it does, as text
 --
--- In stealth the three attack keys open instead: Cheap Shot, Garrote and Ambush (Subtlety: Ambush on the
--- main key, Cheap Shot and Garrote beside it; Combat, on swords: only the strike opens).
+-- In Stealth the three attack keys open with Cheap Shot, Garrote and Ambush. Subtlety has Ambush on its main key.
+-- Combat holds swords, so only its strike opens.
 
 local ADDON, ns = ...
 local T = ns.T
 
--- Without ShyKeys there is nothing to lay keys out: this class's keys, macros and buttons are left as they are. The
--- rest of this file runs once ShyKeys is here, as this addon loads or when Key layout is turned on later (T:With).
+-- Without ShyKeys this class's keys, macros and buttons are left alone. Build runs once ShyKeys is here, as this
+-- addon loads or when Key layout is turned on later (T:With).
 local function Build()
 
 local K = {}
 ns.Keys = K
 
-
 local SHOW, ATTACK = "#showtooltip", "/startattack"
--- A key that opens from Stealth starts no swing there: pressed on the way in, a swing would break Stealth first.
+-- Openers start no swing in Stealth. A swing pressed on the way in would break Stealth first.
 local OPENER = "/startattack [nostealth]"
 local Either = Shy.Keys.Either
 
 local JOBS = {
-	-- The fight, under the fingers that are free while you move. Each build's main strike is on R.
+	-- Each build's main strike is on R.
 	{ name = "Strike", role = "strike", key = "R", asdf = "R", what = "Sinister Strike (Mutilate or Hemorrhage if you have it). Cheap Shot from stealth",
 		SHOW, OPENER, "/cast [stealth,known:{1833}] {1833}; [known:{399956}] {399956}; [known:{16511}] {16511}; {1752}",
 		by = {
@@ -33,7 +32,7 @@ local JOBS = {
 				SHOW, OPENER, "/cast [stealth,known:{1833}] {1833}; {1752}" },
 			assassination = { name = "Strike", role = "strike", what = "Sinister Strike, Mutilate once you have it. Cheap Shot from stealth",
 				SHOW, OPENER, "/cast [stealth,known:{1833}] {1833}; [known:{399956}] {399956}; {1752}" },
-			-- Daggers and your back: Backstab is what you press most, and Ambush opens.
+			-- Subtlety presses Backstab most, so it takes the strike's key.
 			subtlety = { name = "Stab", what = "Backstab. Ambush from stealth",
 				SHOW, OPENER, "/cast [stealth,known:{8676}] {8676}; {53}" },
 			subpvp = { name = "Strike", role = "strike", what = "Sinister Strike, Hemorrhage once you have it. Cheap Shot from stealth",
@@ -42,7 +41,6 @@ local JOBS = {
 	{ name = "Finish", role = "finish", key = "E", asdf = "E", what = "Eviscerate. Ambush from stealth",
 		SHOW, OPENER, "/cast [stealth,known:{8676}] {8676}; {2098}",
 		by = {
-			-- (Combat holds swords: no Ambush.)
 			combat = { name = "Finish", role = "finish", what = "Eviscerate", SHOW, OPENER, "/cast {2098}" },
 			subtlety = { name = "Finish", role = "finish", what = "Eviscerate. Garrote from stealth",
 				SHOW, OPENER, "/cast [stealth,known:{703}] {703}; {2098}" },
@@ -50,32 +48,31 @@ local JOBS = {
 	{ name = "Stab", key = "Q", asdf = "Q", what = "Backstab. Garrote from stealth",
 		SHOW, OPENER, "/cast [stealth,known:{703}] {703}; {53}",
 		by = {
-			-- Your strike for when you can't get behind, beside the Backstab on R.
 			subtlety = { name = "Strike", role = "strike", what = "Sinister Strike, Hemorrhage once you have it. Cheap Shot from stealth",
 				SHOW, OPENER, "/cast [stealth,known:{1833}] {1833}; [known:{16511}] {16511}; {1752}" },
-			-- Swords have no Backstab, and the strike opens. What you keep up goes here, as on every class's Q.
+			-- Swords have no Backstab. What you keep up goes here, as on every class's Q.
 			combat = { name = "Slice", what = "Slice and Dice", SHOW, "/cast {5171}" },
 		} },
-	-- Combat's area is Blade Flurry, on T as on every class. Its Slice and Dice is on Q.
+	-- T is every class's area key, so Combat's Blade Flurry goes here. Its Slice and Dice moves to Q.
 	{ name = "Slice", key = "T", asdf = "T", what = "Slice and Dice",
 		SHOW, "/cast {5171}",
 		by = {
 			combat = { name = "Flurry", what = "Blade Flurry", SHOW, "/cast {13877}" },
 		} },
-	-- Shank, on cooldown in every build: an easy key for what comes round every ten seconds, under F.
+	-- Every build presses Shank on cooldown, so it gets an easy key under F.
 	{ name = "Shank", key = "V", asdf = "V", what = "Shank",
 		SHOW, ATTACK, "/cast {1329283}" },
-	-- The stun you lean on while leveling, the stop's kin.
+	-- Shift + the stop's key, since you lean on this stun while leveling.
 	{ name = "Kidney", key = "SHIFT-F", asdf = "SHIFT-G", what = "Kidney Shot",
 		SHOW, ATTACK, "/cast {408}" },
-	-- Gouge stops a cast too: it keeps the stop's key (F, G with ASDF) until Kick comes.
+	-- Gouge stops a cast too, so it holds the stop's key (F, G with ASDF) until you learn Kick.
 	{ name = "Gouge", key = "G", early = "F", asdf = "W", asdfEarly = "G", what = "Gouge",
 		SHOW, "/cast {1776}" },
-	-- Sap is how you pull one of two: pressed standing still in Stealth, so a far key will do.
+	-- You Sap standing still in Stealth, so a far key will do.
 	{ name = "Sap", key = "B", asdf = "B", what = "Sap",
 		SHOW, "/cast {6770}" },
-	-- From Stealth, before you open: from level 4, so it holds its key the whole way. (With ASDF, X is under the
-	-- finger on S: fine for what you press standing still.)
+	-- You learn it at level 4, so it holds its key the whole way. With ASDF, X is under the finger on S.
+	-- That's fine for something you press standing still.
 	{ name = "Pick Pocket", key = "X", asdf = "X", what = "Pick Pocket",
 		SHOW, "/cast {921}" },
 	{ name = "Sprint", key = "C", asdf = "C", what = "Sprint",
@@ -87,14 +84,14 @@ local JOBS = {
 	{ name = "Rupture", key = "SHIFT-T", asdf = "SHIFT-T", stay = true, what = "Rupture",
 		SHOW, ATTACK, "/cast {1943}",
 		by = { combat = false } },
-	-- The thumb: what you answer with. The stop is on F (G with ASDF), beside the index finger: Mouse 5 is
-	-- too far to reach in a hurry, so it keeps only what is never hurried.
+	-- The thumb is what you answer with. The stop sits on F (G with ASDF) beside the index finger.
+	-- Mouse 5 is too far to reach in a hurry.
 	{ name = "Evasion", key = "BUTTON4", asdf = "BUTTON4", what = "Evasion",
 		SHOW, "/cast {5277}" },
 	{ name = "Stop", role = "stop", key = "F", asdf = "G", what = "Kick",
 		SHOW, "/cast {1766}" },
-	-- With Shift: each key's rarer kin.
-	-- Feint sheds a group's threat: never pressed alone, so it never stands in on an easy key.
+	-- Shift + a key holds that key's rarer partner.
+	-- Feint only sheds threat in a group, so it never fills in on an easy key.
 	{ name = "Feint", key = "SHIFT-BUTTON5", asdf = "SHIFT-BUTTON5", stay = true, what = "Feint",
 		SHOW, "/cast {1966}" },
 	{ name = "Burst", role = "burst", key = "SHIFT-BUTTON4", asdf = "SHIFT-BUTTON4", what = "Adrenaline Rush or Cold Blood, whichever you have",
@@ -102,57 +99,52 @@ local JOBS = {
 		by = {
 			combat = { name = "Burst", role = "burst", what = "Adrenaline Rush", SHOW, "/cast {13750}" },
 			assassination = { name = "Cold Blood", what = "Cold Blood", SHOW, "/cast {14177}" },
-			subpvp = { name = "Cold Blood", what = "Cold Blood", SHOW, "/cast {14177}" },   -- (its last talent)
-			subtlety = false,   -- (takes neither)
+			subpvp = { name = "Cold Blood", what = "Cold Blood", SHOW, "/cast {14177}" },   -- this build's last talent
+			subtlety = false,   -- takes neither talent
 		} },
-	-- The strike's kin: Riposte when it lights, or the subtlety builds' Ghostly Strike.
 	{ name = "Counter", role = "counter", key = "SHIFT-R", asdf = "SHIFT-R", what = "Riposte or Ghostly Strike, whichever you have",
 		SHOW, ATTACK, Either({ 5237, 14278 }),
 		by = {
 			combat = { name = "Riposte", what = "Riposte", SHOW, ATTACK, "/cast {5237}" },
 			subtlety = { name = "Ghostly", what = "Ghostly Strike", SHOW, ATTACK, "/cast {14278}" },
 			subpvp = { name = "Ghostly", what = "Ghostly Strike", SHOW, ATTACK, "/cast {14278}" },
-			assassination = false,   -- (takes neither)
+			assassination = false,   -- takes neither talent
 		} },
-	-- The finisher's kin: Death Mark, a finisher with a cooldown of its own, for the subtlety builds.
 	{ name = "Death Mark", key = "SHIFT-E", asdf = "SHIFT-E", stay = true, what = "Death Mark",
 		SHOW, ATTACK, "/cast {1316709}",
 		by = { combat = false, assassination = false } },
-	-- Pressed in Stealth before you open: not hurried. (With ASDF Shift + W, where the hand is.)
+	-- You press it in Stealth before you open, so it isn't hurried. With ASDF it's Shift + W, where the hand is.
 	{ name = "Premeditation", key = "SHIFT-Q", asdf = "SHIFT-W", what = "Premeditation",
 		SHOW, "/cast {14183}",
 		by = { combat = false, assassination = false } },
-	-- Never hurried: Preparation, for the subtlety builds.
+	-- Preparation is never hurried, so it can sit on Mouse 5.
 	{ name = "Preparation", key = "BUTTON5", asdf = "BUTTON5", what = "Preparation",
 		SHOW, "/cast {14185}",
 		by = { combat = false, assassination = false } },
 	{ name = "Distract", key = "SHIFT-G", asdf = "SHIFT-Q", spell = 1725, stay = true, what = "Distract",
 		SHOW, "/cast {1725}" },
-	-- The group's key: Expose Armor is what a rogue does for everyone's hits. Never pressed alone, so it
-	-- never stands in on an easy key.
+	-- Expose Armor helps the group's hits. Alone it isn't worth pressing, so it never fills in on an easy key.
 	{ name = "Expose", key = "SHIFT-4", asdf = "SHIFT-4", stay = true, what = "Expose Armor",
 		SHOW, ATTACK, "/cast {8647}" },
-	-- One rank each and nothing to choose: Distract and Disarm Trap stand as the spells themselves, with no macro.
+	-- Distract and Disarm Trap have one rank each, so they go on as the spells themselves, with no macro.
 	{ name = "Disarm Trap", key = "SHIFT-D", asdf = "SHIFT-D", spell = 1842, what = "Disarm Trap",
 		SHOW, "/cast {1842}" },
-	-- The number row: the big way out, where it isn't pressed by mistake, and the add you take out of a fight.
+	-- Vanish sits on the number row so you don't press it by mistake.
 	{ name = "Vanish", key = "4", asdf = "4", spare = "MULTIACTIONBAR4BUTTON4", stay = true, what = "Vanish",
 		SHOW, "/cast {1856}" },
 	{ name = "Blind", key = "5", asdf = "5", spare = "MULTIACTIONBAR4BUTTON5", what = "Blind",
 		SHOW, "/cast {2094}" },
-	-- What you stay in, beside Stealth on 1: your poisons. 2 puts the quick one on your main hand, 3 the lasting one
-	-- on your off hand (each the other kind when you carry only that), the best of it you can use.
+	-- 2 poisons your main hand and 3 your off hand, with the best rank you can use.
+	-- Each takes the other kind when you carry only that.
 	{ name = "Main Hand", key = "2", asdf = "2", what = "Poison your main hand: Instant Poison first",
 		supply = { "instant", "venom" }, only = true, "/use 16" },
 	{ name = "Off Hand", key = "3", asdf = "3", what = "Poison your off hand: Deadly, Crippling or the like first",
 		supply = { "venom", "instant" }, only = true, "/use 17" },
 }
--- With Shift on the bottom row: what your bags hold, the best of it you can use. (No water for a rogue: Shift + X
--- stays free, so the row reads the same on every character.)
-Shy.Keys.People(JOBS)   -- (Shift + 1 and 2: what your people alone can do)
+-- Rogues drink no water, so Shift + X stays free and the row reads the same on every character.
+Shy.Keys.People(JOBS)   -- racials, on Shift + 1 and 2
 Shy.Keys.Carried(JOBS, { stone = true, potion = { name = "Tea", kind = "energy", what = "Drink your Thistle Tea" } })
--- What you press now and then, on Shift + 6 to = (the first free, kept from then on), the most used first: a throw
--- or a shot pulls one enemy away from its friends, and Poisons opens the window you make them in.
+-- Shift + 6 to =, most used first. A throw or a shot pulls one enemy away from its friends.
 Shy.Keys.Utility(JOBS, {
 	{ name = "Throw", spells = { 2764 } },
 	{ name = "Shoot", what = "Shoot your bow, gun or crossbow", spells = { 2480, 7918, 7919 } },
@@ -160,7 +152,8 @@ Shy.Keys.Utility(JOBS, {
 })
 K.JOBS = JOBS
 
--- How to play, by level and build: what you press, in order, on one enemy and on a few.
+-- How to play by level and build. Each step names a job above, in the order you press them. single is one enemy,
+-- cleave a few at once.
 local PLAY = {
 	{ from = 1, tip = "You build combo points with your strike and spend them on Eviscerate. Eat between pulls so each starts full.",
 		single = { { "Strike" }, { "Stab", "from behind, with a dagger" }, { "Finish", "at 3 or more combo points" } },
@@ -195,7 +188,6 @@ local PLAY = {
 			{ "Blind", "on the one that joins" }, { "Slice", "keep it up" }, { "Finish", "at 3 or more combo points" }, { "Shank", "on cooldown" },
 			{ "Kidney", "on a caster" }, { "Evasion", "when two hit you" }, { "Vanish", "if it goes wrong" } } },
 
-	-- Combat: swords, so the strike opens. Riposte after a parry, Blade Flurry on two, Adrenaline Rush on the hard ones.
 	{ from = 10, build = "combat", tip = "Come in from Stealth, put Slice and Dice up and spend the rest on Eviscerate. Sap a second enemy first.",
 		single = { { "Stealth", "before you pull" }, { "Strike", "opens, then builds points", as = "stealth" }, { "Slice", "keep it up" },
 			{ "Finish", "at 4 or 5 combo points" }, { "Stop", "when it casts" } },
@@ -227,7 +219,6 @@ local PLAY = {
 			{ "Riposte", "when it's lit" }, { "Strike" }, { "Finish", "at 3 or more combo points" }, { "Evasion", "when a third joins" },
 			{ "Vanish", "if it goes wrong" } } },
 
-	-- Assassination: crits and cheap finishers, Cold Blood, then Mutilate on daggers.
 	{ from = 20, build = "assassination", tip = "Your finishers cost less and crit more. Build to five points, and keep poison on both blades.",
 		single = { { "Stealth", "before you pull" }, { "Stab", "to open from behind", as = "stealth" }, { "Slice", "keep it up" }, { "Strike" },
 			{ "Finish", "at 5 combo points" }, { "Shank", "on cooldown" }, { "Stop", "when it casts" } },
@@ -255,7 +246,6 @@ local PLAY = {
 			{ "Blind", "on the one that joins" }, { "Slice", "keep it up" }, { "Finish", "at 3 or more combo points" }, { "Shank", "on cooldown" },
 			{ "Cold Blood", "to finish one quickly" }, { "Evasion", "when two hit you" }, { "Vanish", "if it goes wrong" } } },
 
-	-- Subtlety: a dagger and your back. Ambush opens and Backstab follows, both on R.
 	{ from = 10, build = "subtlety", tip = "Sneak behind it in Stealth and open from there. Keep a dagger in your main hand and strike from behind.",
 		single = { { "Stealth", "before you pull" }, { "Stab", "to open from behind", as = "stealth" }, { "Slice", "keep it up" },
 			{ "Strike", "when you can't get behind" }, { "Finish", "at 4 or 5 combo points" }, { "Stop", "when it casts" } },
@@ -290,7 +280,6 @@ local PLAY = {
 			{ "Stab", "to open from behind", as = "stealth" }, { "Blind", "on the one that joins" }, { "Ghostly", "whenever it's ready" },
 			{ "Finish", "at 3 or more combo points" }, { "Shank", "on cooldown" }, { "Vanish", "to open again" }, { "Preparation", "for a second Vanish" } } },
 
-	-- Subtlety for fighting players: Premeditation and Cheap Shot, then Hemorrhage.
 	{ from = 20, build = "subpvp", tip = "Premeditation and Cheap Shot (from 26) open every fight from Stealth. Gouge buys time when you need it.",
 		single = { { "Stealth", "before you pull" }, { "Premeditation", "in Stealth, before you open", as = "stealth" }, { "Strike", "opens, then builds points", as = "stealth" },
 			{ "Slice", "keep it up" }, { "Finish", "at 5 combo points" }, { "Shank", "on cooldown" }, { "Ghostly", "whenever it's ready" }, { "Stop", "when it casts" } },
@@ -329,8 +318,8 @@ local PLAY = {
 K.PLAY = PLAY
 
 local OPTS = {
-	forms = 1, plain = true,                 -- in stealth the main bar turns its page
-	knows = 1752,                            -- Sinister Strike: a rogue's from level 1
+	forms = 1, plain = true,                 -- Stealth turns the main bar's page
+	knows = 1752,                            -- Sinister Strike, which every rogue has from level 1
 	stances = "Stealth",
 	build = Shy.Keys.Build,
 	play = PLAY,
@@ -354,7 +343,6 @@ function K.List()
 	return Shy.Keys.List(JOBS, OPTS, T) .. "\n\nIn stealth the three attack keys open instead: Cheap Shot, Garrote and Ambush."
 end
 
--- From login on, a job comes to its key when you learn it, the bags' keys follow the bags and the layout your build.
 function ns.SetupKeys()
 	Shy.Keys.Watch(T, JOBS, OPTS)
 end

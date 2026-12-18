@@ -1,28 +1,12 @@
--- Chat bubbles in the theme's housing, as an item's card: the speaker's name as the head on the card's band,
--- the words under the band's line. The housing is the hover's, worn in the look the theme chose (its mini
--- make, as every hover's), and solid in every look: a bubble stands over the world, so nothing shows through
--- it and the words read the same over snow or shadow. Every ink is worked out against the look's own fill
--- (Theme.Readable, Theme.Vivid) and the words wear the theme's text effect, so they read in every look.
--- One hue a bubble: a player's class, an NPC's reaction (mint, gold, soft red, as its tooltip's; the game's
--- color for NPC talk when it isn't on screen to ask). The hue is the light in the top edge, the edge (a fifth
--- back toward white, as a quality edge is), the band's wash and line, the name. The words stay near white,
--- leaning a little toward the color chat gives their kind; the kind's own color is kept to a small word at
--- the head's right ("yells", "Party", "whispers"), and a language you don't speak by default stands quietly
--- before it, as the chat window shows it.
+-- Chat bubbles as an item card in the theme's hover housing, in the look's mini make and always solid. The speaker's
+-- name heads the card's band and the words sit below. Every ink is worked out against the look's fill
+-- (Theme.Readable, Theme.Vivid). The hue is a player's class or an NPC's reaction.
 --
--- A bubble is Blizzard's: a holder from C_ChatBubbles.GetAllChatBubbles whose one child is a single frame
--- carrying the nine slice, the words (String) and the tail (Tail), so each bubble draws whole. Ours does the
--- same: one frame of our own on the child holds the housing, the head and a copy of the words, and
--- Blizzard's art and words are faded through a kit. Two bubbles never interleave and the newest stands on
--- top. The game draws bubbles in the world's units, which don't follow the interface's size: ours is scaled
--- to the interface, the size of its tooltips. It stands on the game's bubble's foot, so it grows up from the
--- speaker's head, as wide as the words (up to a line's width) or as the head needs.
--- There is no event for a bubble, so after a message the bubbles are looked over for a short while and each
--- is matched to a message by its words. Words are secret while chat is locked down (in combat in some
--- places): such a bubble is left as the game draws it. Bubbles in an instance are forbidden and left alone.
--- With no bubble up and nothing said the looks stop. What starts them again: a message heard; a bubble the game
--- has used before coming up again (a frame of ours on it shows with it); and, for a new bubble that comes with no
--- message, the count of the world's frames going up (the game makes a bubble there).
+-- A bubble is Blizzard's: a holder from C_ChatBubbles.GetAllChatBubbles whose one child draws the nine slice, String
+-- and Tail. One frame of ours on that child holds the housing and a copy of the words, so each bubble draws whole.
+-- Blizzard's art is faded through a kit. Bubbles draw in world units, so ours is scaled to the interface.
+-- There's no bubble event. After a message the bubbles are checked for a while and matched to it by their words.
+-- Secret words (chat lockdown) leave the game's bubble alone. Bubbles in instances are forbidden.
 
 local ADDON, ns = ...
 local UI, Skin, Theme = Shy.UI, Shy.Skin, Shy.Theme
@@ -33,42 +17,38 @@ ns.Bubbles = B
 local CORE = Shy.MEDIA
 local db, on
 local made = setmetatable({}, { __mode = "k" })      -- bubble child -> our pieces on it
-local showing = setmetatable({}, { __mode = "k" })   -- bubble child -> the words it was dressed for (true: left to the game)
+local showing = setmetatable({}, { __mode = "k" })   -- bubble child -> the words it was dressed for (true: the game's)
 local recent = {}                                    -- messages heard lately, oldest first
-local looker, lastHeard = nil, 0                    -- the frame of the looks (its driver), and when words last came
-local stack, restack = 0, false                      -- the order bubbles were dressed in; the levels want setting again
--- Counted, so a bubble does again only what has changed since it last did: messages kept (one with no message looks
--- for it again), and settings or themes worn (its tail is laid again).
+local looker, lastHeard = nil, 0                    -- the frame driving the checks, and when words last came
+local stack, restack = 0, false                      -- dress order for stacking; whether levels need setting again
+-- Counters, so a bubble redoes only what changed. `heard` counts messages (an unmatched bubble tries again).
+-- `worn` counts setting and theme changes (its tail is laid again).
 local told = { heard = 0, worn = 0 }
--- The looks: whether a pass dressed or moved a bubble, and how many passes in a row did neither.
+-- Whether a pass dressed or moved a bubble, and how many passes in a row did neither.
 local looks = { stirred = false, quiet = 0 }
 
--- Blizzard's pieces on the child, by name: the nine slice's, the tail, the words.
 local PIECES = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
 	"TopEdge", "BottomEdge", "LeftEdge", "RightEdge", "Center", "Tail", "String" }
--- Round the words: the box's sides and foot this far out, its top this far above them (with a head: the band
--- and the gap under its line).
+-- Padding round the words. With a head, the top clears the band and the gap under its line.
 local PAD = { side = 10, foot = 9, top = 9, headed = 24 }
 local WRAP = 250                 -- the words' widest line; longer words wrap
 local SLACK = 1                  -- room past the words' measure, so the last word stays on its line
-local TIP = 3                    -- the tail's tip this far under the game's bubble's foot (in the game's units)
-local REACH, DROP = 18, 3        -- the shadow's reach past the housing, and how far down it falls (the hover's)
+local TIP = 3                    -- the tail's tip this far under the game's bubble's foot, in world units
+local REACH, DROP = 18, 3        -- shadow reach past the housing, and how far down it falls (the hover's)
 local LIGHT = 12                 -- height of the top light
-local HEAD, NAME_Y = 16, 8.5     -- the band's line this far down from the box's top; the name's middle at NAME_Y
+local HEAD, NAME_Y = 16, 8.5     -- the band's line this far below the box's top. NAME_Y is the name's middle.
 local NAME, WORD = 10, 9         -- font sizes: the name, the words at the head's right
-local SIDE, GAP = 10, 6          -- the name's and the kind's word's distance in from the sides, and between words
-local BAND = { top = 0.20, foot = 0.06, line = 0.9, shadow = 0.55, fall = 6 }   -- the card's
-local TINT = 0.65                -- the words: their kind's color taken this far toward the text color
+local SIDE, GAP = 10, 6          -- the name and kind word's inset from the sides, and the gap between words
+local BAND = { top = 0.20, foot = 0.06, line = 0.9, shadow = 0.55, fall = 6 }   -- wash and line alphas, shadow height
+local TINT = 0.65                -- how far the words' kind color moves toward the text color
 local KEEP = 10                  -- seconds a message is kept to match a bubble
-local LOOK = 0.05                -- seconds between looks while bubbles are up or a message was just heard
+local LOOK = 0.05                -- seconds between checks while bubbles are up or a message was just heard
 local IDLE = 0.25                -- seconds between checks otherwise (a bubble can come without a message heard)
--- Seconds after the last message or new words before the looks stop. A bubble comes with its message, and new words
--- are measured again for a few looks after they are dressed.
+-- Seconds after the last message or new words before checks stop. New words are measured again for a few passes.
 local REST = 1
 local WHITE = { 1, 1, 1 }
 local OUTLINES = { OUTLINE = "OUTLINE", THICKOUTLINE = "OUTLINE, THICK" }
 
--- Every kind of talk the game puts in a bubble.
 local KINDS = {
 	CHAT_MSG_SAY = "SAY", CHAT_MSG_YELL = "YELL",
 	CHAT_MSG_PARTY = "PARTY", CHAT_MSG_PARTY_LEADER = "PARTY_LEADER",
@@ -79,10 +59,9 @@ local KINDS = {
 local NPC = { MONSTER_SAY = true, MONSTER_YELL = true, MONSTER_PARTY = true, MONSTER_WHISPER = true }
 -- Say and yell are heard by anyone near, so they are measured against the language you speak to them in.
 local NEAR = { SAY = true, YELL = true }
--- Talk raised over the rest, whose color its housing wears: a yell in yell red, a raid warning in its orange, in every
--- look's own parts (UI.SetAccent: a galaxy's halo, a grove's gems and leaves, the terminal's phosphor) and the frame's
--- edge and the tail; the name and its band keep who is speaking. Its color is the chat window's, read once
--- (`loud`, again on a settings change).
+-- Raised talk tints its housing in the chat window's color, a yell red and a raid warning orange. That colors the
+-- look's own parts (UI.SetAccent), the edge and the tail. The name and band keep the speaker's hue. Read once into
+-- `loud`, again on a settings change.
 local LOUD = { YELL = "YELL", MONSTER_YELL = "YELL", RAID_WARNING = "RAID_WARNING" }
 local loud = {}
 
@@ -95,7 +74,7 @@ local TAGS = {
 	RAID = Label(CHAT_RAID_GET), RAID_LEADER = Label(CHAT_RAID_GET), RAID_WARNING = Label(CHAT_RAID_GET),
 }
 
--- The chat window's color for that kind of message: one table a kind, read again each time it is asked for.
+-- The chat window's color for a kind. One table per kind, refreshed on each call.
 local kinds, classes = {}, {}
 local function KindColor(kind)
 	local info = kind and ChatTypeInfo[kind]
@@ -109,7 +88,6 @@ local function KindColor(kind)
 	return c
 end
 
--- A class's color: asked once.
 local function ClassColor(class)
 	if not class then return nil end
 	local c = classes[class]
@@ -121,8 +99,7 @@ local function ClassColor(class)
 	return c or nil
 end
 
--- An NPC's hue is its reaction, as its tooltip's: mint, gold or soft red. The NPC is found by its GUID
--- among the units it is likely to be (the one you talk to, under the cursor, targeted) and the nameplates.
+-- An NPC's hue is its reaction, as on its tooltip. It's found by GUID among likely units and the nameplates.
 local UNITS = { "npc", "softinteract", "mouseover", "target", "focus" }
 
 local function ReactionOf(unit, guid)
@@ -135,7 +112,6 @@ local function ReactionOf(unit, guid)
 	return C.good
 end
 
--- fn(unit) for each unit the speaker might be, until one answers.
 local function EachUnit(fn)
 	for _, unit in ipairs(UNITS) do
 		local found = fn(unit)
@@ -153,7 +129,7 @@ local function ReactionHue(guid)
 	return EachUnit(function(unit) return ReactionOf(unit, guid) end)
 end
 
--- A player's level: what the game says of the GUID, or the level of the unit that is them, if on screen.
+-- A player's level from GetPlayerInfoByGUID, else from the unit that is them, if on screen.
 local function Known(level)
 	return not issecretvalue(level) and type(level) == "number" and level > 0 and level or nil
 end
@@ -168,8 +144,7 @@ local function LevelOf(guid, told)
 	end)
 end
 
--- The language, when it isn't the one you'd hear that kind of talk in (the chat window's rule): another
--- race's tongue, or the other faction's.
+-- The language, only when it isn't the one you'd hear that talk in (the chat window's rule).
 local function Language(kind, language)
 	if issecretvalue(language) or type(language) ~= "string" or language == "" then return nil end
 	local usual = NEAR[kind] and GetAlternativeDefaultLanguage() or GetDefaultLanguage()
@@ -177,15 +152,13 @@ local function Language(kind, language)
 	return language
 end
 
--- (Into `into`: a bubble keeps its own tables and fills them again.)
+-- Writes into `into`. A bubble reuses its own tables.
 local function Toward(color, to, by, into)
 	into[1] = color[1] + (to[1] - color[1]) * by
 	into[2] = color[2] + (to[2] - color[2]) * by
 	into[3] = color[3] + (to[3] - color[3]) * by
 	return into
 end
-
--- Messages
 
 -- The words as a bubble shows them: no color codes, a link's text alone, no pictures.
 local function Plain(text)
@@ -195,8 +168,8 @@ local function Plain(text)
 	return text
 end
 
--- What two texts must share to be the same words: plain, no brackets, spaces collapsed, any case (a link
--- the game rewrites on its way back, as a quest's, still matches).
+-- The match key: plain, no brackets, spaces collapsed, lowercase. A link the game rewrites on the way back still
+-- matches.
 local function Key(text)
 	local key = Plain(text):gsub("[%[%]]", ""):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""):lower()
 	return key
@@ -226,7 +199,7 @@ local function Heard(event, text, name, language, _, _, _, _, _, _, _, _, guid)
 	local kind = KINDS[event]
 	if not kind then return end
 	if issecretvalue(text) or type(text) ~= "string" then
-		-- Its bubble is the game's own: looked at all the same, so one of ours that the game uses for it lets go.
+		-- Secret text means the game's own bubble. Check anyway, so one of ours the game reuses for it lets go.
 		lastHeard = GetTime()
 		B.Look()
 		return
@@ -238,7 +211,7 @@ local function Heard(event, text, name, language, _, _, _, _, _, _, _, _, guid)
 	local class, hue, level
 	local known = not issecretvalue(guid) and type(guid) == "string" and guid ~= ""
 	if NPC[kind] then
-		-- Its reaction while it is on screen; the game's color for NPC talk when it isn't.
+		-- Its reaction while on screen, else the game's color for NPC talk.
 		hue = (known and ReactionHue(guid)) or KindColor(kind)
 	elseif known then
 		local _, file, _, _, _, _, _, told = GetPlayerInfoByGUID(guid)
@@ -254,9 +227,7 @@ local function Heard(event, text, name, language, _, _, _, _, _, _, _, _, guid)
 	B.Look()
 end
 
--- The pieces
-
--- The look's own fill, as it stands under the words: what every ink on a bubble is worked out against.
+-- The look's own fill under the words. Every ink on a bubble is worked out against it.
 local function Ground()
 	local panel = C.panel
 	local r, g, b = UI.LookFill(Theme.Look(), panel[1], panel[2], panel[3], 1)
@@ -269,15 +240,13 @@ local function Gradient(owner, layer, sublevel)
 	return t
 end
 
--- A gradient's two ends: two colors of ours kept and filled again (a gradient takes its colors' values).
--- (A color's four fields, as ColorMixin:SetRGBA writes them.)
+-- Two reused colors for gradient ends, since a gradient copies their values. Fields as ColorMixin:SetRGBA writes them.
 local SHADES = { CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0) }
 local function Shade(color, r, g, b, a)
 	color.r, color.g, color.b, color.a = r, g, b, a
 	return color
 end
 
--- A quiet word at the head's right: the theme's text face, lettered as the theme letters.
 local function Small(owner)
 	local fs = owner:CreateFontString(nil, "OVERLAY", nil, 6)
 	fs:SetFontObject(UI.TextFont(WORD))
@@ -288,23 +257,21 @@ end
 
 local function Build(child)
 	local p = { kit = Skin.NewKit(), child = child }
-	-- One frame on the child holds everything, the words with it, so the bubble draws whole. As the child's
-	-- own it shows, hides and fades with it.
+	-- One frame on the child holds everything, so the bubble draws whole. As the child's own it shows, hides and fades
+	-- with it.
 	local box = CreateFrame("Frame", nil, child)
 	p.box = box
-	-- The housing: the hover's, in the look's mini make, solid (no opacity: nothing shows through a bubble).
+	-- The hover's housing in the look's mini make. Solid, since nothing should show through a bubble.
 	UI.Panel(box, { mini = true, brackets = false, line = false, fill = C.panel, looks = true })
 	box.shyEdge:SetTexture(CORE .. "HoverEdge")
 	box.shyEdge:SetTextureSliceMargins(8, 8, 8, 8)
-	-- The hover's soft shadow under it, onto the world.
 	p.shade = box:CreateTexture(nil, "BACKGROUND", nil, -8)
 	UI.Mipped(p.shade, CORE .. "HoverShade")
 	p.shade:SetTextureSliceMargins(28, 28, 28, 28)
 	p.shade:SetPoint("TOPLEFT", -REACH, REACH - DROP)
 	p.shade:SetPoint("BOTTOMRIGHT", REACH, -REACH - DROP)
-	-- The head's band (an item card's): a wash of the hue down the head, a line of it under the head fading
-	-- out at both ends, and a soft shadow falling from that line onto the words. Laid inside the look's
-	-- border (Fit).
+	-- The head's band: a wash of the hue, a line under it fading at both ends, and a soft shadow onto the words.
+	-- It sits inside the look's border (Fit).
 	p.band = Gradient(box, "BACKGROUND", 1)
 	p.rise = Gradient(box, "BORDER", 2)
 	p.fall = Gradient(box, "BORDER", 2)
@@ -312,9 +279,8 @@ local function Build(child)
 	p.drop:SetHeight(BAND.fall)
 	p.drop:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, BAND.shadow))
 	p.head = { p.band, p.rise, p.fall, p.drop }
-	-- The tail in the look's own make (UI.LookTail): its inside, the look's own face laid again and cut to the tail's
-	-- shape (the opening over it too); the look's edge layers running on round it; and the notch, cut from the
-	-- housing's own edge where it would cross the flanks. Made as many as the look asks for, kept for the next.
+	-- The tail in the look's own make (UI.LookTail). Its inside is the look's face cut to the tail's shape, its edge
+	-- layers run round it, and the notch cuts the housing's edge where it crosses. Textures are made as the look needs.
 	p.insideMask = box:CreateMaskTexture()
 	p.notch = box:CreateMaskTexture()
 	p.insides, p.tails, p.notched = {}, {}, setmetatable({}, { __mode = "k" })
@@ -323,13 +289,12 @@ local function Build(child)
 	p.light:SetPoint("TOPLEFT", 4, 0)
 	p.light:SetPoint("TOPRIGHT", -4, 0)
 	p.light:SetHeight(LIGHT)
-	-- The words, wrapping as the game's do (a long word too), lettered for the fill they stand on.
+	-- The words wrap as the game's do, long words too.
 	p.text = box:CreateFontString(nil, "OVERLAY", nil, 5)
 	p.text:SetJustifyH("CENTER")
 	p.text:SetWordWrap(true)
 	p.text:SetNonSpaceWrap(true)
 	UI.Letter(p.text, { ground = Ground })
-	-- The head: the name at the left, the kind's word at the right, a language before it, each as wide as its text.
 	p.name = box:CreateFontString(nil, "OVERLAY", nil, 6)
 	UI.TitleFace(p.name, NAME)
 	p.name:SetWordWrap(false)
@@ -341,12 +306,11 @@ local function Build(child)
 	p.language = Small(box)
 	p.language:SetJustifyH("RIGHT")
 	UI.Ink(p.language, C.dim)
-	-- A player's level, quietly after the name.
 	p.level = Small(box)
 	p.level:SetJustifyH("LEFT")
 	p.level:SetPoint("LEFT", p.name, "RIGHT", GAP - 2, -0.5)
 	UI.Ink(p.level, C.dim)
-	-- The inks, each worked out against the look's fill whenever the theme paints (p.ink, p.hue, p.kind: Dress's).
+	-- Inks are worked out against the look's fill whenever the theme paints. Dress sets p.ink, p.hue and p.kind.
 	p.inks = {
 		[p.text] = function()
 			local c, r, g, b = p.ink, Ground()
@@ -362,20 +326,18 @@ local function Build(child)
 		end,
 	}
 	p.ink, p.kind = WHITE, WHITE
-	-- Its own tables, filled again each time it is dressed: the words' ink, the edge's tint, what it was fitted to,
-	-- what its tail was laid for, the hue its band was last washed in.
+	-- Its own tables, refilled on each dress.
 	p.inked, p.edged, p.fit, p.tail, p.washed = {}, {}, {}, {}, {}
 	made[child] = p
 	return p
 end
 
--- A string's measure, or `none` where the game won't give it.
+-- A measure, or `none` when the game won't give it.
 local function Measured(value, none)
 	if issecretvalue(value) or type(value) ~= "number" then return none end
 	return value
 end
 
--- What stands at the head's right: the kind's word at the side, a language before it.
 local function Right(p)
 	local word = p.word:GetText()
 	p.language:ClearAllPoints()
@@ -386,24 +348,20 @@ local function Right(p)
 	end
 end
 
--- How wide a string's words are, or 0 when it is hidden or empty.
 local function Wide(fs)
 	local words = fs:IsShown() and fs:GetText()
 	if not words or words == "" then return 0 end
 	return Measured(fs:GetStringWidth(), 0)
 end
 
--- How wide the head is: the name, its level, the language and the kind's word, with the gaps between them.
 local function Head(p)
 	local level, language, word = Wide(p.level), Wide(p.language), Wide(p.word)
 	local right = word + language + ((word > 0 and language > 0) and GAP or 0)
 	return SIDE + Wide(p.name) + (level > 0 and (GAP - 2 + level) or 0) + (right > 0 and (GAP + right) or 0) + SIDE
 end
 
--- The box round the words: as wide as they are (up to WRAP) or as the head needs, its top higher by the
--- head's room when there is one; the band inside the look's border. Measured at the size it is drawn at, and
--- fitted again whenever the words or the head measure otherwise (the interface's size changed, or their font
--- did since); `again` lays it out whatever they measure.
+-- Sizes the box to the words (up to WRAP) or the head, whichever is wider. Measured at drawn size and refit when the
+-- words or head measure differently, as after an interface or font size change. `again` forces a layout.
 local function Fit(p, again)
 	local text = p.text
 	local wide = math.min(math.ceil(Measured(text:GetUnboundedStringWidth(), WRAP)) + SLACK, WRAP)
@@ -418,7 +376,6 @@ local function Fit(p, again)
 	box:SetSize(math.max(wide + 2 * PAD.side, need), top + high + PAD.foot)
 	text:ClearAllPoints()
 	text:SetPoint("TOP", box, "TOP", 0, -top)
-	-- The band inside the look's border.
 	local l, t, r = UI.LookBorder(box.shyLook)
 	p.band:ClearAllPoints()
 	p.band:SetPoint("TOPLEFT", l, -t)
@@ -436,9 +393,8 @@ local function Fit(p, again)
 	return true
 end
 
--- The tail in the look the housing wears: its inside and its edge layers, each tinted, faded and blended as the look
--- does its own face and edge, laid from the box's foot. Its point's drop sets where the box stands (Place). True
--- for a look with a tail.
+-- The tail in the housing's look, its inside and edge layers tinted and blended as the look does. The point's drop
+-- sets where the box sits (Place). Tail returns true for a look with a tail.
 local function LayTail(t, box, tail)
 	t:SetSize(tail.w, tail.h)
 	t:ClearAllPoints()
@@ -489,15 +445,13 @@ local function Tail(p)
 	for i = #layers + 1, #p.tails do p.tails[i]:Hide() end
 	if p.tailDrop ~= tail.drop then
 		p.tailDrop = tail.drop
-		p.ratio = nil   -- (stood again for its point)
+		p.ratio = nil   -- so Place runs again for the new drop
 	end
 	return true
 end
 
--- The tail as the bubble is dressed. A look colors it from the housing: its look, its accent, its edge's tint. Laid
--- again when one of those is new, or a setting or the theme changed (told.worn): the same speaker talking again asks
--- nothing. The housing's edge is cut where the tail turns it down: every region that draws the edge now wears the
--- notch (a look makes more as the box grows).
+-- The tail is laid again only when the look, accent or edge tint is new, or a setting or the theme changed
+-- (told.worn). Every region drawing the housing's edge wears the notch. A look adds regions as the box grows.
 local edges = {}
 local function Tailed(p, edge)
 	local box = p.box
@@ -519,14 +473,14 @@ local function Tailed(p, edge)
 	end
 end
 
--- The interface's size against the world's the game draws bubbles in.
+-- The interface's scale against the world scale bubbles draw in.
 local function Ratio(child)
 	local mine, its = UIParent:GetEffectiveScale(), child:GetEffectiveScale()
 	if issecretvalue(its) or type(its) ~= "number" or its <= 0 then return 1 end
 	return mine / its
 end
 
--- The box at the interface's size, standing on the game's bubble's foot with the tail's tip where its tip is.
+-- Scales the box to the interface and stands it on the game's bubble's foot, tail tip on its tip.
 local function Place(p, child)
 	local ratio = Ratio(child)
 	if p.ratio == ratio then return false end
@@ -544,7 +498,6 @@ local function Font()
 	return ns.FONTS[1]
 end
 
--- The words in the chat's face at the bubble's size.
 local function Wear(fontString)
 	local font = Font()
 	local flags = OUTLINES[db.outline] or ""
@@ -564,12 +517,10 @@ local function Dress(child, words, message)
 	p.box:Show()
 	p.unheard, p.tried = message == nil, told.heard
 	local kind = message and KindColor(message.kind) or WHITE
-	-- The bubble's one hue: a player's class, an NPC's reaction.
 	local hue = message and (ClassColor(message.class) or message.hue)
 	p.ink, p.kind, p.hue = Toward(kind, C.text, TINT, p.inked), kind, hue
 	Wear(p.text)
 	p.text:SetText(words)
-	-- Raised talk: the look's own parts in its color.
 	local raised = message and LOUD[message.kind]
 	if raised and not loud[raised] then
 		local c = KindColor(raised)
@@ -577,8 +528,7 @@ local function Dress(child, words, message)
 	end
 	raised = raised and loud[raised]
 	UI.SetAccent(p.box, raised)
-	-- The edge art is grey: the hue (raised talk's, else the speaker's) tints it a fifth of the way back toward white,
-	-- so the bevel still reads.
+	-- The edge art is grey. The hue tints it with a fifth back toward white, so the bevel still reads.
 	local edge = (raised or hue) and Toward(raised or hue, WHITE, 0.2, p.edged) or Theme.skin.metal
 	UI.SetBorder(p.box, edge)
 	p.light:SetShown(hue ~= nil)
@@ -597,14 +547,14 @@ local function Dress(child, words, message)
 		p.language:SetText(message.language or "")
 	end
 	p.level:SetShown(named ~= nil and message.level ~= nil)
-	-- (The inks are functions of p.ink, p.kind and p.hue: painted for them now, and again with the theme.)
+	-- Inks are functions of p.ink, p.kind and p.hue. Painted now, and again with the theme.
 	for fs, ink in pairs(p.inks) do UI.Ink(fs, ink) end
 	local washed = p.washed
 	if banded and (washed[1] ~= hue[1] or washed[2] ~= hue[2] or washed[3] ~= hue[3]) then
 		local r, g, b = hue[1], hue[2], hue[3]
 		washed[1], washed[2], washed[3] = r, g, b
 		p.band:SetGradient("VERTICAL", Shade(SHADES[1], r, g, b, BAND.foot), Shade(SHADES[2], r, g, b, BAND.top))
-		-- (The line: the hue a quarter of the way to white.)
+		-- The line is the hue a quarter of the way to white.
 		r, g, b = r + (1 - r) * 0.25, g + (1 - g) * 0.25, b + (1 - b) * 0.25
 		local faint, bright = Shade(SHADES[1], r, g, b, 0), Shade(SHADES[2], r, g, b, BAND.line)
 		p.rise:SetGradient("HORIZONTAL", faint, bright)
@@ -613,11 +563,10 @@ local function Dress(child, words, message)
 	p.headed = named ~= nil
 	Right(p)
 	Tailed(p, edge)
-	-- Scaled to the interface before the words are measured: the game lays them out wider or narrower at
-	-- another size.
+	-- Scale before measuring. The game lays the words out wider or narrower at another size.
 	Place(p, child)
 	Fit(p, true)
-	-- Newest on top; dressed again for a setting, it keeps its place.
+	-- Newest on top. Dressed again for a setting, it keeps its place.
 	if not p.order or p.words ~= words then
 		stack = stack + 1
 		p.order = stack
@@ -628,7 +577,7 @@ local function Dress(child, words, message)
 	if message then message.dressed = true end
 end
 
--- Blizzard's art and words back, ours put away.
+-- Blizzard's art and words back, ours hidden.
 local function Undress(child)
 	local p = made[child]
 	if not p then return end
@@ -638,7 +587,7 @@ local function Undress(child)
 	showing[child] = nil
 end
 
--- Our pieces on a bubble's child, if it has been dressed.
+-- Our pieces on a bubble's child, or nil if never dressed.
 function B.Pieces(child) return made[child] end
 
 -- The child that carries the words: the holder's one child, or the holder itself.
@@ -648,18 +597,16 @@ local function WordsOf(bubble)
 	if bubble.String then return bubble end
 end
 
--- Looking
-
 local toldForbidden = false
-local up = {}   -- the dressed bubbles of a pass (their pieces), to stack
--- What tells of a bubble with no look made: a frame of ours on each bubble seen, which shows when the game brings
--- that bubble up again; and the world's frames counted, once bubbles are known to be made there (`worldly`).
+local up = {}   -- the dressed bubbles of a pass, to stack
+-- What signals a bubble while no checks run. A frame of ours on each bubble seen shows when the game reuses it. Also
+-- the world's frame count, once bubbles are known to be made there (`worldly`).
 local watched = setmetatable({}, { __mode = "k" })   -- bubble child -> our frame on it
 local worldly, children
 
 local function ByOrder(a, b) return a.order < b.order end
 
--- Each dressed bubble a level over the one dressed before it, all over the game's own.
+-- Each dressed bubble a level over the one before, all over the game's own.
 local function Restack()
 	restack = false
 	local base = 0
@@ -671,7 +618,7 @@ local function Restack()
 	for i, p in ipairs(up) do p.box:SetFrameLevel(base + i) end
 end
 
--- A bubble seen before is up again: looked at as after a message.
+-- A bubble seen before is up again. Check as after a message.
 local function Came()
 	lastHeard = GetTime()
 	B.Look()
@@ -681,7 +628,7 @@ local function Watched(bubble, child)
 	local watch = CreateFrame("Frame", nil, child)
 	watch:SetScript("OnShow", Came)
 	watched[child] = watch
-	-- Where the game makes its bubbles, asked of the first one seen and held to by every one after.
+	-- Where the game makes bubbles. Asked of the first one seen and kept for every one after.
 	if worldly ~= false then
 		local parent = bubble:GetParent()
 		worldly = not issecretvalue(parent) and parent == WorldFrame
@@ -705,7 +652,7 @@ function B.Pass()
 				if not watched[child] then Watched(bubble, child) end
 				local text = child.String:GetText()
 				if issecretvalue(text) then
-					-- Secret words: the game's own bubble.
+					-- Secret words, so it's the game's own bubble.
 					if showing[child] ~= true then
 						Undress(child)
 						showing[child] = true
@@ -714,12 +661,12 @@ function B.Pass()
 				elseif showing[child] ~= text then
 					Dress(child, text, Match(text))
 					showing[child] = text
-					lastHeard = GetTime()   -- (new words up: looked at closely a while, as after a message)
+					lastHeard = GetTime()   -- new words up: checked closely a while, as after a message
 				else
 					local p = made[child]
 					if p then
-						-- Seen before its message was heard: dressed for it once it is. (Looked for again only
-						-- when another message has been heard.)
+						-- Seen before its message was heard. Dress it once it is.
+						-- It tries again only after another message.
 						local message
 						if p.unheard and p.tried ~= told.heard then
 							p.tried = told.heard
@@ -743,7 +690,7 @@ function B.Pass()
 		local frames = WorldFrame:GetNumChildren()
 		if issecretvalue(frames) then worldly = false else children = frames end
 	end
-	-- Inside an instance the game keeps its bubbles to itself: said once, so nobody waits for a look that can't come.
+	-- In instances the game keeps its bubbles. Said once, so nobody waits for a restyle that can't come.
 	if forbidden > 0 and not toldForbidden then
 		toldForbidden = true
 		ns.T:Print("inside instances the game keeps its own chat bubbles. They can't be restyled there.")
@@ -755,16 +702,15 @@ end
 local function Unshown(now)
 	for i = #recent, 1, -1 do
 		local m = recent[i]
-		if now - m.at >= REST then return false end   -- (oldest first: the rest are older)
+		if now - m.at >= REST then return false end   -- oldest first, so the rest are older
 		if not m.dressed then return true end
 	end
 	return false
 end
 
--- Looks every LOOK seconds after a message or new words up: until each message heard has its bubble and QUIET
--- passes in a row dressed or moved nothing, and never past REST. A bubble that stays up needs no more looks: ours
--- hangs on it and goes where it goes. One the game brings up again shows (Watched), and a new one is a new frame of
--- the world's (B.Idle).
+-- Checks every LOOK seconds after a message or new words. It stops once each message has its bubble and QUIET passes
+-- in a row changed nothing, and never past REST. A bubble that stays up needs no checks, since ours hangs on it.
+-- A reused bubble shows (Watched) and a new one is a new world frame (B.Idle).
 local QUIET = 3
 local function Look()
 	looks.stirred = false
@@ -775,8 +721,7 @@ local function Look()
 	return looks.quiet < QUIET or Unshown(now)
 end
 
--- Look at the bubbles now (after a message, or when the look is switched on), and for a while after. The first look
--- is on the next frame.
+-- Checks the bubbles now and for a while after. The first check is on the next frame.
 function B.Look()
 	if not on then return end
 	looks.quiet = 0
@@ -788,11 +733,10 @@ function B.Look()
 	looker.driver:Wake()
 end
 
--- Whether the bubbles are looked at closely now.
 function B.Looking() return looker ~= nil and looker.driver:Awake() end
 
--- With the looks stopped: has a bubble come with no message heard? A new one is a new frame of the world's, so
--- their count says (one cheap question); until bubbles are known to be made there, a pass says.
+-- With checks stopped, has a bubble come with no message? A new one is a new world frame, so their count tells
+-- cheaply. Until bubbles are known to be made there, a pass tells.
 function B.Idle()
 	if not on or B.Looking() then return false end
 	if worldly then
@@ -805,16 +749,16 @@ function B.Idle()
 			children = count
 		end
 	end
-	-- (Looked at closely only for new words: a frame of the world's that is no bubble, or one up already, asks nothing more.)
+	-- Checked closely only for new words. A world frame that isn't a bubble, or one already up, asks nothing more.
 	local heard = lastHeard
 	B.Pass()
 	if lastHeard ~= heard then B.Look() end
 	return true
 end
 
-local idle   -- the ticker that asks, while the look is on
+local idle   -- the ticker for B.Idle while bubbles are on
 
--- Everything up now in the current settings; or, switched off, Blizzard's own bubbles again.
+-- Applies the settings to every bubble up. Switched off, Blizzard's bubbles come back.
 function B.Apply()
 	told.worn = told.worn + 1
 	local want = db.bubbles

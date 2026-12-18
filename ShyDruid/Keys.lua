@@ -1,28 +1,25 @@
--- A druid's keys (Shy.Keys lays them out): one job a key, each a macro that chooses the ability by the form
--- you are in and by what you have learned, so an ability arrives on its key as you train it.
+-- A druid's keys, laid out by Shy.Keys. One job a key. Each key is a macro that picks the ability by your form and
+-- what you've learned, so an ability lands on its key as you train it.
 --
---   ns.Keys.Run()     lays them out and says what was done (/shy druid keys)
+--   ns.Keys.Run()         lays them out and says what was done (/shy druid keys)
 --   ns.Keys.Run("force")  every key, even ones you kept or moved (/shy druid keys force)
---   ns.Keys.List()    every key and what it does, as text
+--   ns.Keys.List()        every key and what it does, as text
 --
--- A form is asked for by its spell ("[stance:{768}]"), written as its place on your own stance bar: the right
--- form whichever you have trained, Dire Bear Form where Bear Form was.
--- A heal goes to the friend the mouse is on, else the friend you have targeted, else you.
--- Each job names its key for WASD (key) and for ASDF (asdf): F and G move to G and W there, Shift + F and G to
--- Shift + G and W, and the rest stay where they are.
---
--- PLAY is how to fight at each level, by build (Shy.Keys draws it): each step a job, in the order you press them.
+-- A macro names a form by its spell ("[stance:{768}]"), written as its place on your stance bar. So it finds the
+-- form you have, and Dire Bear Form takes Bear Form's place.
+-- A heal goes to the friend under your mouse, else your friendly target, else you.
+-- key is the WASD key and asdf the ASDF one. ASDF moves F and G to G and W, and Shift + F and G to Shift + G and W.
 
 local ADDON, ns = ...
 local T = ns.T
 
--- Without ShyKeys there is nothing to lay keys out: this class's keys, macros and buttons are left as they are. The
--- rest of this file runs once ShyKeys is here, as this addon loads or when Key layout is turned on later (T:With).
+-- Without ShyKeys this class's keys, macros and buttons are left alone. Build runs once ShyKeys is here, as this
+-- addon loads or when Key layout is turned on later (T:With).
 local function Build()
 
 local K = {}
 
--- Your forms, each a list: the first of it you have is the one to fight in (OPTS.keep), and the one on 1 2 3.
+-- In each form list, the first one you have is the form you fight in (OPTS.keep) and the one on 1 2 3.
 local CAT_FORM = { 768 }   -- Cat Form
 local BEAR_FORM = { 9634, 5487 }   -- Dire Bear Form, Bear Form
 local MOONKIN_FORM = { 24858 }   -- Moonkin Form
@@ -31,35 +28,30 @@ ns.Keys = K
 
 local SHOW = "#showtooltip"
 local FRIEND, Grows = Shy.Keys.FRIEND, Shy.Keys.Grows
--- A key means one thing in each form: the strike on R (Wrath, Maul, Claw), the heavy hit on E, what you keep up
--- on Q, the bear's area and the cat's finisher on T. Where a form has nothing for a key it casts nothing there
--- ("[stance:...] ;"), so a key never shifts you out of a form by casting a caster's spell.
+-- A form with nothing for a key casts nothing there ("[stance:...] ;"). So a key never shifts you out of a form
+-- by casting a caster's spell.
 local BEAR, CAT_STANCE = "[stance:{9634|5487}]", "[stance:{768}]"
 local MARK_FORMS = "/cast " .. BEAR .. " {99}; [stance:{768},known:{1822}] {1822}; " .. CAT_STANCE .. " ; "
 
--- Restoration heals first: out of a form its three heals stand where the others' three attacks do (Rejuvenation
--- on Q, Healing Touch on R, Regrowth on E), the attacks where the heals were; a bear's keys are everyone's.
+-- Restoration heals first, so its three heals take the three attack keys. A bear's keys stay the same as everyone's.
 local RENEW = { name = "Renew", role = "renew", what = "Rejuvenation. Demoralizing Roar as a bear, Rake as a cat",
 	SHOW, MARK_FORMS .. FRIEND .. " {774}" }
--- (Wrath until Regrowth comes at 12: before then Wrath is your strike, on R like every druid's.)
+-- Wrath until Regrowth comes at 12, so R is your strike like every druid's.
 local BIG = { name = "Big Heal", what = "Healing Touch, Wrath until 12. Maul as a bear, Claw as a cat",
 	SHOW, "/cast " .. BEAR .. " {6807}; " .. CAT_STANCE .. " {1082}; [known:{8936},@mouseover,help,nodead][known:{8936},help,nodead][known:{8936},@player] {5185}; {5176}" }
--- (Regrowth has no bear clause: pressed as a bear it shifts you out and heals.)
+-- Regrowth has no bear clause. Pressed as a bear, it shifts you out and heals.
 local HEAL = { name = "Heal", role = "heal", what = "Regrowth, Healing Touch until 12. As a bear it shifts you out to heal",
 	SHOW, Grows(8936, 5185) }
 local MARK = { name = "Mark", what = "Moonfire. Swipe as a bear, Ferocious Bite as a cat",
 	SHOW, "/cast " .. BEAR .. " {779}; [stance:{768},known:{1328618}] {1328618}; " .. CAT_STANCE .. " {1079}; {8921}" }
 local WRATH = { name = "Wrath", what = "Wrath", SHOW, "/cast {5176}" }
 local WILD_GROWTH = { name = "Wild Growth", what = "Wild Growth", SHOW, "/cast " .. FRIEND .. " {408120}" }
--- Balance: Hurricane is its area, on T; Insect Swarm its second damage over time, on G (Faerie Fire is on Shift + Q).
 local HURRICANE = { name = "Hurricane", what = "Hurricane", SHOW, "/cast " .. BEAR .. " ; " .. CAT_STANCE .. " ; {16914}" }
 local SWARM = { name = "Insect Swarm", what = "Insect Swarm", SHOW, "/cast " .. BEAR .. " ; " .. CAT_STANCE .. " ; {5570}" }
--- A build that never fights as a cat has no Cower on its B: Nature's Grasp alone, once Barkskin has Mouse 4.
 local GRASP = { name = "Escape", role = "escape", what = "Nature's Grasp once Barkskin has Mouse 4 (44)", SHOW, "/cast [known:{22812}] {16689}" }
 
 local JOBS = {
-	-- The fight, under the fingers that are free while you move. The strike is R's in every form, from level 1.
-	-- From Prowl a cat's R Pounces and its E Ravages, as a rogue's attack keys open from Stealth.
+	-- From Prowl a cat's R Pounces and its E Ravages, like a rogue's keys from Stealth.
 	{ name = "Strike", role = "strike", key = "R", asdf = "R", what = "Wrath. Maul as a bear, Claw as a cat (Pounce from Prowl)",
 		SHOW, "/cast [stance:{768},stealth,known:{9005}] {9005}; " .. BEAR .. " {6807}; " .. CAT_STANCE .. " {1082}; {5176}",
 		by = { resto = BIG } },
@@ -68,23 +60,21 @@ local JOBS = {
 			.. BEAR .. " ; [known:{2912}] {2912}", by = { resto = HEAL } },
 	{ name = "Mark", key = "Q", asdf = "Q", what = "Moonfire. Demoralizing Roar as a bear, Rake as a cat",
 		SHOW, MARK_FORMS .. "{8921}", by = { resto = RENEW } },
-	-- The bear's area and the cat's finisher; a cat's Rip waits here until Ferocious Bite comes at 24.
+	-- A cat's Rip sits here until Ferocious Bite comes at 24.
 	{ name = "Tear", key = "T", asdf = "T", what = "Swipe as a bear. Ferocious Bite as a cat, Rip until 24",
 		SHOW, "/cast " .. BEAR .. " {779}; [stance:{768},known:{1328618}] {1328618}; " .. CAT_STANCE .. " {1079}",
 		by = { resto = MARK, balance = HURRICANE } },
 	{ name = "Gore", key = "G", asdf = "W", what = "Rip as a cat, once Ferocious Bite has T. Primal Bite as a bear",
 		SHOW, "/cast [stance:{768},known:{1328618}] {1079}; [stance:{9634|5487},known:{407995}] {407995}",
 		by = { resto = WILD_GROWTH, balance = SWARM } },
-	-- (Prowl: a cat presses it before every pull, so it stands on an easy key.) A bear's Growl goes to what the
-	-- mouse is on first, as a tank picks up what breaks off.
+	-- A cat presses Prowl before every pull, so it gets an easy key. A bear's Growl goes to your mouseover first, so a
+	-- tank can pick up what breaks off.
 	{ name = "Hold", key = "Z", asdf = "Z", what = "Entangling Roots. Growl as a bear (what's under your mouse, or your target), Prowl as a cat",
 		SHOW, "/cast " .. CAT_STANCE .. " {5215}; [stance:{9634|5487},@mouseover,harm,nodead]" .. BEAR .. " {6795}; {339}" },
 	{ name = "Heal", role = "heal", key = "V", asdf = "V", what = "Regrowth, Healing Touch until 12. In a form it shifts you out to heal",
 		SHOW, Grows(8936, 5185), by = { resto = WRATH } },
-	-- What you pull with: Enrage as a bear, Tiger's Fury as a cat (free, so pressed every pull), Innervate out of form.
 	{ name = "Vigor", key = "X", asdf = "X", what = "Innervate. Enrage as a bear, Tiger's Fury as a cat",
 		SHOW, "/cast " .. BEAR .. " {5229}; [stance:{768},known:{5217}] {5217}; " .. CAT_STANCE .. " ; [known:{29166}] {29166}" },
-	-- Feral Charge's leap behind your target as a cat in a fight, once you have it; Dash otherwise.
 	{ name = "Move", key = "C", asdf = "C", what = "Travel Form, Aquatic Form in water. Feral Charge as a bear. Dash as a cat (its leap in a fight once you have it)",
 		SHOW, "/cast [stance:{768},combat,known:{1238122}] {1238122}; " .. CAT_STANCE .. " {1850}; [stance:{9634|5487},known:{1238122}] {1238122}; "
 			.. BEAR .. " ; [swimming] {1066}; {783}" },
@@ -92,58 +82,52 @@ local JOBS = {
 		SHOW, "/cast " .. FRIEND .. " {1126}" },
 	{ name = "Thorns", key = "SHIFT-5", asdf = "SHIFT-5", stay = true, what = "Thorns",
 		SHOW, "/cast " .. FRIEND .. " {467}" },
-	-- The thumb: what you answer with. The stop is on F (G with ASDF), beside the index finger: Mouse 5 is
-	-- too far to reach in a hurry, so it keeps only what is never hurried.
+	-- The stop sits beside the index finger on F (G with ASDF). Mouse 5 is too far to reach in a hurry, so it holds
+	-- only what's never urgent.
 	{ name = "Guard", key = "BUTTON4", asdf = "BUTTON4", what = "Barkskin (Nature's Grasp until 44). Frenzied Regeneration as a bear from 36",
 		SHOW, "/cast [stance:{9634|5487},known:{22842}] {22842}; [known:{22812}] {22812}; {16689}" },
-	-- A cat has no stop of its own: its F turns it into a bear, and F again Bashes.
 	{ name = "Stop", role = "stop", key = "F", asdf = "G", what = "Hibernate. Bash as a bear. As a cat it makes you a bear, so press it twice",
 		SHOW, "/cast [stance:{768},known:{9634}] {9634}; " .. CAT_STANCE .. " {5487}; " .. BEAR .. " {5211}; {2637}" },
 	{ name = "Swiftness", key = "SHIFT-BUTTON4", asdf = "SHIFT-BUTTON4", stay = true, what = "Nature's Swiftness",
 		SHOW, "/cast {17116}" },
 	{ name = "Tranquility", key = "SHIFT-BUTTON5", asdf = "SHIFT-BUTTON5", stay = true, what = "Tranquility",
 		SHOW, "/cast {740}", by = { cat = false, bear = false, feralpvp = false, balance = false } },
-	-- (A slip with this one turns every mob in reach on you: it never stands in on an easy key.)
+	-- A slip here turns every mob in reach on you, so it never sits on an easy key.
 	{ name = "Roar", key = "BUTTON5", asdf = "BUTTON5", stay = true, what = "Challenging Roar",
-		SHOW, "/cast {5209}", by = { balance = false, resto = false, cat = false, feralpvp = false } },   -- (a tank's)
-	-- The number row.
+		SHOW, "/cast {5209}", by = { balance = false, resto = false, cat = false, feralpvp = false } },
 	{ name = "Raise", role = "raise", key = "5", asdf = "5", stay = true, spare = "MULTIACTIONBAR4BUTTON5", what = "Revive, or Rebirth in a fight, on the dead friend under your mouse or your target, or the one you click next",
 		"#showtooltip {20484}", "/cast [combat,@mouseover,help,dead][combat,help,dead][combat,@none] {20484}; " .. Shy.Keys.DEAD .. " {437138}" },
-	-- With Shift: each key's rarer kin. A heal you cast between fights never stands in on an easy key: pressed in a
-	-- form it would shift you out.
+	-- stay keeps the between-fight heals off easy keys. Pressed in a form, they'd shift you out.
 	{ name = "Faerie Fire", key = "SHIFT-Q", asdf = "SHIFT-Q", stay = true, what = "Faerie Fire (in any form)",
 		SHOW, "/cast {770}" },
 	{ name = "Shifting Power", key = "SHIFT-E", asdf = "SHIFT-E", what = "Shifting Power: Energy for a cat",
 		SHOW, "/cast {1322605}" },
-	-- Restoration's Swiftmend stands on the key Wild Growth comes to at 40, and goes home then.
+	-- Swiftmend sits on G until Wild Growth takes that key at 40. Then it moves to Shift + R.
 	{ name = "Swiftmend", key = "SHIFT-R", asdf = "SHIFT-R", early = "G", asdfEarly = "W", stay = true, what = "Swiftmend",
 		SHOW, "/cast " .. FRIEND .. " {18562}" },
 	{ name = "Renew", role = "renew", key = "SHIFT-T", asdf = "SHIFT-T", stay = true, what = "Rejuvenation",
-		SHOW, "/cast " .. FRIEND .. " {774}", by = { resto = false } },   -- (Restoration's is on Q)
+		SHOW, "/cast " .. FRIEND .. " {774}", by = { resto = false } },   -- Restoration's is on Q
 	{ name = "Touch", key = "SHIFT-F", asdf = "SHIFT-G", stay = true, what = "Healing Touch",
-		SHOW, "/cast " .. FRIEND .. " {5185}", by = { resto = false } },   -- (Restoration's is on R)
-	-- (Remove Curse on the key a mage's is on.)
+		SHOW, "/cast " .. FRIEND .. " {5185}", by = { resto = false } },   -- Restoration's is on R
+	-- Remove Curse sits on the same key as a mage's.
 	{ name = "Uncurse", role = "uncurse", key = "SHIFT-G", asdf = "SHIFT-W", stay = true, what = "Remove Curse",
 		SHOW, "/cast " .. FRIEND .. " {2782}" },
 	{ name = "Escape", role = "escape", key = "B", asdf = "B", what = "Cower as a cat. Nature's Grasp once Barkskin has Mouse 4 (44)",
 		SHOW, "/cast [stance:{768},known:{8998}] {8998}; [known:{22812}] {16689}", by = { bear = GRASP, balance = GRASP, resto = GRASP } },
-	-- (Shift + D is a strafe key with Shift held, and a cure drops your form: in a form it does nothing.)
+	-- A cure drops your form, and Shift + D strafes with Shift held. So in a form it does nothing.
 	{ name = "Poison", key = "SHIFT-D", asdf = "SHIFT-D", stay = true, what = "Abolish Poison, out of a form. Cure Poison until 26",
 		SHOW, (Grows(2893, 8946):gsub("%[", "[noform,")) },
 }
--- With Shift on the bottom row: what your bags hold, the best of it you can use.
-Shy.Keys.People(JOBS)   -- (Shift + 1 and 2: what your people alone can do)
+Shy.Keys.People(JOBS)   -- racials, on Shift + 1 and 2
 Shy.Keys.Carried(JOBS, { drink = true, stone = true, potion = Shy.Keys.MANA })
--- What you press now and then, on Shift + 6 to = (the first free, kept from then on), the most used first. Track
--- Humanoids works in Cat Form alone, so it is a cat's; Gift of the Wild is for a group, with its berries.
+-- Shift + 6 to =, most used first. Track Humanoids works only in Cat Form, so only the cat builds get it.
 Shy.Keys.Utility(JOBS, {
 	{ name = "Track Humanoids", spells = { 5225 }, by = { bear = false, balance = false, resto = false } },
 	{ name = "Soothe Animal", spells = { 9901, 8955, 2908 } },
 	{ name = "Gift of the Wild", spells = { 21850, 21849 } },
 	{ name = "Moonglade", what = "Teleport: Moonglade", spells = { 18960 } },
 })
--- 1 2 3: your forms, each the spell itself on the left flyout, beside the game's own bar of them: Bear, Cat and
--- Travel Form, Moonkin Form third for Balance.
+-- Your forms go on 1 2 3 as the spells themselves, on the left flyout beside the game's stance bar.
 do
 	local bear, cat = { name = "Bear Form", unpack(BEAR_FORM) }, { name = "Cat Form", unpack(CAT_FORM) }
 	Shy.Keys.Stays(JOBS, { plain = { bear, cat, { name = "Travel Form", unpack(TRAVEL_FORM) } },
@@ -151,13 +135,12 @@ do
 end
 K.JOBS = JOBS
 
--- How to fight, by level and build. The plain brackets are the cat's way (the build for questing alone); the
--- others take over from the level they begin. A key answers by form, so a step says which ability it means (as:
--- text of that clause of its macro, the spell's own "{id}", or a cat's stance where what it casts grows).
+-- How to fight by level and build. The plain brackets are the cat build, for questing alone. The others take over
+-- from their first level. A key acts by form, so a step's `as` says which ability it means. That's text from the
+-- macro's clause, the spell's "{id}", or a cat's stance where the spell grows.
 local CAT, FRIEND_HEAL = "stance:{768}", "@mouseover"
 local AFTER = { "Heal", "after, out of bear" }
 local BETWEEN = { "Heal", "between fights" }
--- A bear's steps.
 local ENRAGE, DEMO, SWIPE, MAUL = { "Vigor", "as you pull", as = "{5229}" }, { "Mark", "on 2+ enemies", as = "{99}" },
 	{ "Tear", "on 2+ enemies", as = "{779}" }, { "Strike", as = "{6807}" }
 local BASH, CHARGE = { "Stop", "if it casts", as = "{5211}" }, { "Move", "to charge in", as = "{1238122}" }
@@ -168,7 +151,6 @@ local BEAR_PACK_LATE = { ENRAGE, DEMO, SWIPE, MAUL, { "Stop", "if one casts", as
 local BEAR_PACK_CHARGE = { CHARGE, ENRAGE, DEMO, SWIPE, MAUL, { "Stop", "if one casts", as = "{5211}" }, REGEN, GROWL }
 local BASH_PACK = { CHARGE, ENRAGE, { "Stop", "to stop a caster", as = "{5211}" }, DEMO, SWIPE, MAUL }
 local BASH_PACK_LATE = { CHARGE, ENRAGE, { "Stop", "to stop a caster", as = "{5211}" }, DEMO, SWIPE, MAUL, REGEN }
--- A cat's steps (from Prowl R Pounces and E Ravages; a cat's F makes it a bear, and F again Bashes).
 local PROWL, CLAW = { "Hold", "to sneak in", as = "{5215}" }, { "Strike", "to build points", as = "{1082}" }
 local FURY, RAKE = { "Vigor", "as you open", as = "{5217}" }, { "Mark", "keep it up", as = "{1822}" }
 local SHRED, BITE = { "Heavy", "to open, from behind", as = "{5221}" }, { "Tear", "at 5 points", as = CAT }
@@ -179,7 +161,7 @@ local CAT_BLEED = { PROWL, FURY, SHRED, RAKE, CLAW, BITE, RIP, { "Move", "if it 
 local CAT_RAVAGE = { PROWL, FURY, { "Heavy", "to open, from behind", as = "{6785}" }, RAKE, CLAW, BITE, RIP, CAT_BASH, BETWEEN }
 local CAT_LATE = { PROWL, FURY, { "Heavy", "to open, from behind", as = "{6785}" }, RAKE, CLAW, BITE, RIP,
 	{ "Shifting Power", "low on Energy" }, { "Move", "if it runs", as = CAT }, BETWEEN }
--- A tank's: Faerie Fire works in bear form and pulls from range.
+-- Faerie Fire works in bear form and pulls from range.
 local PULL, LACERATE = { "Faerie Fire", "to pull" }, { "Heavy", "keep it stacked", as = "{1328617}" }
 local TANK = { PULL, CHARGE, ENRAGE, { "Mark", "keep it up", as = "{99}" }, LACERATE, MAUL, BASH, AFTER }
 local TANK_LATE = { PULL, CHARGE, ENRAGE, { "Mark", "keep it up", as = "{99}" }, LACERATE, PRIMAL, MAUL, REGEN, BASH }
@@ -189,7 +171,6 @@ local TANK_PACK_ROAR = { CHARGE, ENRAGE, SWIPE, { "Mark", "keep it up", as = "{9
 	{ "Hold", "on one that's off you", as = "{6795}" }, MAUL, { "Roar", "if all run for the healer" } }
 local TANK_PACK_LATE = { CHARGE, ENRAGE, SWIPE, { "Mark", "keep it up", as = "{99}" }, { "Heavy", "on the toughest one", as = "{1328617}" },
 	PRIMAL, { "Hold", "on one that's off you", as = "{6795}" }, MAUL, { "Roar", "if all run for the healer" }, REGEN }
--- Balance's (its T is Hurricane, its G Insect Swarm).
 local CASTER_PACK = { { "Hold", "on the second one", as = "{339}" }, { "Mark", "on each enemy", as = "{8921}" },
 	{ "Stop", "on a beast", as = "{2637}" }, { "Strike", as = "{5176}" }, { "Heal", "under half health" } }
 local SWARM_PACK = { { "Hold", "on the second one", as = "{339}" }, { "Mark", "on each enemy", as = "{8921}" },
@@ -206,8 +187,6 @@ local MOON_BARK = { { "Heavy", "to pull", as = "{2912}" }, { "Mark", "keep it up
 local MOON_PACK = { { "Hold", "on the second one", as = "{339}" },
 	{ "Mark", "on each enemy", as = "{8921}" }, { "Hurricane", "on 3+ enemies" }, { "Strike", as = "{5176}" },
 	{ "Heal", "under half, out of form" } }
--- Restoration's (Renew on Q, Big Heal on R, Heal on E, Mark on T: a bear's on the same keys as everyone's; E as a
--- bear is Regrowth, which shifts you out to heal).
 local MEND = { ENRAGE, { "Renew", "keep it up", as = "{99}" }, { "Big Heal", as = "{6807}" }, BASH, AFTER }
 local MEND_BEAR = { ENRAGE, { "Renew", "on 2+ enemies", as = "{99}" }, { "Big Heal", as = "{6807}" }, AFTER }
 local MEND_PACK = { ENRAGE, { "Renew", "on 2+ enemies", as = "{99}" }, { "Mark", "on 2+ enemies", as = "{779}" },
@@ -240,8 +219,7 @@ local PLAY = {
 	{ from = 50, tip = "Fights are short now. Regrowth between them saves you from eating, and Innervate gives you mana back.",
 		single = CAT_LATE, cleave = BEAR_PACK_CHARGE },
 
-	-- Feral bear: a bear all the way, the group's tank.
-	{ from = 20, build = "bear", tip = "You stay a bear. Faerie Fire to pull, Feral Charge in, Enrage, Maul and Swipe, and Growl back what goes for a friend.",
+	{ from = 20, build = "bear", tip = "You stay a bear. Faerie Fire to pull, then Feral Charge in. Enrage, Maul and Swipe. Growl back what hits a friend.",
 		single = { PULL, CHARGE, ENRAGE, { "Mark", "keep it up", as = "{99}" }, MAUL, BASH, AFTER },
 		cleave = { CHARGE, ENRAGE, SWIPE, { "Mark", "keep it up", as = "{99}" }, { "Hold", "on one that's off you", as = "{6795}" }, MAUL } },
 	{ from = 25, build = "bear", tip = "Lacerate bleeds and builds threat. Stack it on what you're holding, and Maul with the rage left over.",
@@ -253,7 +231,6 @@ local PLAY = {
 	{ from = 50, build = "bear", tip = "You can take whole camps. Charge in, Swipe them down and keep Lacerate on the toughest one.",
 		single = TANK_LATE, cleave = TANK_PACK_LATE },
 
-	-- Feral PvP: the cat's way, with Feral Charge and a longer Bash from the start.
 	{ from = 20, build = "feralpvp", tip = "Fight as a cat. When a pack or a caster comes at you, go bear, Feral Charge in and Bash.",
 		single = CAT_FIRST, cleave = BASH_PACK },
 	{ from = 24, build = "feralpvp", tip = "Rake, Ferocious Bite and Tiger's Fury come now. Keep Rake bleeding, and spend five points on a Bite, or on Rip if it's tough.",
@@ -267,7 +244,6 @@ local PLAY = {
 	{ from = 50, build = "feralpvp", tip = "Fights are short now. Regrowth between them saves you from eating, and Innervate gives you mana back.",
 		single = CAT_LATE, cleave = BASH_PACK_LATE },
 
-	-- Balance: a caster all the way.
 	{ from = 10, build = "balance", tip = "Wrath from range, keep Moonfire on, and root it when it reaches you. You drink a lot, so pull one at a time.",
 		single = { { "Strike", "to pull, and in between", as = "{5176}" }, { "Mark", "keep it up", as = "{8921}" },
 			{ "Hold", "when it reaches you", as = "{339}" }, { "Heal", "under half health" } },
@@ -287,7 +263,6 @@ local PLAY = {
 	{ from = 50, build = "balance", tip = "Most things die before they reach you now. Innervate when you're low and keep pulling.",
 		single = MOON_BARK, cleave = MOON_PACK },
 
-	-- Restoration: a healer, who fights alone as a bear to save mana.
 	{ from = 1, build = "resto", tip = "Wrath and Moonfire do the killing. Rejuvenation keeps you up, and you drink between fights.",
 		single = { { "Big Heal", "to pull, and in between", as = "{5176}" }, { "Mark", "keep it up", as = "{8921}" },
 			{ "Renew", "when you're hit", as = FRIEND_HEAL }, { "Heal", "under half health" } },
@@ -312,14 +287,13 @@ local PLAY = {
 K.PLAY = PLAY
 
 local OPTS = {
-	forms = 4, plain = true,                 -- cat, tree, bear and moonkin each turn the main bar's page
-	knows = 5176,                            -- Wrath: a druid's from level 1
+	forms = 4, plain = true,                 -- cat, tree, bear and moonkin each switch the main bar's page
+	knows = 5176,                            -- Wrath, which every druid has from level 1
 	stances = "Bear Form, Cat Form and Travel Form; Moonkin Form for Balance",
-	-- 1 2 3: the forms you fight and travel in, wherever the stance bar has them.
-	-- The form to fight in: a cat, a bear (Dire Bear once you have it) or a moonkin; a healer stays as they are.
+	-- The form each build fights in. A healer has none and stays as they are.
 	keep = { cat = CAT_FORM, feralpvp = CAT_FORM, bear = BEAR_FORM, balance = MOONKIN_FORM },
 	keeps = "form",
-	-- A form a key only passes through (a cat's stop makes it a bear) is not what the key is for.
+	-- Bear forms that a key only passes through, like a cat's stop, don't count as what the key casts.
 	shifts = { [5487] = true, [9634] = true },
 	build = Shy.Keys.Build,
 	play = PLAY,
@@ -343,7 +317,6 @@ function K.List()
 	return Shy.Keys.List(JOBS, OPTS, T) .. "\n\nA heal goes to the friend under your mouse, or your target, or you."
 end
 
--- From login on, a job comes to its key when you learn it, the bags' keys follow the bags and the layout your build.
 function ns.SetupKeys()
 	Shy.Keys.Watch(T, JOBS, OPTS)
 end

@@ -446,7 +446,7 @@ UI.Pull.On(function(f)
 	if not (f.shyHoverFrame and f.pressed and not f.dragging) then return end
 	f.dragging = true
 	if not f.kept then Keep(f) end
-	f.placed, f.under = true, nil
+	f.placed, f.under = true, false
 	f:StartMoving()
 end)
 
@@ -531,7 +531,7 @@ local function Build()
 	f:SetScript("OnMouseUp", function(self, button)
 		if button ~= "LeftButton" then return end
 		local dragged = self.dragging
-		self.pressed, self.dragging = nil, false
+		self.pressed, self.dragging = false, false
 		if not dragged then
 			Keep(self)
 			return
@@ -549,7 +549,7 @@ local function Build()
 		if self.rising then
 			self.rising = self.rising + elapsed
 			self:SetAlpha(math.min(1, self.rising / FADE))
-			if self.rising >= FADE then self.rising = nil end
+			if self.rising >= FADE then self.rising = false end
 		end
 		-- An owner hidden under the mouse fires no OnLeave, so close when it stops being visible. (One kept by its
 		-- owner's click, opts.pin, goes with its owner too: a map's pin, once the map is shut.)
@@ -2573,7 +2573,7 @@ local function Place(f, to, opts, width)
 	local ratio = dock and unit or opts.scale or 1
 	f:SetScale(ratio)
 	f:ClearAllPoints()
-	f.under, f.cursorAt = nil, nil
+	f.under, f.cursorAt = false, false
 	-- A kept hover on the same dock: stack under it, unless it was dragged off somewhere.
 	if dock and kept and kept ~= f and kept:IsShown() and kept.dock == dock and not kept.placed then
 		f:SetPoint(kept.side == "LEFT" and "TOPRIGHT" or "TOPLEFT", kept, kept.side == "LEFT" and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, -2)
@@ -2697,7 +2697,7 @@ local function Alone(f)
 	for _, other in pairs(beside) do
 		if other.of == f then
 			other:Hide()
-			other.content, other.of = nil, nil
+			other.content, other.of = false, false
 		end
 	end
 end
@@ -2722,7 +2722,7 @@ function Hover.Show(by, content, opts)
 	-- A click keeps it up only where that was asked for, and while pinning is on (or its owner keeps it: opts.pin).
 	wing.pins = (opts.pin == true or (Hover.pinning and opts.keep == true)) and wing.keeps
 	wing.kept, wing.lingering, wing.away = false, false, 0
-	wing.placed, wing.pressed, wing.dragging = nil, nil, false
+	wing.placed, wing.pressed, wing.dragging = false, false, false
 	-- A hover that can't be kept takes no mouse: it may cover the next thing to click.
 	wing:EnableMouse(wing.keeps)
 	wing:SetWidth(width)
@@ -2738,13 +2738,15 @@ function Hover.Show(by, content, opts)
 	return wing
 end
 
+-- A hover frame clears its fields to false, not nil. A key set to nil is added back at the next show, and that
+-- can make Lua rebuild the frame's whole table.
 function Hover.Close(f)
 	f = f or wing
 	if not f then return end
 	local was = f.kept
 	f:Hide()
 	Alone(f)
-	f.content, f.kept, f.lingering = nil, false, false
+	f.content, f.kept, f.lingering = false, false, false
 	if f == wing then
 		generation = generation + 1
 		owner = nil
@@ -2862,7 +2864,7 @@ function Hover.Beside(index, content, opts)
 	if not content or not (of and of:IsShown()) then
 		if f then
 			f:Hide()
-			f.content, f.of = nil, nil
+			f.content, f.of = false, false
 		end
 		return nil
 	end
@@ -2888,7 +2890,7 @@ function Hover.Beside(index, content, opts)
 	else
 		f:SetPoint("TOPLEFT", to, "TOPRIGHT", gap, 0)
 	end
-	f.rising = of.rising   -- fades in with its host
+	f.rising = of.rising or false   -- fades in with its host
 	f:SetAlpha(of.rising and of:GetAlpha() or 1)
 	Stack(f)
 	f:Show()
@@ -2902,7 +2904,7 @@ function Hover.Stay(id, content, opts)
 		if f and f:IsShown() then
 			Alone(f)
 			f:Hide()
-			f.content = nil
+			f.content = false
 		end
 		return nil
 	end

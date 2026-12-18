@@ -5,7 +5,6 @@ local T = ns.T
 
 ns.RefreshOptions = Shy.Settings.Refresh
 
--- The prices on your market, in a few words.
 local function Standing()
 	if ns.Scan.State() then return "scanning" end
 	local count = ns.Book.Count()
@@ -16,7 +15,7 @@ end
 
 local function CanScan() return ns.Scan.CAN end
 
--- Space, and its hint on the Post button.
+-- Sets the Space key and its hint on the Post button.
 local function Keys()
 	ns.SellKeys()
 	ns.Window.Stale()
@@ -33,7 +32,7 @@ T:Settings({
 		desc = "One window to buy, sell, watch your auctions and find farms. Turn it off to get the game's back." },
 	{ key = "spacePosts", label = "Space posts", sub = true, words = "spacebar key sell stack skip",
 		enabled = function() return T.db.window end, apply = Keys,
-		desc = "On the Sell tab, Space posts your next stack. It skips one a vendor pays more for." },
+		desc = "On the Sell tab, Space posts your next stack. It skips stacks a vendor pays more for." },
 	{ key = "floor", label = "Lowest undercut", sub = true, min = 50, max = 90, step = 5, words = "floor minimum undercut price sell market",
 		enabled = function() return T.db.window end, apply = function() ns.Window.Stale() end,
 		format = function(v) return ("%d%% of market"):format(v) end,
@@ -41,12 +40,12 @@ T:Settings({
 	{ key = "undercut", label = "Undercut by", sub = true, min = 0, max = 10, step = 1, words = "undercut price sell cheapest",
 		enabled = function() return T.db.window end, apply = function() ns.Window.Stale() end,
 		format = function(v) return v == 0 and "a coin" or ("%d%%"):format(v) end,
-		desc = "How far under the cheapest Sell prices you. The least is one coin." },
+		desc = "How far under the cheapest price you post. The least is one coin." },
 	{ key = "duration", label = "Post for", sub = true, words = "duration length hours time sell",
 		enabled = function() return T.db.window end, apply = function() ns.Window.Stale() end,
 		items = { { value = 1, text = AUCTION_DURATION_ONE }, { value = 2, text = AUCTION_DURATION_TWO },
 			{ value = 3, text = AUCTION_DURATION_THREE } },
-		desc = "How long your auctions stay up. A pick on the Sell tab changes it too." },
+		desc = "How long your auctions stay up. Picking one on the Sell tab changes it too." },
 	{ key = "deals", label = "Deals at", sub = true, min = 5, max = 50, step = 5, words = "deal cheap bargain under market buy",
 		enabled = function() return T.db.window end, apply = function() ns.Window.Stale() end,
 		format = function(v) return ("%d%% under market"):format(v) end,
@@ -59,7 +58,7 @@ T:Settings({
 		desc = "An item's tooltip shows its market price and what your stack is worth." },
 	{ key = "autoScan", label = "Scan when it opens", shown = CanScan, words = "auto automatic",
 		desc = "Opening the auction house reads every price there, as often as the server allows." },
-	{ label = "Market prices", button = "Scan now", shown = CanScan, says = Standing, words = "scan refresh update",
+	{ id = "scan", label = "Market prices", button = "Scan now", shown = CanScan, says = Standing, words = "scan refresh update",
 		enabled = function() return ns.Scan.IsOpen() and not ns.Scan.State() end,
 		run = function()
 			local ok, why = ns.Scan.Full()
@@ -69,5 +68,5 @@ T:Settings({
 			:format(ns.Scan.K.EVERY / 60) },
 })
 
--- A scan begins or ends, the auction house opens or closes: the scan's row reads again.
+-- When a scan starts or ends, or the auction house opens or closes, the scan row refreshes.
 Shy:On("SHY_AUCTION", function() Shy.Settings.Refresh() end)

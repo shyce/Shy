@@ -170,15 +170,36 @@ function L.Age()
 end
 
 -- Roles: the ticks the Group Finder shows on your own listing. The game keeps them.
+-- GetRoles still says the old roles for a moment after SetRoles. What you set is held as the truth until the game
+-- tells of its roles (LFG_LIST_ROLE_UPDATE) or ROLE_HOLD seconds pass: then the game's word counts again.
+local ROLE_HOLD = 5
+local held = { roles = nil, at = 0 }
 
-local function Write(roles)
-	C_LFGListRoles.SetRoles({ tank = roles.tank or false, healer = roles.healer or false, dps = roles.dps or false })
-end
-
-function L.Roles()
+local function Game()
 	local roles = C_LFGListRoles.GetRoles()
 	if not roles or issecretvalue(roles) then return { tank = false, healer = false, dps = false } end
 	return { tank = roles.tank or false, healer = roles.healer or false, dps = roles.dps or false }
+end
+
+local function Write(roles)
+	local set = { tank = roles.tank or false, healer = roles.healer or false, dps = roles.dps or false }
+	held.roles, held.at = set, GetTime()
+	C_LFGListRoles.SetRoles({ tank = set.tank, healer = set.healer, dps = set.dps })
+	-- (Should the game never say, its roles show again once the hold runs out.)
+	C_Timer.After(ROLE_HOLD, ns.Changed)
+end
+
+function L.Roles()
+	if held.roles and GetTime() - held.at < ROLE_HOLD then
+		return { tank = held.roles.tank, healer = held.roles.healer, dps = held.roles.dps }
+	end
+	held.roles = nil
+	return Game()
+end
+
+-- The game told of its roles: it is believed again. (Ticked in the game's own window too.)
+local function RolesCame()
+	held.roles = nil
 end
 
 -- The one role ticked; nil when none or several.
@@ -346,7 +367,9 @@ function L.Init()
 	events:RegisterEvent("LFG_LIST_ROLE_UPDATE")
 	events:RegisterEvent("LFG_LIST_AVAILABILITY_UPDATE")
 	events:SetScript("OnEvent", function(_, event, created)
-		if event == "LFG_LIST_ACTIVE_ENTRY_UPDATE" and created == true then
+		if event == "LFG_LIST_ROLE_UPDATE" then
+			RolesCame()
+		elseif event == "LFG_LIST_ACTIVE_ENTRY_UPDATE" and created == true then
 			Adopt()
 		elseif event == "LFG_LIST_ENTRY_CREATION_FAILED" then
 			T:Print("couldn't list your group. Try again in a moment.")

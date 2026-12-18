@@ -1,8 +1,5 @@
--- Auctions: three figures (what you have on the auction house, how many are undercut, what sold today), Check undercuts
--- and one-click Cancel undercut, then your listings: each price and whether it is the cheapest or undercut (by what your
--- last scan or search saw), time left as a bar, Cancel.
--- An auction can't be reposted in place: one cancelled (its deposit lost) or run out comes back by mail, and is posted
--- again from Sell once you have it, so an undercut row says which to do. Sold ones say the gold is in your mail.
+-- Auctions page: your listings with undercut checks and cancelling. An auction can't be reposted in place.
+-- A cancelled one (deposit lost) or an expired one comes back by mail, to be posted again from Sell.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -17,13 +14,13 @@ local page, figures, listWell, scroll, list
 local mine = {}
 local checkQueue, checkTotal, checking = {}, 0, false
 
--- Your listings, with what the book says of each: { id, item, key, quantity, unit, sold, left, buyout, under }.
+-- Your listings, with what the book says about each: { id, item, key, quantity, unit, sold, left, buyout, under }.
 local function Read()
 	wipe(mine)
 	for _, a in ipairs(C_AuctionHouse.GetOwnedAuctions() or {}) do
 		local item = a.itemKey and a.itemKey.itemID
 		if item and not issecretvalue(item) and a.buyoutAmount and not issecretvalue(a.buyoutAmount) then
-			-- The auction house gives a listing's price each; a sale's, the whole of it.
+			-- The auction house gives a listing's price per item, but a sale's price for the whole stack.
 			local quantity = math.max(1, a.quantity or 1)
 			local sold = a.status == Enum.AuctionStatus.Sold
 			local unit = sold and math.floor(a.buyoutAmount / quantity + 0.5) or a.buyoutAmount
@@ -36,7 +33,6 @@ local function Read()
 			mine[#mine + 1] = entry
 		end
 	end
-	-- Undercut first, then the rest by time left, sold last.
 	table.sort(mine, function(a, b)
 		if a.sold ~= b.sold then return b.sold end
 		if (a.under ~= nil) ~= (b.under ~= nil) then return a.under ~= nil end
@@ -109,7 +105,7 @@ local function Figure(parent)
 	return f
 end
 
--- Made in two steps, the figures then the list, so the window can make it in turns while another page is up.
+-- Built in two steps, the figures then the list, so the window can build it in turns while another page is up.
 local Steps = {
 	function(frame)
 		page = frame
@@ -138,11 +134,9 @@ local Steps = {
 		list = P.List(scroll, { height = L.row, spark = false, click = function(row)
 			if not row.id then return end
 			T:Find(row.id)
-			ns.Window.Aim()   -- (on a gamepad: onto the item on Buy, the row gone with its page)
+			ns.Window.Aim()   -- on a gamepad: moves to the item on Buy, since the row left with its page
 		end })
 		page:SetScript("OnShow", function() ns.Owned() end)
-		-- The gamepad's keys on the page: A finds the item on Buy, X cancels the auction the pad is on, Y the next
-		-- one undercut.
 		local function Cancel(at)
 			local b = at and (at.cancel or (at:GetParent() and at:GetParent().cancel == at and at))
 			return b and b:IsVisible() and not b.off and b or nil
@@ -165,7 +159,6 @@ local function Build(frame)
 	for _, step in ipairs(Steps) do step(frame) end
 end
 
--- A row's own pieces: time left as a bar, Cancel.
 local function Dress(row)
 	if row.cancel then return end
 	row.bar = CreateFrame("Frame", nil, row)
@@ -284,7 +277,7 @@ local function Count()
 end
 
 ns.AddPage({ key = "auctions", label = "Auctions", order = 3, Steps = Steps, Build = Build, Draw = Draw, Count = Count })
--- (Exposed for inspection.)
+-- For tests.
 ns.AuctionsPage = { Parts = function() return list, figures end, CheckUndercuts = CheckUndercuts, CancelNextUndercut = CancelNextUndercut }
 
 local events = CreateFrame("Frame")

@@ -1,22 +1,19 @@
--- What to sell at a vendor: everything in your bags you most likely want gone, each with why, ready for the vendor
--- window's sell page (ShySkin's) to show and sell in one press. Read from make room's list (Room.lua: junk, plain
--- materials, outgrown bound gear) and from unbound gear ShyGear calls no use to you, priced by the family's prices
--- (Shy.Price: the vendor's, and what the auction house pays less its cut):
+-- What to sell at a vendor, each with a reason, for the vendor window's sell page to show and sell in one press.
+-- Built from make room's list (Room.lua) and unbound gear ShyGear calls no use to you. Priced by Shy.Price.
 --   junk       grey items and what is left of finished quests                                   checked
 --   outgrown   bound gear ShyGear rates worse or that you can't use                              checked
 --   plain      materials and unbound gear the auction house pays no more for than a vendor (or no price) checked
 --   house      what the auction house pays more for than a vendor: listed to see, not sold unless ticked unchecked
 --   misc       everything else in your bags a vendor buys, and what you kept                    unchecked
--- What you untick is kept and remembered: it isn't offered again for ten levels, then it is asked about again; kept
--- at the highest level, it is kept for good. Ticking it again lets it go. Kept, it waits under misc.
+-- What you untick is kept for AGAIN levels, then offered again. Kept at the highest level, it's kept for good.
 --   T:SaleList()            { groups = { { key, rows = { row } } }, count, value } (checked ones counted); a row:
 --                           { id, name, quality, icon, link, count, value (the vendor's, all of it), house (the
 --                           house's, all of it, less its cut, or nil), auctionable (the auction house takes it),
 --                           best ("vendor" | "auction": where it fetches more), why, checked, kind,
 --                           slots = { { bag, slot } } }
 --   T:SaleCheck(id, on)     ticked or not (unticking what is checked by default keeps it)
---   T:Sell(rows)            sells those rows' stacks at the vendor, a few a second (the first at once): the count
---   T:Selling()             how a sale stands: nil, or { done, of }
+--   T:Sell(rows)            sells those rows' stacks, a few a second (the first at once). Returns how many
+--   T:Selling()             the sale's progress: nil, or { done, of }
 
 local ADDON, ns = ...
 local T = ns.T
@@ -44,7 +41,7 @@ local sale                       -- { queue, at, done, of, value } while selling
 local function Level() return UnitLevel("player") or 1 end
 local function Top() return GetMaxLevelForPlayerExpansion() end
 
--- Kept and not yet due to be asked about again.
+-- Kept, and not yet due to be asked about again.
 local function Kept(id)
 	local at = T.db.keptFromSale[id]
 	if at == true then return true end
@@ -54,7 +51,7 @@ end
 local function Vendor(id) return Price and Price.Vendor(id) or nil end
 local function House(id, count) return Price and Price.Fetch(id, count) or nil end
 
--- ShyGear's word on gear: its verdict's kind ("worse", "cant", "upgrade", ...), or nil.
+-- ShyGear's verdict on gear. Returns its kind ("worse", "cant", "upgrade", ...), or nil.
 local function Verdict(link)
 	local gear = Shy.addons.Gear
 	if not (gear and gear.Judge and link) then return nil end
@@ -62,7 +59,7 @@ local function Verdict(link)
 	return ok and type(verdict) == "table" and verdict.kind or nil
 end
 
--- A row for an item, or its stack added to the row it has.
+-- Makes a row for an item, or adds its stack to the row it already has.
 local function Add(rows, info, bag, slot, sell, more)
 	local id = info.itemID
 	local r = rows[id]
@@ -78,7 +75,7 @@ local function Add(rows, info, bag, slot, sell, more)
 	return r
 end
 
--- Unbound gear ShyGear calls no use to you, anywhere in your ordinary bags: [id] = row.
+-- Unbound gear ShyGear calls no use to you, anywhere in your ordinary bags. Added to rows as [id] = row.
 local function LooseGear(rows)
 	for bag = BAGS[1], ORDINARY do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -96,7 +93,7 @@ local function LooseGear(rows)
 	end
 end
 
--- Everything else a vendor buys, in every bag you carry: [id] = row, under misc. Never quest items.
+-- Everything else a vendor buys, in every bag you carry. Added to rows as [id] = row, under misc. Never quest items.
 local function Rest(rows, taken)
 	for bag = BAGS[1], BAGS[2] do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -116,7 +113,7 @@ end
 
 function Sellout.List()
 	local rows = {}
-	-- Make room's list: junk (1), plain materials (2), outgrown bound gear (3); a row an item.
+	-- Make room's list: junk (1), plain materials (2), outgrown bound gear (3). One row per item.
 	for _, e in ipairs(ns.Room and ns.Room.List() or {}) do
 		local r = rows[e.id]
 		if not r then
@@ -142,11 +139,10 @@ function Sellout.List()
 			if Price and Price.Better(r.value, r.house) == "auction" then
 				r.kind, r.why = "house", "worth listing"
 			elseif r.gear and not r.house then
-				-- Unbound gear with no price yet: worth a look at the auction house before a vendor has it.
 				r.kind, r.why = "house", "no auction price yet"
 			else
 				r.kind = "plain"
-				r.why = r.house and "the auction pays no more"
+				r.why = r.house and "the auction house pays no more"
 					or (r.gear == "cant" and "you can't use it" or r.gear and "worse than what you wear" or "no market for it")
 			end
 		end
@@ -176,8 +172,7 @@ function Sellout.List()
 	return out
 end
 
--- Ticked or not. Unticking what a vendor would have by default keeps it, remembered: for ten levels, for good at the
--- highest level. Ticking it again lets it go. Ticking what isn't ticked by default remembers nothing.
+-- Unticking what is checked by default keeps it (Kept). Ticking what isn't checked by default remembers nothing.
 function Sellout.Check(id, on, kind)
 	ticked[id] = on and true or false
 	if kind == "house" or kind == "misc" then return end
@@ -188,7 +183,7 @@ function Sellout.Check(id, on, kind)
 	end
 end
 
--- A visit ended: what was ticked by hand is forgotten (what was kept stays kept).
+-- The visit ended. Hand ticks are forgotten. What was kept stays kept.
 function Sellout.Forget()
 	wipe(ticked)
 end

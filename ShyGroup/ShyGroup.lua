@@ -298,8 +298,9 @@ function T:WindowOpen()
 	return ns.char ~= nil and ns.char.open == true
 end
 
--- Another addon asks for a group: for a dungeon, by instance map ID, or for something of its own
--- (ShyQuest's group quests: `want` = { name, quest, zone, size }), as a run named after it.
+-- Another addon asks for a group: for a dungeon, by instance map ID, or for a quest (ShyQuest: `want` = { name,
+-- quest, zone, zones, size, level, minLevel }), as a run named after it. A quest's run is listed under its zone in
+-- the Group Finder, where people look for its quests; a custom run only where the Group Finder lists no such zone.
 Shy:On("SHY_GROUP_WANTED", function(map, want)
 	if not ns.Window or T.asleep then return end
 	local run = ns.Run.Get()
@@ -307,11 +308,9 @@ Shy:On("SHY_GROUP_WANTED", function(map, want)
 	if d then
 		if not run or run.key ~= d.key then ns.Run.Start(d.key) end
 	elseif want and want.name then
-		if not run or run.key ~= "custom" or run.name ~= want.name then
-			ns.Run.Start("custom", want.name)
-			run = ns.Run.Get()
-			if want.size and want.size > 1 then run.size = want.size end
-		end
+		local zone = ns.Data.ZoneNamed(want.zones or { want.zone })
+		local key = zone and zone.key or "custom"
+		if not run or run.key ~= key or run.name ~= want.name then ns.Run.Start(key, want.name, want) end
 	else
 		return
 	end

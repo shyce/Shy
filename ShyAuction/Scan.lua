@@ -1,8 +1,5 @@
--- Reading the auction house. A whole scan asks the server for every listing at once (ReplicateItems) and reads them a
--- few hundred a frame into each item's lowest buyout each, how many, in how many listings and its going price (the
--- price book says what that is); the server allows one
--- now and then (K.EVERY), and one it doesn't answer is given up (K.WAIT). Every search made there (ours or the game's)
--- is noted too. Only while the auction house is open.
+-- Reading the auction house, only while it's open. A whole scan asks for every listing at once (ReplicateItems) and
+-- reads them a few hundred a frame. The server allows one every K.EVERY. Searches, ours or the game's, are noted too.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -11,17 +8,17 @@ local S = {}
 ns.Scan = S
 
 local K = {
-	EVERY = 15 * 60,     -- seconds between two whole scans the server allows
-	WAIT = 60,           -- seconds a whole scan may take to begin answering before it is given up
-	STILL = 1,           -- seconds the count of listings must hold still before they are read
-	BUDGET = 4,          -- ms a frame the reading takes
-	LOOK = 50,           -- a search's results looked through for its lowest price
-	SOON = 1.5,          -- seconds after the auction house opens before a scan of it begins by itself
+	EVERY = 15 * 60,     -- seconds the server wants between two whole scans
+	WAIT = 60,           -- seconds a whole scan has to start answering before it is given up
+	STILL = 1,           -- seconds the listing count must stay the same before they are read
+	BUDGET = 4,          -- ms per frame spent reading
+	LOOK = 50,           -- search results checked for the lowest price
+	SOON = 1.5,          -- seconds after the auction house opens before an automatic scan starts
 }
 S.K = K
 
--- Whether this client has the scan of the whole auction house: documented, but no game code here calls it, and a documented call
--- has been missing before. Without it, prices come from searches and other players' scans.
+-- Whether this client can scan the whole auction house. The call is documented, but no game code here uses it, and
+-- documented calls have gone missing before. Without it, prices come from searches and other players' scans.
 S.CAN = C_AuctionHouse.ReplicateItems ~= nil and C_AuctionHouse.GetNumReplicateItems ~= nil and C_AuctionHouse.GetReplicateItemInfo ~= nil
 
 local open = false
@@ -31,8 +28,8 @@ driver:Hide()
 
 function S.IsOpen() return open end
 
--- How a scan stands: { state ("asked" | "reading"), done, of (listings), found (items so far), cheaper (of them, under
--- the price the book had), left (seconds, once reading) }, or nil.
+-- Where a scan is up to: { state ("asked" | "reading"), done, of (listings), found (items so far), cheaper (how many
+-- of those are under the book's price), left (seconds, once reading) }, or nil.
 local view = {}
 function S.State()
 	if not scan then return nil end
@@ -44,10 +41,10 @@ function S.State()
 	return view
 end
 
--- What the last whole scan found: { count (items priced), new (to the book), deals (under the market), at }, or nil.
+-- What the last whole scan found: { count (items priced), new (new to the book), deals (under market), at }, or nil.
 function S.Last() return S.last end
 
--- Seconds until the server allows the next whole scan (0: now).
+-- Seconds until the server allows the next whole scan (0 means now).
 function S.Wait()
 	local market = ns.Book.Market()
 	local last = math.max(market and market.asked or 0, market and market.at or 0)
@@ -57,7 +54,7 @@ end
 function S.Full()
 	if not S.CAN then return false, "this game can't scan the whole auction house. Prices come from your searches." end
 	if not open then return false, "open the auction house first." end
-	if scan then return false, "a scan is already under way." end
+	if scan then return false, "a scan is already running." end
 	local wait = S.Wait()
 	if wait > 0 then return false, ("the server allows the next scan in %d min."):format(math.ceil(wait / 60)) end
 	local market = ns.Book.Market(true)
@@ -78,17 +75,15 @@ local function Stop(why)
 	if why then ns.Fire(why) end
 end
 
--- Stops a scan under way (what it read so far is let go; once all of it is read, it goes into the book first).
+-- Stops a scan under way. What it read so far is dropped. If it has read everything, that goes into the book first.
 local Noted
 function S.Stop()
 	if not scan then return end
 	if scan.noting ~= nil then Noted() else Stop("stopped") end
 end
 
--- One listing into the results: its item, its buyout over how many it is (a whole scan's buyout is the listing's whole;
--- no buyout: a bid only, left out), kept with the item's other listings for its going price.
+-- A whole scan's buyout covers the whole listing. A listing with no buyout is bid only and is skipped.
 local function Read(results, index)
-	-- (Counted as each item is first met: how many so far, and how many under what the book had.)
 	local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, item = C_AuctionHouse.GetReplicateItemInfo(index)
 	if not item or not buyout or not count then return end
 	if issecretvalue(item) or issecretvalue(buyout) or issecretvalue(count) then return end
@@ -108,7 +103,7 @@ local function Read(results, index)
 	end
 end
 
--- Each item's going price from its listings, a few hundred items a frame: true once every one has its own.
+-- Works out each item's going price from its listings, a few hundred items a frame. Returns true once all are done.
 local function Priced(started)
 	local results = scan.results
 	local item, r = next(results, scan.priced)
@@ -134,9 +129,8 @@ local function Done(count)
 	end
 end
 
--- Read and priced: into the price book a few hundred items a frame (Book.lua's B.Noting); with no budget, all that is
--- left at once. Begun, it is always finished, even as the auction house closes or the scan is stopped: all of it was read,
--- and the book never holds half a scan. True once it is in.
+-- Puts the results into the book (B.Noting), a few hundred items a frame. With no budget, everything left goes in.
+-- Once started it always finishes, even if the house closes or the scan stops, so the book never holds half a scan.
 function Noted(started, budget)
 	if scan.noting == nil then scan.noting = ns.Book.Scanning(scan.results, time()) or false end
 	local count = 0
@@ -148,7 +142,7 @@ function Noted(started, budget)
 	return true
 end
 
--- (The listings come in as the server sends them: read once their count has held still a moment.)
+-- Listings arrive as the server sends them. They're read once their count has stayed the same for a moment.
 driver:SetScript("OnUpdate", Shy.Clocked("auction: scan", function()
 	if not scan then
 		driver:Hide()
@@ -165,7 +159,7 @@ driver:SetScript("OnUpdate", Shy.Clocked("auction: scan", function()
 		if n > 0 and now - scan.still >= K.STILL then
 			scan.state, scan.i, scan.n, scan.results, scan.began = "reading", 0, n, {}, now
 		elseif n == 0 and now - scan.at > K.WAIT then
-			-- (Unanswered: it doesn't count against the server's interval, and the bar says so for a while.)
+			-- No answer. It doesn't count against the server's interval.
 			local market = ns.Book.Market()
 			if market then market.asked = scan.was end
 			S.refused = time()
@@ -183,9 +177,8 @@ driver:SetScript("OnUpdate", Shy.Clocked("auction: scan", function()
 	Noted(started, K.BUDGET)
 end))
 
--- A search's results: the lowest each, how many, in how many listings, and their going price (commodities by the
--- unit, items by their buyout, which is the price each however many a listing holds).
--- (The listings read, kept between searches.)
+-- Commodities are priced per unit. Items are priced by buyout, which is per item whatever the stack size.
+-- `all` is reused between searches.
 local all = {}
 local function Searched(item, key)
 	local least, quantity, listings = nil, 0, 0
@@ -243,7 +236,6 @@ local handlers = {
 	end,
 }
 
--- The game's word that the listings are in: they are read once their count holds still.
 handlers.REPLICATE_ITEM_LIST_UPDATE = function()
 	if scan and scan.state == "asked" then scan.heard = true end
 end
@@ -251,7 +243,7 @@ end
 function S.Start()
 	local events = CreateFrame("Frame")
 	for event in pairs(handlers) do
-		-- (No game code here registers the scan's own event: one refused is gone without, as the count is watched too.)
+		-- No game code here registers this event. If it's refused we do without, since the count is watched too.
 		if event == "REPLICATE_ITEM_LIST_UPDATE" then pcall(events.RegisterEvent, events, event) else events:RegisterEvent(event) end
 	end
 	events:SetScript("OnEvent", Shy.Clocked("auction: events", function(_, event, ...)

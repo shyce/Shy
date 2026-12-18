@@ -1,18 +1,12 @@
--- Item marks. Each mark has a channel; one mark shows per channel, the first registered (or `after`) winning.
---   border quality (grey too: a dull frame); glow new; tr the quest's mark; bl junk or bind on equip;
---   tl upgrade (Gear.lua); top how many came in (Fresh.lua); tint unusable
--- No mark shows a price. The price of a slot shows only while the mouse is over it (Room.lua).
+-- Item marks. Each mark has a channel. One shows per channel, and the first registered (or `after`) wins.
+--   border quality; glow new; tr quest; bl junk or bind on equip; tl upgrade (Gear.lua); top count (Fresh.lua);
+--   tint unusable
 -- A test takes an item and returns what to show, or nil. item = { id, quality, count, bound, quest, starter,
 --   bind, live, bag, slot (when live), guid, source, over, needed, ahead }
--- The quest's mark is one mark in three states (each a shape of its own: whole, in outline, broken), by what
--- the item is to your quests now:
---   needed now       `quest` (the game calls it a quest item) or `needed` (it doesn't, but a quest needs it:
---                    meat, cloth); `starter` for one that starts a quest
---   needed later     `ahead`: a quest wants it, and it can wait in the bank until then
---   no longer needed `over`: a quest item whose quests are all behind you
--- The game says none of this but "quest item", so the rest comes from other addons' tests, asked only about
--- this character's items: T:Needed's answer "now" or "later" (anything else true is "now"; a second answer,
--- a number, is how soon its quest comes, for the sort by type), T:Leftover's yes about a quest item.
+-- The quest mark has three states: needed now (`quest`, `needed`, `starter`), needed later (`ahead`: it can wait in
+-- the bank) and no longer needed (`over`). The game only says "quest item". The rest comes from other addons' tests,
+-- asked only about this character's items. T:Needed answers "now" or "later" (any other true value counts as "now"),
+-- plus an optional number for how soon, used by the sort by type. T:Leftover says yes for a leftover quest item.
 --   Marks.Register({ id, channel, after, title, desc, default, with, test, make, show })
 --       title, desc: its switch in the settings. with: another mark's id, whose switch it follows instead
 --       make(tile) creates custom art once per slot; show(mark, kind) shows it, or hides it when kind is nil
@@ -27,7 +21,7 @@ ns.Marks = Marks
 
 Marks.CHANNELS = { "border", "glow", "tr", "bl", "tl", "top", "tint" }
 
-T.defaults.marks = {}   -- mark id -> shown; nil: the mark's default
+T.defaults.marks = {}   -- mark id -> shown; nil means the mark's default
 
 local list = {}         -- in test order
 local byId = {}
@@ -43,8 +37,8 @@ function Marks.Leftover(id, bag, slot)
 	return false
 end
 
--- "now", "later", or nil: the first test's word that a quest needs it. Second, when the test says: how soon
--- its quest comes, a number to put things in order by (lower: sooner).
+-- Returns "now", "later" or nil, from the first test that says a quest needs it. If that test gives one, also
+-- returns how soon its quest comes, as a number to sort by (lower is sooner).
 function Marks.Needed(id, bag, slot)
 	for _, test in ipairs(needs) do
 		local ok, when, soon = pcall(test, id, bag, slot)
@@ -53,8 +47,8 @@ function Marks.Needed(id, bag, slot)
 	return nil
 end
 
--- How an item stands with your quests, as its mark shows it: "now", "later", "over" or nil, and with the
--- first two how soon (Marks.Needed). `quest`: the game calls it a quest item.
+-- How the item relates to your quests, as its mark shows it. Returns "now", "later", "over" or nil, and with the
+-- first two how soon (Marks.Needed). `quest` means the game calls it a quest item.
 local function Standing(id, quest, bag, slot)
 	if quest and Marks.Leftover(id, bag, slot) then return "over" end
 	local when, soon = Marks.Needed(id, bag, slot)
@@ -62,7 +56,7 @@ local function Standing(id, quest, bag, slot)
 	return quest and "now" or nil
 end
 
--- The same of a live slot, for what is not drawing it (the sort by type).
+-- The same for a live slot, for callers that aren't drawing it (the sort by type).
 function Marks.Stands(id, bag, slot)
 	local quest = C_Container.GetContainerItemQuestInfo(bag, slot)
 	return Standing(id, quest ~= nil and (quest.questID or quest.isQuestItem) and true or false, bag, slot)
@@ -79,11 +73,11 @@ function Marks.Register(def)
 		end
 	end
 	table.insert(list, at, def)
-	-- One that comes after the settings were told (another addon's, at login) joins them.
+	-- A mark registered after the settings were built (another addon's, at login) is added to them.
 	if ns.TellMark then ns.TellMark(def) end
 end
 
--- A mark with `with` has no switch of its own: it is on while that mark is.
+-- A mark with `with` has no switch of its own. It's on while that mark is.
 function Marks.IsOn(def)
 	def = def.with and byId[def.with] or def
 	local set = T.db.marks[def.id]
@@ -91,7 +85,7 @@ function Marks.IsOn(def)
 	return set
 end
 
--- The same by its id, for what wears a mark outside a slot (a door of the window).
+-- The same by id, for marks shown outside a slot (on a door of the window).
 function Marks.On(id)
 	local def = byId[id]
 	return def ~= nil and Marks.IsOn(def)
@@ -119,16 +113,16 @@ end
 
 function Marks.OnRefresh(fn) changed[#changed + 1] = fn end
 
--- only: { [bag * 1000 + slot] = true }, the slots whose marks changed; nil for every slot.
+-- only: { [bag * 1000 + slot] = true }, the slots whose marks changed. nil means every slot.
 function Marks.Refresh(only)
 	for _, fn in ipairs(changed) do ns.Guard(fn, only) end
 end
--- (Another part turned off or on: its marks, the quests' or the gear's, go or come.)
+-- Another part was turned off or on, so its quest or gear marks go or come back.
 Shy:On("SHY_SLEPT", function(a) if a ~= T and not T.asleep then Marks.Refresh() end end)
 Shy:On("SHY_JOINED", function() if not T.asleep then Marks.Refresh() end end)
 
--- Whether a live slot's item is new (picked up since the bags were last opened). False when the game keeps
--- the answer back: a secret can't be tested for truth.
+-- Whether a live slot's item is new (picked up since the bags were last opened). False when the answer is secret,
+-- since a secret value can't be truth-tested.
 function Marks.IsNew(bag, slot)
 	local new = C_NewItems.IsNewItem(bag, slot)
 	if issecretvalue(new) then return false end
@@ -177,12 +171,10 @@ function Marks.Remembered(slot, guid, source)
 	return item
 end
 
--- Only this character's stored items: other characters' quests are unknown.
+-- Only this character's stored items. Other characters' quests are unknown.
 function Marks.Over(item)
 	return item.quest == true and item.id ~= nil and item.guid == Store.Guid() and Marks.Leftover(item.id)
 end
-
--- Built-in marks
 
 Marks.Register({
 	id = "quality", channel = "border", title = "Quality",
@@ -201,8 +193,7 @@ Marks.Register({
 	end,
 })
 
--- The quest's mark in its states. One switch for them all ("quest"): a state switched off alone would
--- leave the whole mark in its place.
+-- One switch covers every state: turning off one alone would leave the mark in place.
 -- Registered before "starter" and "quest", which it replaces on a leftover.
 Marks.Register({
 	id = "over", channel = "tr", with = "quest",
@@ -214,7 +205,7 @@ Marks.Register({
 	test = function(item) return item.starter end,
 })
 
--- Before "quest" and "needed", which it stands in for on what can wait.
+-- Registered before "quest" and "needed", which it replaces on what can wait.
 Marks.Register({
 	id = "ahead", channel = "tr", with = "quest",
 	test = function(item) return item.ahead end,
@@ -222,7 +213,7 @@ Marks.Register({
 
 Marks.Register({
 	id = "quest", channel = "tr", title = "Quest marks",
-	desc = "Items a quest needs or starts get the quest mark. It's in outline on what can wait and broken on what you can drop.",
+	desc = "Items a quest needs or starts get a quest mark. It's an outline if it can wait, and broken once you can drop it.",
 	test = function(item) return item.quest end,
 })
 

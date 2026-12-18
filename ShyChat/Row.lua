@@ -1,76 +1,55 @@
--- The chat's tab row: ours, along its whole header. The game pins its first window's tab and the combat log's, and
--- gives every other an equal share of the strip. Here every docked window has a tab of ours (the core's, as the
--- conversations docked after them wear, Whispers.lua), in an order kept for the character. The game's own tabs for
--- them are out of sight under the row (Look.lua), which takes the mouse over them. Nothing of the game's is moved.
+-- The chat's tab row, along its whole header. Every docked window gets a core tab (like the docked conversations
+-- in Whispers.lua), in an order saved per character. The game's own tabs are hidden under the row (Look.lua).
+-- A tab dragged along the row lands where it's dropped (UI.Lane). A tab pulled off the row comes away as its
+-- window. The chat's first window never leaves the dock. The screen lock is the one switch.
 --
--- A tab carried along the row goes where it is let go of, General and the combat log as any other. It follows the
--- mouse, the others glide aside to make its room, and it glides home when let go (the core's lane, UI.Lane). A
--- window of the game's carried back to the chat (the game carries it, by its own tab) is shown its room the same
--- way, and docks there.
+-- A carried window is dropped by the mouse button alone, checked each frame it's carried. A drag's end is never
+-- sent to a button that changed under it, the same as with the game's own tab.
 --
--- A tab pulled clear of the row, up or down, comes away as its window, which follows the mouse from where the tab
--- was. A window out of the dock is carried by its own tab the same way, and let go of on the row it docks where its
--- room was shown. The chat's own first window never leaves (the game keeps it as the chat itself): its tab gives a
--- little and says so. The screen's lock is the one switch: locked, tabs only click and no window is carried. The
--- game's own lock on a window is never asked of you: it is set as the game sets it, locked in the dock and free out
--- of it.
+-- Taint: a press on a tab is the game's own. A secure button sits over each visible tab, and over each undocked
+-- window's tab, and clicks the window's game tab. A right click opens our menu (UI.Menu).
+-- The chat's one exception to its taint rule (Look.lua) is docking and undocking by drag. Only the game can do it,
+-- so this calls its steps at the moments its tab does (OnDragStart, FCF_StopDragging): FCF_UnDockFrame,
+-- FCF_SetLocked, FCF_SetTabPosition, FCF_UpdateButtonSide, FCF_DockFrame, FCF_SavePositionAndDimensions.
+-- Only from the drag, never in combat. None of the game's marks for a carried window is written (MOVING_CHATFRAME,
+-- SELECTED_CHAT_FRAME, the tab's fields and scripts), because the press that began the drag was the game's.
+-- The dock fields those calls write are then tainted by us. That's the risk taken for the drag.
+-- The buttons are children of UIParent, placed by coordinates. Anything a protected frame anchors to becomes
+-- protected, and the chat must stay free to move. They can't move in combat, so the row doesn't move then. A
+-- button whose tab moved under it anyway stays covered until combat ends, so nothing unseen is clicked.
 --
--- A carried window is let go of by the mouse button alone, asked each frame it is carried (as the game's own tab
--- asks: a drag's end is never told to a button that changed under it). Nothing runs for it at any other time, and
--- what takes the clicks is left as it stood until the window lands.
---
--- Taint: a press on a tab is the game's own: a secure button stands over each tab in view, and over the tab of
--- each window out of the dock, and clicks the window's game tab (left opens it, middle as the game has it). A right
--- click opens the chat's own menu (ours, UI.Menu), whose rows press the game's where only the game may act. No chat
--- function is called, but for one exception to the chat's rule
--- (Look.lua): a window taken out of the dock or put back by a drag. Only the game can do that, so its own steps
--- are made at the moments its own tab makes them (the tab's OnDragStart, FCF_StopDragging): FCF_UnDockFrame,
--- FCF_SetLocked, FCF_SetTabPosition, FCF_UpdateButtonSide, FCF_DockFrame, FCF_SavePositionAndDimensions. Only from
--- the drag itself, never in a fight, and none of the game's own marks for a carried window is written
--- (MOVING_CHATFRAME, SELECTED_CHAT_FRAME, the tab's fields and scripts): the press that began the drag was the
--- game's and picked the window. What those calls write of the dock is then ours in the game's eyes, which is the
--- risk taken for the drag.
--- Those buttons
--- are children of UIParent, placed by coordinates: what a protected frame is anchored to becomes protected, and the
--- chat must stay free to move. They can't be moved in a fight. So in one the row stands still: no wheel, no tab
--- carried. Whatever moves under a button all the same (a tab come or gone, the chat carried) leaves it covered until
--- the fight is over: nothing unseen is clicked.
---
--- The row goes along by distance: a notch of the wheel anywhere over it, or to the tab just opened, gliding there.
--- It is seen from the header's start to its end, short of the game's arrow, and only to short of the toolbar's gear
--- while that is up over the row's end (Window.RowEnd). An end it runs past is shaded over the strip's band; the
--- open tab is kept clear of the shades, and no room is left empty past the row's last tab.
+-- The row is visible to short of the game's arrow, or of the toolbar's gear over its end (Window.RowEnd).
 
 local ADDON, ns = ...
 local UI, Theme = Shy.UI, Shy.Theme
--- (Without the core's lane there is no row: the game's own tabs stand.)
+-- Without the core's lane there's no row, and the game's tabs stay.
 if not UI.Lane then return end
 local C = UI.colors
 
--- FADE: how wide an end the row runs past is shaded. STEP: how far a notch of the wheel moves it. EASE, SLIDE: how
--- fast the row and a tab glide. CREEP: how fast a tab held at a shaded end moves the row, a second. LEAST: the least
--- of a tab in view that takes a click. GAP: between one tab and the next. AIMED: how long after a window was last
--- shown its room one docked counts as let go of there. REACH: how far over the strip the row takes the mouse (the
--- game's tabs stand that high). QUIET: how far a tab's own color is dimmed at rest. WASH: your color on a tab carried.
--- APPEAR: how fast a new tab comes into sight. SIDES: the room round a tab's name.
--- ROW to OVER: frame levels, the row under its tabs, a carried tab over the others, the shades over them all, and
--- what takes a tab's clicks over those.
--- SLOP: how far off the row the mouse goes before a carried tab rises with it. PULL: how far it rises before its
--- window comes away (a tab's height off the row in all: carrying a tab along the row never does it). NEAR: how near
--- the row a carried window is shown its room. OVERTAB: what takes the clicks of a window's tab out of the dock, over
--- the tab. GIVE, STIFF: how far the tab of the chat's own first window gives when pulled, and how little of the pull.
--- CORNER: the furthest a window's tab stands from the window's corner.
+-- FADE: width of a shaded end. STEP: one wheel notch. EASE, SLIDE: glide speeds of the row and a tab. CREEP: how
+-- fast a tab held at a shaded end scrolls the row, per second. LEAST: the least visible width of a tab that takes a
+-- click. GAP: between tabs. AIMED: seconds after a window was last shown its room that docking counts as dropped
+-- there. REACH: how far over the strip the row takes the mouse (the game's tabs reach that high). QUIET: how far a
+-- tab's own color dims at rest. WASH: your color on a carried tab. APPEAR: how fast a new tab fades in. SIDES: the
+-- room around a tab's name. PEOPLE: how many gone whisper windows a shell's row remembers.
+-- ROW to OVER: frame levels. The row sits under its tabs, a carried tab over the others, the shades over all of
+-- them, and the click buttons over those.
+-- SLOP: how far off the row the mouse goes before a carried tab rises. PULL: how far it rises before its window
+-- comes away. Together they're a tab's height, so dragging along the row never does it. NEAR: how near the row a
+-- carried window is shown its room. OVERTAB: an undocked tab's button level over the tab. GIVE, STIFF: how far the
+-- first window's tab gives when pulled, and what share of the pull. CORNER: the most a window's tab sits from its
+-- window's corner.
 local K = {
 	FADE = 24, STEP = 40, EASE = 14, SLIDE = 16, CREEP = 480, LEAST = 6, GAP = 1, AIMED = 0.5, REACH = 6,
 	QUIET = 0.3, WASH = 0.16, APPEAR = 8, SIDES = 20, PEOPLE = 24,
 	SLOP = 6, PULL = 18, NEAR = 10, OVERTAB = 2, GIVE = 5, STIFF = 0.2, CORNER = 64,
 	ROW = 15, STRIP = 20, LIFTED = 25, SHADES = 26, OVER = 28,
 	tall = UI.HEAD_STRIP + UI.LINE,
-	CLICKS = { [1] = "LeftButton", [3] = "MiddleButton" },   -- (by the button's number: *type1, *type3)
+	CLICKS = { [1] = "LeftButton", [3] = "MiddleButton" },   -- by button number, for *type1 and *type3
 	CLICK = "/click %sTab %s",
-	BEAT = { 0.25, 0.5, 0.25, 0.5 },   -- an alert's light: up, held, down, away (the game's own beat)
+	BEAT = { 0.25, 0.5, 0.25, 0.5 },   -- alert flash seconds: up, held, down, off. The game's own timing
 	fight = "Tabs stay put in a fight. Move them when it's over.",
-	stays = "This is the chat itself. It stays in the row.",
+	stays = "This is your main chat. It stays in the row.",
 	held = "The screen is locked. Unlock it to move the chat.",
 }
 
@@ -82,21 +61,18 @@ function K.Wheel(self, delta)
 	local owner = self.owner
 	if owner then owner.Scroll(delta) end
 end
-local floats = {}                                     -- what takes the clicks of the tabs of the windows out of the dock
+local floats = {}                                     -- click buttons over undocked windows' tabs
 local seen = setmetatable({}, { __mode = "k" })       -- chat windows whose showing and hiding is followed
--- What the one mouse holds, whatever row it came off. float: a window carried. lifted: the row a tab is carried
--- along. on: the look is on. letGo, carry: made with the first row (Once).
+-- What the one mouse holds across rows. `float`: a carried window. `lifted`: the row a tab is carried along.
 local G = { on = false }
--- The mouse carries a tab or a window, or has let it go: the core is told, so nothing pops up under it and no
--- handle offers itself as it passes.
--- (But for a word of our own about the tab in hand: `says`, why the chat's first window stays.)
+-- Tells the core while the mouse holds a tab or window, so nothing pops up and no handle offers itself under it.
+-- Not while `says` shows our note on why the first window stays.
 function G.Hand()
 	local HUD = Shy.HUD
 	if HUD and HUD.Hand then HUD.Hand("chat", (G.lifted ~= nil or G.float ~= nil) and not G.says) end
 end
 
--- Where the mouse went down on what is now taken up (the press, not where the drag began: the game waits a few
--- pixels before it tells of one), else where it is. Asked once a lift.
+-- The game reports a drag only a few pixels after the press, so the press is recorded.
 function G.Press()
 	G.pressX, G.pressY = GetCursorPosition()
 end
@@ -107,8 +83,7 @@ function G.Pressed()
 	return x, y
 end
 
--- The spot a carried window is held by: how far the mouse (at x, y, the screen's pixels) is from its header's
--- corner, its background's top left.
+-- The spot a carried window is held by: the mouse's offset (screen pixels) from its background's top left.
 function G.Grip(frame, x, y)
 	G.gripL = nil
 	local bg = frame.Background
@@ -118,10 +93,9 @@ function G.Grip(frame, x, y)
 	G.gripL, G.gripT = x - l * s, t * s - y
 end
 
--- A carried window kept by that spot, the mouse at x, y. The game carries it (StartMoving) by wherever it stood as
--- it was asked; stood anywhere else, it is put right and handed to the game again, once. Nothing is asked of a
--- window that is where it should be.
-G.HELD, G.TAB_IN = 0.5, 2   -- nearer than this it is there; how far in the game stands an undocked tab
+-- Keeps a carried window on that spot. StartMoving holds it by wherever it was when asked. If that's off, the
+-- window is moved and handed to the game again, once.
+G.HELD, G.TAB_IN = 0.5, 2   -- closer than HELD counts as there. TAB_IN: how far in the game sets an undocked tab
 G.SAME = 0.05               -- a size this near is the same size
 function G.Keep(frame, x, y)
 	if not G.gripL then return end
@@ -132,7 +106,7 @@ function G.Keep(frame, x, y)
 	local s = frame:GetEffectiveScale()
 	local dx, dy = (x - G.gripL) / s - l, (y + G.gripT) / s - t
 	if math.abs(dx) < G.HELD and math.abs(dy) < G.HELD then
-		-- (The game carries it by that spot from here: nothing more is measured this carry.)
+		-- The game holds it by that spot from here, so nothing more is measured this carry.
 		G.gripL = nil
 		return
 	end
@@ -141,16 +115,14 @@ function G.Keep(frame, x, y)
 	frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left + dx, top + dy)
 	frame:StartMoving()
 end
--- (Said further down: every row uses them.)
 local Lift, Drop, Hold, Unhold, Taken, Land, Floats, Soon, Once
 
 local function TabOf(frame)
 	return _G[frame:GetName() .. "Tab"]
 end
 
--- What a window is kept by: its number. A whisper's own window is one the game makes for whoever whispers next and
--- uses again for someone else, so it is kept by who it is for: "w:Name", or "bn:Name" for a Battle.net friend.
--- (A name the game keeps from addons: by its number, for as long as it lasts.)
+-- A window's saved id is its number. A whisper window is reused for whoever whispers next, so it's keyed by who
+-- it's for: "w:Name", or "bn:Name" for a Battle.net friend. A secret name falls back to the number.
 function G.Id(frame)
 	if frame.isTemporary then
 		local who, kind = frame.chatTarget, frame.chatType
@@ -162,7 +134,7 @@ function G.Id(frame)
 	return frame:GetID()
 end
 
--- The window kept by that, or nil: a whisper's own window only while the game has one open for that person.
+-- Returns the window for an id, or nil. A whisper window only while the game has one open for that person.
 G.tells = {}
 function G.Find(frame)
 	if not G.found and frame.isTemporary and frame.inUse and G.Id(frame) == G.want then G.found = frame end
@@ -178,13 +150,10 @@ function G.Frame(id)
 	return G.found
 end
 
--- What takes the clicks
-
 local function Tenths(n)
 	return floor(n * 10 + 0.5)
 end
 
--- Hover goes to the tab under it, for its look.
 local function Tell(script)
 	return function(self)
 		local slot = self.slot
@@ -194,7 +163,7 @@ local function Tell(script)
 	end
 end
 
--- What takes a tab's clicks stands in its window's band, over the tab (Order.lua). Told when its window is another.
+-- A click button sits in its window's band over the tab (Order.lua).
 local function Banded(b, frame, at)
 	local O = ns.Order
 	if b.banded == frame then return end
@@ -203,7 +172,6 @@ local function Banded(b, frame, at)
 	O.Keep(b.block, frame, at + 1)
 end
 
--- A button of a row's (`owner`, set as it is laid), or of a window's tab out of the dock.
 local function Over(i, pool)
 	local b = pool[i]
 	if b then return b end
@@ -225,8 +193,7 @@ local function Over(i, pool)
 		if self.frame then Lift(self.frame) end
 	end)
 	b:SetScript("OnDragStop", function() Drop() end)
-	-- After the game's own click: a row whose windows are its own to show hears of it. A right click is no click of
-	-- the game's: it opens the chat's menu for that window (K.Menu), as it is let go.
+	-- A right click isn't the game's. It opens our menu (K.Menu) on release.
 	b:HookScript("OnClick", function(self, button, down)
 		local frame = self.frame
 		if not frame then return end
@@ -237,7 +204,7 @@ local function Over(i, pool)
 		local owner = self.owner
 		if owner then owner.Clicked(frame, button) end
 	end)
-	-- What covers it once it no longer stands on its tab, in a fight.
+	-- Covers the button in combat once its tab has moved away.
 	local block = CreateFrame("Frame", nil, UIParent)
 	block:SetFrameStrata("MEDIUM")
 	block:SetFrameLevel(K.OVER + 1)
@@ -248,7 +215,6 @@ local function Over(i, pool)
 	return b
 end
 
--- Its left and middle click are the game's own on that window's tab (its right click opens ours: Over).
 local function Clicks(b, frame)
 	if b.frame == frame then return end
 	b.frame = frame
@@ -265,7 +231,7 @@ local function Stood(f, x, y, w, h)
 	f:SetSize(w, h)
 end
 
--- A row, for the windows `spec` says are its own. What a row asks of it:
+-- A row for the windows `spec` owns. The row calls:
 --   list()                  its windows, as the game lists them
 --   kept()                  their numbers in the row's order, kept for the character
 --   selected()              the one showing
@@ -283,7 +249,7 @@ end
 --   rowed()                 the row stood up or went away
 --   stays                   said of a window that can't leave
 --   dock                    the game's own dock: the look's switch is this row's
--- (A row's own, unindented from here down to `return R`.)
+-- Everything down to `return R` belongs to one row and is unindented.
 local function New(spec)
 local R = {}
 local on = false                                      -- the look is on: the row stands
@@ -296,25 +262,21 @@ local overs = {}                                      -- what takes the clicks
 local lane                                            -- their places, and the one carried (UI.Lane over `order`)
 local S = { at = 0, to = 0, far = 0, long = 0, wide = 0, inset = 0, away = false, settled = false,
 	sigFrame = {}, sigName = {}, sigCount = 0, docked = {}, places = {}, sorted = {}, own = {} }
--- A guest: a tab of someone else's that stands in the row among its windows' (a conversation docked in the chat:
--- `spec.guests()`). It draws and clicks itself; the row keeps its place and its room. To the row it is
--- { guest = true, wide = its tab's width, GetID() = its word in the kept order, Put(strip, x) = it stood there }.
+-- A guest is someone else's tab in the row, a conversation docked in chat (`spec.guests()`). It draws and clicks
+-- itself. The row keeps its place and room. To the row it's
+-- { guest = true, wide = its tab's width, GetID() = its id in the kept order, Put(strip, x) = sets it there }.
 local guestSlot = setmetatable({}, { __mode = "k" })  -- guest -> its place among the tabs
 
--- A level of the row's own, from where the row stands in its windows' band (Order.lua).
 function S.At(n)
 	return (row and row:GetFrameLevel() or K.ROW) - K.ROW + n
 end
 
--- The row came up or went under another window: what it holds goes with it.
 function S.Levels()
 	if not (strip and S.holder) then return end
 	strip:SetFrameLevel(S.At(K.STRIP))
 	S.holder:SetFrameLevel(S.At(K.SHADES))
 	for _, slot in ipairs(slots) do slot.tabs:SetFrameLevel(S.At(slot.lifted and K.LIFTED or K.STRIP + 1)) end
 end
-
--- The order kept
 
 local Saved = spec.kept
 
@@ -328,8 +290,7 @@ local function ByPlace(a, b)
 	return S.places[G.Id(a)] < S.places[G.Id(b)]
 end
 
--- Its windows in the row's order. One the row doesn't know goes at its end: tabs stand in the order they came,
--- left to right, wherever the game lists the window.
+-- A window the row doesn't know goes at its end, so tabs keep the order they came in.
 local function Sorted()
 	local list = spec.list()
 	local kept, places, sorted, docked = Saved(), S.places, S.sorted, S.docked
@@ -341,15 +302,14 @@ local function Sorted()
 		docked[id] = true
 		sorted[#sorted + 1] = frame
 	end
-	-- Its guests after them: one the row doesn't know goes at its end.
 	for _, guest in ipairs(S.guests or NONE) do
 		local id = guest:GetID()
 		if not PlaceOf(kept, id) then kept[#kept + 1] = id end
 		docked[id] = true
 		sorted[#sorted + 1] = guest
 	end
-	-- (People whose window is gone: out of the chat's own row, so whoever comes back is last in it. A row of
-	-- windows that stand together keeps the last so many, which is how they find their way back to it.)
+	-- Gone whisper windows leave the dock's row, so whoever comes back is last. A shell's row keeps the last PEOPLE of
+	-- them, which is how they find their way back to it.
 	local gone, most = 0, spec.dock and 0 or K.PEOPLE
 	for i = #kept, 1, -1 do
 		local id = kept[i]
@@ -364,8 +324,7 @@ local function Sorted()
 	return sorted
 end
 
--- The row as it stands is the one kept: the docked windows' places in it are theirs in their new order, and a
--- window that isn't docked now keeps its own.
+-- Saves the row's current order. Docked windows take their new places. A window not docked now keeps its place.
 local function Keep()
 	local kept, i = Saved(), 0
 	for at, id in ipairs(kept) do
@@ -377,7 +336,6 @@ local function Keep()
 	end
 end
 
--- Its windows as the row has them now, and their tabs: the row's order, less its guests.
 local function Listed()
 	local own, n = S.own, 0
 	for _, slot in ipairs(order) do
@@ -390,9 +348,7 @@ local function Listed()
 	for i = n + 1, #own do own[i] = nil end
 end
 
--- A tab
-
--- A window's name on its tab. The game's can be secret (a whisper's own window): it reads as a chat then.
+-- A whisper window's name can be secret. It reads as "Chat" then.
 local function Name(frame)
 	local tab = TabOf(frame)
 	local name = tab and tab:GetText()
@@ -408,7 +364,6 @@ local function Put(slot)
 	local x, y = floor(slot.x + 0.5), slot.rise or 0
 	if slot.put == x and slot.putY == y then return end
 	slot.put, slot.putY = x, y
-	-- (A guest stands its own tab there.)
 	if slot.guest then
 		slot.guest.Put(strip, x)
 	else
@@ -416,8 +371,8 @@ local function Put(slot)
 	end
 end
 
--- A carried tab pulled off the row stands that far over it (under it: less than none), out of the view that
--- would cut it off. (Held to what is seen of the row while carried: nothing of it shows past the row's ends.)
+-- A tab pulled off the row sits `rise` over it (negative is under). It's reparented out of the view that would
+-- clip it.
 local function Risen(slot, rise)
 	rise = floor(rise + 0.5)
 	if (slot.rise or 0) == rise then return end
@@ -431,14 +386,12 @@ local function Risen(slot, rise)
 	Put(slot)
 end
 
--- Back on the row at once.
 local function Sunk(slot)
 	if S.sinking == slot then S.sinking = nil end
 	slot.sink = nil
 	Risen(slot, 0)
 end
 
--- A tab carried stands over the others on the strip's face, washed in your color.
 local function Lifted(slot, lifted)
 	if (slot.lifted == true) == lifted then return end
 	slot.lifted = lifted
@@ -462,7 +415,6 @@ local function Lifted(slot, lifted)
 	end
 end
 
--- An alert's light under a tab: a stretch of the strip's line in gold, beating as the game's own flash does.
 local function Flash(slot, lit)
 	if (slot.flashing == true) == lit then return end
 	slot.flashing = lit
@@ -487,13 +439,12 @@ local function Flash(slot, lit)
 	if lit then flash.beat:Play() else flash.beat:Stop() end
 end
 
--- (The row's scale is kept as it was last measured: asked every frame a tab is carried.)
+-- The row's scale is cached, because this runs every frame a tab is carried.
 local function CursorX()
 	local x = GetCursorPosition()
 	return x / (S.scale or row:GetEffectiveScale())
 end
 
--- The tabs' places. A carried one is held to what is seen of the row, and to its length.
 lane = UI.Lane({
 	list = order, gap = K.GAP, slide = K.SLIDE, put = Put, lift = Lifted,
 	cursor = function()
@@ -508,8 +459,8 @@ lane = UI.Lane({
 	wake = function() if driver then driver:Wake() end end,
 })
 
--- A press that reached a tab itself, with nothing over it to click the game's (a fight began before it was laid, or
--- the chat moved in one): it reads as it did, and what takes its clicks is laid if it can be.
+-- A press that reached the tab with no button over it. That happens when combat began before the button was laid,
+-- or the chat moved in combat. It acts as a click, and the button is laid if it can be.
 local function Pressed(slot)
 	if S.syncing then return end
 	slot.open = nil
@@ -518,13 +469,12 @@ local function Pressed(slot)
 	R.Check()
 end
 
--- The chat's menu for a window (Window.lua), hung from the tab of ours clicked (`at`), else the window's own.
+-- The chat's menu for a window (Window.lua), hung from our clicked tab (`at`), else the window's own.
 function K.Menu(frame, at)
 	local W = ns.Window
 	if W and W.TabMenu then W.TabMenu(TabOf(frame), frame, at) end
 end
 
--- A right click that reached a tab itself, with nothing over it: the same menu.
 local function Asked(slot)
 	if slot.frame then K.Menu(slot.frame, slot.tab) end
 end
@@ -539,7 +489,7 @@ local function Slot()
 	slot.tabs:SetFrameLevel(S.At(K.STRIP + 1))
 	slot.tab = slot.tabs.tabs[1]
 	slot.tab:HookScript("OnEnter", R.Check)
-	-- (Reached only with nothing over it to take the click.)
+	-- Only reached with no button over the tab.
 	slot.tab:HookScript("OnMouseUp", function(_, button)
 		if button == "RightButton" then Asked(slot) end
 	end)
@@ -547,9 +497,7 @@ local function Slot()
 	return slot
 end
 
--- Each tab's words as its window stands: the open one (not one a docked conversation lies over), one with news in
--- gold, a whisper window's in the color the game gives it, an alert's light under it. Told only what changed: asked
--- at every recolor of the game's.
+-- Only changes are applied, because this runs on every game recolor.
 function R.Paint()
 	if not on then return end
 	local selected = spec.selected()
@@ -570,7 +518,7 @@ function R.Paint()
 		if slot.ink ~= ink then
 			slot.ink = ink
 			if ink == 1 then
-				-- (Gold at rest, to be seen. Under the mouse it answers as any tab: lighter, part way to the plain ink.)
+				-- Gold at rest. Under the mouse it moves part way to plain ink, like any tab.
 				slot.inkNews = slot.inkNews or {}
 				local gold, plain = C.alert, C.text
 				for c = 1, 3 do slot.inkNews[c] = gold[c] + (plain[c] - gold[c]) * ns.Look.ANSWER end
@@ -594,8 +542,7 @@ function R.Paint()
 	S.syncing = false
 end
 
--- A window's tab is the row's no longer: put out of sight on the row's own line, as it was made, for the next window
--- that needs one. (Left where it was pulled to, it would stand off the row for whichever window took it next.)
+-- Frees a window's tab for reuse. It goes back on the row's line, or it would sit off the row for the next window.
 local function Release(frame, slot)
 	slotOf[frame] = nil
 	slot.frame, slot.open, slot.ink, slot.name = nil, nil, nil, nil
@@ -609,8 +556,8 @@ local function Release(frame, slot)
 	end
 end
 
--- The row's tabs as its windows stand: in the row's order, each by its name. Asked at every pass of the game's over
--- its dock: only a change of its windows or their names is worked on (`force`: whatever changed).
+-- Lays the row's tabs out by its windows and their names. It runs on every game dock pass, so it only works when
+-- they changed. `force` skips that check.
 function R.Fill(force)
 	if not on then return end
 	local list = spec.list()
@@ -639,7 +586,6 @@ function R.Fill(force)
 	end
 	if same then return end
 	local sorted = Sorted()
-	-- A window gone from the dock: its tab is free.
 	for frame, slot in pairs(slotOf) do
 		if not S.docked[G.Id(frame)] then Release(frame, slot) end
 	end
@@ -674,7 +620,6 @@ function R.Fill(force)
 			local name = Name(frame)
 			if slot.name ~= name or force then
 				slot.name = name
-				-- (Its one label in a list of the slot's own: the tabs only read it.)
 				slot.label = slot.label or {}
 				slot.label[1] = name
 				slot.tabs:SetLabels(slot.label)
@@ -688,7 +633,6 @@ function R.Fill(force)
 	end
 	Listed()
 	S.syncing = false
-	-- What was carried over the header has landed in the row: it goes where its room was shown.
 	if landed then
 		local room = lane:Unaim()
 		S.aim = S.aim or room
@@ -724,23 +668,21 @@ function R.Fill(force)
 	driver:Wake()
 end
 
--- Its windows in the row's order (the game's own while the row is away), for whoever lists them.
+-- Its windows in row order, or the game's own list while the row is away.
 function R.Frames()
 	if on and S.filled then return frames end
 	return spec.list()
 end
 
--- Whether a window's tab is the row's: the game's own is out of sight then.
 function R.Has(frame)
 	return on and (spec.has(frame) and true or false)
 end
 
--- A tab was clicked. The dock shows its own windows; a row that shows its windows itself is told (`spec.clicked`).
+-- The dock shows the window itself. A row that shows its windows itself gets `spec.clicked`.
 function R.Clicked(frame, button)
 	if on and spec.clicked then spec.clicked(frame, button) end
 end
 
--- A tab of the row's is no longer the one in hand.
 function R.Unlift()
 	if G.lifted ~= R then return end
 	G.lifted, G.says = nil, nil
@@ -748,11 +690,9 @@ function R.Unlift()
 	G.Hand()
 end
 
--- Seen and shaded
-
--- The row measured as it stands. S.left, S.foot: where its view starts on the screen. S.wide: how much of it is
--- seen, to its end or short of the gear over it. S.long: the row from its start to its last tab's end, the
--- conversations docked after the windows too. S.far: the furthest it scrolls. False while it can't be told.
+-- Measures the row. S.left, S.foot: where its view starts on screen. S.wide: how much is visible, to its end or
+-- short of the gear. S.long: from its start to its last tab's end, docked conversations too. S.far: the furthest it
+-- scrolls. Returns false while it can't be measured.
 local function Measure()
 	S.left = nil
 	if not row then return false end
@@ -779,8 +719,7 @@ local function Measure()
 	return true
 end
 
--- An end the row runs past is shaded; one it shows whole is clear. (Told only what changed: asked at every step of
--- a glide.)
+-- Only changes are applied, because this runs at every glide step.
 local function Shades()
 	local shades = S.shades
 	if not shades then return end
@@ -796,7 +735,7 @@ local function Shades()
 	end
 end
 
--- The part of a tab in view, on the screen: its left and right, or nil for too little of it.
+-- The visible part of a tab in screen x: left and right, or nil when too little shows.
 local function SeenPart(slot)
 	local l = S.left - S.at + slot.x
 	local r = l + slot.w
@@ -806,9 +745,9 @@ local function SeenPart(slot)
 	return l, r
 end
 
--- A button over each tab in view, set to click that window's game tab. Out of a fight they are laid where the tabs
--- stand. In one they can't be: each still on its tab stays, each other is covered, and they are laid once it is over.
--- (Left as they stand while anything is carried: the one the mouse is held on is the drag's own.)
+-- A button over each visible tab clicks that window's game tab. Out of combat they're laid where the tabs sit. In
+-- combat they can't move, so each one still on its tab stays and the rest are covered until combat ends.
+-- Nothing moves while anything is carried, because the button under the mouse owns the drag.
 local function Cover()
 	if lane.carried or G.float or not row then return end
 	local up = on and S.left ~= nil and row:IsVisible()
@@ -831,7 +770,6 @@ local function Cover()
 	end
 	S.owed = false
 	local n = 0
-	-- (A guest takes its own clicks.)
 	for _, slot in ipairs(up and S.own or NONE) do
 		local l, r = SeenPart(slot)
 		if l then
@@ -840,7 +778,6 @@ local function Cover()
 			Clicks(b, slot.frame)
 			Banded(b, slot.frame, K.OVER)
 			b.slot, b.owner = slot, R
-			-- (The wheel over a tab is the row's, as over the header beside it.)
 			if not b.wheel then
 				b.wheel = true
 				b:EnableMouseWheel(true)
@@ -866,13 +803,12 @@ local function Cover()
 	end
 end
 
--- For the chat's grip: what stands highest over the header.
+-- For the chat's grip (Look.lua): what sits highest over the header.
 function R.Above()
 	if not on then return nil end
 	return overs[1] or row
 end
 
--- The row drawn where it is.
 local function Lay()
 	if S.at ~= S.drawn then
 		S.drawn = S.at
@@ -883,9 +819,6 @@ local function Lay()
 	Cover()
 end
 
--- Carried
-
--- A tab held at a shaded end moves the row that way.
 local function Creep(elapsed)
 	if not S.left or S.far <= 0 then return end
 	local into = CursorX() - S.left
@@ -896,13 +829,12 @@ local function Creep(elapsed)
 	end
 end
 
--- The row as it stands is the one kept, and listed so.
 local function Ordered()
 	Listed()
 	Keep()
 end
 
--- How far the mouse is off the row's band, past the slop: over it is more than none, under it less. None on it.
+-- How far the mouse is off the row's band, past SLOP. Positive above, negative below, 0 on it.
 local function Off()
 	if not S.foot then return 0 end
 	local _, y = GetCursorPosition()
@@ -913,8 +845,8 @@ local function Off()
 	return 0
 end
 
--- The mouse on the row or near it: where a carried window is shown its room, and docks.
--- (By the row as it was last measured: asked at every move of the mouse under a carried window.)
+-- Whether the mouse is on or near the row, where a carried window is shown its room. Uses the last measure,
+-- because it runs on every mouse move.
 local function OnRow(x, y)
 	local scale = S.scale
 	if not (S.left and scale) then return false end
@@ -924,25 +856,24 @@ end
 
 local Leaves = spec.leaves
 
--- A carried tab pulled clear of the row: its window comes out of it (`spec.out`), following the mouse.
 local function TearOff(slot)
 	local frame = slot.frame
 	local tab = TabOf(frame)
 	if not (tab and S.left and S.gripX) or InCombatLockdown() then return false end
-	-- Its header comes out with the spot the tab was taken by still under the mouse (S.gripX, S.gripY: R.LiftTab).
-	-- The game holds it there from StartMoving on.
+	-- The header comes out with the grip spot (S.gripX, S.gripY from R.LiftTab) still under the mouse. StartMoving
+	-- holds it there.
 	local ui = UIParent:GetEffectiveScale()
 	local x, y = GetCursorPosition()
 	x, y = x / ui - S.gripX, y / ui - S.gripY
-	-- The tab is let go of and the window watched before the game is asked anything.
+	-- The tab is dropped and the window held before the game is asked anything.
 	R.Unlift()
 	lane:Cancel(true)
 	Hold(frame)
 	local ok, went = pcall(spec.out, frame, tab, x, y)
 	if not ok then geterrorhandler()(went) end
 	if spec.has(frame) then
-		-- It never left the row: nothing is carried, and its tab goes home. (`spec.out` said true: the row came away
-		-- with it, and stands under the mouse already. Its tab is on it at once.)
+		-- It never left the row, so its tab goes home. If `spec.out` returned true, the row came with it and is already
+		-- under the mouse, so the tab snaps on.
 		Unhold(frame)
 		if slotOf[frame] == slot then
 			if ok and went == true then
@@ -956,14 +887,12 @@ local function TearOff(slot)
 		driver:Wake()
 		return false
 	end
-	-- (Its tab stood where it was pulled to. The row may not be filled again before that tab is wanted: a row of
-	-- two stands down as one leaves.)
+	-- Freed now, because the row may not refill before that tab is needed. A row of two goes away as one leaves.
 	if slotOf[frame] == slot then Release(frame, slot) end
 	Taken(frame, tab)
 	return true
 end
 
--- The tell for a tab that can't leave is put away.
 local function Untold()
 	local slot = S.told
 	if not slot then return end
@@ -971,10 +900,8 @@ local function Untold()
 	Shy.Hover.Hide(slot.tab, true)
 end
 
--- A carried tab rises with the mouse as it leaves the row, and past the pull its window comes away. The tab of the
--- chat's own first window only gives a little, and says why once it is pulled as far.
--- On the row the tab keeps to its line. Leaving it, it closes on the mouse: at the pull it stands as far off the row
--- as the mouse has gone since the tab was taken, so its window comes out with no jump.
+-- A carried tab rises with the mouse as it leaves the row. Past PULL its window comes away. The first window's tab
+-- only gives a little and says why. Off the row the tab closes on the mouse, so the window comes out with no jump.
 local function Pull(slot)
 	local off = Off()
 	if not Leaves(slot.frame) then
@@ -997,23 +924,21 @@ local function Pull(slot)
 	if abs(off) >= K.PULL then TearOff(slot) end
 end
 
--- Whether a window's tab stands in the row.
 function R.Holds(frame)
 	return on and slotOf[frame] ~= nil
 end
 
--- A tab of the row's taken up, to be carried along it or out of it (Lift asks, once it may be).
 function R.LiftTab(frame)
 	local slot = on and slotOf[frame]
 	if not slot or lane.carried then return false end
 	if not Measure() then return false end
-	-- (Held by where the mouse went down on it, not where the drag was told.)
+	-- Held by where the mouse went down, not where the drag started.
 	local px, y = G.Pressed()
 	local grab = max(0, min(px / S.scale - (S.left - S.at + slot.x), slot.w))
 	if S.sinking then Sunk(S.sinking) end
 	if not lane:Lift(slot, grab) then return false end
-	-- The spot it is held by, for its window to come out by: how far the mouse is from the tab's left and from where
-	-- its header's foot would stand (the screen's, in UIParent's units), and how high the mouse is on the row.
+	-- The grip spot for the window to come out by: the mouse's offset from the tab's left and from where the header's
+	-- foot would sit (UIParent units). Also the mouse's height on the row.
 	local ui = UIParent:GetEffectiveScale()
 	local scale = S.scale / ui
 	S.gripX = grab * scale
@@ -1025,11 +950,10 @@ function R.LiftTab(frame)
 	return true
 end
 
--- Let go of: a tab is in the row where its room was, kept so, and glides home, down to the row if it had risen.
--- (A carried window lands by its own watch alone: Held.)
+-- A carried window lands by the carry watch (Held), not here.
 function R.DropTab()
 	local slot = lane.carried
-	-- (In hand by its word alone, nothing carried: it is in hand no more, and the mouse is listened for no longer.)
+	-- Held only by its word with nothing carried, so just stop listening for the mouse.
 	if not slot then R.Unlift() end
 	if G.float or not slot then return end
 	R.Unlift()
@@ -1040,14 +964,13 @@ function R.DropTab()
 	if ns.Window and ns.Window.Wake then ns.Window.Wake() end
 end
 
--- Where a window's tab stands in the row, and how many there are: for its menu to know what it can offer.
 function R.Place(frame)
 	local slot = on and slotOf[frame] or nil
 	if not slot then return nil end
 	return lane:Place(slot)
 end
 
--- A window's tab a place along (`way`: -1 towards the row's start, 1 towards its end), from its menu.
+-- Moves a window's tab one place (`way`: -1 toward the start, 1 toward the end), from its menu.
 function R.Nudge(frame, way)
 	local at, count = R.Place(frame)
 	local to = at and at + way
@@ -1058,13 +981,13 @@ function R.Nudge(frame, way)
 	end
 	lane:Move(slotOf[frame], to)
 	Ordered()
-	S.open = nil   -- (kept in view where it now stands)
+	S.open = nil   -- so the moved tab is brought into view
 	R.Settle(true)
 	return true
 end
 
--- A window of the game's carried over the header by its own tab: its room is shown where it would land. `x`: where
--- the mouse is, when the asker knows.
+-- A game window carried over the header by the game's tab. Its room opens where it would land. `x` is the mouse, if
+-- the caller knows.
 function R.Aim(frame, x)
 	if not on or lane.carried or not frame or slotOf[frame] then return end
 	local slot = guestSlot[frame]
@@ -1072,10 +995,8 @@ function R.Aim(frame, x)
 	if not S.incoming then
 		if not Measure() then return end
 		if frame.guest then
-			-- (A guest says how wide its tab is.)
 			S.incoming, S.room = frame, frame.wide > 0 and frame.wide or 2 * K.STEP
 		else
-			-- (As wide as its name: out of the dock its own tab is its whole header.)
 			local tab = TabOf(frame)
 			local name = tab and tab:GetFontString()
 			local wide = name and name:GetStringWidth()
@@ -1087,17 +1008,13 @@ function R.Aim(frame, x)
 	lane:Aim(S.room, (x and S.scale and x / S.scale or CursorX()) - S.left + S.at)
 end
 
--- It left the header, or was let go of: the room closes. Let go of there, it docks next, and takes that place (Fill).
+-- The room closes. If dropped there, the window docks next and takes that place (Fill).
 function R.Unaim()
 	if not S.incoming then return end
 	S.aim = lane:Unaim()
 	S.incoming, S.room = nil, nil
 end
 
--- Moving
-
--- A step of whatever moves: the tab carried, the others gliding to their places, the row to where it is going.
--- Still once all are there.
 function R.Step(elapsed)
 	if not on then return false end
 	local moving = false
@@ -1105,7 +1022,6 @@ function R.Step(elapsed)
 		Creep(elapsed)
 		Pull(lane.carried)
 	end
-	-- A tab let go of off the row glides back down to it.
 	local sinking = S.sinking
 	if sinking then
 		local left = sinking.sink * (1 - min(1, elapsed * K.SLIDE))
@@ -1118,8 +1034,8 @@ function R.Step(elapsed)
 		end
 	end
 	if S.incoming and not lane.carried and S.incoming ~= G.float and not S.incoming.guest then
-		-- (The game shows a window it carries its place every frame it is over the header: no word for a while, and it
-		-- left. One the row carries says when it leaves (Held), and so does a guest.)
+		-- The game shows a window it carries its place every frame over the header, so silence means it left. A window
+		-- the row carries says when it leaves (Held), and so does a guest.
 		moving = true
 		if GetTime() - S.aimedAt > K.AIMED then R.Unaim() end
 	end
@@ -1144,8 +1060,8 @@ function R.Step(elapsed)
 	return moving
 end
 
--- Everything where it is going, at once (a fight is about to start: what takes the clicks is laid while it can be).
--- (A carried window is put down first, for every row: the fight's own watch.)
+-- Everything to its target at once, because combat is about to start and the buttons must be laid now. A carried
+-- window is put down first by the combat watch.
 function R.Snap()
 	R.DropTab()
 	if S.sinking then Sunk(S.sinking) end
@@ -1158,10 +1074,9 @@ function R.Snap()
 	Lay()
 end
 
--- The row sent to `to`, held to what there is of it: gliding (or still gliding, to a new place), else at once.
 local function Go(to, glide)
 	to = max(0, min(to, S.far))
-	-- (In a fight it stays where it is, unless there is less of it now.)
+	-- In combat it stays put, unless the row got shorter.
 	if InCombatLockdown() and S.settled then to = min(S.at, S.far) end
 	local gliding = driver:Awake() and S.at ~= S.to
 	S.to = to
@@ -1173,8 +1088,8 @@ local function Go(to, glide)
 	Lay()
 end
 
--- Where the row goes for a stretch of it to be all in view, from `to`: clear of the shade at an end the row runs
--- past, and its start seen if it is wider than the view.
+-- Returns where the row must scroll for a stretch to be fully visible, clear of the end shades. Its start wins if
+-- it's wider than the view.
 local function Reveal(from, till, to)
 	local lead = max(0, min(K.FADE, from))
 	local trail = max(0, min(K.FADE, S.long - till))
@@ -1183,7 +1098,6 @@ local function Reveal(from, till, to)
 	return to
 end
 
--- The open tab's stretch of the row: a conversation docked over the chat's text, else the open window's.
 local function OpenStretch()
 	local own = spec.openTab and spec.openTab()
 	if own then
@@ -1196,9 +1110,8 @@ local function OpenStretch()
 	if slot then return slot, slot.to, slot.to + slot.w end
 end
 
--- The row put right as things stand: held to what there is of it, and its open tab all in view unless the wheel
--- took the row off it. A tab just opened is glided to (`glide`: so is this); anything else (a tab come or gone, the
--- chat sized) is at once.
+-- Clamps the row and keeps its open tab in view, unless the wheel moved it away. A newly opened tab is glided to.
+-- Anything else is at once.
 function R.Settle(glide)
 	if not (on and Measure()) then
 		Shades()
@@ -1216,7 +1129,6 @@ function R.Settle(glide)
 	S.settled = true
 end
 
--- A window picked (its tab, or its row in a list): it is shown, wherever the wheel had left the row.
 function R.Picked()
 	if not on then return end
 	local back = S.away == true
@@ -1225,8 +1137,8 @@ function R.Picked()
 	R.Settle(back)
 end
 
--- What stands over the row's end came up or went away (the toolbar's gear): the row is seen to there. Nothing is
--- brought into view for it. Only a row left past its end glides back.
+-- The toolbar's gear came or went over the row's end. Nothing is brought into view. Only a row left past its end
+-- glides back.
 function R.Seen()
 	if not (on and Measure()) then
 		Shades()
@@ -1235,8 +1147,7 @@ function R.Seen()
 	Go(S.to, true)
 end
 
--- A notch of the wheel: the row a step along, gliding. It stays where the wheel leaves it until a tab is opened.
--- False when it didn't move (nowhere to go, or a fight).
+-- One wheel notch glides the row a step. It stays there until a tab is opened. Returns false when it didn't move.
 function R.Scroll(delta)
 	if not on or lane.carried or InCombatLockdown() or not Measure() then return false end
 	local to = max(0, min(S.to - delta * K.STEP, S.far))
@@ -1246,14 +1157,13 @@ function R.Scroll(delta)
 	return true
 end
 
--- How far the row's tabs reach on the screen, wherever it is scrolled to (the toolbar folds to its gear once they
--- reach it), or nil.
+-- Returns the screen x where the row's tabs reach, however it's scrolled, or nil. The toolbar folds to its gear
+-- there.
 function R.Right()
 	if not (on and S.left) then return nil end
 	return S.left - S.at + S.long
 end
 
--- The chat moved, was sized or came back: what takes the clicks is laid where the tabs now stand.
 function R.Check()
 	if not (on and row) then return end
 	local left, right, foot = row:GetLeft(), row:GetRight(), row:GetBottom()
@@ -1262,7 +1172,6 @@ function R.Check()
 	R.Settle()
 end
 
--- The row's pieces, made once.
 local function Make()
 	Once()
 	row = CreateFrame("Frame", nil, spec.parent())
@@ -1283,7 +1192,7 @@ local function Make()
 	child = CreateFrame("Frame", nil, view)
 	child:SetSize(1, K.tall)
 	view:SetScrollChild(child)
-	-- The tabs stand on a strip whose line is the chat's own: ours is laid along it unseen, for the open tab's mark.
+	-- The strip's line is the chat's own. Ours lies along it unseen, for the open tab's mark.
 	strip = CreateFrame("Frame", nil, child)
 	strip:SetFrameLevel(K.STRIP)
 	strip:SetPoint("TOPLEFT", child, "TOPLEFT")
@@ -1293,7 +1202,6 @@ local function Make()
 	strip.shyLine:SetPoint("TOPLEFT", strip, "TOPLEFT", 0, -UI.HEAD_STRIP)
 	strip.shyLine:SetPoint("TOPRIGHT", strip, "TOPRIGHT", 0, -UI.HEAD_STRIP)
 	UI.LineAlpha(strip.shyLine, 0)
-	-- The shades, over the row's ends on the strip's band (between its lip and its line).
 	local holder = CreateFrame("Frame", nil, row)
 	holder:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, UI.LINE)
 	holder:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, UI.LINE)
@@ -1313,16 +1221,14 @@ local function Make()
 	end
 	S.before, S.after = false, false
 	driver = Shy.Driver(row, "chat: the tab row moves", R.Step)
-	S.letGo = G.letGo   -- (for whoever looks at how the row stands)
-	-- In the band of the windows it shows, with everything of theirs (Order.lua).
+	S.letGo = G.letGo   -- for R.State
 	if ns.Order then ns.Order.Keep(row, spec.selected, K.ROW, nil, S.Levels) end
 	if spec.made then spec.made(row) end
 end
 
--- A fight began or ended, or the screen's scale changed: what takes the clicks is laid while it can be.
+-- Combat began or ended, or the UI scale changed. The buttons are laid while they can be.
 function R.Fight(event)
 	if not on then
-		-- (Put away in a fight: what took the clicks goes now that it can.)
 		if event == "PLAYER_REGEN_ENABLED" then Cover() end
 		return
 	end
@@ -1334,14 +1240,13 @@ function R.Fight(event)
 	end
 end
 
--- For a window carried, whatever row it came off: the row measured as it is taken up; whether the mouse is on the
--- row or near it; whether it lands here let go of at x, y (its room was shown here); it landing; its room forgotten.
+-- For a carried window from any row: measure, near, whether it lands here (its room was shown here), land, forget.
 function R.Measured() return on and Measure() end
 function R.Near(x, y) return on and OnRow(x, y) end
 function R.Takes(frame, x, y) return on and S.incoming == frame and Measure() and OnRow(x, y) end
--- `after`: it came with that window, and stands after it. The first of them goes where the room was shown (Fill).
+-- `after`: it came with that window and sits after it. The first goes where the room was shown (Fill).
 function R.Take(frame, after)
-	-- (Last in the game's own order: where it stands in the row is the row's to say.)
+	-- The game docks it last. Its place in the row is the row's to set.
 	S.aimedAt = GetTime()
 	spec.take(frame, after)
 	if not (after and spec.has(frame)) then return end
@@ -1357,7 +1262,7 @@ function R.Forget()
 	R.Unaim()
 	S.aim = nil
 end
--- Where the room stood, and it closes: for whoever lands what was carried some other way than by taking it.
+-- Returns where the room was and closes it, for a landing that doesn't go through Take.
 function R.Room()
 	if not S.incoming then return nil end
 	R.Unaim()
@@ -1365,7 +1270,7 @@ function R.Room()
 	S.aim = nil
 	return at
 end
--- The room as it is shown: the strip the tabs stand on, how far along it, how wide. Nil with none shown.
+-- Returns the shown room: the strip, the x along it and the width. Nil with none shown.
 function R.Shown()
 	local at = S.incoming and lane.room
 	if not at then return nil end
@@ -1379,12 +1284,11 @@ function R.Shown()
 	end
 	return strip, x, S.room
 end
--- The window the row is the header of now.
 function R.Window() return on and spec.selected() or nil end
 R.Cover = Cover
 
--- No tab is left half in sight. `now`: something was put down by hand, and every tab is in full at once. Else a tab
--- still coming in is seen there by the row's own step, and at once on a row out of sight, which runs no step.
+-- Leaves no tab half faded in. `now` shows every tab fully at once. Otherwise the row's step does it, or it's at
+-- once when the row is hidden and runs no step.
 function R.Whole(now)
 	if not (on and row) or lane.carried then return end
 	if not now and row:IsVisible() then
@@ -1399,7 +1303,6 @@ function R.Whole(now)
 	end
 end
 
--- The row up with the chat's look, away without it: the game's own tabs and row are theirs again.
 function R.Stand(up)
 	up = up == true
 	if up and not row then Make() end
@@ -1410,7 +1313,6 @@ function R.Stand(up)
 	row:SetShown(up)
 	if not up then
 		driver:Rest()
-		-- (The look put away: a window in hand is put down.)
 		if spec.dock then Land(true) end
 		Untold()
 		if lane.carried then
@@ -1419,7 +1321,6 @@ function R.Stand(up)
 			lane:Cancel(true)
 		end
 		if S.sinking then Sunk(S.sinking) end
-		-- (Every tab is free again, on the row's line: the row stands up afresh for whatever windows it has then.)
 		for frame, slot in pairs(slotOf) do Release(frame, slot) end
 		wipe(order)
 		lane:Unaim()
@@ -1437,7 +1338,6 @@ function R.Stand(up)
 		wipe(S.sigFrame)
 		wipe(S.sigName)
 	end
-	-- Their words where the look stands them now, and the shades in the strip's face as the theme has it.
 	for _, slot in ipairs(slots) do slot.tabs:Restand() end
 	local face = C.hudStrip
 	for i, shade in ipairs(S.shades) do
@@ -1448,11 +1348,10 @@ function R.Stand(up)
 	R.Settle()
 end
 
--- For whoever looks at how the row stands (its tests): its frame, its view, its tabs in order, what takes their
--- clicks, where it is, and the tabs' places.
+-- For the tests: the row frame, view, ordered tabs, buttons, state, lane and floats.
 function R.State() return row, view, order, overs, S, lane, floats end
 
--- For the conversations docked after the windows: what their strip lies in and stands after, or nil with the row away.
+-- For docked conversations: the frame their strip sits in and the strip it follows. Nil with the row away.
 function R.After()
 	if not (on and strip) then return nil end
 	return child, strip
@@ -1462,15 +1361,10 @@ rows[#rows + 1] = R
 return R
 end
 
--- Out of the dock
-
--- A window out of the dock wears the game's own tab as its header. A button stands over that tab too: its clicks
--- are the game's, and a drag from it carries the window (Lift). Laid where the tab stands when something moved it:
--- the window shown, hidden, placed or sized, its tab the same, a place of the game's saved. Never by the clock.
--- Laid only out of a fight: in one, a button its tab moved from under is covered.
+-- An undocked window's tab gets a click button too. A drag on it carries the window (Lift). It's laid when
+-- something moves the tab, never by a timer, and only out of combat.
 local F = { n = 0, fight = false }
 
--- Something may have moved a tab out of the dock: looked at once, after whatever is happening now.
 Soon = function()
 	if G.soon or not G.on then return end
 	G.soon = true
@@ -1482,7 +1376,7 @@ local function Followed(frame)
 	frame:HookScript("OnShow", Soon)
 	frame:HookScript("OnHide", Soon)
 	frame:HookScript("OnSizeChanged", Soon)
-	-- (The chat's own first window never leaves the dock.)
+	-- The first window never leaves the dock.
 	if frame ~= DEFAULT_CHAT_FRAME then hooksecurefunc(frame, "SetPoint", Soon) end
 	local tab = TabOf(frame)
 	if tab then
@@ -1492,7 +1386,6 @@ local function Followed(frame)
 	end
 end
 
--- The row a window's tab stands in, if any: the game's own tab for it is out of sight then.
 local function Rowed(frame)
 	for _, r in ipairs(rows) do
 		if r.Has(frame) then return r end
@@ -1508,8 +1401,8 @@ local function Floater(frame)
 	if not (l and foot) or issecretvalue(l) or issecretvalue(foot) or issecretvalue(w) or issecretvalue(h) then return end
 	local ui = UIParent:GetEffectiveScale()
 	local scale = tab:GetEffectiveScale() / ui
-	-- The whole header carries the window, whatever width its tab has: from the tab's start to its background's end.
-	-- (A tab fitted while its window's width couldn't be read is only as wide as its name. It is fitted again here.)
+	-- The whole header drags the window, from the tab's start to the background's end. A tab fitted while the window's
+	-- width was unreadable is only name-wide, so it's refitted here.
 	local bg = frame.Background
 	local right = bg and bg:GetRight()
 	if right and not issecretvalue(right) then
@@ -1529,7 +1422,7 @@ local function Floater(frame)
 	F.n = F.n + 1
 	local b = Over(F.n, floats)
 	Clicks(b, frame)
-	-- (Over the game's tab in the window's band. `level`: how far into it, for what stands over this.)
+	-- Over the game's tab in the window's band. `level` is kept for what sits above this (G.Top).
 	b.level = ns.Order.TAB + K.OVERTAB
 	Banded(b, frame, b.level)
 	if b.x ~= x or b.y ~= y or b.w ~= wide or b.h ~= tall then
@@ -1542,7 +1435,7 @@ local function Floater(frame)
 end
 
 Floats = function()
-	-- (Left as they stand while a window is carried: the one the mouse is held on is the drag's own.)
+	-- Left alone while a window is carried, because the button under the mouse owns the drag.
 	if not G.letGo or G.float then return end
 	if InCombatLockdown() then
 		for _, b in ipairs(floats) do b.stands = false end
@@ -1565,8 +1458,8 @@ Floats = function()
 		end
 	end
 end
--- For what stands on a window's header over its tabs (Window.lua's toolbar): the level of what takes the clicks
--- highest there, into the window's band. A row's stand at a level of ours; a window alone has its own tab's.
+-- For the toolbar on a window's header (Window.lua): the level above the highest click button there. A row's
+-- buttons use our levels. An undocked window's use its tab's.
 function G.Top(frame)
 	if frame.isDocked or Rowed(frame) then return K.OVER + 1 end
 	for _, b in ipairs(floats) do
@@ -1577,16 +1470,13 @@ end
 
 G.follow = Shy.Clocked("chat: the tabs of windows out of the dock", function()
 	G.soon = false
-	-- (A carried window that went out of sight is carried no more.)
 	local held = G.float
 	if held and not held:IsShown() then Land(true) end
 	Floats()
 end)
 
--- A window carried
-
--- Where what is carried could go, the mouse at x, y: a row it is over shows it its room, and off every row a window
--- that stands alone lights (Shells.lua). Its own row goes with it: a shell carried by its header, the chat itself.
+-- Lights where a carried window could go at x, y. A row it's over opens its room. Off every row, a lone window
+-- under it lights (Shells.lua). The row it came from is skipped.
 function G.Aimed(frame, x, y)
 	local near
 	for _, r in ipairs(rows) do
@@ -1602,7 +1492,6 @@ function G.Aimed(frame, x, y)
 	G.Lit(frame, near)
 end
 
--- How wide a tab of a window is: as wide as its name.
 function G.Wide(frame)
 	local tab = TabOf(frame)
 	local name = tab and tab:GetFontString()
@@ -1611,9 +1500,8 @@ function G.Wide(frame)
 	return wide + K.SIDES
 end
 
--- What the carried window is over lights, and shows the shape of the tab it would be there (Drop.lua): in the room
--- `r` shows it, after the name of a window that stands alone, or nowhere yet with the mouse only somewhere on a
--- window. Asked as the mouse moves: only what changed is told. No word is drawn but the tab's own name.
+-- Shows the carried window's tab shape where it would land (Drop.lua): in row `r`'s room, after a lone window's
+-- name, or nowhere when the mouse is only over a window. Runs on every mouse move, so only changes are applied.
 function G.Lit(frame, r)
 	local D = ns.Drop
 	if not D then return end
@@ -1629,7 +1517,7 @@ function G.Lit(frame, r)
 		local strip, x, wide = r.Shown()
 		if strip then
 			G.litOnto = nil
-			-- (Over a row it would join it is seen no more: the row shows the tab to come.)
+			-- Over a row it would join, the window hides. The row shows the tab to come.
 			D.Over(frame, to)
 			D.Light(to, true)
 			D.Tab(strip, "BOTTOMLEFT", x, 0, wide, K.tall, TabOf(frame))
@@ -1653,7 +1541,7 @@ function G.Lit(frame, r)
 	if to then D.Light(to, false) else D.Off() end
 end
 
--- The row what is carried lands on, let go of at x, y: the one that showed it its room there. Every other forgets.
+-- Returns the row a window dropped at x, y lands on: the one that showed its room there. Every other forgets.
 function G.Landing(frame, x, y, free)
 	local to
 	G.Lit(nil)
@@ -1663,8 +1551,8 @@ function G.Landing(frame, x, y, free)
 	return to
 end
 
--- A window let go of near the layout's home for a second chat window (Shy.Console.ChatHome) settles there: its
--- middle within the home, G.HOME_REACH round it. It takes the home's place and size.
+-- A window dropped near the layout's home for a second chat (Shy.Console.ChatHome) snaps there. Its middle must be
+-- within G.HOME_REACH of the home. It takes the home's place and size.
 G.HOME_REACH = 60
 function G.Home(frame)
 	local l, b, w, h = Shy.Console.ChatHome()
@@ -1681,9 +1569,9 @@ function G.Home(frame)
 	frame:SetSize(w / k, h / k)
 end
 
--- A carried window let go of. On a row that showed it its room it lands there (Fill); anywhere else it stays where
--- it is, or settles in the layout's home for a second window (G.Home). The game's own steps for it (FCF_StopDragging), at the same moment. `fight`: a fight began under it: it is
--- put down where it is, and nothing of the dock is touched.
+-- Drops a carried window. On a row that showed its room it docks there (Fill). Elsewhere it stays put, or snaps to
+-- the second chat's home (G.Home). The game's own steps (FCF_StopDragging) run at the same moment.
+-- `fight`: combat began under it, so it's put down where it is and the dock isn't touched.
 -- It stops following the mouse first, whatever comes after.
 Land = function(fight)
 	local frame = G.float
@@ -1694,8 +1582,8 @@ Land = function(fight)
 	local free = not fight and not InCombatLockdown()
 	local x, y = GetCursorPosition()
 	local to = G.Landing(frame, x, y, free)
-	-- The windows that stand with it go where it goes, after it in their own order (Shells.lua). Let go of on a
-	-- window that stands alone, they stand together from then on.
+	-- Windows grouped with it follow, after it in their order (Shells.lua). Dropped on a lone window, they group from
+	-- then on.
 	local Sh = ns.Shells
 	local with = Sh and Sh.With(frame) or NONE
 	local onto = Sh and Sh.Aim(nil) or nil
@@ -1715,8 +1603,8 @@ Land = function(fight)
 	end
 	FCF_SavePositionAndDimensions(frame)
 	if free and Sh then Sh.Settled(frame) end
-	-- Whatever it joined comes up with it, and everything is where it stands before this returns: the rows measured,
-	-- what takes their tabs' clicks laid, every level set (Order.lua). Nothing is left for a later frame.
+	-- Everything settles before this returns: rows measured, buttons laid, levels set (Order.lua). Nothing waits for
+	-- a later frame.
 	G.Rest(true)
 	if ns.Order then
 		ns.Order.Press(frame)
@@ -1725,9 +1613,8 @@ Land = function(fight)
 	if ns.Window and ns.Window.Wake then ns.Window.Wake() end
 end
 
--- Every row as it now stands, at once: measured where it is, what takes its tabs' clicks laid on them, no tab left
--- half in sight (`now`: R.Whole). The end of anything that changes what stands together. (A tab or a window in hand
--- is left to the hand.)
+-- Settles every row now: measured, buttons laid, no tab half faded (`now`: R.Whole). Called after anything
+-- regroups windows. A tab or window in hand is left alone.
 function G.Rest(now)
 	for _, r in ipairs(rows) do
 		r.Check()
@@ -1737,8 +1624,8 @@ function G.Rest(now)
 	Floats()
 end
 
--- A carried window's own watch, each frame it is carried and at no other time. The mouse button let go lands it:
--- nothing else does but a fight. Its room on a row is looked for only when the mouse has moved.
+-- A carried window's watch, every frame while carried. Only releasing the button or combat drops it. Its room on a
+-- row is checked only when the mouse moved.
 local function Held()
 	local frame = G.float
 	if not frame then return false end
@@ -1755,17 +1642,15 @@ local function Held()
 	return true
 end
 
--- A window is in hand from here: watched before anything is asked of the game, so nothing that goes wrong after
--- can leave it on the mouse.
+-- Held before the game is asked anything, so a later error can't leave it stuck to the mouse.
 Hold = function(frame)
 	G.float, G.heldX, G.heldY = frame, nil, nil
 	G.carry:Wake()
 	G.Hand()
-	-- (Carried, its ground is solid nowhere: nothing is measured as it moves.)
+	-- While carried its ground counts nowhere, so nothing is measured as it moves.
 	if ns.Order and ns.Order.Carry then ns.Order.Carry(frame) end
 end
 
--- It is in hand no longer, and follows the mouse no further.
 Unhold = function(frame)
 	G.float = nil
 	G.carry:Rest()
@@ -1774,19 +1659,16 @@ Unhold = function(frame)
 	if ns.Order and ns.Order.Carry then ns.Order.Carry(nil) end
 end
 
--- A window is carried now: its tab is lit, and the chat lights as where it can go.
 Taken = function(frame, tab)
 	for _, r in ipairs(rows) do r.Measured() end
 	tab:LockHighlight()
-	-- (In hand, it is over every other chat window.)
 	if ns.Order then ns.Order.Press(frame) end
 end
 
--- A window out of the dock taken up by its tab: it follows the mouse, as the game's own tab has it follow.
 local function Carry(frame)
 	local tab = TabOf(frame)
 	if not tab then return false end
-	-- Held by the spot the mouse went down on: it catches up with the mouse at once.
+	-- Held by the spot the mouse went down on, so it catches up with the mouse at once.
 	G.Grip(frame, G.Pressed())
 	Hold(frame)
 	frame:StartMoving()
@@ -1795,8 +1677,8 @@ local function Carry(frame)
 	return true
 end
 
--- Whether anything may be taken up: not in a fight (what takes the clicks couldn't follow). Says why not.
--- (The screen's lock holds the chat itself and nothing else of the chat's: Look.Locked, the dock's `leaves`.)
+-- Nothing is picked up in combat, because the click buttons couldn't follow. Prints why. The screen lock holds only
+-- the chat itself (Look.Locked, the dock's `leaves`).
 local function May()
 	if InCombatLockdown() then
 		ns.T:Print(K.fight)
@@ -1805,8 +1687,6 @@ local function May()
 	return true
 end
 
--- A window's tab taken up: one in a row to be carried along it, or out of it; one out of the dock to carry its
--- window.
 Lift = function(frame)
 	if not G.on or not frame or G.lifted or G.float then return false end
 	local owner
@@ -1823,33 +1703,29 @@ Lift = function(frame)
 	return owner.LiftTab(frame)
 end
 
--- Whether the screen's lock holds a window out of the dock where it stands (Shells.lua): it is not taken up by its
--- own tab, nor a shell by its header. The padlock the core shows on it under the mouse says why. (A tab of a held
--- shell's still comes off its row: R.LiftTab.)
+-- Whether the screen lock holds an undocked window where it is (Shells.lua). It can't be picked up by its tab, nor
+-- a shell by its header. A held shell's tab still comes off its row (R.LiftTab).
 function G.Stays(frame)
 	local Sh = ns.Shells
 	return Sh ~= nil and Sh.Held(frame)
 end
 
--- A whole window out of the dock taken up, whatever row its tab stands in: a shell carried by its header where no
--- tab stands, the windows that stand with it going where it goes.
+-- Picks up a whole undocked window: a shell dragged by its header where no tab sits. Its grouped windows follow.
 local function Whole(frame)
 	if not G.on or not frame or G.lifted or G.float or frame.isDocked or frame == DEFAULT_CHAT_FRAME then return false end
 	return May() and not G.Stays(frame) and Carry(frame)
 end
 
--- The tab in hand let go of. (A carried window lands by its own watch alone: Held.)
 Drop = function()
 	if G.lifted then G.lifted.DropTab() end
 end
 
--- What every row shares, made with the first.
 Once = function()
 	if G.letGo then return end
-	-- A drag never tells its end to a button put away meanwhile: the mouse let go anywhere does.
+	-- A drag's end is never sent to a button hidden meanwhile, so any mouse release counts.
 	G.letGo = CreateFrame("Frame")
 	G.letGo:SetScript("OnEvent", Shy.Clocked("chat: a carried tab let go", Drop))
-	-- A carried window's watch stands apart from the rows: it runs whatever they do, and only while one is carried.
+	-- The carried window's watch runs apart from the rows, and only while a window is carried.
 	G.carry = Shy.Driver(G.letGo, "chat: a window carried", Held)
 	hooksecurefunc("FCF_SetTabPosition", Soon)
 	hooksecurefunc("FCF_SavePositionAndDimensions", Soon)
@@ -1870,10 +1746,7 @@ Once = function()
 	end
 end
 
--- The game's dock: the first row
-
--- The windows in the row, by their numbers, as kept for the character. With none kept yet: the row the game's own
--- saved places give.
+-- The windows' ids in row order, saved per character. With none saved yet, setup's plan or else the game's order.
 local function Kept()
 	ShyChatHistory = ShyChatHistory or {}
 	local kept = ShyChatHistory.tabRow
@@ -1887,11 +1760,10 @@ local function Kept()
 	return kept
 end
 
--- A carried tab pulled clear of the row: its window comes out of the dock with its tab's left and foot at x, y (the
--- screen's, in UIParent's units), and follows the mouse from there. The game's own steps for a tab dragged out of
--- its dock (its OnDragStart), at the same moment.
+-- Takes a window out of the dock with its tab's left and foot at x, y (UIParent units). It follows the mouse from
+-- there. These are the game's own steps for a tab dragged out (its OnDragStart), at the same moment.
 local function Out(frame, tab, x, y)
-	-- (As big out of the dock as it showed in it: measured before the game lets it go.)
+	-- Measured before undocking, so it's as big out of the dock as it was in it.
 	local wide, tall = G.Seen(DEFAULT_CHAT_FRAME)
 	FCF_UnDockFrame(frame)
 	if frame.isDocked then return end
@@ -1900,8 +1772,7 @@ local function Out(frame, tab, x, y)
 	frame:StartMoving()
 end
 
--- How big a window shows on the screen (the screen's pixels): its background, which is what is seen of it. nil
--- while the game keeps that secret.
+-- Returns a window's visible size in screen pixels: its background. Nil while it's secret.
 function G.Seen(frame)
 	local bg = frame.Background
 	local wide, tall = bg and bg:GetWidth(), bg and bg:GetHeight()
@@ -1910,9 +1781,8 @@ function G.Seen(frame)
 	return wide * s, tall * s
 end
 
--- A window made to show as big as that, once: its own size set so its background is. Out of the dock the game
--- leaves a window the size it last had by itself, and keeps the combat log's background higher than the window's
--- own top, over its row of filters: the same size of window would show taller by that row.
+-- Sizes a window once so its background shows that big. Out of the dock the game restores its last undocked size.
+-- It also sits the combat log's background over its filter row, so the same window size would show taller.
 function G.Fit(frame, wide, tall)
 	local now, high = G.Seen(frame)
 	local w, t = frame:GetWidth(), frame:GetHeight()
@@ -1923,15 +1793,13 @@ function G.Fit(frame, wide, tall)
 	frame:SetSize(w + dw, t + dt)
 end
 
--- A window out of the dock stood with its tab's left and foot at x, y, and as big as `wide` by `tall` shows (nil:
--- as it is).
+-- Places an undocked window with its tab's left and foot at x, y, sized to show `wide` by `tall` (nil keeps it).
 function G.ByTab(frame, tab, x, y, wide, tall)
 	frame:ClearAllPoints()
 	frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
 	if wide then G.Fit(frame, wide, tall) end
 	FCF_SetTabPosition(frame, 0)
-	-- Held by that spot from here. The game stands a tab a little in from its window's background, its foot on the
-	-- background's top: the window is stood by its background, which is measured with the window itself.
+	-- Held by that spot from here. The game sets a tab TAB_IN in from the background, its foot on the background's top.
 	local ui = UIParent:GetEffectiveScale()
 	local cx, cy = GetCursorPosition()
 	G.gripL, G.gripT = cx - x * ui + G.TAB_IN * tab:GetEffectiveScale(), y * ui - cy
@@ -1948,8 +1816,8 @@ local R = New({
 	end,
 	selected = function() return GeneralDockManager.selected end,
 	has = function(frame) return frame.isDocked end,
-	-- Any docked window can leave it but the dock's own first, which the game keeps there. That one leaves with the
-	-- dock itself, while the chat can be moved: the windows docked with it stay behind together (Shells.lua).
+	-- Any docked window can leave but the dock's first, which the game keeps. That one leaves with the dock itself,
+	-- when the chat can split. The windows docked with it stay behind together (Shells.lua).
 	leaves = function(frame)
 		if frame == DEFAULT_CHAT_FRAME or frame == GeneralDockManager.primary then
 			local Sh = ns.Shells
@@ -1961,7 +1829,7 @@ local R = New({
 		if frame == DEFAULT_CHAT_FRAME or frame == GeneralDockManager.primary then return ns.Shells.Split(x, y) end
 		return Out(frame, tab, x, y)
 	end,
-	-- (One that came with another leaves that other the open one.)
+	-- A window that came with another leaves that other one open.
 	take = function(frame, after) FCF_DockFrame(frame, nil, after == nil) end,
 	parent = function() return GeneralDockManager end,
 	stand = function(row)
@@ -1969,34 +1837,31 @@ local R = New({
 		row:SetPoint("BOTTOMLEFT", bg, "TOPLEFT", 0, foot)
 		row:SetPoint("BOTTOMRIGHT", bg, "TOPRIGHT", 0, foot)
 	end,
-	-- Kept readable with the chat while the HUD is faded; the header where no tab stands carries the chat.
+	-- Stays visible with the chat while the HUD is faded. The header where no tab sits drags the chat.
 	made = function(row)
 		local immersion = Shy.Immersion
 		if immersion and immersion.Watch then immersion.Watch("chat", row) end
 		ns.Look.Handle(row)
 	end,
-	-- Short of the toolbar's gear while that is up over the row's end.
 	seenTo = function()
 		local primary = GeneralDockManager.primary or DEFAULT_CHAT_FRAME
 		return primary and ns.Window and ns.Window.RowEnd and ns.Window.RowEnd(primary)
 	end,
 })
 ns.Row = R
--- One mouse for every row: what takes a tab up or lets it go asks here.
 R.Lift, R.Drop, R.Floats, R.New, R.Rowed, R.ByTab, R.Carry = Lift, Drop, Floats, New, Rowed, G.ByTab, Whole
 R.Top = G.Top
 R.Rest = G.Rest
--- What stands over a row's end came up or went away: the dock's row looks, or the row `frame` stands in.
+-- The gear came or went over a row's end: the dock's row, or the one `frame` sits in.
 function R.SeenBy(frame)
 	if not frame then return R.Seen() end
 	local r = Rowed(frame)
 	if r then r.Seen() end
 end
 R.Aimed, R.Landing, R.Press, R.Id, R.FrameOf = G.Aimed, G.Landing, G.Press, G.Id, G.Frame
--- Whether a tab or a window is in hand.
 function R.InHand() return G.lifted ~= nil or G.float ~= nil end
 
--- The dock's row in a given order (by the windows' numbers): it is the one kept. A row planned by setup comes so.
+-- Sets and saves the dock row's order by window id. Setup sends its planned row this way.
 function R.Order(ids)
 	if type(ids) ~= "table" then return end
 	ShyChatHistory = ShyChatHistory or {}

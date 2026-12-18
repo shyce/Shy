@@ -1,45 +1,20 @@
--- The shelf beside the minimap: what you carry between fights, and every debuff on you under it.
+-- The shelf beside the minimap: your buffs, with your debuffs in a row under them.
 --
 --     [f][f][long][long][long][weapon] [B] +---- minimap ----
 --                 [debuff][debuff][debuff] [D]
 --
--- From the minimap outward: your weapon's coating (framed in your color), then timed buffs, the one soonest out
--- first, then the buffs that never run out, in the same run. Rows wrap downward. Your debuffs start a row of their
--- own under them in the same form, framed in their kind's color. Every buff stands here, short ones too. The look is
--- a setting (T.db.look), each built when first wanted:
---   run     icons, a hair of your color draining under each, the time under that
---   pills   each a pill: its icon and its time beside it, its foot draining
---   bars    one to a line: name, time, the bar running down (a debuff's in its kind's color)
---   watch   larger icons, the time in the icon's foot, the frame a bezel of your color running out round it
--- In every look a time is gold in its last half minute and beats in its last ten, and one that comes slides in
--- from its row's start. The tooltip of the one under the mouse is Caster.lua's.
---
--- The buffs and the debuffs are two windows, each with a handle at its row's start, inside its edge: the buffs'
--- in your color, the debuffs' in the look's red. While the debuffs stand under the buffs the two handles make one
--- bar, split between the two. A click on a handle slides its row in under it, and a click slides it back out, in a
--- fight too. Lit in its color, the row is out; dark, it's away. Its chevron points the way a click sends the row.
--- Pressed and moved, a handle drags its window anywhere, as a title bar does. The debuffs are docked under the buffs
--- (the core's dock: brought back near them, the seat shows and they join again). Taken away, they carry their
--- handle with them, a bar of their own. Free, they run from their handle toward the screen's middle, and the handle
--- stays where you let go of it when they turn. With none on you, their row shows a quiet line and its name while you
--- hold it, a moment after, and under the mouse (Ghost). What you'd ask for and what you'd give stand in the buffs'
--- row and go with it (S.End).
--- The buffs dock beside the map's panel and go with it: left of it while the screen has room there, else right of
--- it. Where another piece stands nearer than their rows run (the head at the screen's top, by a map made wide), the
--- rows are cut shorter and wrap down: they stay by the map, clear of it (Line, HUD.DockRoom). What stands past their
--- end gets the room that is left: past it, it folds down onto another line, a slot to an icon, so it stays clear of
--- that piece too (BEYOND, S.Fold).
--- Dragged near any side of the map they dock there (an outline shows where). Let go anywhere else, they stay
--- where you put them. Each row's handle stands on the side it rests against, the map or another piece or the edge
--- of the screen, and the row runs away from it; with nothing beside it, from the nearer edge of the screen. As you
--- drag a row it turns the moment that changes. Run rightward everything is the mirror: the handle at its left, what
--- you'd ask for and give past its right end (S.Side, S.Beyond, S.Along).
--- Buffs and debuffs are each a container of their own, in a frame of ours that slides (its lay) inside one that cuts
--- off what passes its edge (its veil), clipping only while it moves. A row put away is hidden, so the game stops
--- laying it out. Under the buffs, the debuffs hang from a bar told how tall the buffs' rows stand (the game may keep
--- that from us in a fight, and a bar takes it), so they start under the buffs wherever those end. Only what is drawn
--- hangs from that bar: the two windows and what their movers cover stand by sizes of our own, so the game never
--- keeps their place from us.
+-- Order from the minimap outward: weapon enchant, timed buffs soonest to expire first, then permanent buffs. Rows
+-- wrap downward. Four styles (T.db.look: run, pills, bars, watch), each built the first time it's used.
+-- Buffs and debuffs are two HUD windows, each with a handle at its row's start. A click slides the row in or out,
+-- in combat too. A drag moves the window. Debuffs dock under the buffs through ShyCore's dock.
+-- Buffs dock beside the minimap's panel. Rows shorten to stay clear of nearby HUD pieces (Line, HUD.DockRoom), and
+-- the slots past their end fold onto more lines (BEYOND, S.Fold). A row runs away from what it rests against.
+-- Each row is an aura container in a sliding frame (the lay) inside a frame that clips while it moves (the veil).
+-- A tucked-away row is hidden so the game stops laying it out.
+-- The game can make the buff rows' height secret in combat. A status bar still accepts it, so the debuffs hang from
+-- one. The windows and movers use our own sizes, so their positions stay readable.
+-- Exports S.End, S.Side, S.OnSide, S.Beyond, S.Place, S.Fold, S.Lines, S.Shape, S.Seat and S.After for what sits
+-- past the buffs, and S.Under, S.Apply, S.Start.
 
 local ADDON, ns = ...
 local T, K = ns.T, ns.Kit
@@ -49,50 +24,39 @@ local C = UI.colors
 local S = {}
 ns.Shelf = S
 
-local ICON = 26                  -- an icon at the default size; the setting scales the row
-local GAP, APART = 3, 9          -- between two icons, and before the debuffs
--- A row no taller than this holds nothing. An empty container is a unit square, give or take the screen's pixels;
--- the smallest row there is (a bar's) is many times that.
+local ICON = 26                  -- icon size at default scale; the Size setting scales the row
+local GAP, APART = 3, 9          -- between two icons, and above the debuffs
+-- A row no taller than this is empty. An empty container is about one unit square.
 local NONE = 4
--- The gap bar's reach, in a row's own units. empty: an empty row's height (a unit); floor: the bar's least, a hair
--- under that, so it is never quite at nothing; least: the least row there is (a bar's), where the gap is whole.
+-- Gap bar fill range in row units. empty: an empty row's height. floor: just under it, so the bar never reads as
+-- zero. least: the smallest real row (a bar), where the gap is full.
 local ROWS = { floor = 0.9, empty = 1, least = 18 }
 local PER_ROW = 8
-local LASTING = 30 * 86400       -- any duration counts as timed; none at all does not
+local LASTING = 30 * 86400       -- any duration counts as timed; no duration means permanent
 local WIDTH = PER_ROW * ICON + (PER_ROW - 1) * GAP
-local PILL = 64                  -- a pill's width: four to a row, on a row of their own width
-local WATCH = 30                 -- the watch's icons: seven to a row
-local BAR_GAP = 1                -- between two bars: a hairline, so they read as one list
+local PILL = 64                  -- pill width
+local WATCH = 30                 -- watch-style icon size
+local BAR_GAP = 1                -- one pixel, so bars read as one list
 
--- The slide. edge: how far past a row's start it is still drawn (an icon's glow), and where it goes under as it
--- slides; deep: the depth bar's reach, in a row's units; spill: how far down and outward a veil reaches past its
--- window (every row, and what you'd ask for and give beside them); follow: frames the depth is told after anything
--- stirs it. A row slides as a drawer does (Shy.Drawer's Ease, OUT and BACK).
+-- edge: how far past a row's start it still draws (an icon's glow), and where it tucks under. deep: the depth
+-- bar's range in row units. spill: how far a veil reaches past its window. follow: frames to keep updating depth.
 local PULL = { edge = 3, deep = 2000, spill = 1600, follow = 6 }
 
--- The run past the rows' far end: what you give, what you lack and the ask button, one slot each, and under them
--- what you'd offer your target. keep: the slots the rows always leave it beside the map, so the rows don't jump
--- about as it comes and goes. Where more come than fit before the next piece, it folds down onto more lines.
+-- keep: slots past the rows' end (give, missing, ask) always left free, so the rows don't jump as these come and go.
 local BEYOND = { keep = 3 }
 
--- The handles. width: a handle's width (a drawer's is 10); gap: between it and its row; least: its least height;
--- ends, sides: texels the art's round ends and sides take (two texels a unit); caret: the chevron's size; shade: its
--- shadow; out, away: how much of its color a handle has while its row is out and while it's away; press: the more
--- it darkens pressed; glow: its light under the mouse; fade: seconds it takes to change.
+-- Handles. ends, sides: texels the art's rounded ends and sides take (two per unit). shade: chevron shadow.
+-- out, away: how much class color shows while the row is out or tucked away. glow: mouseover light.
 local SPINE = { width = 14, gap = 4, least = 26, ends = 14, sides = 7, caret = 10, shade = 0.55,
 	out = 0.85, away = 0.28, press = UI.PRESS, glow = 0.18, fade = UI.MOTION.quick }
--- The chevron's color while its row is out, and while it's away.
 local CARET = { out = { 1, 1, 1 }, away = { 0.6, 0.62, 0.66 } }
 local TURN = { right = math.pi / 2, left = -math.pi / 2 }
 
--- The empty debuffs' row, taken away (Ghost). linger: seconds it stays after you let go; fade: seconds to come and
--- go; alpha: how much it shows; line: the strength of its line at the handle, fading to none at the row's end;
--- size: its words.
+-- The empty pulled-away debuff row (Ghost). linger: seconds it stays after you let go. line: line strength.
 local GHOST = { linger = 4, fade = 0.25, alpha = 0.85, line = 0.7, size = 12, words = "No debuffs" }
 
--- The two ways a row runs. near: the corner it starts from (its handle's side); far: the other; foot: the veil's
--- far foot; toward: x toward the handle, where a row goes away; across: the flow; inward, outward: the chevron's
--- way in under the handle and back out.
+-- near: the handle's corner. foot: the veil's far bottom corner. toward: x sign toward the handle.
+-- inward, outward: the chevron's direction to tuck under the handle and to come back out.
 local SIDES = {
 	LEFT = { near = "TOPRIGHT", far = "TOPLEFT", foot = "BOTTOMLEFT", toward = 1, across = "Left", inward = "right", outward = "left" },
 	RIGHT = { near = "TOPLEFT", far = "TOPRIGHT", foot = "BOTTOMRIGHT", toward = -1, across = "Right", inward = "left", outward = "right" },
@@ -100,10 +64,9 @@ local SIDES = {
 
 local SLOTS = { AuraContainerItemEnchantmentSlot.MainHand, AuraContainerItemEnchantmentSlot.OffHand }
 
--- Each look: its pieces' specs (Kit.Maker's or Kit.BarMaker's), a line's height, and how many lines each window
--- keeps room for (rows: the buffs; harm: the debuffs). `shelf` names the row a piece arrives in, from its start.
--- step: a piece and the gap after it, and fewest: the fewest a line is cut to where room runs short (Line).
--- body: how tall a piece is drawn, its time under it left out. A handle is that tall.
+-- Piece specs per style (Kit.Maker or Kit.BarMaker). row: line height. rows, harms: lines kept for buffs and
+-- debuffs. step: a piece plus its gap. fewest: the least a line is cut to (Line). body: a piece's height without
+-- its timer; handles are this tall.
 local LOOKS = {
 	run = {
 		coating = { size = ICON, time = "under", drain = true, plain = true, cancel = true, arrive = true, shelf = "buffs" },
@@ -116,7 +79,7 @@ local LOOKS = {
 	pills = {
 		coating = { size = ICON, pill = PILL, time = "beside", plain = true, cancel = true, arrive = true, shelf = "buffs" },
 		long = { size = ICON, pill = PILL, time = "beside", plain = true, cancel = true, arrive = true, shelf = "buffs" },
-		-- One that never runs out has no time: its pill is its icon in a plate of the same make.
+		-- No timer, so the pill is just the icon on its plate.
 		forever = { size = ICON, pill = ICON + 2 * K.PILL_PAD, plain = true, cancel = true, arrive = true, shelf = "buffs" },
 		harm = { size = ICON, pill = PILL, time = "beside", plain = true, harm = true, arrive = true, shelf = "harm" },
 		row = ICON + 2 * K.PILL_PAD + GAP, rows = 5, harms = 2, step = PILL + GAP, fewest = 2,
@@ -139,10 +102,8 @@ local LOOKS = {
 	},
 }
 
--- What stands past the buffs wears the look (Kit.Entry): an icon of the row's size, an icon in a pill's plate, a bar.
--- Past bars they stand down a column of shorter bars, beside the buffs' own, one list from the first to the last.
--- gap: between two of them; out: past the buffs' end; between: what you give and what you lack.
-local SIDE = 180   -- a bar past the bars: room for a buff's whole name and its time
+-- What sits past the buffs, in the same style (Kit.Entry). out: gap past the buffs. between: between give and missing.
+local SIDE = 180   -- bar width past the bars: fits a full name and its time
 local SHAPES = {
 	run = { kind = "icon", size = ICON, gap = GAP, out = 8, between = 4 },
 	watch = { kind = "icon", size = WATCH, gap = GAP, out = 8, between = 4 },
@@ -152,20 +113,19 @@ local SHAPES = {
 
 S.LOOKS, S.WIDTH, S.GAP, S.APART, S.PULL, S.SPINE, S.SIDES, S.GHOST = LOOKS, WIDTH, GAP, APART, PULL, SPINE, SIDES, GHOST
 
-local box, hbox                  -- the buffs' window, and the debuffs'
-local sided = {}                 -- told when the buffs' side changes (S.OnSide)
-local made = {}                  -- look -> { buffs = its container, harm = its debuffs' }, built when first wanted
+local box, hbox                  -- the buffs' window, and the debuffs' window
+local sided = {}                 -- S.OnSide callbacks
+local made = {}                  -- style -> { buffs = container, harm = debuff container }, built on first use
 local set = setmetatable({}, { __mode = "k" })   -- frame -> the width Refit gave it
-local depth                      -- the bar the debuffs hang from under the buffs
-local apart                      -- under it, the gap over the debuffs: none under an empty row
--- The two rows: what says they're put away, their window, its veil, the lay that slides in it, their handle (pull),
--- the frame their mover covers (area), the side they run from, and how far out they stand (1 out, 0 away).
+local depth                      -- the status bar the debuffs hang from under the buffs
+local apart                      -- below it, the gap above the debuffs (none under an empty row)
+-- Each row: hidden flag, window, veil, lay, handle (pull), the mover's frame (area), side, and out (1 out, 0 tucked).
 local parts = {
 	buffs = { key = "buffsTucked", out = 1, side = "LEFT" },
 	harm = { key = "debuffsTucked", out = 1, side = "LEFT", harm = true },
 }
 
--- The room a handle takes at its row's start, inside its window.
+-- Returns the width a handle takes at its row's start.
 local function Room()
 	return SPINE.width + SPINE.gap
 end
@@ -180,13 +140,12 @@ end
 
 local NONE_FIT = {}
 
--- How many pieces a look's line holds, as it comes.
+-- How many pieces fit on one line in a style's default layout.
 local function Across(L)
 	return math.floor(((L.line or WIDTH) + GAP) / L.step + 0.5)
 end
 
--- The rows as you sized their windows (T.db.fit: icons a line, lines kept room for), else as the look has them:
--- the buffs' line, the buffs' lines, the debuffs' lines, and the debuffs' line while they stand on their own.
+-- Returns buffs per line, buff lines, debuff lines, and loose debuffs per line. T.db.fit if set, else the style's.
 local function Fitted()
 	local L = LOOKS[Look()]
 	local fit = T.db.fit or NONE_FIT
@@ -199,7 +158,7 @@ local function Fitted()
 	return line, fit.lines or L.rows, fit.harms or L.harms, harm
 end
 
--- How tall each window is made: never read back, for the debuffs hang from what the game may keep secret.
+-- Never read back: the debuffs hang from a size the game may make secret.
 local function Tall(part)
 	local _, lines, harms = Fitted()
 	return (part.harm and harms or lines) * LOOKS[Look()].row * Scale()
@@ -209,7 +168,7 @@ local function Way(part)
 	return SIDES[part.side]
 end
 
--- What a row holds is on: your buffs or what stands with them; your debuffs.
+-- Whether a row is switched on in settings.
 local function Wanted(part)
 	if part.harm then return T.db.debuffs and true or false end
 	return (T.db.shelf or T.db.missing or T.db.give or T.db.offer) and true or false
@@ -219,17 +178,17 @@ local function Away(part)
 	return T.db[part.key] == true
 end
 
--- The debuffs docked under the buffs (the core's dock: dockedBy is what a docked box hangs from).
+-- In ShyCore's dock, dockedBy is what a docked box hangs from.
 local function Under()
 	return hbox ~= nil and HUD.Docked(hbox) ~= nil and hbox.dockedBy == box
 end
 
--- The debuffs stand on their own: placed, docked by another piece, or in your hand. Else they hang under the buffs.
+-- Debuffs standing on their own: placed, docked to another piece, or being dragged.
 local function Loose()
 	return hbox ~= nil and (HUD.IsDragging(hbox) or not Under())
 end
 
--- Placed where you let go of it, nothing holding it: its handle is where it stands. (The debuffs when none is named.)
+-- Placed with nothing holding it, so its handle is its anchor. Defaults to the debuffs.
 local function Free(part)
 	if part and not part.harm then
 		return box ~= nil and not HUD.IsDragging(box) and HUD.Docked(box) == nil and HUD.IsPlaced(box)
@@ -238,20 +197,19 @@ local function Free(part)
 end
 
 local Turn, Haunt, Examples
-local Plan, Keep, Flowed, Sided   -- (the windows' sizes and sides: over S.Start)
--- What the buffs dock to: the map's piece. None while ShyDock's layout stands the map low (a bottom corner, the
--- floor's middle): the buffs keep the top right, where ShyDock homes them, and don't go down onto the bars.
+local Plan, Keep, Flowed, Sided   -- defined above S.Start
+-- None while ShyDock puts the map low. The buffs then stay top right instead of dropping onto the action bars.
 local function MapBox()
 	if Shy.Console.MapLow() then return nil end
 	return MinimapCluster and HUD.Adopted(MinimapCluster) or nil
 end
 
--- UIParent units a unit of `frame`'s.
+-- How many UIParent units one unit of `frame` is.
 local function Scaled(frame)
 	return frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
 end
 
--- The middle of a row's handle and its top, UIParent units: x across the handle, so a turn keeps it put.
+-- Returns the center and top of a row's handle in UIParent units. A flip keeps x in place.
 local function Handle(part)
 	part = part or parts.harm
 	local own, way = part.box, Way(part)
@@ -262,7 +220,6 @@ local function Handle(part)
 	return { near * k - way.toward * (part.pull.wide or SPINE.width) * k / 2, top * k }
 end
 
--- With nothing beside it, a row runs away from the nearer edge of the screen, its handle on that edge.
 local function Halves(part)
 	local at = part.box
 	local left, right = at:GetLeft(), at:GetRight()
@@ -271,10 +228,9 @@ local function Halves(part)
 	return (left + right) / 2 * k < UIParent:GetWidth() / 2 and "RIGHT" or "LEFT"
 end
 
--- The way a row runs from the side its handle rests against: a handle at its right runs it leftward.
 local RUNS = { RIGHT = "LEFT", LEFT = "RIGHT" }
 
--- Free with nothing beside it: its handle says which way it runs, and stays where you let go of it.
+-- Undocked with nothing beside it: the handle sets the direction and stays where you dropped it.
 local function Alone(part)
 	if not Free(part) then return false end
 	if part.harm then return true end
@@ -282,17 +238,14 @@ local function Alone(part)
 	return not (RUNS[against] or RUNS[level])
 end
 
--- The side each row runs from now, or in your hand where it would land: away from what it rests against (the side
--- facing the map, or over or under it the edge it lines up with), else from the nearer edge of the screen. With no
--- map to dock to, the buffs stand by the screen's top right and run leftward.
--- The debuffs go with the buffs while under them, and away from another piece they dock by. Free or in your hand, a
--- row runs from its handle toward the screen's middle: as you carry it across, it turns round the handle (Regrip).
+-- The side a row runs from, or while dragging, where it would land. It runs away from what it rests against, else
+-- from the nearer screen edge. Docked debuffs follow the buffs. A dragged row flips around its handle (Regrip).
 local function SideOf(part)
 	if part.harm and not Loose() then return parts.buffs.side end
 	if not part.box then return part.side end
 	local against, level = HUD.Against(part.box)
 	local held = part.side and HUD.IsDragging(part.box)
-	-- (By a piece or a seat it would dock to, it waits: turned there it would leave the seat. Letting go decides.)
+	-- Near a seat it would join it waits, since flipping there would leave the seat. Dropping decides.
 	if held and (RUNS[against] or RUNS[level] or part.box.docking) then return part.side end
 	if held or (part.side and Alone(part)) then
 		local at = Handle(part)
@@ -304,8 +257,7 @@ local function SideOf(part)
 	return "LEFT"
 end
 
--- A free row stood so its handle's middle is at `at` again (Handle), kept as your place: a turn or a new size
--- leaves the handle where you let go of it.
+-- Re-anchors an undocked row so its handle's center is back at `at` and saves that, so a flip or resize keeps it.
 local function Pin(at, part)
 	part = part or parts.harm
 	if not (at and Free(part)) then return end
@@ -319,7 +271,7 @@ local function Pin(at, part)
 	HUD.Release(own)
 end
 
--- A row in your hand, turned: taken up again with its handle's middle at `at` (Handle), still under the mouse.
+-- Picks a dragged, flipped row up again with its handle's center at `at`, still under the mouse.
 local function Regrip(part, at)
 	local own = part.box
 	local way, k = Way(part), Scaled(own)
@@ -330,13 +282,12 @@ local function Regrip(part, at)
 	own:StartMoving()
 end
 
--- Every timed buff, and the ones known never to run out. Neither shows a spell on your "Never show" list.
+-- Both skip spells on your "Never show" list.
 local function Filters()
 	local never = ns.Never and ns.Never.Set() or nil
 	return { maxDuration = LASTING, excludeSpellIDs = never }, { includeSpellIDs = T.db.known.forever, excludeSpellIDs = never }
 end
 
--- A piece's spec with the group's own fields.
 local function With(spec, more)
 	local out = {}
 	for key, value in pairs(spec) do out[key] = value end
@@ -367,7 +318,7 @@ local function Build(look)
 		K.AddGroup(h, "harm", "HARMFUL", K.BarGroup(With(L.harm, { gap = BAR_GAP })))
 		return { buffs = c, harm = h }
 	end
-	-- The coating's piece is a group's piece in all but its filters, so it lays out as one of the row.
+	-- A group piece apart from its filters, so the enchant lays out as part of the row.
 	local piece = K.Group(coat)
 	for _, slot in ipairs(SLOTS) do
 		K.AddCoating(c, slot, piece.initializeFrame, { piece.layout.elementWidth, coat.size })
@@ -383,7 +334,7 @@ local function Build(look)
 	return { buffs = c, harm = h }
 end
 
--- Every look's rows take the same settings; only the look's watch you.
+-- Only the current style's rows are watched.
 local function Set(pair, on)
 	local scale = Scale()
 	K.Scale(pair.buffs, scale)
@@ -398,16 +349,12 @@ local function Set(pair, on)
 	K.Watch(pair.harm, "player", on and debuffs)
 end
 
--- Under the buffs, the debuffs' top: under the buffs' rows while they stand out (APART under them, none while
--- they're empty), the top while they're away, and under the whole of the buffs' window in layout mode (so the two
--- windows never lie over each other there). The game keeps the rows' height from us, so two bars hang the debuffs:
--- the depth, as tall as the rows, and the gap bar under it (Start). Where the height can be read it glides with the
--- buffs as they slide.
-local hung   -- the debuffs' veil hangs from the gap bar
+-- The game hides the rows' height from us, so two status bars place the debuffs: the depth bar as tall as the
+-- rows, and the gap bar below it. In layout mode they go below the whole buff window so the windows never overlap.
+local hung   -- whether the debuffs' veil is anchored to the gap bar yet
 local function Tell()
 	if not depth then return end
 	local buffs, pair = parts.buffs, made[Look()]
-	-- (The rows' height, and what the gap bar is told: an empty row's height, none; the least row's, all of the gap.)
 	local tall, room, readable = 0, ROWS.empty, true
 	if HUD.Sampling(box) then
 		tall, room = Tall(parts.buffs) / Scale(), ROWS.least
@@ -420,7 +367,6 @@ local function Tell()
 			room = tall > ROWS.empty and tall or ROWS.empty
 		end
 	end
-	-- (Each told again only as it changes, where that can be seen: the debuffs hang from both.)
 	if not readable or tall ~= depth.told then
 		depth:SetValue(tall)
 		depth.told = readable and tall or nil
@@ -431,8 +377,7 @@ local function Tell()
 	end
 	if Loose() or hung then return end
 	hung = true
-	-- (The depth's fill starts a unit long, so it never stands at nothing: that unit is taken back here. The fill is as
-	-- wide as the buffs' window: the row starts a handle's room in from its corner.)
+	-- The depth fill starts one unit long so it's never zero; that unit comes off here. The row starts a handle in.
 	local scale, way = Scale(), Way(parts.harm)
 	local veil = parts.harm.veil
 	veil:ClearAllPoints()
@@ -440,15 +385,14 @@ local function Tell()
 		way.toward * (PULL.edge - Room()), scale + PULL.edge)
 end
 
--- The game lays a row out a frame or two after what changes it, and tells nobody: the depth is told for a few
--- frames after anything stirs it, then rests.
+-- The game lays a row out a frame or two after a change, with no event. So depth is followed for a few frames.
 local follow = 0
 local teller = CreateFrame("Frame")
 teller:Hide()
 teller:SetScript("OnUpdate", Shy.Clocked("buffs: the debuffs kept under the buffs", function(self)
 	Tell()
-	Haunt()   -- (the debuffs came or went: an empty row taken away shows)
-	Examples()   -- (and a row's example goes as something real comes)
+	Haunt()   -- an empty pulled-away row may need to show
+	Examples()   -- samples hide once real auras arrive
 	follow = follow - 1
 	if follow <= 0 then self:Hide() end
 end))
@@ -457,14 +401,12 @@ local function Stir()
 	teller:Show()
 end
 
--- The handles
-
 local function Px(frame)
 	local per = Shy.Per(frame)
 	return per and 1 / per or 1
 end
 
--- The chevron and its shade, a pixel the way it points while pressed.
+-- The chevron and its shadow, nudged a pixel in its direction while pressed.
 local function Seat(pull)
 	local px = Px(pull)
 	local x = pull.pressed and (pull.way == "right" and px or -px) or 0
@@ -474,7 +416,6 @@ local function Seat(pull)
 	pull.shade:SetPoint("CENTER", pull, "CENTER", x, -px)
 end
 
--- Its color changing over a moment, from wherever it stands.
 local Fade = Shy.Clocked("buffs: a handle changing", function(pull, elapsed)
 	pull.t = math.min(1, pull.t + elapsed / SPINE.fade)
 	local p = Shy.Drawer.Ease(pull.t)
@@ -484,14 +425,12 @@ local Fade = Shy.Clocked("buffs: a handle changing", function(pull, elapsed)
 	if pull.t >= 1 then pull:SetScript("OnUpdate", nil) end
 end)
 
--- A handle's color, the look's own: your color for the buffs, the look's red for the debuffs.
 local function Hue(part)
 	if part.harm then return C.bad[1], C.bad[2], C.bad[3] end
 	return Theme.Accent()
 end
 
--- Lit in its color while its row is out, dark while it's away, deeper pressed. Under the mouse its rim lights, its
--- steel takes a glow and its chevron is bright either way. `now`: at once, no fade.
+-- `now`: skip the fade.
 local function Ink(pull, now)
 	local part, over = pull.part, pull.over
 	local out = part.to ~= 0
@@ -513,8 +452,7 @@ local function Ink(pull, now)
 	pull.caret:SetVertexColor(c[1], c[2], c[3])
 end
 
--- The chevron points the way the row will go: in under the handle while it's out, back out while it's away. It
--- turns as the row slides, `p` of the way round.
+-- The chevron points where a click sends the row, turning `p` of the way round as it slides.
 local function Point(part, p)
 	local pull, way = part.pull, Way(part)
 	local to = Away(part) and way.outward or way.inward
@@ -527,13 +465,12 @@ local function Point(part, p)
 	Seat(pull)
 end
 
--- A handle `tall` high on whole pixels. `join` "top": the top half of one bar (its round end up, cut straight at
--- the foot, a seam there); "foot": the bottom half.
+-- `join` "top": the top half of one bar (rounded end up, flat seamed bottom). "foot": the bottom half.
 local function Fit(pull, tall, join)
 	local px = Px(pull)
 	local function Whole(v) return math.max(1, math.floor(v / px + 0.5)) * px end
 	local h = Whole(tall)
-	pull.wide, pull.tall = Whole(SPINE.width), h   -- (kept: never read back)
+	pull.wide, pull.tall = Whole(SPINE.width), h   -- stored because the size is never read back
 	pull:SetSize(pull.wide, h)
 	local paint = pull.paint
 	paint:ClearAllPoints()
@@ -552,21 +489,20 @@ local function Fit(pull, tall, join)
 		pull.seam:SetPoint(edge .. "LEFT", pull, edge .. "LEFT", px, 0)
 		pull.seam:SetPoint(edge .. "RIGHT", pull, edge .. "RIGHT", -px, 0)
 		pull.seam:SetHeight(px)
-		-- (A groove: dark under the buffs' half, a light edge on the debuffs'.)
 		if join == "top" then pull.seam:SetColorTexture(0, 0, 0, 0.75) else pull.seam:SetColorTexture(1, 1, 1, 0.14) end
 	end
 	Seat(pull)
 end
 
--- A lay `x` toward its handle from where it stands, its near corner on its veil's, `edge` in.
+-- Positions a lay `x` toward its handle, its near corner on its veil's, `edge` inward.
 local function Put(part, x)
 	local way = Way(part)
 	part.lay:ClearAllPoints()
 	part.lay:SetPoint(way.near, part.veil, way.near, way.toward * (x - PULL.edge), -PULL.edge)
 end
 
--- How far a row slides to be gone under its veil's edge: from the far end of what stands in it (what you'd ask for
--- and give, beside the buffs) to that edge, in the lay's units. A window and more where a place is kept from us.
+-- How far a row slides to vanish under its veil's edge, in the lay's units. Includes ask and give past the buffs.
+-- Where the position is secret, a window and more.
 local function Reach(part)
 	local lay, left = part.lay, part.side == "LEFT"
 	local s = lay:GetEffectiveScale()
@@ -603,18 +539,17 @@ local Move = Shy.Clocked("buffs: a row slid away or back", function(mover, elaps
 	if not part.harm then Tell() end
 end)
 
--- The row slides away (in under its handle) or back out, from wherever it stands now.
 local function Slide(part, away)
 	local to = away and 0 or 1
 	if part.to == to and not part.mover:IsShown() and part.out == to then
 		Point(part)
 		return
 	end
-	-- (A slide turned round partway takes what is left of its time.)
+	-- A slide reversed partway takes only the remaining time.
 	part.time = (away and Shy.Drawer.BACK or Shy.Drawer.OUT) * math.max(0.25, math.abs(to - part.out))
 	Point(part, 0)
 	if not away and not part.lay:IsShown() then
-		K.Hush()   -- (shown again, the game lays every icon anew: none arrives on its own)
+		K.Hush()   -- shown again, the game re-lays every icon; none should play its arrival slide
 		Put(part, 0)
 		part.lay:Show()
 		part.reach = Reach(part)
@@ -630,7 +565,6 @@ local function Slide(part, away)
 	if not part.harm then Stir() end
 end
 
--- Where the row stands with nothing moving: out, or away and hidden.
 local function Settle(part)
 	part.mover:Hide()
 	part.veil:SetClipsChildren(false)
@@ -642,9 +576,8 @@ local function Settle(part)
 	Ink(part.pull, true)
 end
 
--- The empty debuffs, taken away: a line of the look's red from the handle along where the row will run, fading out
--- toward its end, and its words over it. You see where the row is and which way it grows. It comes while you hold
--- the row, stays a moment after you let go, and comes under the mouse; never while debuffs stand there.
+-- The empty pulled-away debuff row: a fading line from the handle with a label, showing which way it grows.
+-- Never while there are debuffs.
 local function Empty(part)
 	local pair = made[Look()]
 	if not pair then return true end
@@ -671,14 +604,12 @@ local Glide = Shy.Clocked("buffs: the empty debuffs' row coming and going", func
 	end
 end)
 
--- The line's color and the way it fades: strong at the handle, none at the row's end.
 local function Shade(ghost, way)
 	local c = C.bad
 	local strong, none = CreateColor(c[1], c[2], c[3], GHOST.line), CreateColor(c[1], c[2], c[3], 0)
 	if way.toward == 1 then ghost.line:SetGradient("HORIZONTAL", none, strong) else ghost.line:SetGradient("HORIZONTAL", strong, none) end
 end
 
--- Laid for the side the row runs from: beside the handle, as long as the row.
 local function Ghost(wide, tall)
 	local part = parts.harm
 	local ghost, way, pull = part.ghost, Way(part), part.pull
@@ -694,7 +625,6 @@ local function Ghost(wide, tall)
 	Shade(ghost, way)
 end
 
--- Shown or put away as it should be now, over a moment.
 function Haunt()
 	local ghost = parts.harm.ghost
 	if not ghost then return end
@@ -720,8 +650,7 @@ local function MakeGhost(part)
 	part.ghost = ghost
 end
 
--- A handle: steel in its row's color, the chevron on it, cut to its own height (joined, it shows its half of the
--- one bar). A click slides its row; a press that moves drags its window.
+-- A click slides the row. A press that moves drags the window. Joined, it shows its half of the shared bar.
 local function MakePull(part)
 	local pull = CreateFrame("Button", nil, part.box)
 	pull.part = part
@@ -782,14 +711,13 @@ local function MakePull(part)
 		T.db[part.key] = not Away(part)
 		Slide(part, Away(part))
 	end)
-	-- (Taken hold of by its handle, a row keeps the handle in your hand as it comes away: SHY_HUD_MOVING below.)
+	-- A row grabbed by its handle keeps the handle under the mouse as it pulls away (SHY_HUD_MOVING).
 	pull:HookScript("OnMouseDown", function() part.grabbed = true end)
 	pull:HookScript("OnMouseUp", function() part.grabbed = false end)
 	HUD.Carry(part.box, pull)
 	part.pull = pull
 end
 
--- A row's mover lies over `over`, `tall` high.
 local function Cover(part, over, tall)
 	local way, area = Way(part), part.area
 	area:ClearAllPoints()
@@ -798,8 +726,7 @@ local function Cover(part, over, tall)
 	area:SetHeight(tall)
 end
 
--- Each handle at its row's start, inside its window, as tall as a piece (or the least a handle needs). Under the
--- buffs, the debuffs' handle stands right under the buffs' one: the two make one bar.
+-- Under the buffs, the debuffs' handle sits right below the buffs' handle, so the two form one bar.
 local function Stand()
 	local L = LOOKS[Look()]
 	local tall = math.max(SPINE.least, L.body * Scale())
@@ -822,14 +749,14 @@ local function Stand()
 	end
 	Fit(buffs.pull, tall, joined and "top" or nil)
 	Fit(harm.pull, tall, joined and "foot" or nil)
-	-- (Each mover over its own window, sized by our own numbers: never over what hangs from the game's.)
+	-- Movers use our own sizes, never anything hung from the game's secret ones.
 	Cover(buffs, box, Tall(buffs))
 	Cover(harm, hbox, Tall(harm))
 	Ghost(set[harm.lay], harm.pull.tall or tall)
 	Haunt()
 end
 
--- A row's veil on its own window, reaching past its foot and its far end (what stands beyond the buffs).
+-- Reaches past the window's bottom and far end to cover what sits beyond the buffs.
 local function Veil(part)
 	local way, veil = Way(part), part.veil
 	veil:ClearAllPoints()
@@ -837,10 +764,9 @@ local function Veil(part)
 	veil:SetPoint(way.foot, part.box, way.far, -way.toward * PULL.spill, -PULL.spill)
 end
 
--- The example. While the screen is arranged, a row with nothing in it shows made-up ones: in its look, at its size,
--- running its way, as many as its window holds. Ours alone, in the row's own lay, so it goes away with the row.
--- Each: a spell, the seconds it has left (none: it never runs out), a debuff's kind. of: the longest any lasts, what
--- a bar and a hair are a share of. text, hair, under: a time under an icon, the hair over it, its gap.
+-- Layout-mode samples: made-up auras in an empty row. They live in the row's lay, so they hide with it.
+-- Entry: spell, seconds left (none: permanent), debuff type. of: the longest duration, which timers measure against.
+-- text, hair, under: the timer below an icon, the thin bar above it, their gap.
 local EXAMPLE = {
 	buffs = { { 1243, 1740 }, { 1126, 1500 }, { 1459, 1080 }, { 14752, 600 }, { 467, 25 }, { 19740 } },
 	harm = { { 172, 14, "Magic" }, { 2818, 9, "Poison" }, { 11196, 48, "None" } },
@@ -851,7 +777,6 @@ local EXAMPLE = {
 	of = 1800, text = 10, hair = 2, under = 1,
 }
 
--- Whether a row shows its example now: asked for while the screen is arranged, switched on, and holding nothing.
 local function Exampled(part)
 	if not (part.box and part.lay) or not HUD.Sampling(part.box) then return false end
 	if part.harm then
@@ -868,7 +793,6 @@ local function Left(seconds)
 	return seconds .. "s"
 end
 
--- A row's example and its `i`th icon, made once and kept.
 local function ExampleOf(part)
 	local ex = part.example
 	if not ex then
@@ -892,8 +816,7 @@ local function ExampleEntry(ex, i)
 	return e, true
 end
 
--- Both rows' examples made ahead, out of sight, as the loading screen comes down: the screen arranged for the first
--- time only lays them.
+-- Built out of sight as the loading screen ends, so the first layout mode only has to lay them out.
 local function ExamplesAhead()
 	for _, part in pairs(parts) do
 		if part.lay and not Exampled(part) then
@@ -908,7 +831,6 @@ local function ExamplesAhead()
 end
 
 local function Example(part)
-	-- (A row filled or emptied while the screen is arranged: its piece is up, or waits for its group again.)
 	local empty = Empty(part)
 	if part.empty ~= empty then
 		part.empty = empty
@@ -928,7 +850,7 @@ local function Example(part)
 	local per = L.step and math.max(1, math.floor((wide + GAP) / L.step + 0.5)) or 1
 	local count = math.min(#list, per * (part.harm and harms or lines))
 	ex:Show()
-	-- (Laid again only as what it goes by changes: this is asked whenever the rows stir.)
+	-- Only re-laid when its inputs change, since this runs every time the rows move.
 	local key = look .. part.side .. scale .. " " .. count .. " " .. per
 	if ex.key == key then return end
 	ex.key = key
@@ -949,7 +871,6 @@ local function Example(part)
 			K.Shape(e, shape)
 			e.slot:Set({ icon = e.picture, size = shape.size, hover = false, color = color })
 			e.picture:SetTexture(C_Spell.GetSpellTexture(spell))
-			-- (Icons with the time under them say it there, the hair over it running out; the rest say it as their look does.)
 			local under = look == "run"
 			K.Say(e, C_Spell.GetSpellName(spell) or "", under and "" or Left(seconds), seconds ~= nil)
 			K.Run(e, seconds and seconds / EXAMPLE.of or 1, color)
@@ -966,7 +887,7 @@ local function Example(part)
 	end
 end
 
--- Both rows' examples, as they should be now. `again`: laid anew (another look's colors).
+-- `again`: re-lay both samples (another style's colors).
 function Examples(again)
 	for _, part in pairs(parts) do
 		if again and part.example then part.example.key = nil end
@@ -974,19 +895,18 @@ function Examples(again)
 	end
 end
 
--- For tests: a row's example, its frame (shown while it stands) with its entries.
+-- For tests: a row's sample frame (shown while it's up) with its entries.
 function S.Example(harm) return parts[harm and "harm" or "buffs"].example end
 
--- Where the debuffs hang: from their own window while it stands alone, else from the depth bar under the buffs.
+-- From their own window when loose, else from the depth bar under the buffs.
 local function Hang()
 	if Loose() then Veil(parts.harm) else hung = nil end
-	Tell()   -- (the buffs' depth, their face, either way)
+	Tell()   -- the debuffs hang from the buffs' depth either way
 	Stand()
 	Examples()
 end
 
--- A row laid for the side it runs from: its flow and first corner, its veil, the way one that comes arrives from.
--- The containers turn only while auras can be read.
+-- Containers only change direction while auras are readable.
 local function Lay(part)
 	local way = Way(part)
 	for _, pair in pairs(made) do
@@ -1004,19 +924,16 @@ local function Lay(part)
 	Settle(part)
 end
 
--- A slot of the run past the rows, and the step from one to the next, in the look's units.
+-- Returns a slot past the rows and the step to the next one, in the style's units.
 local function Slot(shape)
 	return shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
 end
 
--- How the run past the rows folds (BEYOND): across, the slots a line holds (nil: one line, as long as it likes);
--- room, the width it has (nil: no end).
+-- across: slots per line. room: the width they have. nil means unlimited.
 local fold = { across = nil, room = nil }
 
--- How long a row runs, in its own units: its look's line, cut short where the room beside the map ends sooner
--- (another piece stands there: the head at the screen's top, by a map made wide). Cut in whole icons, room kept past
--- it for what you'd ask for and give, never under the look's fewest. Bars are one to a line and keep theirs.
--- What is left past the rows is the run's: it folds to fit it (fold).
+-- A row's length in its own units: the style's line, cut in whole icons where another piece sits closer. Never
+-- below the style's fewest. Bars keep their length. The room left past the rows goes to the slots (fold).
 local function Line()
 	local L = LOOKS[Look()]
 	local full = Fitted()
@@ -1037,10 +954,7 @@ local function Line()
 	return line
 end
 
--- The rows as long as there is room for (Line): the windows, the lays and every look's containers. The windows keep
--- their right side (docked, the map's): narrower, they no longer lie over what stands beside them.
--- Taken away on their own, the debuffs keep the look's line.
--- (A width told only when it is another. Never read back: a frame the auras stand in can give a secret width.)
+-- A width is only set when it changes and never read back: a frame holding auras can report a secret width.
 local function Width(frame, wide)
 	if set[frame] ~= wide then
 		set[frame] = wide
@@ -1052,7 +966,7 @@ local function Refit()
 	local scale = Scale()
 	local across, room = fold.across, fold.room
 	local line = Line()
-	-- (The run past the rows folds another way now: it is laid again, as when the rows turn.)
+	-- Line() changed how the slots fold, so they're laid out again.
 	if fold.across ~= across or fold.room ~= room then
 		for _, fn in ipairs(sided) do fn(parts.buffs.side) end
 	end
@@ -1069,7 +983,7 @@ local function Refit()
 	end
 end
 
--- Each row's side looked at again (one let go of, the map moved, a setting): laid again where it changed.
+-- Rechecks each row's side (after a drop, a map move or a setting) and re-lays any that changed.
 local Turned
 function Turn()
 	if not box then return end
@@ -1078,11 +992,11 @@ end
 
 function Turned()
 	local buffs, harm = parts.buffs, parts.harm
-	-- (Where the free debuffs' handle stands before anything turns or sizes them: it stays there.)
+	-- The loose debuffs' handle before anything flips or resizes them, so it stays there.
 	local at = Free() and (harm.at or Handle()) or nil
 	harm.at = nil
 	local held = Alone(buffs) and Handle(buffs) or nil
-	-- (A row in your hand: where its handle is, so it turns round it.)
+	-- A dragged row flips around its handle.
 	local carried = HUD.IsDragging(box) and buffs or HUD.IsDragging(hbox) and harm or nil
 	local grip = carried and Handle(carried)
 	local turned
@@ -1101,7 +1015,7 @@ function Turned()
 		turned = turned or carried == harm
 	end
 	if turned and grip then Regrip(carried, grip) end
-	-- (Kept: where the handle is says which way they run only once you know which end it's at.)
+	-- Saved, because the handle only tells the direction once you know which end it's on.
 	if Free() then T.db.debuffsSide = harm.side end
 	Refit()
 	Pin(held, buffs)
@@ -1109,8 +1023,7 @@ function Turned()
 	Pin(at)
 end
 
--- The mouse on a row means the icons are yours. The second answer is a place past that row's far end, for whoever
--- stands something beside it.
+-- Whether the mouse is over a row's icons. Also returns a spot past that row's far end.
 function S.Under()
 	if not box then return nil end
 	local pair = made[Look()]
@@ -1119,7 +1032,7 @@ function S.Under()
 		if own:IsShown() and Wanted(part) then
 			local over = own:IsMouseOver()
 			if issecretvalue(over) then return nil end
-			-- Rows that run past the window's foot are the row's too.
+			-- Rows that wrap below the window's bottom count as the row too.
 			if not over and pair then
 				local ok, on = pcall(pair[key].IsMouseOver, pair[key])
 				over = ok and not issecretvalue(on) and on
@@ -1133,7 +1046,7 @@ function S.Under()
 	return nil
 end
 
--- (A row switched on or off, wherever that was done: its piece is told, so Edit Mode has it up or down.)
+-- A row switched on or off anywhere tells its piece, so Edit Mode shows or hides it.
 local switched = {}
 local function Switched(piece, on)
 	if switched[piece] ~= nil and switched[piece] ~= on then HUD.Switched(piece) end
@@ -1150,7 +1063,7 @@ function S.Apply()
 		local look = Look()
 		if not made[look] then
 			made[look] = Build(look)
-			-- (The game lays the row out as it likes and says nothing: its new size is what says the depth changed.)
+			-- The game re-lays the row without an event, so a size change is the signal the depth changed.
 			made[look].buffs:HookScript("OnSizeChanged", Stir)
 		end
 		local scale = Scale()
@@ -1158,13 +1071,13 @@ function S.Apply()
 		Plan(L, scale)
 		local line, lines, harms = Fitted()
 		local wide = line * scale
-		if Free() and not parts.harm.at then parts.harm.at = Handle() end   -- (sized anew, its handle stays put: Turn)
+		if Free() and not parts.harm.at then parts.harm.at = Handle() end   -- resized, its handle stays put (Turn)
 		box:SetSize(wide + Room(), lines * L.row * scale)
 		hbox:SetSize(wide + Room(), harms * L.row * scale)
 		parts.buffs.lay:SetSize(wide, lines * L.row * scale)
 		parts.harm.lay:SetSize(wide, 1)
 		parts.harm.veil:SetSize(wide + 2 * PULL.edge, PULL.spill)
-		wipe(set)   -- (sized whole again: Refit cuts them anew)
+		wipe(set)   -- so Refit recomputes every width
 		depth:SetHeight((PULL.deep + 1) * scale)
 		apart:SetHeight(APART * scale)
 		hung = nil
@@ -1178,56 +1091,50 @@ function S.Apply()
 	end)
 end
 
--- The far end of the buffs' first row, for what stands beyond it (Missing.lua, Give.lua, Offer.lua): the buffs'
--- lay, which goes away with them, and an icon's size there.
+-- Returns the buffs' lay (which hides with them) and the icon size there. For Missing, Give and Offer.
 function S.End()
 	local L = LOOKS[Look()]
 	return parts.buffs.lay, (L.long.size or ICON) * Scale()
 end
 
--- The side the buffs run from ("LEFT": their start at the right, running leftward; "RIGHT": the mirror), and so
--- which way what stands past them runs.
+-- "LEFT": starts at the right and runs leftward. "RIGHT": the mirror. What sits past the buffs follows.
 function S.Side() return parts.buffs.side end
 
--- Told each time what stands past the buffs is to be laid again: their side changed, or how the run folds (S.Fold).
--- fn(side).
+-- fn(side) runs whenever what sits past the buffs needs re-laying: their side changed, or how the slots fold.
 function S.OnSide(fn) sided[#sided + 1] = fn end
 
--- `frame` past `to`'s far end: its near top corner on `to`'s far one, `gap` out and `y` down.
+-- Places `frame` past `to`'s far end: its near top corner on `to`'s far one, `gap` out and `y` down.
 function S.Beyond(frame, to, gap, y)
 	local way = Way(parts.buffs)
 	frame:ClearAllPoints()
 	frame:SetPoint(way.near, to, way.far, -way.toward * gap, y or 0)
 end
 
--- An entry `x` in from a tray's near end (the end toward the buffs) and `y` down from its top.
+-- Places an entry `x` in from a tray's near end (toward the buffs) and `y` down from its top.
 function S.Place(entry, tray, x, y)
 	local way = Way(parts.buffs)
 	entry:ClearAllPoints()
 	entry:SetPoint(way.near, tray, way.near, -way.toward * x, -(y or 0))
 end
 
--- How the run past the rows folds: the slots a line holds and the width it has (each nil: no end), and a slot's
--- step along a line and down to the next, in the look's units.
+-- Returns slots per line and width (nil means unlimited), and a slot's step along a line and down, in style units.
 function S.Fold()
 	local shape = SHAPES[Look()]
 	local slot = Slot(shape)
 	return fold.across, fold.room, slot + shape.gap, slot + shape.gap
 end
 
--- The lines `slots` slots of the run take.
 function S.Lines(slots)
 	local across = fold.across
 	if not across or slots <= across then return 1 end
 	return math.ceil(slots / across)
 end
 
--- The shape, and the scale it stands at (the Size setting's).
+-- Returns the style's shape and its scale from the Size setting.
 function S.Shape() return SHAPES[Look()], Scale() end
 
--- An entry `at` out from a tray's near end along the way it runs: across past icons, down past bars. Across, a run
--- that reaches the end of its line goes on at the start of the next one down (S.Fold): an entry gliding along it
--- steps down to the next line half a slot past the end of its own.
+-- Places an entry `at` out from a tray's near end: across past icons, down past bars. Across, it wraps to the next
+-- line (S.Fold). An entry gliding along steps down once it's half a slot past the end of its line.
 function S.Seat(entry, tray, at)
 	if not SHAPES[Look()].down then
 		local across, _, step, down = S.Fold()
@@ -1245,7 +1152,7 @@ function S.Seat(entry, tray, at)
 	entry:SetPoint(top, tray, top, 0, -at)
 end
 
--- A tray after another, `gap` apart: past its far end, or under it past bars.
+-- Places a tray `gap` after another: past its far end, or below it in the bars style.
 function S.After(frame, to, gap)
 	if not SHAPES[Look()].down then
 		S.Beyond(frame, to, gap)
@@ -1256,7 +1163,7 @@ function S.After(frame, to, gap)
 	frame:SetPoint(right and "TOPLEFT" or "TOPRIGHT", to, right and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, -gap)
 end
 
--- For tests: the rows (window, veil, lay, handle, area, how far out), the depth bar, each look's containers, the gap bar.
+-- For tests: the rows, the depth bar, each style's containers and the gap bar.
 function S.Parts() return parts, depth, made, apart end
 
 local function MakeRow(part)
@@ -1272,8 +1179,7 @@ local function MakeRow(part)
 	if part.harm then MakeGhost(part) end
 end
 
--- The least each window is sized to, and the size the look gives it: what "Reset size" goes back to. Told again
--- whenever the look or the icons' size changes.
+-- Each window's minimum size and its style default, which "Reset size" returns to.
 local LEAST = { buffs = { 1, 1 }, harm = { 1, 1 } }
 local planning = false
 Plan = function(L, scale)
@@ -1281,7 +1187,7 @@ Plan = function(L, scale)
 	local wide = (L.step and L.fewest * L.step - GAP or L.line or WIDTH) * scale + Room()
 	for _, least in pairs(LEAST) do least[1], least[2] = wide, L.row * scale end
 	if not HUD.Made then return end
-	-- (A size of your own is put on again here: its rows are worked out for this look, nothing laid out twice.)
+	-- A custom size is reapplied here, worked out for this style without laying out twice.
 	planning = true
 	local full = (L.line or WIDTH) * scale + Room()
 	HUD.Made(box, full, L.rows * L.row * scale)
@@ -1290,7 +1196,6 @@ Plan = function(L, scale)
 	local fit = T.db.fit
 	for _, part in pairs(parts) do
 		if not HUD.HasSize(part.box) then
-			-- (No size of your own kept: the look's rows.)
 			part.asked = nil
 			if part.harm then fit.harmAcross, fit.harms = nil, nil else fit.across, fit.lines = nil, nil end
 		elseif part.asked then
@@ -1299,8 +1204,8 @@ Plan = function(L, scale)
 	end
 end
 
--- A window's size as its handles gave it, in whole pieces: how many a line and how many lines (T.db.fit). As the
--- look has them, nothing is kept. Under the buffs, the debuffs are as wide as they are. True where it changed.
+-- Saves a window's size in whole pieces (T.db.fit). Matching the style's default saves nothing. Under the buffs the
+-- debuffs keep their width. Returns true if it changed.
 Keep = function(part, width, height)
 	local L, scale = LOOKS[Look()], Scale()
 	local fit = T.db.fit
@@ -1320,7 +1225,7 @@ Keep = function(part, width, height)
 	return was ~= across or were ~= lines
 end
 
--- What a window's handles ask of it. In your hand nothing is laid out: the rows take the size as you let go.
+-- Nothing re-lays mid-drag. The rows take the size when you let go.
 Flowed = function(part)
 	return function(_, width, height)
 		part.asked = part.asked or {}
@@ -1330,7 +1235,7 @@ Flowed = function(part)
 	end
 end
 
--- A row's side put back by a step taken back.
+-- Restores a row's side when a layout step is undone.
 Sided = function(part, key, kept)
 	T.db[key] = kept
 	if SIDES[kept or ""] and kept ~= part.side then
@@ -1352,7 +1257,6 @@ function S.Start()
 	box = HUD.Create({
 		id = "shybuffs-shelf", title = "Buffs",
 		group = "buffs",
-		-- (Its own setting: your buffs here, or in the game's row. The window stays under the debuffs either way.)
 		switch = {
 			get = function() return T.db.shelf == true end,
 			set = function(on) Shy.Settings.Change("Buffs", "look", on and Look() or "off") end,
@@ -1360,25 +1264,22 @@ function S.Start()
 		width = wide + Room(), height = lines * L.row * Scale(),
 		point = { "TOPRIGHT", "TOPRIGHT", -260, -6 },
 		dock = { to = MapBox, side = "LEFT", label = "Beside the map" },
-		-- (Up with the debuffs alone too: they hang from it, and what you'd ask for stands in it.)
+		-- Also up with only the debuffs on: they hang from it and the ask button sits in it.
 		shown = function() return (T.db.shelf or T.db.debuffs) and true or false end,
-		-- (No buff on you: it waits for its group, and shows its example then.)
 		empty = function() return Empty(parts.buffs) end,
 		host = true,   -- the debuffs dock under it
-		seat = false,  -- and nothing else docks to it
-		-- (Arranging the screen: the debuffs hang under the whole of the buffs' window, clear of it, and a row with
-		-- nothing in it shows its example. It stands so whenever the window is up to arrange.)
+		seat = false,  -- nothing else docks to it
+		-- In layout mode the debuffs hang below the whole buff window, and an empty row shows its sample.
 		sample = function()
 			hung = nil
 			Hang()
 		end,
 		grip = { flow = Flowed(parts.buffs), min = LEAST.buffs },
-		shows = { secure = true },   -- (your buffs are the game's own frames, and what you click to cast stands by them)
+		shows = { secure = true },   -- your buffs are secure frames, and click-to-cast buttons sit by them
 	})
 	parts.buffs.box = box
 	MakeRow(parts.buffs)
 	parts.buffs.side = (Alone(parts.buffs) and SIDES[T.db.buffsSide or ""] and T.db.buffsSide) or SideOf(parts.buffs)
-	-- The bar the debuffs hang from: as wide as the buffs' window, it fills down from its top as far as their rows reach.
 	depth = CreateFrame("StatusBar", nil, box)
 	depth:SetOrientation("VERTICAL")
 	depth:SetReverseFill(true)
@@ -1389,8 +1290,8 @@ function S.Start()
 	depth:SetHeight((PULL.deep + 1) * Scale())
 	depth:SetMinMaxValues(-1, PULL.deep)
 	depth:SetValue(0)
-	-- The gap under the rows. The game keeps their height from us, so this bar works it out: told that height, it
-	-- fills by a hair under an empty row (a unit tall) and wholly under any row there is.
+	-- The game hides the rows' height, so this bar derives the gap: just under full for an empty row, full for any
+	-- real row.
 	apart = CreateFrame("StatusBar", nil, box)
 	apart:SetOrientation("VERTICAL")
 	apart:SetReverseFill(true)
@@ -1401,7 +1302,7 @@ function S.Start()
 	apart:SetHeight(APART * Scale())
 	apart:SetMinMaxValues(ROWS.floor, ROWS.least)
 	apart:SetValue(ROWS.empty)
-	-- The debuffs dock under it anywhere from its top to its foot: they hang under its rows wherever those end.
+	-- Debuffs can dock anywhere from its top to its bottom, so they hang under the rows wherever those end.
 	box.dockSlack = true
 	parts.buffs.lay:SetSize(wide, Tall(parts.buffs))
 	Lay(parts.buffs)
@@ -1412,7 +1313,6 @@ function S.Start()
 			get = function() return T.db.debuffs == true end,
 			set = function(on) Shy.Settings.Change("Buffs", "debuffs", on) end,
 		},
-		-- (With none on you, its example stands whenever the window is up to arrange.)
 		sample = function()
 			if parts.harm.lay then Hang() end
 		end,
@@ -1427,7 +1327,7 @@ function S.Start()
 	})
 	parts.harm.box = hbox
 	Plan(L, Scale())
-	-- Which way each row runs is kept here, not with its place: a step taken back in layout mode puts it back too.
+	-- Each row's direction is saved here, not with its position, so undoing a layout step restores it too.
 	if HUD.Undo then
 		HUD.Undo.Keeper({ id = "shybuffs-shelf", title = "Buffs",
 			take = function() return T.db.buffsSide end,
@@ -1436,7 +1336,7 @@ function S.Start()
 			take = function() return T.db.debuffsSide end,
 			put = function(kept) Sided(parts.harm, "debuffsSide", kept) end })
 	end
-	-- (Placed before they docked: they stay where you put them.)
+	-- Placed before they docked, so they stay where you put them.
 	local spot = HUD.Spot(hbox)
 	if spot and HUD.Docked(hbox) then HUD.SetSpot(hbox, spot) end
 	MakeRow(parts.harm)
@@ -1445,7 +1345,6 @@ function S.Start()
 	parts.harm.side = (Free() and SIDES[T.db.debuffsSide or ""] and T.db.debuffsSide) or SideOf(parts.harm)
 	Lay(parts.harm)
 	if Shy.AfterLoading then Shy.AfterLoading(ExamplesAhead) end
-	-- What changes the buffs' rows: their auras, a fight's start and end, a weapon's coating, a new place.
 	local events = CreateFrame("Frame")
 	events:RegisterUnitEvent("UNIT_AURA", "player")
 	for _, event in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "WEAPON_ENCHANT_CHANGED", "WEAPON_SLOT_CHANGED",
@@ -1453,13 +1352,12 @@ function S.Start()
 		events:RegisterEvent(event)
 	end
 	events:SetScript("OnEvent", Stir)
-	-- A new screen size: a row you placed may stand on the other half now.
+	-- A new screen size: a placed row may now be on the other half.
 	local screen = CreateFrame("Frame")
 	screen:RegisterEvent("UI_SCALE_CHANGED")
 	screen:RegisterEvent("DISPLAY_SIZE_CHANGED")
 	screen:SetScript("OnEvent", Turn)
-	-- Taken from under the buffs, the debuffs stand on their own from where you took hold of them: by the handle, it
-	-- stays in your hand; by their mover (layout mode), the row does. Empty, their row shows as you hold it.
+	-- Pulled out from under the buffs, the debuffs stand on their own from where you grabbed them.
 	Shy:On("SHY_HUD_MOVING", function(moved)
 		if moved ~= hbox then return end
 		if not Under() then
@@ -1485,15 +1383,14 @@ function S.Start()
 				x, y = at * ps, top * ps
 			end
 		end
-		-- (Where nothing can be read, it comes away from where it stood docked.)
+		-- Where nothing is readable, it pulls away from where it was docked.
 		if x then
 			hbox:ClearAllPoints()
 			hbox:SetPoint(way.near, UIParent, "BOTTOMLEFT", x / s, y / s)
 		end
 		Hang()
 	end)
-	-- A window let go of, or the map: each row's side looked at again once what docks to it is placed; the debuffs hang
-	-- by where they stand now. Let go of on their own, their empty row stays a moment where you can see it.
+	-- Rows recheck their side once what docks to the dropped window is placed.
 	Shy:On("SHY_HUD_MOVED", function(moved)
 		if moved == hbox then
 			if Loose() then
@@ -1502,18 +1399,17 @@ function S.Start()
 			end
 			Hang()
 		end
-		-- (A handle let go of: the rows take the size it was given.)
 		local sized = moved == box and parts.buffs or moved == hbox and parts.harm or nil
 		if sized and sized.asked and Keep(sized, sized.asked[1], sized.asked[2]) then S.Apply() end
 		Turn()
 		C_Timer.After(0, Turn)
 	end)
 	Shy:On("SHY_MINIMAP_PLACED", Turn)
-	-- Carried along by the map in your hand: each row's side and room as it goes, not once it's let go of.
+	-- Dragging the map updates each row's side and room as it moves, not just on drop.
 	Shy:On("SHY_HUD_CARRIED", function(carried)
 		if carried == box then Turn() end
 	end)
-	-- In your hand, a row turns the moment it crosses the screen's middle or meets what it would rest against.
+	-- A dragged row flips the moment it crosses the screen center or meets something it would rest against.
 	Shy:On("SHY_HUD_AGAINST", function(moved)
 		if moved == box or moved == hbox then Turn() end
 	end)
@@ -1521,20 +1417,17 @@ function S.Start()
 		local part = moved == box and parts.buffs or moved == hbox and parts.harm or nil
 		if part and SideOf(part) ~= part.side then Turn() end
 	end)
-	-- A new look: the handles' steel in its colors, and the empty debuffs' line.
 	Shy:On("SHY_THEME", function()
 		for _, part in pairs(parts) do Ink(part.pull, true) end
 		Examples(true)
 		Shade(parts.harm.ghost, Way(parts.harm))
 	end)
-	-- A buff that never runs out was seen for the first time: the forever group takes it.
 	Shy:On("SHY_BUFFS_KNOWN", function()
 		ns.WhenFree("shelf-known", function()
 			local _, kept = Filters()
 			for _, pair in pairs(made) do K.Filters(pair.buffs, "forever", kept) end
 		end)
 	end)
-	-- Your "Never show" list changed: both groups of buffs take it.
 	Shy:On("SHY_BUFFS_NEVER", function()
 		ns.WhenFree("shelf-never", function()
 			local timed, kept = Filters()

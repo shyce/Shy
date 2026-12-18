@@ -1,5 +1,5 @@
--- ShyRogue: poison reminders (Poisons.lua), combo points (Combo.lua), lockboxes and pick pocket totals
--- (Thief.lua), poison colors on ShyDock's swing bar (Swing.lua). Loaded for your class alone.
+-- ShyRogue: poison reminders (Poisons.lua), combo points (Combo.lua), lockboxes and pick pocket totals (Thief.lua),
+-- and poison colors on ShyDock's swing bar (Swing.lua). Loads only for rogues.
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyRogue\\Media\\"
@@ -10,8 +10,8 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyRogue",
 	smallIcon = MEDIA .. "ShyRogueSmall",
 	savedVariables = "ShyRogueDB",
-	share = { settings = "combo lockboxes poisons" },   -- what a code of your setup carries
-	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- what was made for your keys, and what stood there before
+	share = { settings = "combo lockboxes poisons" },   -- what a setup code carries
+	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- not settings, so a reset keeps your key macros
 	defaults = {
 		poisons = {
 			shown = true,
@@ -29,7 +29,7 @@ ns.T = T
 
 ns.isRogue = select(2, UnitClass("player")) == "ROGUE"
 
--- Item IDs from the 1.60.1 game data, lowest rank first. ShyDock reads the keys: don't rename them.
+-- Item IDs from the 1.60.1 game data, lowest rank first. ShyDock reads the keys, so don't rename them.
 ns.POISONS = {
 	{ key = "instant",     name = "Instant Poison",      items = { 6947, 6949, 6950, 8926, 8927, 8928 } },
 	{ key = "deadly",      name = "Deadly Poison",       items = { 2892, 2893, 8984, 8985, 20844 } },
@@ -50,7 +50,6 @@ function ns.Money(copper)
 	return Shy.UI.Money(copper)
 end
 
--- Each module adds a refresh function; any option change calls them all.
 ns.refreshers = {}
 function ns.Refresh()
 	for _, fn in ipairs(ns.refreshers) do fn() end
@@ -67,15 +66,15 @@ function T:OnLogin()
 	ns.SetupPoisons()
 	ns.SetupCombo()
 	ns.SetupThief()
-	if ns.SetupSwing then ns.SetupSwing() end   -- guarded: a newly added file isn't loaded until the client restarts
+	if ns.SetupSwing then ns.SetupSwing() end   -- a newly added file only loads after the client restarts
 end
 
--- Whether the poison box is reminding you: nothing else needs to then.
+-- True while the poison box is reminding you, so nothing else needs to.
 function T:Poisons()
 	return ns.isRogue and T.db.poisons.shown and UnitLevel("player") >= 20 or false
 end
 
 if ns.isRogue then
-	-- For finding faults: pick pocket totals. Not listed.
+	-- Pick pocket totals, for debugging. Left out of the command list.
 	T:Command("loot", nil, function() ns.PrintLoot() end)
 end

@@ -1,10 +1,10 @@
--- The mailbox: what is in it, when it expires, and the gold taken from it.
+-- The mailbox. What's in it, when it expires, and the gold taken from it.
 --   character.mail = { at = time, more = mail not yet shown by the server,
 --       rows = { { from, subj, money, cod, exp, ret, sys, items = { slots }, inv, sent } } }
---   ret: returned; sys: cannot be replied to; sent: added when mailed from another of your characters
+--   ret: returned. sys: can't be replied to. sent: added when mailed from another of your characters.
 --   inv: "kind;item;other player;bid;buyout;deposit;cut;count"
 -- Inbox rows have no identity and shift as mail is removed, so readings are matched by sender, subject and expiry.
--- Taking gold only marks the row; the next reading books it once the gold is gone. Returned mail is never booked.
+-- Taking gold only marks the row. The next reading books it once the gold is gone. Returned mail is never booked.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -28,7 +28,6 @@ local function Plain(value)
 	return value
 end
 
--- Turns a format string ("Outbid on %s") into a match pattern.
 local function AsPattern(text)
 	return "^" .. text:gsub("[%^%$%(%)%.%[%]%*%+%-%?%%]", "%%%0"):gsub("%%%%s", ".+") .. "$"
 end
@@ -97,7 +96,7 @@ local function Invoice(row)
 end
 Mail.Invoice = Invoice
 
--- Another of your characters, by mail recipient name.
+-- Returns your character a mail recipient name points to, or nil.
 local function Mine(name)
 	name = name:lower():gsub("%-.*$", "")
 	if name == "" then return nil end
@@ -107,12 +106,12 @@ local function Mine(name)
 	end
 end
 
--- Every other character of yours you can mail (this server and side), for other addons: { name, full, class, level }
--- each, the highest level first. full: as the character is called, with a surname where it has one.
+-- Every other character of yours you can mail (same server and faction), for other addons. Returns a list of
+-- { name, full, class, level }, highest level first. full is the character's name with a surname if it has one.
 function T:Alts()
 	local me = Store.Me()
 	local out = {}
-	-- (Store.List is this server's already, by the server each GUID names: a realm's name may never have been kept.)
+	-- Store.List is already this server's. A realm name may never have been saved.
 	for _, entry in ipairs(Store.List()) do
 		local c = entry.char
 		if entry.guid ~= Store.Guid() and c.name and (not me or not c.faction or c.faction == me.faction) then
@@ -150,7 +149,7 @@ local function Snapshot()
 				if not row or row.money == 0 then
 					Book(c, old)
 				else
-					taking[row] = true   -- requested, not yet taken
+					taking[row] = true   -- requested, not taken yet
 				end
 			end
 		end

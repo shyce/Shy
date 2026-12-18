@@ -1,9 +1,5 @@
--- Upgrades: find gear on the auction house weighed for the talents and leveling build chosen in our UI (Shy.Build and
--- ShyGear). Along the top: what gear is weighed for (a build, your other spec or a role, and damage or survival),
--- reach and fair-price filters, how upgrades are ranked, and Find upgrades
--- (which walks your empty and furthest-behind slots). Down the left: your equipment slots, what you wear in each, and
--- the best gain found there. In the middle: every upgrade found on the auction house, ranked by what it adds to your
--- build. At the right: what it replaces, what each stat is worth to your build, the cheapest listings, and Buy.
+-- Upgrades page: auction house gear ranked for the build picked in our UI (Shy.Build and ShyGear).
+-- Left: your slots and the best gain in each. Middle: every upgrade found. Right: the picked one and Buy.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -54,10 +50,10 @@ local state = {
 	budget = "any",
 	sort = "upgrade",
 	pool = {},           -- tag -> { item, key, unit, quantity } discovered this visit
-	rows = {},           -- filtered & ranked entries currently shown
+	rows = {},
 	bestBySlot = {},     -- slotKey -> best score (%) in pool
 	countBySlot = {},    -- slotKey -> count of upgrades in pool
-	queue = {},          -- slotKeys queued for deep scan
+	queue = {},
 	activeQuery = false, -- true while this page owns the current browse query
 	more = 0,            -- extra pages asked on the current query
 	pick = nil, key = nil, asked = nil, ladder = {}, rungIndex = 1,
@@ -83,8 +79,7 @@ local function SameKey(a, b)
 	return a.itemID == b.itemID and (a.itemLevel or 0) == (b.itemLevel or 0) and (a.itemSuffix or 0) == (b.itemSuffix or 0)
 end
 
--- What gear is weighed for: its name, role word, icon, ShyGear's TargetInfo and Shy.Build's build. Kept until
--- ShyGear's stamp or the target moves: a page draw asks several times.
+-- Returns name, role word, icon, TargetInfo and build. Cached per stamp and target, since one draw asks several times.
 local active = {}
 local function ActiveBuild()
 	local g = Gear()
@@ -96,7 +91,7 @@ local function ActiveBuild()
 	local info = g and g.TargetInfo and g:TargetInfo(state.target) or nil
 	local buildObj
 	if Shy.Build and Shy.Build.Find then
-		-- (A role or "spec:N" is no build id: TargetInfo's id is the build it weighs, if any.)
+		-- A role or "spec:N" isn't a build id. TargetInfo's id is the build it weighs, if there is one.
 		local id = info and info.id or (not state.target and Shy.Build.Played and Shy.Build.Played() or nil)
 		if type(id) == "table" then id = id.id end
 		buildObj = id and Shy.Build.Find(id) or nil
@@ -119,19 +114,17 @@ local function BudgetCap()
 	return b.cap
 end
 
--- What the searches were shaped by (TargetInfo's fields that change the slot filters), for the target searched.
--- A respec or new armor training moves it; the pool is then searched again (SHY_GEAR below).
+-- The TargetInfo fields that shaped the last search's slot filters. When they change, SHY_GEAR searches again.
 local SHAPE = { "shield", "twin", "dual", "hand", "own", "spec" }
 local shape = { target = nil, stamp = nil }
 
--- (While your stats can't be read, TargetInfo is only the class's guess, without weights: it shapes nothing.)
+-- While your stats can't be read, TargetInfo is the class's guess with no weights, so it shapes nothing.
 local function Remember(info, stamp)
 	if not (info and info.weights) then return end
 	shape.target, shape.stamp = state.target or false, stamp
 	for _, field in ipairs(SHAPE) do shape[field] = info[field] end
 end
 
--- Whether what gear is weighed for has another shape than the last search had, for the same target.
 local function ShapeMoved(info)
 	if not (info and info.weights) or shape.target ~= (state.target or false) then return false end
 	for _, field in ipairs(SHAPE) do
@@ -140,7 +133,6 @@ local function ShapeMoved(info)
 	return false
 end
 
--- Sends a browse query for `slotKey` tailored to the selected talent build.
 local function QuerySlot(slotKey)
 	local gear = Gear()
 	if not (gear and ns.Scan.IsOpen()) then return end
@@ -153,8 +145,7 @@ local function QuerySlot(slotKey)
 	local AF = Enum.AuctionHouseFilter
 	local filters = {}
 	if AF then
-		-- When shopping for your active build, UsableOnly lets the server pre-filter to what you can equip (including
-		-- up to maxLevel). When shopping ahead for an off-spec or level 40 armor transition, we still pass qualities.
+		-- UsableOnly only suits your active build. Other targets may want gear you can't wear yet, like level 40 armor.
 		if not state.target and AF.UsableOnly then filters[#filters + 1] = AF.UsableOnly end
 		for _, q in ipairs({ AF.CommonQuality, AF.UncommonQuality, AF.RareQuality, AF.EpicQuality, AF.LegendaryQuality }) do
 			if q then filters[#filters + 1] = q end
@@ -187,7 +178,7 @@ local function NextQueued()
 	return true
 end
 
--- Deep-scans your character's empty and furthest-behind equipment slots one after another, then broadens to all gear.
+-- Scans your empty and furthest-behind slots one by one, then all gear.
 local function ScanWeakest()
 	local gear = Gear()
 	if not (gear and ns.Scan.IsOpen()) then return end
@@ -221,7 +212,7 @@ local function AbsorbResults(results)
 				entry = { item = key.itemID, key = key }
 				state.pool[tag] = entry
 			elseif entry.fromBook then
-				-- (Listed now: weighed as any listing.)
+				-- It's listed now, so it's weighed like any listing.
 				entry.fromBook, entry.judged = nil, nil
 			end
 			entry.unit, entry.quantity = r.minPrice, r.totalQuantity or 1
@@ -229,7 +220,7 @@ local function AbsorbResults(results)
 	end
 end
 
--- Whether an item has random stats ("of the Bear"): its bare tooltip says so. nil while the game has no tooltip yet.
+-- Whether an item has random stats ("of the Bear"). Returns nil while its tooltip isn't loaded.
 local function RandomBase(item)
 	if not (C_TooltipInfo and C_TooltipInfo.GetItemByID and ITEM_RANDOM_ENCHANT) then return false end
 	local data = C_TooltipInfo.GetItemByID(item)
@@ -241,8 +232,7 @@ local function RandomBase(item)
 	return false
 end
 
--- Also fold in any equippable items already known in the market's price book when the pool hasn't seen them yet.
--- Random-suffix items among them are left unweighed as they are judged (RandomBase).
+-- Adds equippable items from the price book that the pool hasn't seen. Random-suffix ones stay unweighed.
 local function SeedFromBook()
 	local market = ns.Book.Market and ns.Book.Market()
 	if not (market and market.items) then return end
@@ -280,14 +270,11 @@ local function IsOverpriced(item, unit)
 	return market and market >= 500 and unit > market * 2.5 or false
 end
 
--- A pool entry's verdict, kept on it: judged again when ShyGear's stamp or the build weighed for moves, and (one with
--- no verdict yet, its item still loading) at each SHY_GEAR. Judging hundreds of items is long work: it is done in
--- turns (Shy.Turns), and the page drawn again once all of it is.
+-- Judging hundreds of items takes a while, so it runs in turns. Entries still loading are judged again on SHY_GEAR.
 local judge = { told = 0, deferred = false, rank = Shy.Turns.RANK.first }
 Shy:On("SHY_GEAR", function()
 	judge.told = judge.told + 1
-	-- A respec, a shield or dual wield learned, heavier armor trained: the slot filters differ, so search again.
-	-- Only read when ShyGear's stamp moved since the last search.
+	-- A respec, a shield, dual wield or armor training changes the slot filters, so search again.
 	local gear = Gear()
 	if not (gear and gear.Stamp and shape.stamp and ns.Scan.IsOpen() and ns.Window.Page() == "gear") then return end
 	local stamp = gear:Stamp()
@@ -312,7 +299,7 @@ local function Wanted(entry, cap)
 	return (not cap or (entry.unit and entry.unit <= cap)) and not IsOverpriced(entry.item, entry.unit)
 end
 
--- Judges what isn't judged yet while the turn has time (one at least), then asks to go on next frame.
+-- Judges unjudged entries while the turn has time (at least one), then continues next frame.
 local JudgeRest
 JudgeRest = Shy.Clocked("auction: gear weighed", function()
 	local gear = Gear()
@@ -329,7 +316,7 @@ JudgeRest = Shy.Clocked("auction: gear weighed", function()
 				Shy.Turns.Do(JudgeRest, judge, judge.rank)
 				return
 			end
-			-- (The book keeps no roll: a random-suffix item read from its bare key has none of its stats.)
+			-- The book keeps no roll. A random-suffix item read from its bare key has none of its stats.
 			if entry.fromBook and entry.random == nil then entry.random = RandomBase(entry.item) end
 			local v, mark
 			if not entry.fromBook or entry.random == false then v, mark = P.Gear(entry.item, entry.key, state.target) end
@@ -344,8 +331,7 @@ JudgeRest = Shy.Clocked("auction: gear weighed", function()
 	end
 end)
 
--- Evaluates everything in `state.pool` against the selected talent build and filters to `state.rows`. What isn't
--- judged yet for this build is left out until it is (state.judging while any is).
+-- Returns `state.rows`, filled from the pool. Unjudged entries wait, with `state.judging` set meanwhile.
 local function Evaluate()
 	wipe(state.rows)
 	wipe(state.bestBySlot)
@@ -365,7 +351,7 @@ local function Evaluate()
 	for _, entry in pairs(state.pool) do
 		if Wanted(entry, cap) then
 			if not Judged(entry, stamp, target) then state.judging = true end
-			-- (A verdict from an older stamp stands until its turn: the list holds still meanwhile.)
+			-- A verdict from an older stamp is used until its turn comes, so the list doesn't jump.
 			local v, mark
 			if entry.judgedFor == target then v, mark = entry.got or nil, entry.gotMark end
 			if v and v.slot then
@@ -466,11 +452,7 @@ local function BuyRung(rung)
 	ns.Window.Stale()
 end
 
----------------------------------------------------------------------------
--- Core UI Kit Dropdown Menus
----------------------------------------------------------------------------
-
--- ShyGear's own setting: changed through the Settings list, which re-weighs every verdict.
+-- Lean is ShyGear's setting. Changing it through Settings re-weighs every verdict.
 local function SetLean(key)
 	if Shy.Settings and Shy.Settings.Change then Shy.Settings.Change("Gear", "lean", key) end
 	ns.Window.Stale()
@@ -482,7 +464,7 @@ local LEANS = {
 	{ value = "tough", text = "Favor survival" },
 }
 
--- Weighs gear for `target` (nil: what gear is weighed for now) and searches again.
+-- A nil target follows what gear is weighed for now.
 local function SetTarget(target)
 	state.target = target
 	drawn = drawn + 1
@@ -494,7 +476,7 @@ local function OwnWords(n)
 	return n == 1 and "1 weight of yours" or ("%d weights of yours"):format(n)
 end
 
--- One row of the picker. `now`: the row stands for what gear is weighed for now, so picking it follows your talents.
+-- `now` marks what gear is weighed for now. Picking it follows your talents.
 local function TargetRow(root, target, name, now, detail, own, icon)
 	local entry = root:CreateRadio(name,
 		function()
@@ -517,7 +499,7 @@ local function WriteBuildMenu(root)
 	title:SetSub(spent > 0 and ("%d talent points spent"):format(spent) or "Weighed for your class and level")
 	if role then title:SetDetail(role) end
 
-	-- What ShyGear can weigh: your builds (your other talent group's as "spec:N", which follows a respec), then roles.
+	-- Your other talent group shows as "spec:N", which follows a respec.
 	local gear = Gear()
 	local targets = gear and gear.ScaleTargets and gear:ScaleTargets() or {}
 	local other = gear and gear.OtherSpec and gear:OtherSpec() or nil
@@ -605,7 +587,7 @@ local function WriteFilterMenu(root)
 			state.fair = not state.fair
 			ns.Window.Stale()
 		end)
-	fair:SetTooltip("Hides listings priced more than 2.5× above their usual market price.")
+	fair:SetTooltip("Hides listings priced over 2.5× their usual market price.")
 
 	local sideOpt = root:CreateCheckbox("Include close sidegrades",
 		function() return state.sidegrades end,
@@ -643,10 +625,6 @@ local function WriteSortMenu(root)
 			end)
 	end
 end
-
----------------------------------------------------------------------------
--- Left Paperdoll Slot Rail, Middle List & Right Trade Card
----------------------------------------------------------------------------
 
 local function SlotRow(i)
 	local r = slotRows[i]
@@ -709,7 +687,6 @@ local function DrawSlots(viewH)
 	for _ in pairs(state.countBySlot) do totalSlotsWithUpgrades = totalSlotsWithUpgrades + 1 end
 
 	local y = 0
-	-- First row: All slots overview.
 	local all = SlotRow(1)
 	all.slotKey, all.wornLink = "all", nil
 	all:ClearAllPoints()
@@ -766,7 +743,6 @@ local function DrawSlots(viewH)
 		elseif s.worn then
 			local lagNote = (s.lag or 0) >= 9 and ("ilvl %d · behind"):format(s.ilvl or 0)
 				or (s.ilvl and s.ilvl > 0 and ("ilvl %d · %s"):format(s.ilvl, s.worn.name or "") or (s.worn.name or ""))
-			-- Something was searched and nothing beats what's worn: say so, so a quiet slot reads as done.
 			if next(state.pool) and not (best and best > 0) and (s.lag or 0) < 9 then
 				r.sub:SetText("Best found · " .. (s.worn.name or ""))
 				UI.Ink(r.sub, C.good)
@@ -800,8 +776,7 @@ local function DrawCard(width, cardH)
 	local qColor = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality or 1]
 	if qColor then card.name:SetTextColor(qColor.r, qColor.g, qColor.b) else UI.Ink(card.name, C.text) end
 
-	-- Each listing is judged by its own link: a random-suffix group holds rolls with different stats, and the card
-	-- speaks for the listing you picked.
+	-- Each listing is judged by its own link, because a random-suffix group holds rolls with different stats.
 	state.ladder = Ladder()
 	local varies = P.JudgeRungs(state.ladder, state.target)
 	local chosen, chosenIdx = PickedRung()
@@ -817,7 +792,6 @@ local function DrawCard(width, cardH)
 	local market = price and price.market
 	card.market:SetText(market and ("Market %s"):format(UI.Money(market, true, 11, card.market)) or "No market history yet")
 
-	-- What it replaces.
 	local over = verdict and verdict.over
 	card.wornLink = over and over.link or nil
 	if over then
@@ -833,7 +807,6 @@ local function DrawCard(width, cardH)
 		UI.Ink(card.replaceWord, C.good)
 	end
 
-	-- Cross-addon links above the purchase dock: Farm (ShyFarm) or Dungeon drop (ShyMaps).
 	local farm = Shy.addons.Farm
 	local canFarm = farm ~= nil and farm.Farmable ~= nil and farm:Farmable(item)
 	local maps = Shy.addons.Maps
@@ -850,7 +823,6 @@ local function DrawCard(width, cardH)
 	end
 	card.alt:SetShown(hasAlt)
 
-	-- Stat breakdown for the selected talent build.
 	local buildName = ActiveBuild()
 	local score = verdict and (verdict.score or 0) or 0
 	local scoreText = score ~= 0 and ((math.abs(score) >= 10 and "%+.0f%%" or "%+.1f%%"):format(score)) or ""
@@ -874,7 +846,6 @@ local function DrawCard(width, cardH)
 			tr:ClearAllPoints()
 			tr:SetPoint("TOPLEFT", 0, -y)
 			tr:SetPoint("RIGHT")
-			-- One rule: to a tenth, a whole number without its ".0".
 			local tenth = math.floor(math.abs(part.n) * 10 + 0.5) / 10
 			local sign = part.n > 0 and "+" or part.n < 0 and "-" or ""
 			local amount = tenth % 1 == 0 and ("%d"):format(tenth) or ("%.1f"):format(tenth)
@@ -902,7 +873,6 @@ local function DrawCard(width, cardH)
 		y = y + 6
 	end
 
-	-- Cheapest live listings & selectable rungs.
 	local open = ns.Scan.IsOpen()
 	card.kick2:ClearAllPoints()
 	card.kick2:SetPoint("TOPLEFT", 0, -y)
@@ -940,7 +910,6 @@ local function DrawCard(width, cardH)
 			local tag = rung.mine and "|cff96beffyours|r" or (vs ~= "" and vs or "")
 			local ink = rung.mine and C.dim or (vsColor ~= C.dim and vsColor or C.text)
 			if varies and not rung.mine then
-				-- Rolls differ: say what this one does for you instead of its price against the market.
 				local rv = rung.verdict
 				tag = rung.words ~= "" and rung.words or (rv and "no use to you" or "")
 				ink = rv and (rv.kind == "upgrade" or rv.kind == "later") and C.good or C.dim
@@ -951,7 +920,6 @@ local function DrawCard(width, cardH)
 		end
 	end
 
-	-- Interactive dated price history chart in the space between listings and the Buy dock.
 	if wantChart then
 		local cy = y + math.max(1, shownRungs) * L.rung + 10
 		local pts = series.points
@@ -974,7 +942,6 @@ local function DrawCard(width, cardH)
 		card.chart:Hide()
 	end
 
-	-- Bottom purchase dock: deal / bag ownership note + unmistakable primary Buy button.
 	card.dockRule:ClearAllPoints()
 	card.dockRule:SetPoint("BOTTOMLEFT", card.buy, "TOPLEFT", 0, 22)
 	card.dockRule:SetPoint("BOTTOMRIGHT", card.buy, "TOPRIGHT", 0, 22)
@@ -1008,9 +975,7 @@ local function DrawCard(width, cardH)
 	end
 end
 
----------------------------------------------------------------------------
--- Incremental Steps Builder (<= 3 ms a turn)
----------------------------------------------------------------------------
+-- The page builds in steps, one per turn, each under 3 ms.
 
 local Steps = {}
 
@@ -1033,7 +998,7 @@ Steps[1] = function(frame)
 		bar.filter = UI.MenuButton(bar, {
 			plate = true, height = 24, inset = 9,
 			font = UI.NameFont(UI.TYPE.note),
-			tip = "Level reach, fair-price filter, and budget",
+			tip = "Level range, price filter and budget",
 			write = WriteFilterMenu,
 		})
 		bar.filter:SetPoint("LEFT", bar.build, "RIGHT", 6, 0)
@@ -1220,7 +1185,6 @@ Steps[#Steps + 1] = function()
 			self.hot:Show()
 			local link = self.rung and self.rung.link
 			if link then
-				-- This listing's own roll, stats and all.
 				local tip = UI.GameTipAt(self, self)
 				if tip then P.ShowItemTip(tip, state.pick, state.key, link) end
 			elseif UI.Tip and P.Truncated(self.count) then
@@ -1253,7 +1217,6 @@ Steps[#Steps + 1] = function()
 	card.chart = P.PriceChart(card)
 	card.chart:Hide()
 
-	-- Bottom Purchase Dock: clear primary Buy button + deal & bag status + optional farm/dungeon link above.
 	card.buy = UI.Button(card, "Buy", L.card - L.cardPad * 2, function()
 		BuyRung(PickedRung())
 	end)
@@ -1290,12 +1253,10 @@ end
 
 local function Draw(_, width, height)
 	local bodyH = height - L.top - 6
-	-- Evaluate hands back the shared state.rows, which a nested redraw wipes and refills
-	-- while this one is still laying out. Work from a copy so the row callback never sees holes.
+	-- Evaluate returns the shared state.rows, which a nested redraw can refill mid-layout. So work from a copy.
 	local rows = {}
 	for i, entry in ipairs(Evaluate()) do rows[i] = entry end
 
-	-- Top dropdown labels.
 	local buildName, role, buildIcon, info = ActiveBuild()
 	if bar.build then
 		bar.build:SetIcon(buildIcon)
@@ -1349,7 +1310,6 @@ local function Draw(_, width, height)
 	end
 	local status = working and "checking the auction house..."
 		or (#rows > 0 and ("%d for %s"):format(#rows, buildName) or ("none found yet for %s"):format(buildName))
-	-- (Weighed with stat weights you set.)
 	if not working and info and (info.weights or 0) > 0 then status = status .. "  \194\183  your weights" end
 	head:Say(slotTitle, status)
 
@@ -1359,7 +1319,7 @@ local function Draw(_, width, height)
 		if working then
 			emptyText:SetText("Searching the auction house for " .. buildName .. " upgrades...")
 		elseif not ns.Scan.IsOpen() then
-			emptyText:SetText("Visit an auctioneer to search live gear upgrades for " .. buildName .. ".")
+			emptyText:SetText("Visit an auctioneer to find upgrades for " .. buildName .. ".")
 		elseif state.budget ~= "any" then
 			emptyText:SetText("No upgrades under that price cap. Try raising your budget or scanning another slot.")
 		elseif state.slot ~= "all" and next(state.pool) then
@@ -1370,7 +1330,7 @@ local function Draw(_, width, height)
 			emptyText:SetText(("Your %s is the best we found for %s. Nothing listed beats it right now.\nOther slots on the left may still have upgrades.")
 				:format(wornName or "gear", buildName))
 		else
-			emptyText:SetText("No upgrades found in this view yet. Click a slot on the left or click Find upgrades.")
+			emptyText:SetText("No upgrades here yet. Click a slot on the left, or click Find upgrades.")
 		end
 	end
 
@@ -1427,7 +1387,7 @@ ns.AddPage({
 	Steps = Steps, Build = Build, Draw = Draw, Count = Count,
 })
 
--- target: a build id, a role or "spec:N"; none weighs for what gear is weighed for now (your active talents).
+-- `target` is a build id, a role or "spec:N". Nil or "" follows what gear is weighed for now.
 local function Open(slotOrID, target)
 	if slotOrID then
 		state.slot = type(slotOrID) == "number" and (SLOT_KEY_BY_ID[slotOrID] or "all") or slotOrID
@@ -1446,7 +1406,6 @@ ns.GearPage = {
 	Parts = function() return bar, slotRows, list, card, emptyText end,
 }
 
--- Auction house events while Upgrades owns a browse or item search.
 local events = CreateFrame("Frame")
 for _, event in ipairs({
 	"AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED",

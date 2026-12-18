@@ -1,7 +1,5 @@
--- Resting shows on your frame (T.db.rest): the game's own zzz floats off your portrait's top, toward the bars, while
--- you're in an inn or a city and out of a fight, as the game's frame shows it. With no portrait it stands on the
--- frame's top edge near its end. Pointing at it says what it means. Only our own regions change, so it comes and
--- goes in a fight too; the frame under it takes the clicks.
+-- The game's resting zzz on your frame (ns.Rest, T.db.rest), off the portrait or on the top edge without one.
+-- Only our own regions change, so it works in combat. The frame under it takes the clicks.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -9,15 +7,15 @@ local T = ns.T
 local R = {}
 ns.Rest = R
 
--- The game's zzz: a flipbook of 6 by 7 frames, run once every 1.5 seconds, as its player frame runs it.
+-- The game's zzz flipbook, 6 by 7 frames over 1.5 seconds, as its player frame runs it.
 local ART = { atlas = "UI-HUD-UnitFrame-Player-Rest-Flipbook", rows = 7, columns = 6, frames = 42, time = 1.5 }
--- Its size, a share of the portrait's side (the game's: 30 on a portrait of 60), never under `least`; where on the
--- portrait's edge it starts (degrees from the bars' side, Portrait.Spot); how far it is lifted up and on from there
--- (shares of its size). With no portrait: its size, and its middle in from the frame's end.
+-- Size is `share` of the portrait side (the game uses 30 on 60), at least `least`. `degrees` from the bars' side picks
+-- the spot on the portrait edge (Portrait.Spot). `up` and `on` lift it from there, as shares of its size.
+-- With no portrait `bare` is the size and `inset` is its center in from the frame's end.
 local SEAT = { share = 0.5, least = 22, degrees = 50, up = 0.3, on = 0.2, bare = 24, inset = 26 }
 
 local fighting = false
-local zzz   -- the holder on your plate, once made
+local zzz   -- holder on your plate, built when first needed
 
 local function Wanted()
 	if not T.db.rest or fighting then return false end
@@ -57,7 +55,7 @@ local function Build(plate)
 	return holder
 end
 
--- Seated off the portrait's edge, or on the frame's top edge with none. Called whenever the plate lays itself out.
+-- Runs on every plate layout.
 function R.Seat(plate)
 	if plate.kind ~= "player" then return end
 	local holder = zzz
@@ -90,7 +88,6 @@ function R.Seat(plate)
 	end
 end
 
--- Shown or hidden as you rest, fight, or switch it.
 function R.Update()
 	local frame = ns.Frames and ns.Frames.byKey.player
 	if not frame then return end
@@ -99,7 +96,6 @@ function R.Update()
 	if zzz and zzz:IsShown() ~= want then zzz:SetShown(want) end
 end
 
--- Whether the zzz shows now.
 function R.Shown()
 	return zzz ~= nil and zzz:IsShown()
 end

@@ -1,6 +1,6 @@
--- Every item by character and place: built lazily from the store, in memory only.
+-- Every item by character and place. Built lazily from the store and kept in memory only.
 --   entry = { guid, source, item, id, count, name, bound, quest, starter, at, exp }
---   source is "bags", "keys", "bank", "mail" or "auction"; exp is the earliest expiry (mail, auctions)
+--   source is "bags", "keys", "bank", "mail" or "auction". exp is the earliest expiry (mail, auctions).
 
 local ADDON, ns = ...
 local Store = ns.Store
@@ -9,9 +9,8 @@ local Index = {}
 ns.Index = Index
 
 local KEYS = Enum.BagIndex.Keyring
--- A character's entries are kept by where they are (its bags and key ring, bank, mailbox, auctions), so what a scan
--- read again is built again alone. guid -> { all = every part's entries in that order, [part] = entries }; a part
--- or `all` missing is built again as it is asked for.
+-- Entries are kept by part, so a scan rebuilds only the part it read.
+-- guid -> { all = every part's entries in order, [part] = entries }. A missing part or `all` is rebuilt on demand.
 local PARTS = { "bags", "bank", "mail", "auctions" }
 local PART = { bags = "bags", bank = "bank", mail = "mail", auctions = "auctions", sent = "mail" }   -- a scan's source -> its part
 local byChar = {}
@@ -33,7 +32,6 @@ end
 local function Build(guid, c, part)
 	local entries = {}
 	if part == "bags" then
-		-- (The key ring's own entries apart from the bags': `found` by where an item is too.)
 		local bags, keys = {}, {}
 		for bag, list in pairs(c.bags or {}) do
 			if type(list) == "table" then
@@ -74,7 +72,6 @@ local function Kept(guid)
 	return kept
 end
 
--- One part of a character's entries.
 local function Part(guid, part)
 	local kept = Kept(guid)
 	local entries = kept[part]
@@ -107,8 +104,7 @@ function Index.All()
 	return all
 end
 
--- A part's entries by item: made once a list (a part's list is made anew when what it holds changes), so counting
--- one item is a look in each part, not a walk through all a character holds.
+-- A part's entries by item, cached per list. A part gets a new list whenever what it holds changes.
 local idsOf = setmetatable({}, { __mode = "k" })   -- entries -> item id -> its entries
 local function ById(entries)
 	local by = idsOf[entries]
@@ -129,10 +125,9 @@ local function ById(entries)
 	return by
 end
 
--- What one bag holds, item -> how many: counted once a bag's list. A bag read again is a list of its own, and one
--- that read the same keeps its list (Scan.lua), so a count asks nothing again of the bags that didn't change.
+-- item -> count per bag list. A bag that reads the same keeps its old list (Scan.lua), so it isn't recounted.
 local counted = setmetatable({}, { __mode = "k" })
-local COUNTED = { "bags", "bank" }   -- where a character's lists are counted so
+local COUNTED = { "bags", "bank" }   -- counted per bag list
 local function Counts(list)
 	local counts = counted[list]
 	if not counts then
@@ -149,7 +144,7 @@ local function Counts(list)
 	return counts
 end
 
--- How many of an item a character's bags or bank hold, by its bags' counts: bags, keys (KEYS) or the bank's.
+-- Counts one item over bag lists: the key ring when keys is true, every other bag when not.
 local function InBags(bags, id, keys)
 	local n = 0
 	for bag, list in pairs(bags or NONE) do
@@ -159,7 +154,7 @@ local function InBags(bags, id, keys)
 end
 
 -- Returns the total and { guid, char, name, bags, keys, bank, mail, auction, at } per character.
--- (Bags and bank by their bags' counts; mail and auctions, few and rarely read, by their entries.)
+-- Bags and bank use the bag counts. Mail and auctions are few and rarely read, so they use their entries.
 local AWAY = { "mail", "auctions" }
 function Index.Count(id)
 	local total, places = 0, {}
@@ -191,10 +186,8 @@ function ns.T:Count(id)
 	return Index.Count(id)
 end
 
--- For other addons: what this character's mailbox held when it was last read, item -> how many (letters one of
--- your other characters sent, not yet seen arriving, among them); and the same of its bank. One table each,
--- written again when the place is read: not to keep or change.
--- (The bank's from its bags' counts: a bank read again counts only the bags that changed.)
+-- For other addons. item -> count in this character's mailbox (with letters from alts not yet seen) or bank, as
+-- last read. One shared table per place, rewritten on each read. Don't keep or change it.
 local held, stale = { bank = {}, mail = {} }, { bank = true, mail = true }
 local function Held(source)
 	local counts = held[source]
@@ -225,7 +218,7 @@ function ns.T:Banked()
 	return Held("bank")
 end
 
--- For other addons: totals over your characters on this realm, each kept until ShyBags reads something again.
+-- For other addons. Totals over your characters on this realm, each kept until ShyBags reads something again.
 --   :Gold()          { hand, mail, sold, chars }: copper carried, waiting in mailboxes, and from auctions sold
 --   :Currency(id)    how many of a currency they hold
 --   :Total(ids)      how many of these items they hold, everywhere ShyBags reads (ids: a set, { [itemID] = true })
@@ -251,7 +244,7 @@ function ns.T:Gold()
 	return gold
 end
 
--- For other addons: a currency by character, the most first: the total and { { name, class, n } }.
+-- For other addons. A currency by character, most first. Returns the total and { { name, class, n } }.
 function ns.T:CurrencyBy(id)
 	local total, rows = 0, {}
 	for _, entry in ipairs(Store.List()) do
@@ -299,14 +292,14 @@ function ns.T:Total(ids)
 	return n
 end
 
--- (Gold, currencies, the ledger and professions hold no items: the totals move, the items stay as counted.)
+-- These hold no items. The totals change but item counts stay.
 local NO_ITEMS = { money = true, currency = true, ledger = true, professions = true }
 Shy:On("SHY_BAGS_SCANNED", function(guid, source)
 	stamp = stamp + 1
 	if NO_ITEMS[source] then return end
 	local part = PART[source]
 	if source == "sent" then
-		-- (A letter sent lands in another character's mailbox: which one isn't said, so every mailbox is counted again.)
+		-- A sent letter lands in another character's mailbox. We don't know which, so every mailbox is recounted.
 		for _, kept in pairs(byChar) do kept.mail, kept.all = nil, nil end
 	elseif part and byChar[guid] then
 		byChar[guid][part], byChar[guid].all = nil, nil
@@ -320,8 +313,7 @@ Shy:On("SHY_BAGS_SCANNED", function(guid, source)
 			stale.bank, stale.mail = true, true
 		end
 	else
-		-- (Your own bags and bank are read into new lists as they change: Scan.lua. Another character's are counted
-		-- again whole.)
+		-- Your own bags and bank get new lists as they change (Scan.lua). Another character's are recounted in full.
 		local c = Store.Char(guid)
 		for _, place in ipairs(COUNTED) do
 			for _, list in pairs(c and c[place] or NONE) do

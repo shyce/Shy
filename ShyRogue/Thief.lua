@@ -1,5 +1,5 @@
--- Lockboxes: a secure button (Pick Lock on a bag slot) for a lockbox your Lockpicking can open.
--- Pick Pocket: loot totals, this session and all time on this character.
+-- Lockboxes: a secure button that casts Pick Lock on a lockbox your Lockpicking can open.
+-- Pick Pocket: loot totals for this session and all time on this character.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -7,10 +7,8 @@ local UI = Shy.UI
 local C = UI.colors
 
 local WIDTH, PAD = 290, 10
--- The lockbox row: as it is made, the least and the most you size it to, and its icon by its height.
+-- The lockbox row's starting height, its min and max size, and the icon sizes that follow its height.
 local ROW = { tall = 60, least = { 200, 44 }, most = { 480, 96 }, icon = 34, room = 26, small = 22, big = 56 }
-
--- Lockboxes
 
 local box, button, found
 local REQUIRES = "^" .. ITEM_MIN_SKILL
@@ -25,10 +23,10 @@ local function LockpickingSkill()
 	end
 end
 
--- Items already seen not to be lockboxes; skips their tooltip scan on later bag updates.
+-- Items already seen not to be lockboxes. Skips their tooltip scan on later bag updates.
 local plainItems = {}
 
--- Lockboxes in the bags you can open: { bag, slot, itemID, need, skill }.
+-- Lockboxes in the bags you can open. Returns a list of { bag, slot, itemID, need, skill }.
 local function FindLockboxes()
 	local list = {}
 	if not C_SpellBook.IsSpellKnown(ns.SPELL_PICK_LOCK) then return list end
@@ -72,7 +70,7 @@ local function UpdateLockboxes()
 	Shy.HUD.Update(box)
 end
 
--- The row at the box's size: its words take the width, its icon the height.
+-- The text takes the width. The icon scales with the height.
 local function LayLockbox(_, _, height)
 	if not button then return end
 	local side = math.max(ROW.small, math.min(ROW.big, height - ROW.room))
@@ -89,7 +87,6 @@ local function SetupLockboxes()
 		point = { "CENTER", "CENTER", 0, 110 },
 		shown = function() return found and #found > 0 end,
 		secure = true,
-		-- Every corner and side makes the row wider or taller.
 		grip = { flow = LayLockbox, min = ROW.least, max = ROW.most },
 	})
 	UI.Panel(box, { hud = true })
@@ -110,7 +107,6 @@ local function SetupLockboxes()
 	Shy.Slot.New(button, { to = button.icon, icon = button.icon, hover = false })
 	local action = UI.Text(button, "Pick lock", UI.TYPE.label, true, C.good)
 	action:SetPoint("RIGHT", -8, 0)
-	-- (The name and what it needs run to "Pick lock", and are cut short there.)
 	button.name = UI.Text(button, "", UI.TYPE.title, true)
 	button.name:SetPoint("BOTTOMLEFT", button.icon, "RIGHT", 10, 1)
 	button.name:SetPoint("BOTTOMRIGHT", action, "LEFT", -8, 1)
@@ -127,12 +123,10 @@ local function SetupLockboxes()
 		events:RegisterEvent(event)
 	end
 	events:SetScript("OnEvent", UpdateLockboxes)
-	Shy:On("SHY_SPELLS", function() UpdateLockboxes() end)   -- (Pick Lock learned: ShyCore says only a real change)
+	Shy:On("SHY_SPELLS", function() UpdateLockboxes() end)   -- fires once you learn Pick Lock
 	table.insert(ns.refreshers, UpdateLockboxes)
 	UpdateLockboxes()
 end
-
--- Pick Pocket
 
 local session = { money = 0, items = 0, value = 0 }
 local pocketUntil = 0      -- window after a Pick Pocket lands
@@ -144,7 +138,7 @@ local function Add(money, items, value)
 	local all = ShyRogueCharDB
 	session.money, session.items, session.value = session.money + money, session.items + items, session.value + value
 	all.money, all.items, all.value = all.money + money, all.items + items, all.value + value
-	if ns.RefreshOptions then ns.RefreshOptions() end   -- the totals in the settings
+	if ns.RefreshOptions then ns.RefreshOptions() end   -- the settings show the totals
 end
 
 local function OnLootReady()

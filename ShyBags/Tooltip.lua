@@ -1,10 +1,6 @@
--- In an item's tooltip (a section of it, Shy.Tips), where else the account has it: a heading, then a line a place with
--- its count at the right. Worked out once an item, again when one of those places is read.
---
--- What it says of an item is kept with what your own bank and mailbox held of it then. Your bank or mailbox read
--- again (as the bank sorts itself, a letter at a time), the item is counted again only where those changed for it.
--- Any other place read (another character, your auctions, a letter sent) counts every item again. The lines kept are
--- the section's stamp: an item whose count held still is never built again, whatever else was read.
+-- A section in an item's tooltip (Shy.Tips) listing where else on the account you have it.
+-- Lines are kept per item with what your bank and mailbox held of it. Rereading those recounts only items whose
+-- count there changed. Reading any other place recounts every item.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -16,9 +12,9 @@ ns.Tooltip = Tooltip
 
 T.defaults.tooltip = true
 
-local MOST = 4       -- other characters named, before the rest are counted as one line
-local KEPT = 256     -- items whose lines are kept at once, before all are let go
-local others = 0     -- goes up with every scan but your own bank's and mailbox's: every item counted again
+local MOST = 4       -- other characters named before the rest are summed into one line
+local KEPT = 256     -- items whose lines are kept at once, before all are dropped
+local others = 0     -- bumped by every scan but your own bank and mailbox
 local kept = { by = {}, n = 0 }   -- item -> { lines, others, bank, mail }
 local classes = {}   -- class token -> its color, as a table a line can hold
 
@@ -32,7 +28,7 @@ local function ClassColor(class)
 	return color or nil
 end
 
--- { place, count, color } a line: your bank, mailbox and auctions, then each other character in their class's color.
+-- Returns a list of { place, count, color }. Your bank, mailbox and auctions, then other characters in class color.
 local function Count(id)
 	local _, places = ns.Index.Count(id)
 	local lines, named, more, rest = {}, 0, 0, 0
@@ -56,7 +52,6 @@ local function Count(id)
 	return lines
 end
 
--- Whether two items' lines say the same.
 local function Alike(a, b)
 	if not (a and b) or #a ~= #b then return a == b end
 	for i, line in ipairs(a) do
@@ -66,7 +61,8 @@ local function Alike(a, b)
 	return true
 end
 
--- The lines kept for an item while what they were counted from holds (counted again the same, the same table).
+-- The kept lines for an item, while what they were counted from hasn't changed. A recount that comes out the same
+-- returns the same table.
 local function Lines(id)
 	local bank, mail = T:Banked()[id] or 0, T:Mailed()[id] or 0
 	local was = kept.by[id]
@@ -102,7 +98,7 @@ function Tooltip.Init()
 			local id = about.id
 			return type(id) == "number" and Lines(id) or false
 		end, build = Tooltip.Build })
-	-- (Your own bags aren't in the section, nor gold and the like: reading them leaves it as it was.)
+	-- Your own bags, gold and the like aren't in the section. Reading them leaves it alone.
 	local KEEPS = { bags = true, money = true, currency = true, ledger = true, professions = true }
 	local OWN = { bank = true, mail = true }
 	Shy:On("SHY_BAGS_SCANNED", function(guid, source)

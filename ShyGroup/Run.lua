@@ -199,8 +199,10 @@ end
 
 -- Starting and finishing
 
--- key: a dungeon key from Data, or "custom" with customName.
-function R.Start(key, customName)
+-- key: a dungeon or zone key from Data, or "custom" with customName.
+-- quest: { quest, size, level, minLevel } for a quest's run. It goes by customName, in the zone `key` names or as a
+-- custom run. Its levels are those who can take the quest, up to a few above it. size: the game's suggested group.
+function R.Start(key, customName, quest)
 	local old = R.Get()
 	local d = D.byKey[key]
 	local level = UnitLevel("player")
@@ -211,6 +213,14 @@ function R.Start(key, customName)
 	else
 		run.key, run.name, run.size = "custom", customName, 5
 		run.min, run.max = math.max(1, level - 3), math.min(GetMaxPlayerLevel(), level + 3)
+	end
+	if quest then
+		run.name, run.quest = customName, quest.quest
+		if quest.size and quest.size > 1 then run.size = quest.size end
+		if quest.level then
+			run.min = math.max(1, quest.minLevel or (quest.level - 3))
+			run.max = math.min(GetMaxPlayerLevel(), math.max(run.min, quest.level + 3))
+		end
 	end
 	run.need = D.DefaultNeed(run.size)
 	run.guessed, run.game = old and old.guessed, old and old.game
@@ -335,8 +345,10 @@ function R.Vars(extra)
 	local n = R.Count()
 	local having = extra and extra.having or (run and R.Have()) or nil
 	local have, haveWords = having and R.HaveText(having), having and R.HaveWords(having)
+	-- (A quest's run says where: "Gizelton Caravan in Desolace".)
+	local zone = run and run.quest and R.Dungeon()
 	local vars = {
-		dungeon = run and run.name or "",
+		dungeon = run and (zone and (run.name .. " in " .. zone.name) or run.name) or "",
 		count = n,
 		size = run and run.size or 5,
 		need = run and R.NeedText() or "more",

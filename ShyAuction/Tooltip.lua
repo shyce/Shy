@@ -1,8 +1,6 @@
--- In an item's tooltip (a section of it, Shy.Tips: the game's and a clicked link's): under a heading, the market
--- price each on your market and how old it is, and, hovered on a stack in your bags, what the stack is worth. Worked out
--- once an item and again when prices change.
---   Tooltip.Lines(item, owner)   { { words, copper | text } } or nil: what the lines say
---   Tooltip.Build(about, out)     its section on an item's tooltip (Shy.Tips)
+-- Prices in an item's tooltip, as a section of it (Shy.Tips): the market price, its age, and a bag stack's worth.
+--   Tooltip.Lines(item, owner)   { { words, copper | text } } or nil: the text of the lines
+--   Tooltip.Build(about, out)     adds the section to an item's tooltip (Shy.Tips)
 
 local ADDON, ns = ...
 local T = ns.T
@@ -11,19 +9,17 @@ local UI = Shy.UI
 local Tooltip = {}
 ns.Tooltip = Tooltip
 
--- item -> { price = the book's answer the lines were made from (false: none), lines = its lines or false }: made
--- again only when the book answers anew for that item.
+-- item -> { price = the book's answer the lines came from (false if none), lines (or false) }. Rebuilt when it changes.
 local said, saying = {}, 0
-local MOST = 500     -- items kept before they are all let go
+local MOST = 500     -- items cached before the whole cache is cleared
 
--- A bag slot's stack, kept until your bags change: the section asks at every look.
-local stacks = {}    -- bag * 1000 + slot -> its stack, or false
+-- Cached until your bags change, since the section asks on every hover.
+local stacks = {}    -- bag * 1000 + slot -> stack count, or false
 local bags = CreateFrame("Frame")
 bags:RegisterEvent("BAG_UPDATE")
 bags:SetScript("OnEvent", function() wipe(stacks) end)
 
--- The stack the tooltip's owner stands for, when it is a bag slot of yours (the game's bag buttons and ShyBags' answer
--- GetBagID and GetID).
+-- The game's bag buttons and ShyBags' both answer GetBagID and GetID.
 local function Stack(owner)
 	if type(owner) ~= "table" then return nil end
 	local GetBagID, GetID = owner.GetBagID, owner.GetID
@@ -73,7 +69,6 @@ function Tooltip.Lines(item, owner)
 	return out
 end
 
--- Its section on an item's tooltip (Shy.Tips): the price lines under their heading, kept until prices change.
 function Tooltip.Build(about, out)
 	if type(about.id) ~= "number" then return end
 	local lines = Tooltip.Lines(about.id, about.owner)

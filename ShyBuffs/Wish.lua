@@ -1,14 +1,10 @@
--- Which blessing each person would like, said between copies of ShyBuffs. Everyone says theirs: a paladin who
--- targets them, or blesses the group, gives it first (GroupBuffs.lua, Suits). Yours comes from your build, or the
--- one you pick (T.db.wish).
+-- Shares which blessing each person wants between copies of ShyBuffs. GroupBuffs.lua (Suits) reads it.
 --
--- Messages, after the addon's own tag:
---   wish kings,might,wisdom   the blessings you'd like, best first
---   wish?                     what would you like? Answered by whisper.
+-- Messages, after the addon prefix:
+--   wish kings,might,wisdom   the blessings you want, best first
+--   wish?                     asks for theirs. Answered by whisper.
 --
--- Joining a group: you say yours and ask theirs. Someone joining later does the same. A change to yours is said
--- again, once, a moment later. A stranger you target as a paladin is asked by whisper, once in a while. Nothing is
--- sent while you're on your own.
+-- Nothing is sent while you're solo.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -16,9 +12,9 @@ local T = ns.T
 local W = {}
 ns.Wish = W
 
-local SETTLE = 2       -- seconds a change waits before it's said, for the rest of its burst
-local ANSWER = { 0.5, 2 }   -- seconds before answering someone who asked: spread, so a raid doesn't answer at once
-local RETRY = 2        -- seconds before trying again what the game held back
+local SETTLE = 2       -- seconds a change waits, so a burst of changes sends once
+local ANSWER = { 0.5, 2 }   -- random delay before answering, so a raid doesn't reply all at once
+local RETRY = 2        -- seconds before retrying a send the game held back
 local ASK_AGAIN = 600  -- seconds before a stranger is asked again
 local FORGET = 3600    -- seconds a stranger's wish is kept
 
@@ -26,13 +22,13 @@ local KNOWN = { kings = true, might = true, wisdom = true }
 
 local heard = {}       -- full name -> { list, at }
 local asked = {}       -- stranger's full name -> when they were asked
-local said             -- what you last said to the group
+local said             -- what you last sent to the group
 local members = {}     -- full names in your group
 local pending
 
 local function Now() return GetTime() end
 
--- The blessings in a message, kept to those known: nil for none.
+-- The known blessings in a message, or nil if none.
 local function Parse(text)
 	local list, seen = {}, {}
 	for kind in text:gmatch("[^,]+") do
@@ -58,7 +54,7 @@ function W.Of(unit)
 	return got.list
 end
 
--- Yours: the one you picked first, then the rest as your build has them.
+-- Yours: your pick first, then the rest in your spec's order.
 function W.Mine()
 	return ns.GroupBuffs.Suits("player")
 end
@@ -80,7 +76,7 @@ local function Line()
 	return "wish " .. table.concat(W.Mine(), ",")
 end
 
--- Says yours to the group if it changed, or always (`ask`: and asks theirs).
+-- Sends yours to the group if it changed. With `ask`, always sends it and asks for theirs too.
 local function Say(ask)
 	local channel = Group()
 	if not channel then
@@ -95,7 +91,7 @@ local function Say(ask)
 	if ask then Send("wish?", channel) end
 end
 
--- A change to yours: said once, a moment later.
+-- Call when yours changes. Sends once, after SETTLE.
 function W.Changed()
 	if pending then return end
 	pending = true
@@ -106,7 +102,6 @@ function W.Changed()
 	Shy:Fire("SHY_BUFFS_WISH")
 end
 
--- Who is in your group now. Joining one: say yours and ask theirs.
 local function Roster()
 	local was = next(members) ~= nil
 	wipe(members)
@@ -123,7 +118,7 @@ local function Roster()
 	end
 end
 
--- A friendly player you target, outside your group: a paladin asks them once in a while.
+-- A friendly player you target from outside your group. Paladins ask them now and then.
 function W.Target(unit)
 	if not unit or not ns.GroupBuffs.Yours(ns.GroupBuffs.BLESSING) then return end
 	local name = ns.GroupBuffs.FullName(unit)
@@ -138,14 +133,13 @@ function W.Heard(body, sender, channel)
 	if issecretvalue(body) or issecretvalue(sender) or Shy.IsMe(sender) then return end
 	local name = Ambiguate(sender, "none")
 	if body == "wish?" then
-		-- (By whisper, whoever asked: the group already heard yours when you joined.)
+		-- Always answer by whisper. Your group already got yours when you joined.
 		local wait = ANSWER[1] + math.random() * (ANSWER[2] - ANSWER[1])
 		C_Timer.After(wait, function() Send(Line(), "WHISPER", sender) end)
 		return
 	end
 	local text = body:match("^wish (.+)$")
 	if not text then return end
-	-- (From your group, or someone you asked.)
 	if channel == "WHISPER" and not members[name] and not asked[name] then return end
 	local list = Parse(text)
 	if not list then return end

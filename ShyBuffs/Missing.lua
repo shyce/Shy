@@ -1,8 +1,7 @@
--- What you and your party lack that someone with you can cast, and what your class keeps on itself (GroupBuffs.lua).
--- Yours stand past the left end of the shelf beside the minimap; a party member's on their cell's top right.
--- One you can cast stands in color, and a click casts it on them. One someone else casts is grey on a gold frame;
--- a click on one of yours asks someone who can (Ask.lua). What you give the group stands just before these, in the
--- same row (Give.lua). Auras can only be read out of a fight: in one, a buff counts as it last was.
+-- What you and your party are missing that someone with you can cast, plus what your class keeps up on itself
+-- (GroupBuffs.lua). Yours sit past the shelf's buffs, after what you give (Give.lua). A party member's sit on their
+-- cell's top right. One you can cast is in color and a click casts it. Others are grey and ask (Ask.lua).
+-- Auras are only readable out of combat, so in combat a buff keeps its last state. Exported as ns.Missing.
 
 local ADDON, ns = ...
 local T, B = ns.T, ns.GroupBuffs
@@ -12,22 +11,19 @@ local M = {}
 ns.Missing = M
 
 local GAP = 2
-local CELL, CELL_MOST = 12, 3     -- on a party member's cell: icon size, and how many at most
+local CELL, CELL_MOST = 12, 3     -- on a party member's cell: icon size and max icons
 local DIM = 0.6
-local LOOK = 2                     -- seconds between looks at who can reach you
+local LOOK = 2                     -- seconds between checks of who can reach you
 local MENU_WIDTH = 220
--- How the row moves. fade: seconds an icon takes to come or go. linger: seconds a grey one stays, dimmer, once
--- whoever could give it walks off (a plate blinks out as you turn; they may turn around). ease: how fast icons
--- glide to their places, per second. LEAVING: how bright a lingering one is.
+-- fade: seconds an icon takes to appear or go. linger: seconds a grey one stays after its giver walks off (a
+-- nameplate blinks out as you turn). ease: slide speed per second. LEAVING: how bright a lingering one is.
 local MOTION = { fade = 0.25, linger = 4, ease = 14 }
 local LEAVING = 0.3
-local ASKED = 0.85   -- past bars: the name of one you'd ask for, readable, a little quieter than yours
-M.MOTION = MOTION   -- (for tests)
+local ASKED = 0.85   -- bars mode: alpha of a name you'd ask for, a little dimmer than yours
+M.MOTION = MOTION   -- for tests
 
--- A click that casts goes through the game's secure buttons, laid over the icon the mouse is on, out of a fight.
--- They cast with the left button; the right one opens what you give whom (Assign.lua).
--- What your class keeps up that is no buff of the list (Remind.lua): a weapon, food, a pet. They stand in your row
--- after the list's, numbered on from it.
+-- Clicks that cast go through the game's secure buttons, placed over the icon under the mouse, out of combat.
+-- What your class keeps up off the buff list (Remind.lua) goes in your row after the list's, numbered on from it.
 local R
 local function Entry(i)
 	return B.LIST[i] or (R and R.LIST[i - #B.LIST])
@@ -42,15 +38,15 @@ local over = UI.SecureOver("ShyBuffsCast", {
 	end,
 })
 
--- An icon's click: cast through the secure button while one can lie on it.
+-- Casts through the secure button while one can sit on it.
 function M.Hot(icon)
 	icon:HookScript("OnEnter", function(self)
 		if not InCombatLockdown() then over:Under(self) end
 	end)
 end
 
--- The attributes that cast `spell` on `unit`, at a rank they can take; the same table while they stay the same.
--- level: the lowest of everyone a group spell reaches, when it's one.
+-- The attributes that cast `spell` on `unit` at a rank they can take. Reuses the table while they're unchanged.
+-- level: for a group spell, the lowest level of everyone it reaches.
 function M.Attrs(holder, spell, unit, level)
 	if not spell then
 		holder.attrs = nil
@@ -62,8 +58,8 @@ function M.Attrs(holder, spell, unit, level)
 	holder.attrs = { type1 = "spell", spell = spell, unit = unit }
 end
 
--- Fills `out` with the buffs (by index) the unit lacks: the ones you can cast first. `memory` holds each one's
--- last reliable state; `low` gets the ones running out.
+-- Fills `out` with the buffs (by index) the unit is missing, castable ones first. `memory` holds each one's last
+-- reliable state. `low` gets the ones running out.
 local castable = {}
 function M.Read(unit, memory, out, low)
 	wipe(out)
@@ -71,10 +67,9 @@ function M.Read(unit, memory, out, low)
 	wipe(castable)
 	local player = unit == "player"
 	for i, buff in ipairs(B.LIST) do
-		-- (What you give the group is in its own row. A blessing stays: another paladin can give you one too.)
-		-- (And of yours to ask for, the kinds you want offered.)
+		-- What you give the group has its own row. Blessings stay, since another paladin can give you one too.
 		if player and buff.self and R and not R.Allows(buff) then
-			-- (Yours to keep up, but not worth saying here and now.)
+			-- Yours to keep up, but not worth a reminder right now.
 			memory[i] = nil
 		elseif not (player and not buff.self and ((not buff.blessing and B.Yours(buff)) or not B.Asking(buff))) then
 			local lacks, sure, short = B.Lacks(unit, buff)
@@ -106,13 +101,12 @@ function M.Read(unit, memory, out, low)
 	return out
 end
 
--- A tray: icons from its near end outward (from the right leftward; yours run the shelf's way). `riser`: ShyFrames'
--- measures, for one on a frame's edge: its icons stand that far over the edge, bare, as the row beside them does.
--- `shelf`: yours, past the end of the shelf's buffs, in the shelf's look (Shelf.Shape); a cell's are icons `size` across.
+-- Icons laid out from its near end outward. `riser`: ShyFrames' measurements for one on a frame's edge.
+-- `shelf`: yours, past the shelf's buffs, in the shelf's look (Shelf.Shape). A cell's icons are `size` across.
 local function NewTray(parent, size, riser, shelf)
 	local tray = CreateFrame("Frame", nil, parent)
 	tray:Hide()
-	-- icons: the ones standing, in order. of: buff index -> its icon (going ones too); free: icons to use again.
+	-- icons: the ones showing, in order. of: buff index -> its icon (fading ones too). free: icons to reuse.
 	tray.icons, tray.riser, tray.of, tray.free, tray.all = {}, riser, {}, {}, {}
 	tray.shelf = shelf
 	if not shelf then tray.shape = { kind = "icon", size = size, gap = GAP } end
@@ -120,19 +114,20 @@ local function NewTray(parent, size, riser, shelf)
 end
 M.NewTray = NewTray
 
--- Its shape now, and how far one icon takes along its run.
+-- Returns its shape and how much space one icon takes along the run.
 local function ShapeOf(tray)
 	local shape = tray.shelf and ns.Shelf.Shape() or tray.shape
 	return shape, shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
 end
 
--- A tray's length along its run: across past icons, down past bars.
+-- A tray's length along its run: across for icons, down for bars.
+-- Never under 1: the game draws nothing of a frame with no length, the ask button on it included.
 local function Long(tray, length)
+	length = math.max(1, length)
 	if tray.down then tray:SetHeight(length) else tray:SetWidth(length) end
 end
 
--- An icon `x` from the tray's near end (x is 0 or less: outward), `foot` up. Yours by the shelf stand in its run,
--- after what you give (tray.start), folding as it folds.
+-- `x` is 0 or less, going outward. Yours by the shelf sit after what you give (tray.start), wrapping as it wraps.
 local function Seat(tray, icon, x, foot)
 	if tray.shelf then
 		ns.Shelf.Seat(icon, tray, (not tray.down and tray.start or 0) - x)
@@ -142,8 +137,7 @@ local function Seat(tray, icon, x, foot)
 	icon:SetPoint("BOTTOMRIGHT", tray, "BOTTOMRIGHT", x, foot)
 end
 
--- An icon's hover, for someone who's never seen it: the buff by name, why it's up, what it does, what a click does.
--- (Whom you asked is the list's to say.)
+-- The buff's name, why it shows, what it does and what a click does. Who you asked shows in the list instead.
 local function TipOf(icon)
 	local buff = icon.buff
 	if not buff then return nil end
@@ -185,14 +179,14 @@ local function TipOf(icon)
 	end
 	return { title = icon.name ~= "" and icon.name or nil, sub = why, text = text, hints = hints }
 end
-M.TipOf = TipOf   -- (for tests)
+M.TipOf = TipOf   -- for tests
 
 local function ShowTip(icon)
 	local content = TipOf(icon)
 	if content and content.title then Shy.Hover.Show(icon, content, { keep = false }) end
 end
 
--- The icon showing buff `i`: its own while it stands or goes, so it fades where it was and the rest glide.
+-- Keeps its own icon while showing or fading, so it fades in place and the rest slide over.
 local function Icon(tray, i)
 	local icon = tray.of[i]
 	if icon then return icon end
@@ -206,7 +200,7 @@ local function Icon(tray, i)
 	icon:HookScript("OnEnter", ShowTip)
 	icon:HookScript("OnLeave", function(self) Shy.Hover.Hide(self) end)
 	M.Hot(icon)
-	-- Without a secure button on it, a click opens whom to ask (yours), or what you give whom (the right button).
+	-- With no secure button on it, a click opens who to ask (yours), or buff assignments (right click).
 	icon:SetScript("OnMouseUp", function(self, button)
 		if not (self.buff and self:IsMouseOver()) then return end
 		if button == "RightButton" then
@@ -221,17 +215,17 @@ local function Icon(tray, i)
 	return icon
 end
 
--- At the end of your grey ones: "Ask for buffs", for the lasting buffs that matter (Stamina, Intellect, a blessing:
--- never water, a healthstone or Water Breathing, which have their own icons). A click opens the lines it would send,
--- as they'd read: said aloud to everyone near, or to your party or raid (Ask.lua). A person is asked from their
--- buff's own icon. Once asked, its frame runs out round it, gold, till the next ask is ready.
+-- The ask button sits at the end of your grey ones and asks for the long buffs that matter (Ask.lua).
+-- With friendly nameplates off, nobody outside your group can be seen. While that hides someone you'd ask, the
+-- button stands alone and a click turns the plates on (B.Unseen).
+local FIND = { label = "Find people", title = "Find people nearby",
+	text = "Friendly nameplates are off, so you can't see anyone near you to ask. Click to turn them on." }
+M.FIND = FIND   -- for tests
 
--- What a row does after asking: the row read again.
 local function Asked()
 	M.Again()
 end
 
--- A class's color as a menu row wears it, and as text: made once a class.
 local classColors, classHex = {}, {}
 local function ColorOf(class)
 	if not class then return nil end
@@ -249,9 +243,8 @@ local function ColorOf(class)
 	return c or nil
 end
 
--- The lines to chat for `list`: to everyone near you (nearby: someone outside your group could hear), and to your
--- party or raid, each showing what it says. The game sends them, as you'd type them (an addon can't send there
--- itself): secure rows, which wait for the end of a fight.
+-- The game sends these as if you typed them, since an addon can't send to those channels itself.
+-- They're secure rows, so they wait until combat ends.
 local function Chat(items, list, nearby)
 	local A = ns.Ask
 	if #list == 0 or not (nearby or IsInGroup()) then return end
@@ -271,24 +264,21 @@ local function Chat(items, list, nearby)
 	if items[#items].divider then items[#items] = nil end
 end
 
--- The ask button's menu: what you lack of the buffs that matter (the title's line, so a long list never cuts it),
--- and the lines that ask for it.
+-- The missing buffs go in the title line, so a long list is never cut off.
 local function Ways()
 	local A = ns.Ask
 	local wanted = A.Major()
 	local items = { { heading = "Ask for buffs", sub = #wanted > 0 and A.Says(wanted) or nil } }
 	Chat(items, wanted, A.Nearby(wanted))
 	if items[2] and items[2].divider then table.remove(items, 2) end
-	-- (Nothing to ask: what the button would do, or whom it waits on, in the title's line. A menu holds no help rows.)
+	-- Menus have no help rows, so this goes on the title line.
 	if #items == 1 then items[1].sub = A.ButtonTip() end
 	return items
 end
 
--- A grey icon of yours opens whom to ask for it (it wears the slot's drop tab): whom you're waiting on and since
--- when, then everyone else who could, best first, each a click to whisper; then the lines to chat for just it. A
--- click never asks by itself. Made when it opens, and again while it's open as a time it says moves on or your row is
--- read again (people come and go): nothing runs while it's shut.
-local turns   -- the soonest a time said in the list changes
+-- A grey icon of yours opens who to ask: who you're waiting on, everyone else who could, then the chat lines.
+-- A click never asks on its own. Rebuilt while open when a shown time ticks over or your row is reread.
+local turns   -- the soonest a time shown in the list changes
 local function Says(at)
 	local turn = ns.Ask.AgoTurns(at)
 	if not turns or turn < turns then turns = turn end
@@ -301,12 +291,11 @@ local function Choices(icon)
 	local items = { { heading = icon.name ~= "" and icon.name or A.Says({ buff }) } }
 	local last = A.Last(buff)
 	local givers = A.Givers(buff)
-	-- What else a whisper asks for: said once when it's the same for everyone, else on the rows it differs.
+	-- Shown once when it's the same for everyone, otherwise on the rows where it differs.
 	local shared = givers[1] and givers[1].also
 	for _, g in ipairs(givers) do
 		if g.also ~= shared then shared = nil end
 	end
-	-- Whom you asked, apart and first: when, in gold. The rest after, who can cast it.
 	local waiting, free = {}, {}
 	for _, g in ipairs(givers) do
 		g.when = (last and g.name == last.name) and last.at or g.asked
@@ -316,7 +305,7 @@ local function Choices(icon)
 	for _, g in ipairs(waiting) do gone = gone and g.name ~= last.name end
 	local gold = UI.colors.alert
 	local nearby = false
-	-- (The best of those not asked yet is the main row: free[1], the list being best first.)
+	-- free[1] is the best of those not asked yet, since the list is best first.
 	local function Giver(g)
 		nearby = nearby or g.near
 		local unit, name = g.unit, g.name
@@ -324,7 +313,7 @@ local function Choices(icon)
 		if g.when then says[1] = Says(g.when) end
 		if g.busy == "away" then says[#says + 1] = "away" elseif g.busy == "fight" then says[#says + 1] = "in a fight" end
 		if #says == 0 and g.close then says[1] = "close" end
-		-- (Every row asks, away or asked before: a whisper waits for whoever comes back to it.)
+		-- Every row asks, even away or already asked. A whisper waits until they're back.
 		items[#items + 1] = {
 			text = g.first, color = ColorOf(g.class), sub = not shared and g.also and ("also " .. g.also) or nil,
 			icon = g.class and { atlas = GetClassAtlas(g.class:lower()) } or nil,
@@ -333,14 +322,14 @@ local function Choices(icon)
 			click = function() if A.Person(unit, buff, name) then Asked() end end,
 		}
 	end
-	-- (What isn't a person to click goes in the title's line: a menu holds no rows that only say something.)
+	-- A menu has no info-only rows, so facts go on the title line.
 	local facts = {}
 	if #waiting > 0 or gone then
 		items[#items + 1] = { heading = "Waiting on", section = true }
-		-- (Whom you asked walked off: still waited on, and a click whispers them again by name.)
+		-- The person you asked walked off. Still waiting on them, and a click whispers them again by name.
 		if gone then
 			local name = last.name
-			items[#items + 1] = { text = last.who or "", sub = "Not near you now", detail = Says(last.at),
+			items[#items + 1] = { text = last.who or "", sub = "Not nearby right now", detail = Says(last.at),
 				detailColor = gold, color = ColorOf(last.class),
 				icon = last.class and { atlas = GetClassAtlas(last.class:lower()) } or nil,
 				click = function() if A.Person(nil, buff, name) then Asked() end end }
@@ -349,14 +338,14 @@ local function Choices(icon)
 		if #free > 0 then items[#items + 1] = { heading = buff.item and "Can make it" or "Can cast it", section = true } end
 	end
 	for _, g in ipairs(free) do Giver(g) end
-	if #givers == 0 then facts[#facts + 1] = last and "Nobody else near can cast it" or "Nobody near can cast it now" end
-	-- (Their whisper asks for more than this.)
-	if shared then facts[#facts + 1] = "Whispers ask for " .. shared .. " too" end
+	if #givers == 0 then
+		facts[#facts + 1] = last and "Nobody else nearby can cast it" or "Nobody nearby can cast it right now"
+	end
+	if shared then facts[#facts + 1] = "Your whisper asks for " .. shared .. " too" end
 	if #facts > 0 then items[1].sub = table.concat(facts, ". ") end
-	-- (Said aloud, it asks for this one alone: the ask button asks for them all.)
+	-- Said out loud it asks for this one only. The ask button asks for them all.
 	Chat(items, { buff }, nearby)
-	-- (A blessing: the one you'd like, a row whose value is the one picked and whose flyout picks another. Paladins
-	-- with Shy bless you with it first.)
+	-- Paladins with Shy bless you with your pick first.
 	if buff.blessing then
 		local B = ns.GroupBuffs
 		local entry = Shy.Settings.Entry("Buffs", "wish")
@@ -379,7 +368,7 @@ local function Choices(icon)
 	return items
 end
 
--- The list an icon opens (`open`), made again as a time it says moves on.
+-- Rebuilt when a time it shows ticks over.
 local open, planned
 local CHOICES = { width = MENU_WIDTH, side = "below", align = "RIGHT", refill = true }
 function CHOICES.onShow(icon) K.Drop(icon, true, true) end
@@ -409,7 +398,7 @@ Refill = Shy.Clocked("ShyBuffs: whom to ask, made again", function()
 	Plan()
 end)
 
--- Opens the icon's list, or shuts it when it's open.
+-- Opens the icon's list, or closes it if it's open.
 local function OpenChoices(icon)
 	if UI.MenuOwner() == icon then
 		UI.CloseMenu()
@@ -420,7 +409,7 @@ local function OpenChoices(icon)
 	open, planned = icon, nil
 	Plan()
 end
-M.ChoicesOf = Choices   -- (for tests)
+M.ChoicesOf = Choices   -- for tests
 
 local function AskButton(tray)
 	if tray.ask then return tray.ask end
@@ -431,7 +420,7 @@ local function AskButton(tray)
 	local gold = UI.colors.alert
 	b.picture:SetVertexColor(gold[1], gold[2], gold[3])
 	K.Mark(b, gold[1], gold[2], gold[3])
-	K.Drop(b, true)   -- (it opens a menu, as every icon in the row does)
+	K.Drop(b, true)   -- it opens a menu, like every icon in the row
 	b.wait = CreateFrame("Cooldown", nil, b.cell, "CooldownFrameTemplate")
 	b.wait:SetAllPoints()
 	b.wait:SetDrawBling(false)
@@ -440,11 +429,17 @@ local function AskButton(tray)
 	b.wait:SetReverse(false)
 	Slot.Ring(b.wait, { color = { gold[1], gold[2], gold[3], 1 } })
 	b:EnableMouse(true)
-	Shy.Hover.Attach(b, function() return "Ask for buffs" end, function() return ns.Ask.ButtonTip() end)
+	Shy.Hover.Attach(b, function(self) return self.find and FIND.title or "Ask for buffs" end,
+		function(self) return self.find and FIND.text or ns.Ask.ButtonTip() end)
 	b:SetScript("OnMouseUp", function(self, button)
 		if button ~= "LeftButton" or not self:IsMouseOver() then return end
 		Shy.Hover.Close()
-		M.PressAsk(self)
+		if self.find then
+			B.ShowPlates()
+			M.Again()
+		else
+			M.PressAsk(self)
+		end
 	end)
 	b:Hide()
 	tray.ask = b
@@ -452,8 +447,7 @@ local function AskButton(tray)
 	return b
 end
 
--- The ask button in the slot after your last icon, the way they run (it rides the tray's end as that glides), folding
--- with them: under them past bars.
+-- In the slot after your last icon, riding the tray's end as it slides and wrapping with it. Bars mode: under them.
 function M.PlaceAsk(tray)
 	local b = tray.ask
 	if not b then return end
@@ -463,10 +457,12 @@ function M.PlaceAsk(tray)
 		ns.Shelf.After(b, tray, shape.gap)
 		return
 	end
-	Seat(tray, b, -((tray.width or tray.wide or 0) + shape.gap), 0)
+	-- Alone, it takes the first slot.
+	local width = tray.width or tray.wide or 0
+	Seat(tray, b, width > 0 and -(width + shape.gap) or 0, 0)
 end
 
--- Yours start `start` along the shelf's run, past what you give: laid there again.
+-- Yours start `start` along the shelf's run, after what you give. Placed there again.
 function M.From(tray, start)
 	tray.start = start
 	for _, icon in ipairs(tray.all) do
@@ -475,7 +471,6 @@ function M.From(tray, start)
 	M.PlaceAsk(tray)
 end
 
--- Lit while there's someone to ask; else dim, its frame running out till the next ask is ready.
 local function Countdown(b)
 	local start, length
 	if not ns.Ask.Ready(ns.Ask.Major()) then
@@ -490,14 +485,13 @@ local function Countdown(b)
 		return
 	end
 	b.wait:SetCooldown(start, length)
-	-- (Its end fires nothing: read again then.)
+	-- Nothing fires when it ends, so reread then.
 	C_Timer.After(math.max(0.1, start + length - GetTime() + 0.05), function()
 		if b.from == start then M.Again() end
 	end)
 end
 
--- How an icon stands: in color when you can cast it, else grey on a gold frame. One whose giver walked off stands
--- darker still, for a moment, before it goes. Dimmed, never see-through: what lies behind stays behind.
+-- Dimmed, never transparent, so what's behind stays hidden.
 local function Look(icon, castable, leaving)
 	local state = leaving and "leaving" or castable and "lit" or "grey"
 	if icon.state == state then return end
@@ -513,7 +507,7 @@ local function Look(icon, castable, leaving)
 	end
 end
 
--- New icons waiting for their room: they fade in once the row stands still, never under a neighbour still gliding.
+-- Never fades in under a neighbour that's still sliding.
 local function Arrive(tray)
 	for _, icon in ipairs(tray.all) do
 		if icon.waiting then
@@ -524,9 +518,8 @@ local function Arrive(tray)
 	end
 end
 
--- The row's motion, one thing after another so no frame slides over another: what goes fades where it stands
--- (tray.hold: till then nothing moves), then the rest glide to their places, the tray's width with them (the ask
--- button rides its far end), then what came fades in. Nothing runs once all stand still.
+-- One step at a time so nothing slides over anything else: leaving icons fade (tray.hold), then the rest slide,
+-- then new ones fade in. Nothing runs once everything has settled.
 local function Glide(tray, elapsed)
 	if tray.hold then
 		if GetTime() < tray.hold then return end
@@ -559,9 +552,8 @@ local function Move(tray)
 	if not tray:GetScript("OnUpdate") then tray:SetScript("OnUpdate", Glide) end
 end
 
--- An icon no longer wanted: it fades where it stands, whole (its tab too), then is free for another buff.
 local function Let(tray, i, icon)
-	-- (One still waiting to come was never seen: it just goes.)
+	-- One still waiting to appear was never seen, so it just goes.
 	if icon.waiting then
 		icon:Hide()
 		icon:SetAlpha(1)
@@ -571,13 +563,14 @@ local function Let(tray, i, icon)
 	if UI.MenuOwner() == icon then UI.CloseMenu() end
 	icon:EnableMouse(false)
 	tray.of[i] = nil
-	-- (The row waits for it: the gap closes once it's gone.)
+	-- The row waits for it, and the gap closes once it's gone.
 	tray.hold = GetTime() + MOTION.fade
 	UI.FadeOut(icon, MOTION.fade, function()
 		icon.goal = nil
 		K.Drop(icon, false)
 		tray.free[#tray.free + 1] = icon
-		if (tray.count or 0) > 0 then return end
+		-- (The ask button standing alone keeps the row up: FIND.)
+		if (tray.count or 0) > 0 or tray.alone then return end
 		for _, other in ipairs(tray.all) do
 			if UI.Going(other) then return end
 		end
@@ -585,20 +578,17 @@ local function Let(tray, i, icon)
 	end)
 end
 
--- Shows the buffs in `list` (at most `most`) for `unit`, and sizes the tray to them. `low`: the ones running out;
--- `leaving`: the ones whose giver walked off. One that goes fades where it stood, then the rest glide into place,
--- then a new one fades in where it belongs. `frozen`: in a fight, where no aura can be read: an icon that stands
--- stays as it is, and only what isn't an aura comes or goes.
+-- Shows up to `most` of `list` and sizes the tray to fit. `low`: running out. `leaving`: giver walked off.
+-- `frozen`: in combat, where no aura can be read, so showing icons stay and only non-aura entries come or go.
 local function Fill(tray, list, most, unit, low, leaving, frozen)
 	local count = math.min(#list, most or #list)
 	local shape, size = ShapeOf(tray)
 	local riser = tray.riser
-	-- (The look changed: the run turns, and every icon takes its place at once.)
+	-- The look changed, so the run turns and every icon snaps to its spot.
 	local down = shape.down or false
 	local turned = tray.down ~= down or tray.shaped ~= shape
 	tray.down, tray.shaped = down, shape
 	if tray.shelf then tray:SetScale((select(2, ns.Shelf.Shape()))) end
-	-- (On a cell, the icons stand a hair over its edge, clear of its line.)
 	local ends, pad, foot = 0, 0, riser and riser.foot or 0
 	local keep = {}
 	for n = 1, count do keep[list[n]] = true end
@@ -619,7 +609,6 @@ local function Fill(tray, list, most, unit, low, leaving, frozen)
 		if kept then
 			spell, replaces = icon.attrs, icon.replaces
 		elseif buff.upkeep then
-			-- (Yours to put right: lit, and a click does it.)
 			local picture, name = buff.Shows()
 			icon.attrs, icon.replaces, icon.shows, icon.name = buff.Attrs(), nil, nil, name or ""
 			icon.picture:SetTexture(picture)
@@ -645,24 +634,21 @@ local function Fill(tray, list, most, unit, low, leaving, frozen)
 		end
 		Look(icon, spell ~= nil, icon.leaving)
 		K.Shape(icon, shape)
-		-- (Past bars: its name; full when it's yours to cast, an empty trough when you'd have to ask.)
 		K.Say(icon, icon.name, "", false, icon.leaving and LEAVING or spell == nil and ASKED or 1)
 		K.Run(icon, spell ~= nil and 1 or 0)
-		-- (A better one for your build glimmers in your class's color, as what you could give someone does.)
 		UI.Glimmer(icon.cell, replaces ~= nil and not icon.leaving, replaces and ns.GroupBuffs.Glow() or nil)
-		-- Yours to ask for open whom to ask: the slot's drop tab says so. (A click never asks by itself.)
+		-- A click never asks on its own.
 		icon.opens = unit == "player" and spell == nil and not icon.leaving and not buff.self and ns.Ask ~= nil or nil
 		K.Drop(icon, icon.opens, icon.opens and UI.MenuOwner() == icon)
 		local goal = -ends - (n - 1) * (size + shape.gap)
 		icon:EnableMouse(true)
 		if turned or not icon:IsShown() or UI.Going(icon) or icon.ends ~= ends or not icon.goal then
-			-- New here (or the look's room changed): straight to its place, fading in.
 			local fresh = not icon:IsShown() or UI.Going(icon)
 			icon.ends, icon.goal, icon.x, icon.foot = ends, goal, goal, foot
 			Seat(tray, icon, goal, foot)
 			UI.StayIn(icon)
 			if fresh then
-				-- (It fades in once its room is made: Arrive.)
+				-- It fades in once there's room for it (Arrive).
 				icon.waiting = true
 				icon:SetAlpha(0)
 			end
@@ -671,8 +657,20 @@ local function Fill(tray, list, most, unit, low, leaving, frozen)
 			moved = true
 		end
 	end
-	local wide = count > 0 and count * size + (count - 1) * shape.gap + ends * 2 or tray.wide or 1
-	if count > 0 then
+	-- Whether the ask button shows: for a grey one worth asking for, or alone to find people (FIND).
+	local asking = unit == "player" and ns.Ask and not frozen
+	local any, find = false, false
+	if asking then
+		for i = 1, count do
+			local icon = tray.icons[i]
+			any = any or (not icon.attrs and not icon.leaving and not icon.buff.upkeep and ns.Ask.Matters(icon.buff))
+		end
+		find = not any and B.Unseen()
+	end
+	local alone = count == 0 and find
+	tray.alone = alone or nil
+	local wide = count > 0 and count * size + (count - 1) * shape.gap + ends * 2 or alone and 0 or tray.wide or 1
+	if count > 0 or alone then
 		local was = tray:IsShown()
 		local across = (down and shape.width or size) + pad + foot
 		if down then tray:SetWidth(across) else tray:SetHeight(across) end
@@ -692,35 +690,39 @@ local function Fill(tray, list, most, unit, low, leaving, frozen)
 	elseif not tray:GetScript("OnUpdate") then
 		Arrive(tray)
 	end
-	-- (An empty tray stays while its last icons fade: they hide it once gone.)
-	if count == 0 then
+	-- An empty tray stays while its last icons fade. They hide it once they're gone.
+	if count == 0 and not alone then
 		local going = false
 		for _, icon in ipairs(tray.all) do going = going or UI.Going(icon) end
 		if not going then tray:Hide() end
 	end
 	tray.count = count
 	if turned or (tray.ask and not tray.down) then M.PlaceAsk(tray) end
-	-- Yours: the ask button while any of the buffs that matter stands grey.
-	if unit == "player" and ns.Ask and not frozen then
-		local any = false
-		for i = 1, count do
-			local icon = tray.icons[i]
-			any = any or (not icon.attrs and not icon.leaving and not icon.buff.upkeep and ns.Ask.Matters(icon.buff))
-		end
-		if any or tray.ask then
+	if asking then
+		if any or find or tray.ask then
 			local b = AskButton(tray)
-			if any then
+			if (b.find or false) ~= find then
+				b.find = find or nil
+				K.Say(b, find and FIND.label or "Ask for buffs", "")
+			end
+			if any or find then
 				if not b:IsShown() or UI.Going(b) then
 					UI.StayIn(b)
 					UI.FadeIn(b, MOTION.fade)
 				end
-				Countdown(b)
+				if find then
+					b.from = nil
+					b.wait:Clear()
+					b.picture:SetAlpha(1)
+				else
+					Countdown(b)
+				end
 			elseif b:IsShown() then
 				UI.FadeOut(b, MOTION.fade)
 			end
 		end
 	end
-	-- (The run by the shelf may fold onto another line: what you'd offer stands under all of it.)
+	-- The run by the shelf may wrap onto another line, so what you'd offer sits under all of it.
 	if tray.shelf and ns.Offer then ns.Offer.Stand() end
 end
 
@@ -732,7 +734,7 @@ local function Wanted(unit)
 	return T.db.missing and B.Open(unit)
 end
 
--- A worn buff starting to run out fires nothing: it is read again then.
+-- Nothing fires when a buff starts running out, so it's reread then.
 local recheck
 local function Recheck()
 	local at = B.Soonest()
@@ -747,8 +749,8 @@ local function Recheck()
 	end)
 end
 
--- Your grey ones whose giver walked off stay a moment, fainter (MOTION.linger): a plate blinks out as you turn,
--- and people turn around. One that came goes at once. -> nothing; `t.list` gains them, `t.leaving` names them
+-- Grey ones whose giver walked off stay a moment (MOTION.linger), since people come back. One that arrived goes at
+-- once. Adds them to `t.list` and names them in `t.leaving`.
 local function Linger(t)
 	local list, now = t.list, GetTime()
 	t.leaving, t.since, t.was = t.leaving or {}, t.since or {}, t.was or {}
@@ -758,7 +760,7 @@ local function Linger(t)
 		here[i] = true
 		t.since[i] = nil
 	end
-	-- (A blessing is any paladin's: it came when one more is on you.)
+	-- A blessing can come from any paladin, so it counts as arrived when one more is on you.
 	local blessed = 0
 	for _ in pairs(B.Blessers("player")) do blessed = blessed + 1 end
 	local soonest
@@ -781,7 +783,6 @@ local function Linger(t)
 		end
 	end
 	t.blessed = blessed
-	-- (In their places: what you can cast first, then the rest as the list has them.)
 	table.sort(list, function(a, b)
 		local ra, rb = castable[a] and 0 or 1, castable[b] and 0 or 1
 		if ra ~= rb then return ra < rb end
@@ -794,8 +795,8 @@ local function Linger(t)
 	if soonest then C_Timer.After(soonest + 0.05, M.Again) end
 end
 
--- In a fight no aura can be read, but a pet or a weapon is none: yours that say so (`fight`) are looked at again,
--- and the row filled with the rest as it stood. They lead, nearest the shelf.
+-- No aura is readable in combat, but pets and weapon enchants aren't auras. Yours flagged `fight` are rechecked,
+-- and the rest stay as they were.
 local function Fight(t)
 	local count, changed = #B.LIST, false
 	for n, entry in ipairs(R.LIST) do
@@ -820,8 +821,7 @@ local function Fight(t)
 	Fill(t.tray, list, t.most, "player", t.low, t.leaving, true)
 end
 
--- The look at who can reach you runs while anyone could: someone in your group, or a friend you target. Else it
--- rests (your group and your target are told by events, and each reads your row again).
+-- The range check runs while anyone could reach you. Otherwise it stops: group and target changes have events.
 local reaching = {}
 local function Reachable()
 	return T.db.missing and trays.player and (IsInGroup() or B.Aimed()) and true or false
@@ -841,10 +841,9 @@ end
 local function Update(unit)
 	local t = trays[unit]
 	if not t then return end
-	-- What can be clicked on changes only out of a fight; a cell's tray stands at the end of its row of icons, which
-	-- can't be told anything in one either.
+	-- Clickable areas, and a cell's icon row, only change out of combat.
 	if not ns.Free() then
-		-- (Asked at every aura of a fight: its key and its job are made once.)
+		-- Asked on every aura event in combat, so its key and job are made once.
 		if not t.job then
 			t.key = "missing-" .. unit
 			t.job = function() Update(unit) end
@@ -853,7 +852,7 @@ local function Update(unit)
 		if unit == "player" and R then Fight(t) end
 		return
 	end
-	-- (A cell of the healing grid has no top edge to stand on: its cells stand close.)
+	-- A healing grid cell has no top edge to sit on, since its cells are packed close.
 	local grid = t.cell and ns.Grid ~= nil and ns.Grid.On()
 	if Wanted(unit) and not grid then
 		M.Read(unit, t.memory, t.list, t.low)
@@ -869,14 +868,14 @@ local function Update(unit)
 	if t.cell then ns.Plates.Room(unit, t.tray:IsShown() and t.tray:GetWidth() or 0) end
 	if unit == "player" and ns.Give then ns.Give.Place() end
 	if unit == "player" and ns.Offer then ns.Offer.Stand() end
-	-- (Your row read again: whom an open list names may have come or gone.)
+	-- Your row was reread, so people named in an open list may have come or gone.
 	if unit == "player" and open then Refill() end
 	if unit == "player" then Reaching() end
 	Recheck()
 end
 
--- UNIT_AURA fires in bursts: read once, on the next frame.
-local later = {}   -- unit -> its read on the next frame, made once
+-- UNIT_AURA fires in bursts, so read once on the next frame.
+local later = {}   -- unit -> its next-frame read, made once
 local function Soon(unit)
 	if soon[unit] or not trays[unit] then return end
 	soon[unit] = true
@@ -891,10 +890,10 @@ local function Soon(unit)
 	C_Timer.After(0, fn)
 end
 
--- Yours read again soon (an ask went out, or its wait ran out).
+-- Rereads yours soon: an ask went out, or its wait ran out.
 function M.Again() Soon("player") end
 
--- A click on a grey one of yours: whom to ask for it. Never an ask by itself: one slip of the mouse whispers no one.
+-- It never asks on its own, so a stray click whispers no one.
 function M.Press(buff, icon)
 	if not icon then
 		for _, shown in ipairs(M.Icons("player")) do
@@ -904,7 +903,7 @@ function M.Press(buff, icon)
 	if icon and icon.opens then OpenChoices(icon) end
 end
 
--- A click on the ask button: the lines it would send, to pick from. Its menu shut when open.
+-- Closes its menu if it's open.
 function M.PressAsk(b)
 	b = b or M.AskButton()
 	if not b then return end
@@ -916,15 +915,15 @@ function M.PressAsk(b)
 		onShow = function(o) K.Drop(o, true, true) end, onHide = function(o) K.Drop(o, true, false) end })
 end
 
--- For tests: the ways the ask button offers.
+-- For tests: the options the ask button offers.
 M.Ways = Ways
 
 function M.Apply()
-	-- (Yours wear the shelf's look and size: Fill reads them.)
+	-- Yours use the shelf's look and size, which Fill reads.
 	for unit in pairs(trays) do Update(unit) end
 end
 
--- The foot of yours past bars, while it shows: the ask button under them, else the last of them (Offer.lua).
+-- The bottom of yours in bars mode, while showing: the ask button, or else the last icon (Offer.lua).
 function M.Foot()
 	local t = trays.player
 	local tray = t and t.tray
@@ -947,12 +946,12 @@ function M.AskButton()
 	return b and b:IsShown() and t.tray:IsShown() and b or nil
 end
 
--- Your tray, for what stands beside it (Give.lua).
+-- Your tray, for what sits next to it (Give.lua).
 function M.Tray()
 	return trays.player and trays.player.tray
 end
 
--- The slots yours take in the run past the shelf, the ask button's with them.
+-- The slots yours take past the shelf, the ask button's included.
 function M.Slots()
 	local t = trays.player
 	local tray = t and t.tray
@@ -969,7 +968,6 @@ end
 
 function M.Start()
 	R = ns.Remind
-	-- Yours: past the far end of the shelf's first row, running the way it runs.
 	local box = ns.Shelf.End()
 	local mine = NewTray(box, nil, nil, true)
 	ns.Shelf.Beyond(mine, box, ns.Shelf.Shape().out)
@@ -978,24 +976,22 @@ function M.Start()
 		ns.Shelf.Beyond(mine, box, ns.Shelf.Shape().out)
 		M.From(mine, mine.start or 0)
 	end)
-	-- A party member's: on their cell's top right, bare.
 	local frames = Shy.addons.Frames
 	if frames and frames.EachFrame then
 		local r = frames:Riser()
 		frames:EachFrame(function(_, kind, unit, button)
 			if kind ~= "party" then return end
 			local tray = NewTray(button, CELL, r)
-			tray:SetFrameLevel(button:GetFrameLevel() + 3)   -- over the cell's rim, as the row beside it
+			tray:SetFrameLevel(button:GetFrameLevel() + 3)   -- over the cell's rim, like the row beside it
 			tray:SetPoint("BOTTOMRIGHT", button, "TOPRIGHT", 0, 0)
 			trays[unit] = { tray = tray, memory = {}, list = {}, low = {}, most = CELL_MOST, cell = true }
 		end)
 	end
-	-- You took up tanking, or put it down: Thorns matters to you, or not.
+	-- Thorns matters while you tank.
 	Shy:On("SHY_THREAT_ROLE", function() Soon("player") end)
-	-- What you give whom changed: read again.
 	Shy:On("SHY_BUFFS_ASSIGN", function() for unit in pairs(trays) do Soon(unit) end end)
 	Shy:On("SHY_BUFFS_WISH", function() for unit in pairs(trays) do Soon(unit) end end)
-	-- One listener a unit: in a fight the event's own words are kept from us.
+	-- One listener per unit, since in combat the event's payload is secret.
 	for unit in pairs(trays) do
 		local listener = CreateFrame("Frame")
 		listener:RegisterUnitEvent("UNIT_AURA", unit)
@@ -1008,21 +1004,33 @@ function M.Start()
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 	events:RegisterEvent("UNIT_CONNECTION")
-	-- Someone you target can give you a buff too. (Targets change all the time: read only when a friend is or was
-	-- aimed at.) Going under water or coming up asks about breathing.
+	-- Targets change constantly, so only reread when a friend is or was targeted.
+	-- Going underwater or surfacing checks breathing.
 	local aimed, was = CreateFrame("Frame"), false
 	aimed:RegisterEvent("PLAYER_TARGET_CHANGED")
 	aimed:RegisterEvent("MIRROR_TIMER_START")
 	aimed:RegisterEvent("MIRROR_TIMER_STOP")
-	-- Someone near you of a class that gives buffs: read only when the first of a class comes or the last goes.
+	-- Plates come and go in bursts: who is near is read once on the next frame, when the burst is over. Yours is
+	-- reread only when the first of a class shows up or the last one leaves.
 	aimed:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 	aimed:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
-	aimed:RegisterEvent("BAG_UPDATE_DELAYED")   -- (water, food or a healthstone came, or ran out)
+	aimed:RegisterEvent("BAG_UPDATE_DELAYED")   -- water, food or a healthstone arrived or ran out
+	aimed:RegisterEvent("CVAR_UPDATE")          -- friendly nameplates switched, here or in the game's options
+	local counting = false
+	local Count = Shy.Clocked("ShyBuffs: who is near", function()
+		counting = false
+		if B.Recount() then Soon("player") end
+	end)
 	aimed:SetScript("OnEvent", function(_, event, unit)
-		if event == "NAME_PLATE_UNIT_ADDED" then
-			if not B.Spotted(unit) then return end
-		elseif event == "NAME_PLATE_UNIT_REMOVED" then
-			if not B.Lost(unit) then return end
+		if event == "CVAR_UPDATE" then
+			if unit ~= B.PLATES then return end
+			Shy.Settings.Refresh()
+		elseif event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
+			if not counting then
+				counting = true
+				C_Timer.After(0, Count)
+			end
+			return
 		elseif event == "BAG_UPDATE_DELAYED" then
 			B.BagsChanged()
 		elseif event == "PLAYER_TARGET_CHANGED" then
@@ -1033,7 +1041,7 @@ function M.Start()
 		Soon("player")
 	end)
 	Shy:On("SHY_SPELLS", function() for known in pairs(trays) do Soon(known) end end)
-	-- Who can reach you changes with no word from the game: a look every few seconds while anyone could (Reaching).
+	-- The game sends no event when range changes, so check every few seconds while anyone could reach you.
 	local reached = {}
 	reaching.look = Shy.Clocked("ShyBuffs: who can reach you", function()
 		if not Reachable() then return end
@@ -1056,7 +1064,7 @@ function M.Start()
 		if event == "PLAYER_ENTERING_WORLD" then B.Forget() end
 		if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
 			B.Stale()
-			-- A seat may hold someone else now: what was known of it is forgotten.
+			-- A seat may hold someone else now, so forget what we knew about it.
 			for _, t in pairs(trays) do wipe(t.memory) end
 		end
 		for known in pairs(trays) do Soon(known) end

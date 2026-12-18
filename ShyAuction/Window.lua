@@ -1,19 +1,15 @@
--- The auction house window: our own in the game's place. The game's AuctionHouseFrame stays the panel the game opens
--- and closes (its events, its warnings and errors go on working); ours is its child, so it comes and goes with it, and
--- the game's pieces stay where they are, hidden (Shy.Shop.Veil: each asks its parent for the window, so none may be
--- moved). The header names it and holds the pages as tabs; the foot is the
--- scan bar (Foot.lua), or the page's own. A page registers itself:
+-- The auction house window, our own in place of the game's. AuctionHouseFrame stays the panel the game opens and
+-- closes, so its events, warnings and errors keep working. Ours is its child. The game's parts stay put, hidden
+-- (Shy.Shop.Veil), since each one asks its parent for the window. A page registers itself:
 --   ns.AddPage{ key, label, order, Build = function(page) end, Draw = function(page, width, height) end,
---               Count = function() return n, gold end,   -- an optional count after the tab's words (gold: wants you)
---               shown = function() return on end,        -- optional: its tab only while true (asked at each draw)
---               Steps = { function(page) end, ... },     -- optional, in Build's place: made a step at a time
---                                                         -- (a group of widgets each) while another page is up
+--               Count = function() return n, gold end,   -- optional count after the tab's label (gold: needs you)
+--               shown = function() return on end,        -- optional: the tab shows only while true (asked each draw)
+--               Steps = { function(page) end, ... },     -- optional, instead of Build: built a step at a time
 --               First = function() return control end,   -- optional: where the gamepad starts on it (W.Aim)
 --               Foot = { Build = function(band, L) end, Draw = function(band, width) end } }
---   Foot: a foot of its own in the scan bar's place while it is up: a band in the scan bar's make (Foot.Band), L its
---   measures (pad, market, button, buttonHeight) for what stands in it to line up with the scan bar's.
--- W.Draw() lays the page in view again (next frame: W.Stale()). The pages out of view are made in turns once the
--- window is up (W.Waiting(): how many are still to be made). W.Open(key) shows a page made whole at once.
+--   Foot: the page's own foot in place of the scan bar, a band like it (Foot.Band). L holds the scan bar's measures.
+-- W.Draw() redraws the page in view, W.Stale() next frame. Pages out of view are built in turns once the window is
+-- up (W.Waiting() counts what's left). W.Open(key) builds a page whole at once.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -24,18 +20,18 @@ local W = {}
 ns.Window = W
 
 local L = {
-	w = 860, h = 540,        -- made at
-	least = { 680, 440 },    -- dragged down to at the least
-	foot = 60,               -- the scan bar's band
-	pad = 10,                -- from the window's edge to what is in it
+	w = 860, h = 540,        -- starting size
+	least = { 680, 440 },    -- smallest size when resized
+	foot = 60,               -- the scan bar's band height
+	pad = 10,                -- from the window's edge to its contents
 }
 W.L = L
 
 local pages, byKey = {}, {}
 local box, tabs, kit, wallet
 local current
-local listed = {}        -- the pages with a tab now, in their order
-local quiet = false      -- (a tab picked for you: the page you last picked is kept)
+local listed = {}        -- the pages that have a tab now, in order
+local quiet = false      -- true while a tab is picked for you, so the page you last picked is kept
 
 function ns.AddPage(def)
 	pages[#pages + 1] = def
@@ -43,28 +39,27 @@ function ns.AddPage(def)
 	table.sort(pages, function(a, b) return a.order < b.order end)
 end
 
--- The page's room: under the header, over the foot.
+-- The page's space: below the header, above the foot.
 function W.Top() return UI.HEAD.window.line + UI.LINE + 6 end
 function W.Box() return box end
 function W.Page() return current end
 
 local function Body()
 	local w, h = L.w, L.h
-	if box then w, h = UI.BodySize(box) end   -- (its body's: clear of its look's work round the edge, UI.Body)
+	if box then w, h = UI.BodySize(box) end   -- clear of the look's edge work (UI.Body)
 	local width, height = math.floor(w), math.floor(h)
 	if issecretvalue(width) or width <= 0 then width = L.w end
 	if issecretvalue(height) or height <= 0 then height = L.h end
 	return width, height - W.Top() - L.foot
 end
 
--- (A page that fails is reported to the error bag and the rest goes on: the window stays ours. Only failing to stand
--- in the game's window's place gives that back, Take below.)
+-- A failing page goes to the error bag and the rest carries on. Only failing to take the game's window gives it back.
 local function Safely(fn, ...)
 	local ok, err = pcall(fn, ...)
 	if not ok then geterrorhandler()(err) end
 end
 
--- Whether a page has a tab now (one of another addon's goes while that addon is off).
+-- Another addon's page loses its tab while that addon is off.
 local function Shown(def)
 	if not def.shown then return true end
 	local ok, on = pcall(def.shown)
@@ -75,8 +70,8 @@ local function Shown(def)
 	return on and true or false
 end
 
--- The pages with a tab; the tabs made again when that changed. True if they were.
-local spare = {}   -- (the list before, read into next: two tables by turns)
+-- Rebuilds the tabs when the list of pages with a tab changed. Returns true if it did.
+local spare = {}   -- the previous list, reused: two tables take turns
 local function Listed()
 	local now = spare
 	wipe(now)
@@ -96,7 +91,6 @@ local function Listed()
 	return true
 end
 
--- A page's frame on the window's body (and its own foot's band), made once.
 local function Frame(def)
 	if def.frame then return end
 	local body = UI.Body(box)
@@ -111,7 +105,6 @@ local function Frame(def)
 	end
 end
 
--- A page's making, a step at a time: its Steps (or its Build as one), then its foot's.
 local function StepsOf(def)
 	local steps = def.steps
 	if steps then return steps end
@@ -126,7 +119,8 @@ local function StepsOf(def)
 	return steps
 end
 
--- A page made on: whole, or (stop: a debugprofilestop) until the turn is spent, a step at least. True once whole.
+-- Builds a page whole, or until the turn is spent if stop (a debugprofilestop) is given, at least one step.
+-- Returns true once whole.
 local function Made(def, stop)
 	if def.built then return true end
 	Frame(def)
@@ -141,12 +135,11 @@ local function Made(def, stop)
 	return def.built
 end
 
--- The pages out of view, made ahead once the window is up: jobs in turns (Shy.Turns, last rank, so what you work in
--- goes first), a step at a time, in the tabs' order. A tab first picked then only draws its page. One picked before
--- it is made shows its frame at once and is made in turns (first rank), then drawn. W.Open makes it whole at once.
+-- Pages out of view are built ahead in turns (Shy.Turns, last rank, so what you're working in goes first).
+-- A tab picked before its page is built shows its frame at once and is built in turns (first rank), then drawn.
 local RANK = Shy.Turns.RANK
 local ahead
-local whole = false   -- (W.Open: the page made whole now, for whoever reads it next)
+local whole = false   -- set by W.Open: build the page whole now, for whoever reads it next
 local function Unmade()
 	for _, def in ipairs(listed) do
 		if not def.built then return def end
@@ -171,14 +164,13 @@ MakeAhead = Shy.Clocked("auction: the pages made ahead", function()
 		end
 	end
 end)
--- (Asked from the window's next frame, not from the click or the opening that found pages unmade.)
+-- Run from the window's next frame, not from the click or the opening that found unbuilt pages.
 local function Ahead()
 	if box and Unmade() then Shy.Turns.Seen(box, MakeAhead, W, RANK.late) end
 	return false
 end
 
--- A page picked before it was made: made a step a call in turns, then drawn.
-local finishing   -- the page whose fill draws it now: that draw leaves its fill to end
+local finishing   -- the page whose fill is drawing it now. That draw leaves its fill to finish.
 local MAKE = {
 	function(def) return not Made(def, 0) end,
 	function(def)
@@ -208,7 +200,7 @@ local function DrawWallet()
 	end
 	wallet:SetText(UI.Money(copper, true, 12, wallet))
 end
--- The tab of a page shown, picked: its page drawn (Select calls back to Show).
+-- Select calls back to Show.
 local function Pick(i)
 	quiet = true
 	tabs:Select(i)
@@ -222,7 +214,6 @@ function W.Draw()
 	for i, def in ipairs(listed) do
 		if def.key == current then at = i end
 	end
-	-- (The page in view went: the first stands in for it.)
 	if not at and listed[1] then return Pick(1) end
 	if moved and at then return Pick(at) end
 	local width, height = Body()
@@ -236,7 +227,7 @@ function W.Draw()
 		tabs:SetCount(i, (not gold and n and n > 0) and n or nil)
 	end
 	local cur = byKey[current]
-	-- (Picked before it was made: its frame now, the rest in turns, the scan bar in its foot's place till then.)
+	-- A page picked before it was built: the scan bar stands in for its foot until it is.
 	local later = cur ~= nil and not cur.built and not whole and UI.PageFill ~= nil and not InCombatLockdown()
 	for _, def in ipairs(pages) do
 		Frame(def)
@@ -265,7 +256,7 @@ end
 
 W.Stale = Shop.Later(function() W.Draw() end)
 
--- Only the tabs' counts, again: what a page out of view said changed.
+-- Updates only the tab counts, when a page out of view says something changed.
 function W.Recount()
 	if not (box and box:IsVisible() and tabs) then return end
 	for i, def in ipairs(listed) do
@@ -280,7 +271,7 @@ function W.Recount()
 end
 W.Restale = Shop.Later(function() W.Recount() end)
 
--- A page in view: from its tab (Select calls back here) or from W.Open.
+-- Shows a page, from its tab (Select calls back here) or from W.Open.
 local function Show(key)
 	if key ~= current then ns.Note("page", key) end
 	current = key
@@ -288,10 +279,9 @@ local function Show(key)
 	W.Draw()
 end
 
--- Our window is up (the auction house open, the setting on).
 function W.IsUp() return box ~= nil and box:IsShown() end
 
--- Calls fn with its page made whole at once, not in turns: whoever opened it may read it next.
+-- Calls fn with the page built whole at once, not in turns, so whoever opened it can read it next.
 local function Wholly(fn, ...)
 	whole = true
 	local ok, err = pcall(fn, ...)
@@ -299,7 +289,7 @@ local function Wholly(fn, ...)
 	if not ok then error(err, 0) end
 end
 
--- True if the page has a tab to open.
+-- Returns true if the page has a tab to open.
 function W.Open(key)
 	if not (byKey[key] and tabs) then return false end
 	Listed()
@@ -313,12 +303,10 @@ function W.Open(key)
 	return false
 end
 
--- Gamepad. Ours stands in the game's window, which the game hands over itself (UI.WindowIn): the pad is put on the
--- page's first thing as the window opens and as LB or RB picks the page before or after; B closes, or goes back where
--- a step ends. The footer says them under the window (UI.PadHost: the core lays none under one inside the game's).
--- A page says where the pad starts on it (def.First) and steps on with W.Step; its own keys stand on its frame.
---   W.Step(to, back)   UI.PadStep in the auction house: on to `to`, B back to `back` (and says so) once
---   W.Aim()            the pad onto the page's first thing, once it stands
+-- Gamepad. Ours sits in the game's window, which the game hands over itself (UI.WindowIn). The core adds no key
+-- hints under a window inside the game's, so this one hosts them (UI.PadHost).
+--   W.Step(to, back)   UI.PadStep in the auction house: moves to `to`, and B then goes back to `back`
+--   W.Aim()            moves the pad to the page's first control (def.First), once it's there
 local step = {}
 function W.Step(to, back)
 	if not UI.PadOn() then return end
@@ -341,7 +329,7 @@ function W.Aim()
 	if box and UI.PadOn() then UI.PadAim(AuctionHouseFrame, First) end
 end
 
--- The tab that way that can be opened: its place and the tab.
+-- The next tab in that direction that can be opened. Returns its index and the tab.
 local function Neighbour(dir)
 	local i = tabs and tabs.selected
 	if not i then return nil end
@@ -361,7 +349,7 @@ local function Side(dir)
 		run = function()
 			local j = Neighbour(dir)
 			if not j then return end
-			-- (Made whole: the pad lands on its first thing.)
+			-- Built whole, so the pad lands on its first control.
 			Wholly(tabs.Select, tabs, j)
 			W.Aim()
 		end,
@@ -369,7 +357,7 @@ local function Side(dir)
 end
 
 local function PadKeys()
-	-- (Where the pad lands as the game comes back to its window with it on nothing of ours: the bags closed.)
+	-- Where the pad lands when the game returns to its window with the pad on nothing of ours, as after closing bags.
 	UI.PadFirst(box, First)
 	UI.PadHost(box, {})
 	UI.PadAction(box, "A", { text = function() return ACTION_LABEL_SELECT end })
@@ -390,8 +378,8 @@ local function Build()
 		id = "shyauction", portrait = "Interface\\Icons\\INV_Misc_Coin_02", title = "Auction house", width = L.w, height = L.h,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return T.db.window == true end,
-		-- The ×: the game's own close of its window, pressed securely, so the auction house closes its own way (its
-		-- events, its warnings, the gamepad's B alike). Closed from our code instead, the game's closing would run as ours.
+		-- The × presses the game's own close button securely, so the auction house closes its usual way. That covers
+		-- its events, its warnings and the gamepad's B. Closing it from our code would run the game's closing as ours.
 		head = { size = "window", title = "Auction House", icon = T.mark,
 			close = { press = function() return AuctionHouseFrame.CloseButton end, name = "ShyAuctionClose" },
 			tabs = { labels, function(i) if listed[i] then Show(listed[i].key) end end } },
@@ -405,27 +393,25 @@ local function Build()
 	wallet.shyHeadPiece = true
 	DrawWallet()
 	ahead = Shy.Driver(CreateFrame("Frame", nil, box), "auction: pages ahead asked", Ahead)
-	-- (Closed: a page still being made waits for the next opening.)
 	box:HookScript("OnHide", function()
 		for _, def in ipairs(pages) do
 			if def.fill then def.fill:Stop() end
 		end
 	end)
-	-- Its pages and foot stand on its body: clear of its look's work round the edge (UI.Body).
 	for _, def in ipairs(pages) do Frame(def) end
 	if ns.Foot then ns.Foot.Build(UI.Body(box), L.foot) end
 	current = byKey[T.db.page] and T.db.page or pages[1].key
 	PadKeys()
 end
 
--- The game's window emptied for ours (and given back when the setting is off).
+-- Empties the game's window for ours. It's given back when the setting is off.
 local function Take()
 	if not T.db.window then return end
 	if not box then Build() end
 	kit = kit or Shy.Skin.NewKit()
 	Shy.HUD.Update(box)
 	Shop.Veil(kit, AuctionHouseFrame, box)
-	-- (Laid out the frame after: what a page draws can't undo the stand-in. The pad then starts on the page.)
+	-- Laid out a frame later, so nothing a page draws can undo the swap.
 	C_Timer.After(0, function()
 		W.Open(current)
 		W.Aim()
@@ -439,7 +425,6 @@ local function GiveBack()
 	Shy.HUD.Update(box)
 end
 
--- The setting changed: ours, or the game's own, from the next opening (and now, if it is open).
 function W.Apply()
 	if not AuctionHouseFrame then return end
 	if T.db.window then
@@ -456,14 +441,14 @@ local function Hook()
 	AuctionHouseFrame:HookScript("OnShow", function()
 		Shop.Try(W, Take, function(text) T:Print(text) end)
 	end)
-	-- An item right-clicked in your bags goes to the game's sell frame, hidden under ours: Sell takes it too.
+	-- An item right-clicked in your bags goes to the game's sell frame, hidden under ours. Sell picks it up too.
 	hooksecurefunc(AuctionHouseFrame, "SetPostItem", function(_, location)
 		if W.IsUp() and ns.SellItem then Safely(ns.SellItem, location) end
 	end)
 	if AuctionHouseFrame:IsShown() then Shop.Try(W, Take, function(text) T:Print(text) end) end
 end
 
--- (The game's auction house is loaded when first opened.)
+-- The game's auction house loads when first opened.
 local events = CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:SetScript("OnEvent", function(_, _, name)
@@ -472,7 +457,7 @@ end)
 function W.Start()
 	if C_AddOns.IsAddOnLoaded("Blizzard_AuctionHouseUI") then Hook() end
 	Shy:On("SHY_AUCTION", function() W.Stale() end)
-	-- (A part turned off or on, or gear/talents changed: tabs and marks follow.)
+	-- An addon turned off or on, or gear or talents changed. Tabs and marks follow.
 	Shy:On("SHY_SLEPT", function() W.Stale() end)
 	Shy:On("SHY_JOINED", function() W.Stale() end)
 	Shy:On("SHY_GEAR", function() W.Stale() end)
@@ -480,7 +465,7 @@ function W.Start()
 	Shy:On("SHY_MONEY", DrawWallet)
 end
 
--- Shop.Try's module: off for the session after an error, the game's window back.
+-- Shop.Try's module. After an error it's off for the session and the game's window comes back.
 W.title = "The auction house window"
 function W.IsOn() return T.db.window end
 function W:Refresh() if not self:IsOn() then GiveBack() end end

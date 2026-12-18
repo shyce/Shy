@@ -1,5 +1,5 @@
--- Hides the default unit frames with Frame:SetRolesets("alwaysBlocked"), keeping each frame's own tags to restore.
--- Hide/SetPoint on these frames would taint Edit Mode. SetRolesets is protected: out of combat only.
+-- Hides the default unit frames with Frame:SetRolesets("alwaysBlocked") and keeps each frame's tags to restore.
+-- Hide or SetPoint on these frames would taint Edit Mode. SetRolesets is protected, so it runs out of combat only.
 -- "alwaysBlocked" is an engine name not found in Blizzard's Lua, so IsRolesetFiltered() confirms it afterwards.
 
 local ADDON, ns = ...
@@ -16,7 +16,7 @@ local RAID = "CompactRaidFrameContainer"
 
 local own = {}      -- frame name -> its rolesets before we blocked it (false for none)
 local refused       -- the engine didn't filter them: don't retry this session
-local left          -- the raid's frames were given back for good (Shy.Leave)
+local left          -- the game's raid frames were handed back for good (Shy.Leave)
 
 local function Restore(name)
 	_G[name]:SetRolesets(own[name] or nil)
@@ -34,8 +34,8 @@ local function StandDown(name)
 	return true
 end
 
--- The game's raid frames stand down only while the raid's are ours (T.db.raid.on), whatever hideBlizzard says.
--- Its raid tools at the screen's edge stay: we have none. If the engine won't hide them, the raid stays the game's.
+-- The game's raid frames hide only while ours are on (T.db.raid.on), whatever hideBlizzard says.
+-- Its raid tools at the screen edge stay, since we have none. If the engine refuses, the raid stays the game's.
 local function SyncRaid()
 	local frame = _G[RAID]
 	if not frame then return end
@@ -44,7 +44,7 @@ local function SyncRaid()
 		if refused or not StandDown(RAID) then
 			if own[RAID] ~= nil then Restore(RAID) end
 			T.db.raid.on = "game"
-			T:Print("couldn't hide the game's raid frames, so the raid stays the game's.")
+			T:Print("couldn't hide the game's raid frames, so you'll keep using them.")
 			T:Apply()
 			if ns.RefreshOptions then ns.RefreshOptions() end
 		end
@@ -74,7 +74,6 @@ function B.RaidDown()
 	return own[RAID] ~= nil
 end
 
--- Back to the game's own UI: its raid frames again, and left alone from then on.
 if Shy.Leave then
 	Shy.Leave.Part({ id = "frames.raid", order = 40, title = "The game's raid frames",
 		has = B.RaidDown,

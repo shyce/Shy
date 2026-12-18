@@ -1,6 +1,5 @@
--- Stands a default row down while ours has its place, with Frame:SetRolesets("alwaysBlocked"), keeping each
--- frame's own tags to restore. Hide or SetPoint on them would taint Edit Mode, and Blizzard shows them again itself.
--- SetRolesets is protected: out of combat only. IsRolesetFiltered() confirms the engine took it.
+-- Hides a default aura row while ours replaces it, with Frame:SetRolesets("alwaysBlocked"). Hide or SetPoint would
+-- taint Edit Mode, and Blizzard shows the frame again anyway. SetRolesets is protected, so this runs out of combat.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -11,7 +10,7 @@ ns.Blizzard = B
 local BLOCKED = "alwaysBlocked"
 local FRAMES = { "BuffFrame", "DebuffFrame" }
 
-local own = {}      -- frame name -> its rolesets before we blocked it (false for none)
+local own = {}      -- frame name -> its rolesets before we blocked it (false if none)
 local refused       -- the engine didn't filter them: don't retry this session
 
 local function Restore(name)
@@ -30,7 +29,6 @@ local function StandDown(name)
 	return true
 end
 
--- A default row goes when ours takes its place beside the minimap: the shelf's buffs, or its debuffs.
 local function Wanted(name)
 	if refused then return false end
 	if name == "DebuffFrame" then return T.db.debuffs end
@@ -44,7 +42,7 @@ local function Sync()
 			if not StandDown(name) then
 				refused = true
 				for stood in pairs(own) do Restore(stood) end
-				T:Print("couldn't hide the default buffs, so they stay on.")
+				T:Print("couldn't hide the game's buff row, so it's staying up.")
 				return
 			end
 		elseif not want and own[name] ~= nil then
@@ -67,9 +65,7 @@ events:SetScript("OnEvent", function()
 	end
 end)
 
--- The gamepad's shortcut to your buffs (both shoulders held, Y): with the game's rows stood down it would hand over
--- one out of sight, so the shelf is handed over in its place (the core's UI.PadShortcut): its buffs, else its debuffs.
--- With the game's buffs up, the shortcut is the game's own.
+-- The game's buff shortcut (both shoulders + Y) would focus a hidden row, so it goes to the shelf while rows are down.
 Shy.UI.PadShortcut("BUFFS", function()
 	if not B.IsDown("BuffFrame") then return nil end
 	local shelf = Shy.HUD.Find("shybuffs-shelf")

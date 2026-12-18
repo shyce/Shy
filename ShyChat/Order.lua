@@ -1,67 +1,52 @@
--- Which chat window stands over which, and over the pieces of the screen. The order itself is the core's
--- (Shy.Layers): the chat's windows and the screen's pieces are in one, and the one touched last is on top.
+-- Which chat window is drawn over which, and over the screen's other pieces. The order is the core's (Shy.Layers),
+-- shared with the screen's pieces. The one touched last is on top.
+-- A stand is what sits together: the chat's own windows (the game's dock), a shell, or a lone window. Each stand is
+-- one unit of the order, and all of it sits in that unit's slot of levels. So nothing lower shows through it.
 --
--- What stands together is one stand: the chat's own windows (the game's dock), a shell's, a window alone. A stand is
--- one unit of that order. Everything of it is in the unit's slot of levels (its ground, its lines, its typing box,
--- its tabs, its tools and what takes their clicks), so nothing of a lower window or piece shows through it.
+--   O.Keep(region, frame, at[, fixed, after])   puts region `at` levels into the slot of frame's stand. frame may
+--                                               be a function returning one. fixed holds the level. after() runs
+--                                               when it changes.
+--   O.Forget(region)          stops keeping a region
+--   O.Ground(under, frame)    a window's ground, the frame its panel is drawn on (Look.lua). Over a lower window it
+--                             takes the mouse and is solid.
+--   O.Laid()                  a ground moved but the order didn't. Checked next frame.
+--   O.Carry(frame)            the mouse moves or sizes a window. Its stand is solid nowhere until it's called with nil.
+--   O.Level(frame, at)        returns that level, as last settled
+--   O.Settle()                places everything now. Call it after changing what sits together.
+--   O.Press(frame)            raises its stand over everything and settles at once
+--   O.Stir()                  something may have changed. Settles next frame.
+--   O.Stand(up)               turns the look on or off. Off, the game's frames are as the game had them.
+--   O.Each(frame, fn)         calls fn(region) for every region of a window's stand
+--   O.Bring(frame) / O.Back() raises its stand over every piece for a while, then puts it back
+--   O.At(x, y)                returns the highest window at a screen point (UIParent units)
+--   O.Wrong(), O.State()      for tests and debugging
 --
---   O.Keep(region, frame, at[, fixed, after])   region stands `at` levels into the slot of frame's stand. frame: a
---                                               window, or a function giving one. fixed: a region held to its level
---                                               (let go, set, held again). after(): its level changed
---   O.Forget(region)          a region kept no longer
---   O.Ground(under, frame)    a window's ground, at its slot's foot: the frame its panel is drawn on (Look.lua).
---                             Where the window lies over a lower one its ground takes the mouse, and is solid:
---                             a click never reaches what is under it, and nothing of it shows through
---   O.Laid()                  a window's ground changed where it stands, the order didn't: looked at next frame
---   O.Carry(frame)            a window is carried or sized by the mouse: its stand's ground is solid nowhere
---                             until it is let go (nil). Nothing is measured while the mouse moves
---   O.Level(frame, at)        the level that is, as last settled
---   O.Settle()                everything put where it stands, now: each window in its stand's unit, every region
---                             kept with its window, the grounds told what they lie on. Whoever changes what stands
---                             together (a window joined, left, picked, put down, shown, hidden) ends with it
---   O.Press(frame)            its stand comes over everything on the screen, settled at once
---   O.Stir()                  something may have changed, no one knows what: settled next frame
---   O.Stand(up)               the look on or off. Off, the game's frames are as the game had them
---   O.Each(frame, fn)         fn(region) for every region of the stand a window is of
---   O.Bring(frame) / O.Back() its stand over every piece for a while, and back where it stood
---   O.At(x, y)                the window highest at a point of the screen (UIParent's units)
---   O.Wrong()                 nil, or what stands off its level (for whoever looks)
---   O.State()                 for whoever looks at how they stand
---
--- A window's panel can't hang from the window: art on a chat window's child is drawn over the docked tabs. Its
--- frame hangs from the window's parent and is kept at the foot of the window's slot, so nothing of another window
--- comes between a ground and its own words. The row and what takes clicks can't hang from a window either (a row is
--- several windows', a secure button is the screen's): they are kept in the same unit.
--- The game's own frames (its dock, a chat window, its tab) are members of their stand's unit and stay the game's:
--- none is hung from a frame of ours, and each is given back with the look off. A tab goes back where the game
--- stands one now, not where it was found. Where the game sets a layer of theirs again (a tab handed to or from the
--- dock), it is put back at that moment. A window's lines are raised by no press of their own while they are kept:
--- raised, they would stand over the ground of every window above. Should the game move them all the same, they are
--- back in their stand as the mouse is let go.
--- A typing box is the screen's own (the game takes it off its window as it loads). One you type in is the game's
--- to raise: over everything. Closed, the game stands it under the chat's layer: it is put back a step over its
+-- A panel can't be a child of its window, because art on a chat window's child draws over docked tabs. So it's kept
+-- at the foot of the window's slot instead. The row and click catchers are kept in the unit too. A row spans windows,
+-- and a secure button belongs to the screen.
+-- The game's frames join their stand's unit but stay the game's, and go back with the look off. A window's lines
+-- never raise themselves while kept, or they'd sit over the ground of every window above.
+-- An edit box belongs to the screen. Closed, the game puts it under the chat's strata. We put it one step over its
 -- window's lines.
---
--- In a fight the order holds. What takes a tab's clicks can't be moved then, so nothing else of a window is: a
--- window raised without it would leave its tabs dead until the fight ended. The window you pressed comes up as the
--- fight ends. A window that first shows in a fight stands under the others until then.
+-- In combat the order holds. Tab click catchers can't move then, and a window raised without them would have dead
+-- tabs. The window you pressed comes up when combat ends. One that first shows in combat sits under the others.
 local _, ns = ...
 local Shy = Shy
 local L = Shy.Layers
 
--- Into a slot, as the game stands them on its own layers: the dock under its windows, a docked tab on it, a window's
--- lines, its typing box, then the tab of a window alone and everything of ours on a header (Row.lua, Window.lua).
--- FIRST, APART: where the chat's own and a window out of it start among the pieces, before any is touched.
+-- Levels within a slot, in the game's own layering. Dock, docked tab, a window's lines, its edit box. Then a lone
+-- window's tab and everything of ours on a header (Row.lua, Window.lua). FIRST and APART are where the chat's own
+-- stand and a lone window start among the pieces, before any is touched.
 local O = { DOCK = 4, DOCKED = 5, LINES = 7, BOX = 8, TAB = 10, FIRST = 60, APART = 70 }
 ns.Order = O
-O.TYPING = "DIALOG"                -- where the game stands a box you type in
+O.TYPING = "DIALOG"                -- strata the game gives an edit box you type in
 O.IDLE = "LOW"                     -- ... and one you don't
 
-local kept = setmetatable({}, { __mode = "k" })       -- region -> how it stands: { frame, at, fixed, after, theirs, u }
-local grounds = setmetatable({}, { __mode = "k" })    -- chat window -> what takes the mouse on its ground
+local kept = setmetatable({}, { __mode = "k" })       -- region -> { frame, at, fixed, after, theirs, u }
+local grounds = setmetatable({}, { __mode = "k" })    -- chat window -> the frame that takes the mouse on its ground
 
 if not L then
-	-- (A core without its order: the chat's windows stand as the game has them.)
+	-- A core without Shy.Layers. The chat's windows stay as the game has them.
 	local function Nothing() end
 	O.STRATA, O.SPAN, O.TOP = "MEDIUM", 64, 0
 	O.Keep, O.Forget, O.Ground, O.Settle, O.Apply, O.Press, O.Stir, O.Stand, O.At, O.Wrong = Nothing, Nothing, Nothing,
@@ -74,19 +59,19 @@ end
 
 O.STRATA = L.BANDS.screen.strata
 O.SPAN = L.SLOT                    -- the least a stand's slot holds
-O.TOP = L.BANDS.window.floor       -- the first level over every chat window: the screen's windows start there
+O.TOP = L.BANDS.window.floor       -- first level over every chat window. The screen's windows start there
 
 local DOCK = {}                                       -- the chat's own windows: one stand
 local on = false
 local ours = {}                                       -- the regions of ours, in the order they were first kept
 local of = {}                                         -- stand -> { stand, unit, frames }
-local byUnit = setmetatable({}, { __mode = "k" })     -- the core's unit -> the same
-local home = setmetatable({}, { __mode = "k" })       -- chat window -> what it stood in at the last look
+local byUnit = setmetatable({}, { __mode = "k" })     -- core unit -> the same record
+local home = setmetatable({}, { __mode = "k" })       -- chat window -> its stand's record at the last settle
 local tabOf = setmetatable({}, { __mode = "k" })      -- a window's tab -> the window
-local boxOf = setmetatable({}, { __mode = "k" })      -- a typing box -> its window
-local seen = { n = 0, frame = {}, l = {}, b = {}, r = {}, t = {}, at = {} }   -- the windows in sight, where they are
--- stale: something changed since the last settle. owed: the window pressed in a fight. held: the window the mouse
--- carries (heldBox: as a piece of the screen's). loose: a window was sized, its grounds not looked at since.
+local boxOf = setmetatable({}, { __mode = "k" })      -- edit box -> its window
+local seen = { n = 0, frame = {}, l = {}, b = {}, r = {}, t = {}, at = {} }   -- visible windows and their rects
+-- stale: something changed since the last settle. owed: the window pressed in combat. held: the window the mouse
+-- carries (heldBox: its screen piece). loose: a window was sized and its grounds not checked since.
 local S = { stale = true, owed = nil, hooked = false, pass = 0, now = {}, live = {}, rising = {}, dying = {}, opts = {},
 	typing = setmetatable({}, { __mode = "k" }), bases = {}, held = nil, heldBox = nil, loose = false, look = 0 }
 local driver
@@ -98,11 +83,7 @@ local function LevelOf(region)
 	return level
 end
 
----------------------------------------------------------------------------
--- Where a window is on the screen
----------------------------------------------------------------------------
-
--- A window in sight: its ground and its header, in UIParent's units.
+-- A visible window's ground plus header, in UIParent units. Returns l, b, r, t or nil.
 local function Rect(frame)
 	if not grounds[frame] then return nil end
 	local visible = frame:IsVisible()
@@ -116,7 +97,7 @@ local function Rect(frame)
 	return l * k, b * k, r * k, (t + Look.STRIP_FOOT + Look.STRIP) * k
 end
 
--- (By the level its lines have now: in a fight a window pressed is not yet where the order has it.)
+-- Uses its lines' level now. In combat a pressed window isn't yet where the order has it.
 local function See(frame)
 	local l, b, r, t = Rect(frame)
 	local at = l and LevelOf(frame)
@@ -132,19 +113,19 @@ local function Survey()
 	ChatFrameUtil.ForEachChatFrame(See)
 end
 
--- A panel is see-through by the Background setting, so a lower window's words would show through an upper one's
--- ground. Where a window's ground lies on a lower window's panel it is solid: plain patches in the ground's own
--- color, drawn on its panel's frame just under the fill. Laid as the grounds are looked at, set only when changed.
--- NEAR: closer than this is the same place. FLOOR: the lowest sublevel there is. POINT: where a patch's far corner
--- hangs from, by whether it reaches its ground's own foot and right side: it follows the edge it reaches.
--- REACH: a panel stands out past its window's lines (a column, the typing row). Only windows this near one another
--- are measured: a window clear of the others costs nothing.
+-- A panel is see-through by the Background setting, so a lower window's lines would show through an upper ground.
+-- Where a window's ground lies on a lower window's panel, it gets solid patches in the ground's color. They're drawn
+-- on its panel's frame just under the fill, and only set when changed.
+-- NEAR: closer than this counts as the same place. FLOOR: the lowest draw sublevel there is. POINT: which corner a
+-- patch's far side anchors to, by whether it reaches its ground's bottom and right edges. REACH: how far a panel can
+-- stick out past its window's lines (a button column, the edit box). Only windows this close are measured, so a
+-- window clear of the others costs nothing.
 local SOLID = {
 	NEAR = 0.01, FLOOR = -8, REACH = 80,
 	POINT = { [false] = { [false] = "TOPLEFT", [true] = "TOPRIGHT" }, [true] = { [false] = "BOTTOMLEFT", [true] = "BOTTOMRIGHT" } },
 }
 
--- A region's edges in UIParent's units, and how many of those a unit of its own is.
+-- Returns a region's edges in UIParent units, and how many UIParent units one of its own units is.
 local function Span(region)
 	local l, b, r, t = region:GetLeft(), region:GetBottom(), region:GetRight(), region:GetTop()
 	if issecretvalue(l) or issecretvalue(b) or issecretvalue(r) or issecretvalue(t) then return nil end
@@ -153,8 +134,7 @@ local function Span(region)
 	return l * k, b * k, r * k, t * k, k
 end
 
--- A window's ground and its panel's edge as they stand now, measured once a look. m.fill is nil with no panel in
--- sight.
+-- A window's ground and its panel's edge, measured once per look. m.fill is nil with no panel in sight.
 local function Measure(shield, frame, look)
 	local m = shield.m
 	if shield.measured == look then return m end
@@ -175,7 +155,6 @@ local function Measure(shield, frame, look)
 	return m
 end
 
--- A window's patches past the first `used` are put away.
 local function Unsolid(shield, used)
 	local list = shield.solid
 	for n = used + 1, #list do
@@ -187,7 +166,7 @@ local function Unsolid(shield, used)
 	end
 end
 
--- The window's n-th patch over l, b, r, t (UIParent's units, inside its ground).
+-- The window's n-th patch over l, b, r, t (UIParent units, inside its ground).
 local function Patch(shield, n, l, b, r, t)
 	local m, list = shield.m, shield.solid
 	local fill, k = m.fill, m.k
@@ -220,10 +199,10 @@ local function Patch(shield, n, l, b, r, t)
 	end
 end
 
--- Every window in sight: solid where its ground lies on a lower window's panel. The stand in hand is solid nowhere.
+-- Each visible window is solid where its ground lies on a lower window's panel. The carried stand is solid nowhere.
 local function Solid()
 	if S.loose then
-		-- (Sized by the mouse: looked at when it is let go.)
+		-- Still sizing. Check when the mouse is released.
 		if IsMouseButtonDown("LeftButton") then return end
 		S.loose = false
 	end
@@ -253,14 +232,14 @@ local function Solid()
 		end
 		Unsolid(shield, used)
 	end
-	-- (A window out of sight keeps none.)
+	-- Hidden windows keep no patches.
 	for _, shield in pairs(grounds) do
 		if shield.look ~= look then Unsolid(shield, 0) end
 	end
 end
 
--- A window's ground takes the mouse where it lies over a lower window. Clear of the others it lets a click through
--- to the world, as the game's chat does.
+-- A window's ground takes the mouse where it lies over a lower window. Clear of the others, clicks pass through to
+-- the world, as with the game's chat.
 local function Shield()
 	Survey()
 	for i = 1, seen.n do
@@ -285,8 +264,8 @@ local function Clear()
 	for _, shield in pairs(grounds) do Unsolid(shield, 0) end
 end
 
--- A window's panel changed size: no ground is solid until they are looked at again. That is the next frame, or
--- as the mouse is let go while it sizes one: nothing more is done at each step of it.
+-- A panel changed size. No ground is solid until they're checked again, next frame or when the mouse releases a
+-- window being sized. Nothing more runs on each step of a drag.
 S.Sized = Shy.Clocked("chat: a window sized", function()
 	if S.loose or not on then return end
 	S.loose = true
@@ -298,7 +277,6 @@ function O.Laid()
 	if on then driver:Wake() end
 end
 
--- The window the mouse carries or sizes, for as long as it does: its stand's ground is solid nowhere. Nil: let go.
 function O.Carry(frame)
 	if not on then frame = nil end
 	if S.held == frame then return end
@@ -325,7 +303,7 @@ function O.At(x, y)
 	return top
 end
 
--- Whether the mouse is on a stand: on a window of it that shows. Asked by the order as the mouse goes down.
+-- True when the mouse is on a visible window of the stand. The order asks this on mouse down.
 local function Hit(unit)
 	local u = byUnit[unit]
 	if not u then return false end
@@ -340,11 +318,7 @@ local function Hit(unit)
 	return false
 end
 
----------------------------------------------------------------------------
--- The stands
----------------------------------------------------------------------------
-
--- The stand a window is of. Nil for one alone and out of sight: it is the game's until it shows.
+-- Returns the stand a window belongs to. Nil for a lone hidden window, which is the game's until it shows.
 local function StandOf(frame)
 	local Sh = ns.Shells
 	local sh = Sh and Sh.Of and Sh.Of(frame)
@@ -355,7 +329,7 @@ local function StandOf(frame)
 	return frame
 end
 
--- A stand's name in the saved order: the chat's own, a window alone by its number, a shell by its lowest.
+-- A stand's id in the saved order. "chat" for the chat's own, a lone window by its number, a shell by its lowest.
 local function Id(stand)
 	if stand == DOCK then return "chat" end
 	if stand.GetID then return "chat" .. stand:GetID() end
@@ -369,18 +343,18 @@ end
 
 local function Made(stand)
 	local id = Id(stand)
-	-- (A window out on its own that the order has no place for is new: it comes in on top.)
+	-- A lone window the order doesn't know yet is new. It comes in on top.
 	local new = stand ~= DOCK and stand.GetID ~= nil and not L.Knows(id)
 	local u = { stand = stand, frames = {} }
-	-- (In a fight what takes a tab's clicks can't be moved, so nothing of a window is: hold.)
+	-- hold: in combat the tab click catchers can't move, so nothing of a window may.
 	u.unit = L.Piece(nil, { id = id, order = stand == DOCK and O.FIRST or O.APART, hit = Hit, through = true, hold = true })
 	of[stand], byUnit[u.unit] = u, u
 	if new then S.rising[#S.rising + 1] = u end
 	return u
 end
 
--- A tab goes back where the game stands one now, not where it stood when it was taken: on the dock's layer in the
--- dock, on its own out of it (FCFDock_RemoveChatFrame), a level over what it hangs from either way.
+-- A tab goes back where the game puts one now, not where it was when taken. That's the dock's strata when docked, or
+-- its own out of the dock (FCFDock_RemoveChatFrame). Either way it's one level over its parent.
 local function TabBack(tab)
 	local frame, strata = tabOf[tab], O.STRATA
 	if frame and frame.isDocked then strata = GeneralDockManager:GetFrameStrata() end
@@ -390,8 +364,8 @@ local function TabBack(tab)
 	if under then tab:SetFrameLevel(under + 1) end
 end
 
--- A frame of the game's in its stand's unit: what it had is kept there, to give back. top: one the game raises on a
--- press of its own (a window's lines). Kept, it never is: the order is the stand's, whole.
+-- Puts a game frame in its stand's unit and keeps what it had, to give back. `top` marks one the game raises on its
+-- own click (a window's lines). While kept it never is, because the stand moves as a whole.
 local function Theirs(region, frame, at, u, back, top)
 	local k = kept[region]
 	if not k then
@@ -406,7 +380,7 @@ local function Theirs(region, frame, at, u, back, top)
 	u.unit:Keep(region, at, opts)
 end
 
--- ... and one that is the game's alone again.
+-- ... and gives one back to the game.
 local function Drop(region)
 	local k = kept[region]
 	if not (k and k.theirs) then return end
@@ -414,7 +388,7 @@ local function Drop(region)
 	if k.u then k.u.unit:Forget(region) end
 end
 
--- A region of ours in the unit of the window it is kept by. One whose window stands nowhere is in none.
+-- Puts a region of ours in its window's unit. If the window has no stand, it's in none.
 local function Seated(region, k)
 	local frame = k.frame
 	if type(frame) == "function" then frame = frame() end
@@ -446,7 +420,7 @@ local function Seat(frame)
 	local u = of[stand]
 	if not u then
 		if was and not S.live[was.stand] then
-			-- (What it stood in is no more: this stands where that did.)
+			-- Its old stand is gone. Reuse that unit for the new one so it keeps its place.
 			of[was.stand] = nil
 			was.stand = stand
 			of[stand] = was
@@ -467,20 +441,20 @@ local function Seat(frame)
 	if type(frame.editBox) == "table" then boxOf[frame.editBox] = frame end
 end
 
--- Every window in its stand's unit, and everything kept with its window. A stand left with no window is no unit.
+-- Puts every window in its stand's unit and every kept region with its window. A stand with no window left is freed.
 local function Stands()
 	S.pass = S.pass + 1
 	wipe(S.now)
 	wipe(S.live)
 	for _, u in pairs(of) do wipe(u.frames) end
 	S.live[DOCK] = true
-	-- (The game's dock first: the chat's own row hangs from it, and its tabs.)
+	-- The game's dock first. The chat's own row and its tabs attach to it.
 	local dock = of[DOCK] or Made(DOCK)
 	dock.pass = S.pass
 	Theirs(GeneralDockManager, DOCK, O.DOCK, dock)
 	ChatFrameUtil.ForEachChatFrame(Where)
 	ChatFrameUtil.ForEachChatFrame(Seat)
-	-- (In the order they were kept: what hangs from another comes after it.)
+	-- In the order kept, so a region attached to another comes after it.
 	for i = 1, #ours do
 		local k = kept[ours[i]]
 		if k then Seated(ours[i], k) end
@@ -505,7 +479,7 @@ local function Stands()
 	end
 end
 
--- A typing box closed stands a step over its window's lines, on their layer. One you type in is the game's.
+-- A closed edit box sits one step over its window's lines, on their strata. One you type in is the game's.
 local function Box(frame)
 	local box = frame.editBox
 	if type(box) ~= "table" then return end
@@ -517,7 +491,7 @@ local function Box(frame)
 	if level and lines and level ~= lines + O.BOX - O.LINES then box:SetFrameLevel(lines + O.BOX - O.LINES) end
 end
 
--- Whatever set a level or a layer since: each stand stood again, the game's frames on the layer, the boxes.
+-- Fixes whatever set a level or strata since: each stand again, the game's frames' strata, the edit boxes.
 local function Verify()
 	local fight = InCombatLockdown()
 	for _, u in pairs(of) do u.ok = L.Again(u.unit) == true end
@@ -540,7 +514,7 @@ function O.Settle()
 	Verify()
 	Shield()
 end
--- (The name it had: whoever asked for it still gets it.)
+-- The old name, still used by callers.
 O.Apply = O.Settle
 
 function O.Level(frame, at)
@@ -561,7 +535,6 @@ function O.Keep(region, frame, at, fixed, after)
 	if on then Seated(region, k) end
 end
 
--- A region of ours is its own again: whoever kept it places it.
 function O.Forget(region)
 	local k = kept[region]
 	if not k or k.theirs then return end
@@ -580,7 +553,7 @@ function O.Ground(under, frame)
 		shield:SetPoint("BOTTOMRIGHT", frame.Background, "BOTTOMRIGHT")
 		shield:EnableMouse(false)
 		shield.on, shield.frame = false, frame
-		-- under: what the solid patches are drawn on. solid: the patches. m: where its ground was last found.
+		-- under draws the solid patches. solid holds them. m is where its ground was last measured.
 		shield.under, shield.solid, shield.m = under, {}, {}
 		grounds[frame] = shield
 		under:HookScript("OnSizeChanged", S.Sized)
@@ -607,7 +580,6 @@ function O.Stir()
 	if on then driver:Wake() end
 end
 
--- Every region of the stand a window is of, the game's and ours: fn(region).
 function O.Each(frame, fn)
 	local u = on and frame and home[frame]
 	if not u then return end
@@ -616,9 +588,8 @@ function O.Each(frame, fn)
 	end
 end
 
--- A window's stand over every piece for a while, its place in the order kept: a carried window is offered a place
--- on it. And back where it stood.
--- (One at a time: the one brought before goes back first.)
+-- Raises a window's stand over every piece for a while, keeping its place in the order. A carried window is offered
+-- a place on it. One at a time, so the last one brought goes back first.
 function O.Bring(frame)
 	O.Back()
 	local u = on and frame and home[frame]
@@ -632,8 +603,8 @@ function O.Back()
 	L.Back(unit)
 end
 
--- Whether the game moved a window's lines since they were stood: a raise of its own. Not asked in a fight, where
--- a stand pressed waits where it was.
+-- True when the game raised a window's lines on its own since they were placed. Not checked in combat, when a
+-- pressed stand waits where it was.
 local function Moved()
 	if InCombatLockdown() then return false end
 	for _, u in pairs(of) do
@@ -647,8 +618,8 @@ local function Moved()
 end
 S.Moved = Moved
 
--- What stands off its level, for whoever looks: nil when all is where it is kept. (In a fight a stand holds
--- together wherever it stood: it is off only when something of it left the rest.)
+-- Returns nil when everything is at its kept level. In combat a stand holds together wherever it is. It's only wrong
+-- then when part of it left the rest.
 function O.Wrong()
 	if not on then return nil end
 	local fight, bases = InCombatLockdown(), S.bases
@@ -672,16 +643,12 @@ function O.Wrong()
 	return nil
 end
 
----------------------------------------------------------------------------
--- The look on and off, and what the game does by itself
----------------------------------------------------------------------------
-
--- The game set a layer of its own again: a tab handed to the dock or back to the screen.
+-- The game resets a tab's strata when it's handed to or from the dock.
 local function Handed()
 	if on then O.Settle() end
 end
 
--- ... a typing box closed: the game stands it under the chat's layer.
+-- The game puts a closed edit box under the chat's strata.
 local function Closed(box)
 	local frame = on and boxOf[box]
 	if frame then Box(frame) end
@@ -694,14 +661,14 @@ local function Typing(frame)
 	S.typing[box] = not issecretvalue(strata) and strata == O.TYPING or nil
 end
 
--- (One you type in is where the game stands it. Any other goes where the game stands one closed.)
+-- One you type in goes where the game puts it. Any other goes where the game puts a closed one.
 local function BoxBack(frame)
 	local box = frame.editBox
 	if type(box) ~= "table" or (InCombatLockdown() and box:IsProtected()) then return end
 	L.Stratum(box, S.typing[box] and O.TYPING or O.IDLE)
 end
 
--- The game's frames as the game has them: the dock first, then the windows and what stands by them.
+-- Gives the game's frames back. The dock goes first, then the windows and what sits by them.
 local function GiveBack()
 	O.Back()
 	ChatFrameUtil.ForEachChatFrame(Typing)
@@ -727,34 +694,34 @@ end
 local watch = CreateFrame("Frame")
 watch:SetScript("OnEvent", Shy.Clocked("chat: the window pressed comes up", function(_, event)
 	if event == "PLAYER_REGEN_ENABLED" then
-		-- (The window pressed in the fight, and what the fight held where it stood.)
+		-- Raise the window pressed in combat, then settle what combat held in place.
 		local up = S.owed
 		S.owed = nil
 		if up then O.Press(up) end
 		O.Settle()
 		return
 	end
-	-- (The mouse let go: a window may have been moved onto another. Nothing is carried any more.)
+	-- Mouse released. A window may have been dropped onto another, and nothing is carried now.
 	if S.held and not IsMouseButtonDown("LeftButton") then S.held, S.heldBox = nil, nil end
 	driver:Wake()
 end))
 driver = Shy.Driver(watch, "chat: the windows put in order", function()
 	if not on then return false end
-	-- (Looked at as the mouse is let go: whatever the game raised by itself is back in its stand.)
+	-- Runs on mouse up too, so whatever the game raised on its own goes back in its stand.
 	if S.stale or S.Moved() then O.Settle() else Shield() end
 	return false
 end)
 
--- A stand came up or was put down by the order itself: the grounds are told what they lie on now.
+-- The order raised or lowered a stand itself. Its grounds check what they lie on now.
 Shy:On("SHY_LAYERS", function(unit)
 	local u = on and unit and byUnit[unit]
 	if not u then return end
-	-- (A closed typing box is the screen's: it comes up with its window's lines.)
+	-- A closed edit box belongs to the screen, so raise it with its window's lines.
 	for i = 1, #u.frames do Box(u.frames[i]) end
 	driver:Wake()
 end)
 
--- A piece of the screen's is taken up by the mouse to move or size: the chat itself, or a chat window by its edges.
+-- The mouse picked up a screen piece to move or size it: the chat itself, or a chat window by its edges.
 Shy:On("SHY_HUD_MOVING", function(box)
 	if not (on and box) then return end
 	local Look = ns.Look
@@ -763,11 +730,11 @@ Shy:On("SHY_HUD_MOVING", function(box)
 	O.Carry(frame)
 	S.heldBox = box
 end)
--- ... and put down, or moved with no mouse (a layout, a size picked): the grounds are looked at where they are.
+-- ... and put it down, or it moved without the mouse (a layout, a size picked). Check the grounds where they are.
 for _, word in ipairs({ "SHY_HUD_MOVED", "SHY_HUD_STILL", "SHY_HUD_RESIZED", "SHY_HUD_RELAID", "SHY_HUD_SCALED" }) do
 	Shy:On(word, function(box)
 		if not on then return end
-		-- (Said while the mouse still holds it: let go of as the mouse is.)
+		-- These fire while the mouse still holds it. Release it with the mouse.
 		if S.heldBox and box == S.heldBox and not IsMouseButtonDown("LeftButton") then O.Carry(nil) end
 		driver:Wake()
 	end)
@@ -806,7 +773,7 @@ function O.Stand(up)
 	Clear()
 end
 
--- The stands, lowest first; each one's unit; what is kept; the grounds.
+-- For tests. Returns the stands lowest first, their records, what is kept and the grounds.
 function O.State()
 	local list = {}
 	for stand in pairs(of) do list[#list + 1] = stand end

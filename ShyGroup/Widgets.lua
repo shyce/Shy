@@ -352,6 +352,8 @@ function W.RoleToggles(parent, size)
 		b:SetScript("OnClick", function(self)
 			if not self.can then return end
 			ns.Listing.ToggleRole(self.role)
+			-- (Lit at once, in the same frame as the click.)
+			f:Refresh()
 		end)
 		W.Tip(b, function(self) return self.can and D.ROLE_NAME[self.role] or ("Not for a " .. className) end, function(self)
 			if not self.can then return "A " .. className .. " can't " .. (self.role == "tank" and "tank" or "heal") .. "." end

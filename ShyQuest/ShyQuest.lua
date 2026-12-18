@@ -1849,12 +1849,21 @@ function ns.Recruit(dungeon)
 	Shy:Fire("SHY_GROUP_WANTED", dungeon.map)
 end
 
--- A group for a quest (one the game says needs one, or any the player asks about): ShyGroup starts a
--- run named after it, listed where its zone is listed.
---   SHY_GROUP_WANTED (nil, { name, quest, zone, size })
+-- A group for a quest, in your log or not taken yet: ShyGroup starts a run named after it, listed under its zone in
+-- the Group Finder. zones: the stop's map, then the maps it is in, up to the continent (a town's quest is listed
+-- under the town's zone). level, minLevel: the quest's.
+--   SHY_GROUP_WANTED (nil, { name, quest, zone, zones, size, level, minLevel })
 function ns.RecruitFor(id, title, stop)
-	local zone = stop and stop.map and ns.World.MapName(stop.map) or nil
-	Shy:Fire("SHY_GROUP_WANTED", nil, { name = title, quest = id, zone = zone, size = ns.GroupSize and ns.GroupSize(id) or 0 })
+	local zones = {}
+	local info = stop and stop.map and Shy.MapInfo(stop.map)
+	while info and info.name and (info.mapType == nil or info.mapType > Enum.UIMapType.Continent) do
+		zones[#zones + 1] = info.name
+		info = (info.parentMapID or 0) > 0 and Shy.MapInfo(info.parentMapID) or nil
+	end
+	local quest = ns.Data.Quest(id)
+	Shy:Fire("SHY_GROUP_WANTED", nil, { name = title, quest = id, zone = zones[1], zones = zones,
+		size = ns.GroupSize and ns.GroupSize(id) or 0,
+		level = quest and quest.level > 0 and quest.level or nil, minLevel = quest and quest.minLevel > 0 and quest.minLevel or nil })
 end
 
 Shy:On("SHY_GROUP_RUN", function(map)

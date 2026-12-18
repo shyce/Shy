@@ -1,10 +1,7 @@
--- Your frame lit as the game lights its own: gold while you rest, red while you attack, pulsing as the game's
--- does (UI.StatusPulse); your pet's red while it attacks. Colors from the palette (UI.colors.rest, fight).
---   In the game's own art (Plate:DressGame): the game's glows where its frames lay them (L.GAME_ART), the whole
---   frame's flash in the threat color too while you, your target or your pet hold threat (with the game's threat
---   warning on). An answer the game keeps secret leaves the flash as it was.
---   In our look: the light round the frame from behind it, never over its frame: round a round portrait in its ring
---   (UI.StatusCircle), else round the housing (UI.StatusHalo).
+-- Status glows on your frame and your pet's (ns.Glow). Gold while you rest, red while you or your pet attack.
+-- In the game's art (Plate:DressGame, L.GAME_ART) the game's glows sit where its frames lay them.
+-- There the frame also flashes the threat color. A secret threat answer leaves the flash as it was.
+-- In our look the light sits behind the frame, round a ringed portrait or else the housing.
 
 local ADDON, ns = ...
 local T, L, Units = ns.T, ns.Layout, ns.Units
@@ -17,8 +14,8 @@ ns.Glow = G
 local dressed = {}   -- plate -> "game" or "look" while it wears the glows
 local attacking, petAttacking = false, false
 
--- A glow's texture where the game lays it: on the game frame's middle (`center`: off it), or from its top left (its
--- top right where the art is turned: L.GameArt).
+-- Places a glow texture where the game does. `center` offsets from the game frame's middle. Otherwise it goes from
+-- the top left, or the top right when the art is flipped (L.GameArt).
 local function Place(t, plate, def, art, k)
 	local width, height = ns.Layout.AtlasSize(def[1])
 	if not width then return false end
@@ -39,8 +36,7 @@ local function Place(t, plate, def, art, k)
 	return true
 end
 
--- The game's threat standing this frame shows: yours against your target on your target's frame, else the unit's own.
--- nil while it can't be told.
+-- Threat on this frame: yours against your target on the target frame, else the unit's own. nil while secret.
 local function Threat(plate)
 	local status
 	if plate.kind == "target" then
@@ -52,7 +48,6 @@ local function Threat(plate)
 	return status or 0
 end
 
--- The state a frame shows: the palette's fight or rest, or nil (none, or switched off: T.db.glow).
 function G.State(plate)
 	if not T.db.glow then return nil end
 	local colors = UI.colors
@@ -66,8 +61,7 @@ function G.State(plate)
 	return nil
 end
 
--- Our look's light: round the portrait while it stands round in its ring, else round the housing. Laid only as the
--- state or the portrait changes (G.Dress lays it again with the frame).
+-- Set only when the state or portrait changes. G.Dress resets it with the frame.
 local function Light(plate, color)
 	local box = plate.portrait
 	local round = color and box and box.ringed and box.col:IsShown() and box.side or false
@@ -77,7 +71,6 @@ local function Light(plate, color)
 	UI.StatusHalo(plate.house, not round and color or nil)
 end
 
--- A plate's glows as things stand.
 function G.Update(plate)
 	local worn = dressed[plate]
 	if not worn then return end
@@ -104,12 +97,12 @@ function G.Update(plate)
 			end
 		end
 	end
-	-- (The game's art at the game's own strength.)
+	-- 1 keeps the game's art at its own strength.
 	UI.StatusPulse(g.status, g.hasStatus and color or nil, 1)
 end
 
--- Dressed in the game's glows while the frame wears its art (`art`, its L.GAME_ART; k of ours a unit of the game's),
--- else in our look's light where the frame has a state to show (yours, your pet's).
+-- Uses the game's glows while the frame wears its art (`art` from L.GAME_ART, `k` our units per game unit).
+-- Otherwise our look's light, on frames with a state to show (yours and your pet's).
 function G.Dress(plate, framed, art, k)
 	local g = plate.glow
 	if framed and art and (art.flash or art.status) and plate.gameHolder then
@@ -133,7 +126,7 @@ function G.Dress(plate, framed, art, k)
 			UI.StatusPulse(g.status, nil)
 		end
 		dressed[plate] = (plate.kind == "player" or plate.kind == "pet") and "look" or nil
-		plate.lit = false   -- (laid again: another look, another frame)
+		plate.lit = false   -- so Light sets it again
 	end
 	G.Update(plate)
 end

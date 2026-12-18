@@ -1,11 +1,7 @@
 -- /shy bags check: in-game compatibility checks. Results go to chat and to ShyBagsStore.checks.
 --   ns.Check.Add({ id, title, ready = function() return true (or false, "what to do first") end,
---       run = function() return ok, note end })      ok nil: no result yet
+--       run = function() return ok, note end })      ok nil means no result yet
 --   ns.Check.Say(id, ok, note)                       for checks that record as you play
--- C1 hidden default bags run no OnShow; C2 slots are not protected; C3 using an item in combat; C4 layout in combat;
--- C5 pick up, sell, split; C6 bank away from a banker; C7 invoices on unread mail; C8 owned auctions; C9 names;
--- C10 withdraw and deposit; C11 hidden BankFrame reports its bank type; C12 buying a bank slot;
--- C13 send window readable in SendMail (Mail.lua); R1 free-slot count and sell prices (Room.lua)
 
 local ADDON, ns = ...
 local T = ns.T
@@ -105,7 +101,6 @@ Check.Add({
 			end
 		end
 		local note = #tabs .. " tabs, " .. slots .. " slots, " .. items .. " items read"
-		-- No tabs is inconclusive: unreadable, or the bank was never opened.
 		if #tabs == 0 then return nil, note .. " (tells nothing until this character has used a bank)" end
 		return items > 0, note
 	end,
@@ -153,12 +148,10 @@ Check.Add({
 	end,
 })
 
--- Checks recorded as the window is used
-
 local Takeover = ns.Takeover
 local woke = 0                       -- times a hidden default bag ran OnShow
 local uses = { fight = 0, calm = 0 } -- slot clicks Blizzard's handler completed
-local blocked = {}                   -- blocked actions
+local blocked = {}
 local did = {}                       -- picked, sold, split
 local moved = {}                     -- withdrew, deposited
 local selling, moving                -- slot clicked at a vendor, at the bank: { bag, slot, id }
@@ -193,8 +186,7 @@ local function SayMoved()
 	return ok, note
 end
 
--- Asked once a session it passes: the window lays itself out in a fight, and the check's own rebuild
--- of every slot would only do it again.
+-- Passes once per session, then stops. The window already lays itself out in combat.
 local laidOut = false
 
 local function LayOutInAFight()
@@ -285,7 +277,7 @@ local function Start()
 	end)
 end
 
--- Once the bank's window is made (in the turns after login: Window.Ahead).
+-- Starts once the bank window is made (just after login, through Window.Ahead).
 function Check.Init()
 	ns.Window.Ahead(Start)
 end

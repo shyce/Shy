@@ -1,80 +1,68 @@
--- The auction house: our own window in the game's place (Window.lua: Buy, Sell, Auctions and Farm, the scan bar along
--- its foot), and one price book for the family, filled by scans of the whole auction house (Scan.lua), by every search made
--- there, and by the prices other players on your market scanned (Data/Shared.lua, which the companion app brings). A market is
--- a region, a ruleset and a side: Forever has no realms. Book.lua keeps it.
+-- The auction house: our own window in place of the game's (Window.lua) and one price book for the family (Book.lua).
+-- The book is filled by whole scans (Scan.lua), every search there, and other players' scans (Data/Shared.lua).
+-- A market is a region, a ruleset and a side, since Forever has no realms.
 --
 -- Public (Shy.addons.Auction):
---   T:Price(item)           what the auction house asks for one, on your market: { unit (lowest buyout each, copper),
---                           quantity (how many are listed), listings, at (when seen), market (the going price over the
---                           last two weeks, recent days counting most: what to go by), going (the last sighting's),
---                           days (how many days of your own scans the market is from), shared (true: another player's
---                           scan is the newest) } or nil
---   T:Scan()                scans the whole auction house now, if it is open and the server allows it: true, or false and why
---   T:Scanning()            how a scan stands: nil, or { state ("asked" | "reading"), done, of }
---   T:Cut()                 the share of a sale the auction house keeps on your market (0.05 a faction's, 0.15 a goblin's)
---   T:Show(page)            at the auction house, its window on that page ("buy" | "gear" | "sell" | "auctions" | "farm"):
---                           true, or false while the auction house isn't open or the window isn't ours
---   T:Find(item)            at the auction house, its window on Buy with that item (an item ID) picked and the
---                           auction house asked what is listed of it: true, or false as T:Show
---   T:FindGear([slot, id])  at the auction house, its window on Upgrades for that slot ("head", INVSLOT_HEAD, "all")
---                           and what to weigh gear for (a build id, a role or "spec:N"; nil: your active talents):
---                           true, or false without ShyGear or the window
---   T:IsOpen()              true while you stand at the auction house
---   T:AddPage(def)          a page of another addon's in the window, as Window.lua's own (key, label, order, Build, Draw,
---                           Count, Foot): at load, before the auction house first opens. T:Redraw([key]) lays it again
---                           next frame (with its key, only while it is the page in view: else only its tab's count)
---   T:Quote(item, count)    asks the price of count of a commodity, from a click: true, or false while one is being paid
---   T:Pay()                 pays the quote that stands, from a click: true, or false with none
---   T:Quoted()              item, count, total, paying of the quote that stands (total nil while asked; paying while
---                           paid and not yet bought), or nil
---   T:Market()              your market's key ("US-PvP-Alliance") and when it was last scanned (by you or anyone)
---   T:CraftPlan(r)          what a recipe is worth to make here (Craft.lua has r and the answer): its worth, the cost of
---                           its reagents (a vendor's or the auction house's, the cheaper), the profit, what you lack and can afford,
---                           an unknown recipe's price and how many crafts pay it back
---   T:CraftUnit(item)       copper one costs you to get, and from where ("vendor" | "auction" | nil, "none")
---   T:CraftRank(plans)      plans, the best profit first, the unpriced last
--- Bus: SHY_AUCTION (why, ...): "scan" (count) as a scan ends, "price" (item) as a search sees one, "refused" (the
---      server didn't answer a scan), "shown" / "closed" with the auction house, "quote" (item, count, total),
---      "bought" (item, count) and "failed" (item) as a purchase goes.
+--   T:Price(item)           { unit (lowest buyout per unit, copper), quantity, listings, at, market (two-week going
+--                           price weighted to recent days, the one to go by), going (the last sighting's), days (of
+--                           your own scans behind market), shared (true when another player's scan is newest) } or nil
+--   T:Scan()                scans the whole auction house now. Returns true, or false and why
+--   T:Scanning()            nil, or { state ("asked" | "reading"), done, of }
+--   T:Cut()                 the share of a sale the auction house keeps (0.05 at a faction's, 0.15 at a goblin's)
+--   T:Show(page)            opens the window on "buy" | "gear" | "sell" | "auctions" | "farm". Returns true, or false
+--                           while the auction house isn't open or the window isn't ours
+--   T:Find(item)            opens Buy with that item ID picked and searched. Returns as T:Show
+--   T:FindGear([slot, id])  opens Upgrades for a slot ("head", INVSLOT_HEAD, "all"), weighing gear for a build id, a
+--                           role or "spec:N" (nil: your active talents). Returns false without ShyGear or the window
+--   T:IsOpen()              true while you're at the auction house
+--   T:AddPage(def)          adds another addon's page (def as in Window.lua). Call it at load, before the first opening
+--   T:Redraw([key])         redraws next frame. With a key, only while that page is in view; else only its tab count
+--   T:Quote(item, count)    asks a commodity's price, from a click. Returns true, or false while one is being paid
+--   T:Pay()                 pays the current quote, from a click. Returns true, or false with no quote
+--   T:Quoted()              item, count, total, paying, or nil. total is nil while asked. paying: paid, not yet bought
+--   T:Market()              your market's key ("US-PvP-Alliance") and when it was last scanned, by anyone
+--   T:CraftPlan(r)          what a recipe is worth to make here (Craft.lua describes r and the answer)
+--   T:CraftUnit(item)       copper to get one, and from where ("vendor" | "auction" | nil, "none")
+--   T:CraftRank(plans)      plans sorted best profit first, unpriced last
+-- Bus: SHY_AUCTION (why, ...): "scan" (count), "price" (item), "refused", "shown", "closed",
+--      "quote" (item, count, total), "bought" (item, count), "failed" (item).
 
 local ADDON, ns = ...
 
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Auction",
 	category = "items",
-	rest = { window = false, tooltip = false, autoScan = false },   -- off with no reload: the game's auction house
+	rest = { window = false, tooltip = false, autoScan = false },   -- off without a reload: the game's auction house
 	icon = "Interface\\AddOns\\ShyAuction\\Media\\ShyAuction",
 	smallIcon = "Interface\\AddOns\\ShyAuction\\Media\\ShyAuctionSmall",
 	savedVariables = "ShyAuctionDB",
-	-- What a code of your setup carries. `mine` stays yours.
+	-- What a shared setup code carries. `mine` stays personal.
 	share = { settings = "window autoScan spacePosts floor undercut duration deals tooltip", mine = "page trace filter favorites" },
 	defaults = {
-		window = true,        -- our window in the game's auction house's place
-		page = "buy",         -- the page it opens on (the last one open)
-		filter = { usable = false, quality = 0, min = 0, max = 0 },   -- what Buy's searches are narrowed to (quality: the least)
+		window = true,        -- our window instead of the game's auction house
+		page = "buy",         -- the page it opens on (the last one you had open)
+		filter = { usable = false, quality = 0, min = 0, max = 0 },   -- Buy's search filters (quality: lowest shown)
 		favorites = {},       -- [itemID] = true: items starred on Buy for quick price checks
-		autoScan = false,     -- scan the whole auction house as it opens, whenever the server allows (else only when you press Scan)
-		spacePosts = true,    -- Space posts while the Sell page is up
-		floor = 70,           -- Sell undercuts no lower than this share of the market, in percent (under it: the market)
-		undercut = 0,         -- how far under the cheapest Sell prices, in percent (0: a coin)
-		duration = 3,         -- what Sell posts for: the game's first, second or third length
-		deals = 10,           -- how far under the market Buy's deals are, in percent at the least
-		tooltip = true,       -- an item's price on its tooltip
+		autoScan = false,     -- scan the whole auction house when it opens, if the server allows
+		spacePosts = true,    -- Space posts while the Sell page is open
+		floor = 70,           -- Sell won't undercut below this percent of market (below it, posts at market)
+		undercut = 0,         -- how far under the cheapest Sell prices, in percent (0 means one coin)
+		duration = 3,         -- how long Sell posts for: the game's first, second or third duration
+		deals = 10,           -- the least percent under market for Buy to call it a deal
+		tooltip = true,
 		markets = {},         -- [market key] = { at (last whole scan), asked, items = { [item] = { u, q, n, at, p, d = "day:price:seen,..." } } }
-		share = {},           -- [market key] = your own prices, packed for the companion app to send in
-		trace = {},           -- the auction house's last messages and what we asked of it, for when something goes wrong
+		share = {},           -- [market key] = your own prices, packed for the companion app to upload
+		trace = {},           -- the auction house's recent messages and our requests, for debugging
 	},
 	keep = { markets = true, share = true, favorites = true },
 })
 ns.T = T
 
--- Something changed that others show: said on the bus.
 function ns.Fire(why, ...)
 	Shy:Fire("SHY_AUCTION", why, ...)
 end
 
--- The auction house's last messages, and what we asked of it (with whether it was ready), kept with your settings for when
--- something goes wrong.
+-- The auction house's recent messages and our requests, saved with your settings for debugging.
 local TRACE = 400
 local function Shown(v)
 	if issecretvalue(v) then return "?" end
@@ -92,7 +80,7 @@ function ns.Note(what, ...)
 	local parts = { ("%.2f"):format(GetTime()), what, C_AuctionHouse.IsThrottledMessageSystemReady() and "ready" or "busy" }
 	for i = 1, select("#", ...) do parts[#parts + 1] = Shown((select(i, ...))) end
 	log[#log + 1] = table.concat(parts, " ")
-	-- (Trimmed a hundred at a time: the oldest go in one move, not one move a message.)
+	-- Trimmed a hundred at a time, so the oldest go in one move, not one per message.
 	local n = #log
 	if n > TRACE + 100 then
 		local cut = n - TRACE
@@ -119,7 +107,7 @@ do
 	heard:SetScript("OnEvent", Shy.Clocked("auction: its messages, kept", function(_, event, ...) ns.Note(event, ...) end))
 end
 
--- The orders the game's own window asks the auction house for, by what is asked (an empty list: the auction house's own order).
+-- The sort orders the game's window sends with each query. An empty list means the auction house's default order.
 local function Sort(...)
 	local out = {}
 	for i, order in ipairs({ ... }) do out[i] = { sortOrder = order, reverseSort = false } end
@@ -128,15 +116,15 @@ end
 local O = Enum.AuctionHouseSortOrder
 ns.SORTS = { browse = Sort(O.Price, O.Name), items = Sort(O.Buyout, O.Bid), commodities = {}, owned = Sort(O.Name, O.Price) }
 
--- The auction house takes one message at a time. One asked for while it is busy waits, the newest of each kind (key), and goes
--- as soon as the auction house says it is ready, reads ready (looked at four times a second), or after LONGEST at most: the
--- game queues what it can't send yet, and its word that it is ready doesn't always come.
+-- The auction house takes one message at a time. A request made while it's busy waits, keeping the newest of each kind
+-- (key). It goes as soon as the auction house says it's ready, reads ready (checked four times a second), or after
+-- LONGEST at most. The game queues what it can't send yet, and its ready event doesn't always fire.
 local LONGEST, LOOK = 3, 0.25
 local waiting, watching, looking, asked = {}, {}, false, 0
 local function Ready() return C_AuctionHouse.IsThrottledMessageSystemReady() end
 
--- One a pass, the first asked first: once one is sent the auction house is busy again. What only watches for the auction house being
--- ready (a page drawn again) is told all at once and sends nothing.
+-- Sends one request per pass, oldest first, since the auction house is busy again once one goes. Watchers that only
+-- wait for it to be ready (a page redraw) are all called at once and send nothing.
 local function Send(late)
 	if Ready() and next(watching) then
 		local told = watching
@@ -166,7 +154,7 @@ local function Keep()
 	C_Timer.After(LOOK, Look)
 end
 
--- fn now if the auction house is ready, else when it is (or after a while anyway).
+-- Runs fn now if the auction house is ready. Otherwise runs it when it is, or after a while anyway.
 function ns.WhenReady(key, fn)
 	if Ready() and not next(waiting) then
 		waiting[key] = nil
@@ -178,13 +166,13 @@ function ns.WhenReady(key, fn)
 	Keep()
 end
 
--- fn once the auction house reads ready (it sends nothing itself).
+-- Runs fn once the auction house reads ready. It sends nothing itself.
 function ns.OnReady(key, fn)
 	watching[key] = fn
 	Keep()
 end
 
--- What is listed of an item, cheapest first, asked as the game's own window asks it (once the auction house is ready).
+-- Cheapest first, the way the game's window searches.
 function ns.Search(key)
 	local info = C_AuctionHouse.GetItemKeyInfo(key)
 	local sorts = (info and info.isCommodity) and ns.SORTS.commodities or ns.SORTS.items
@@ -194,7 +182,6 @@ function ns.Search(key)
 	end)
 end
 
--- Your auctions, asked once the auction house is ready.
 function ns.Owned()
 	ns.WhenReady("owned", function()
 		ns.Note("QueryOwnedAuctions")
@@ -202,7 +189,7 @@ function ns.Owned()
 	end)
 end
 
--- Something asked for no longer wanted (the auction house closed, another item picked).
+-- Drops a request no longer wanted. With no key, drops them all.
 function ns.Forget(key)
 	if key then waiting[key] = nil else wipe(waiting) end
 end
@@ -221,8 +208,6 @@ do
 		Send(true)
 	end)
 end
-
--- Public
 
 function T:Price(item)
 	return ns.Book.Price(item)
@@ -258,7 +243,6 @@ function T:AddPage(def)
 	ns.AddPage(def)
 end
 
--- page: the key of the page whose words changed; a page out of view has only its tab's count told again.
 function T:Redraw(page)
 	if page and page ~= ns.Window.Page() then return ns.Window.Restale() end
 	ns.Window.Stale()

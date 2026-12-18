@@ -54,7 +54,7 @@ function Scan.Read(bag, into)
 	return slots
 end
 
--- A bag that reads as it did keeps its list: what was worked out from it (the counts by item) still stands.
+-- A bag that reads the same as before keeps its old list. What was worked out from it (counts by item) still holds.
 local spare = {}
 local function ReadInto(bags, bag)
 	local slots, was = Scan.Read(bag, spare), bags[bag]
@@ -126,9 +126,8 @@ local function Money()
 	Store.Touch("money")
 end
 
--- Your currencies: c.currencies = { [id] = how many } of every one you have some of; c.backpack = { [id] = true } for
--- those you told the game to show on your backpack. Read from the game's currency list, and by number those another
--- of your characters has (the list leaves out what sits under a folded heading).
+-- c.currencies = { [id] = count } for each one you hold; c.backpack = { [id] = true } for those shown on the backpack.
+-- Ones an alt holds are also read by ID, since the game's list leaves out anything under a collapsed heading.
 local function Currencies()
 	local c = Store.Me()
 	if not c then return end
@@ -152,7 +151,7 @@ local function Currencies()
 	Store.Touch("currency")
 end
 
--- (The game says a currency changed several times over at login: read once, next frame.)
+-- At login the game fires CURRENCY_DISPLAY_UPDATE many times. Read once, on the next frame.
 local currencyDue = false
 local function CurrenciesSoon()
 	if currencyDue then return end
@@ -192,7 +191,7 @@ function Scan.Init()
 		elseif event == "BANKFRAME_CLOSED" then
 			atBank = false
 		else
-			-- Opened, or changed without naming a tab.
+			-- The bank opened, or changed without naming a tab.
 			if event == "BANKFRAME_OPENED" then atBank = true end
 			if atBank then BankSoon() end
 		end
@@ -214,7 +213,7 @@ ns.T:Command("list", "your characters, their gold and their bags", function()
 				end
 			end
 		end
-		local bags = c.bags and c.bags.at and (items .. " of " .. slots .. " bag slots filled, seen " .. ns.Ago(c.bags.at)) or "bags not scanned yet"
+		local bags = c.bags and c.bags.at and (items .. " of " .. slots .. " bag slots filled, seen " .. ns.Ago(c.bags.at)) or "bags not seen yet"
 		local money = c.money and UI.Money(c.money) or "gold unknown"
 		print("  " .. Store.Name(c) .. ": " .. money .. "; " .. bags)
 	end

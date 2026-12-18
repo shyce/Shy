@@ -1,5 +1,45 @@
 # Changelog
 
+## 5.9.5 (17 Dec 2026)
+
+### Fixed
+- **Missing Buffs:** Buff question icon was missing when nameplates were off
+
+## 5.9.4 (17 Dec 2026)
+
+### Added
+- **ShyCore:** On Choose your own, a new Shy part waits for you. The login card offers it, and Home marks it New until you pick
+
+### Changed
+- **ShyAuction:** The auction tabs talk plainer. Sell sorts "most valuable first" instead of "worth first"
+- **ShyBags:** Your bag settings and messages read friendlier. "Not scanned yet" is now "not seen yet"
+- **ShyBags, ShyAuction:** Leaner comments and friendlier player text
+- **ShyBuffs:** The two ask timers had names that read almost the same. They're Between asks and Same person again now
+- **ShyBuffs:** The buff settings and tooltips sound friendlier. "Who gets your buffs" is where you hand out blessings now
+- **ShyBuffs:** Clearer comments, friendlier settings and tooltips
+- **ShyChat:** A few chat settings and tips read more plainly. Up arrow recalls is called Arrow key history now
+- **ShyChat:** The whisper rows sit under Whisper windows. Brackets is called Tag brackets so you don't mix it up with names
+- **ShyCore:** A new Shy part follows the start you picked. Recommended and Everything switch it on for you
+- **ShyDruid:** The bear tank tip at 20 comes in short steps now. Growl back what hits a friend
+- **ShyFrames:** Frame settings and click-casting tips sound friendlier. You clear a click now instead of letting it go
+- **ShyHunter:** Lone Wolf's guide tip is easier to follow. Quest with your pet out, then put it away for dungeons
+- **ShyMage:** The Arcane guide tells you to spend your build-up. A few other mage tips sound plainer too
+- **ShyPriest:** The level 30 tip takes a breath now. Open with Embrace and Pain, then Mind Blast and Flay
+- **ShyRogue:** Big combo points says blades, not pips. That's what you've been looking at all along
+- **ShyShaman:** Your guide says to Flame Shock anything that lives long. Two key tips read more easily too
+- **ShyWarlock:** Demonic Sacrifice's key says plainly that it trades your demon away. Four guide tips read more smoothly
+
+### Fixed
+- **ShyAuction:** Picking a length on the Sell tab skipped your settings. Post for keeps up with it now
+- **ShyBuffs:** A shared setup could push your target's debuff limit past the slider. It stays between 4 and 24 now
+- **ShyChat:** Lowering Lines per person waited for the next whisper to trim. Your saved conversations shrink right away now
+- **ShyFrames:** Rest and fight glow went grey with your frame off, though your pet still glowed. You can set it while your pet's frame is on now
+- **ShyFrames:** Name size skipped your raid frames until something redrew them. Raid names change right away now
+- **ShyRogue:** The poison box's Edit Mode panel left out two settings. The charges and low stock sliders are there too
+- **ShyWay:** The 5.9 update switched ShyWay off. New parts now follow your start, and Choose your own shows them as New
+- **ShyWay:** The 5.9 update mistook ShyWay for a new part and switched it off. Your characters get it back at their next login
+- **Spellbook & Talents:** Use default spellbook and talents
+
 ## 5.9.3 (16 Dec 2026)
 
 ### Added

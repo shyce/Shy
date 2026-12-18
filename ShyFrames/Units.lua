@@ -1,7 +1,7 @@
--- Unit readers and number formatting for the frame texts.
--- Can be secret: health, power, names, class, race, creature type, raid target, combo points, group standing,
--- and in a fight how a unit stands to you (friend or foe, can attack, reaction: seen on the target's target).
--- Never secret: level, classification, connected.
+-- Unit readers and number formatting for the frame texts (ns.Units).
+-- These can be secret: health, power, names, class, race, creature type, raid target, combo points, group standing.
+-- In combat friend or foe, can attack and reaction can be secret too (seen on the target's target).
+-- Never secret: level, classification and connected.
 
 local ADDON, ns = ...
 
@@ -18,8 +18,6 @@ function U.Secret(...)
 end
 local Secret = U.Secret
 
--- Numbers
-
 -- No ".0" on a whole number.
 function U.Num(n)
 	return format("%.14g", n)
@@ -33,7 +31,7 @@ function U.Round1(n)
 	return whole / 10
 end
 
--- 12345 -> "12.3k", 1234567 -> "1.23m"; below ten thousand, the whole number.
+-- 12345 -> "12.3k", 1234567 -> "1.23m". Below 10000 it's the whole number.
 function U.Short(v)
 	if v >= 10000000 or v <= -10000000 then return format("%.1fm", v / 1000000) end
 	if v >= 1000000 or v <= -1000000 then return format("%.2fm", v / 1000000) end
@@ -42,26 +40,23 @@ function U.Short(v)
 	return format("%d", floor(v + 0.5))
 end
 
--- 6200 -> "6k", 1234567 -> "1m".
 function U.VeryShort(v)
 	if v >= 1000000 or v <= -1000000 then return format("%.0fm", v / 1000000) end
 	if v >= 1000 or v <= -1000 then return format("%.0fk", v / 1000) end
 	return format("%.0f", v)
 end
 
--- 12345 -> "12,345", -12345 -> "-12,345".
 function U.Commas(v)
 	local whole = floor((v < 0 and -v or v) + 0.5)
 	if v <= -0.5 and whole > 0 then return "-" .. BreakUpLargeNumbers(whole) end
 	return BreakUpLargeNumbers(whole)
 end
 
--- 12345 -> "12345", -12345 -> "-12345".
 function U.Plain(v)
 	return format("%d", floor(v + 0.5))
 end
 
--- A number written in the resting style (`style`: "short", "veryshort", "exact" or "plain").
+-- Formats in the resting `style`: "short", "veryshort", "exact" or "plain".
 function U.FormatNumber(v, style)
 	if style == "exact" then return U.Commas(v) end
 	if style == "plain" then return U.Plain(v) end
@@ -69,19 +64,17 @@ function U.FormatNumber(v, style)
 	return U.Short(v)
 end
 
--- Every digit shown (exact hover modes): commas unless `style` asks for plain digits.
 function U.FormatExact(v, style)
 	if style == "plain" then return U.Plain(v) end
 	return U.Commas(v)
 end
 
--- Percent to one decimal; 0 of anything is 0.
 function U.Percent(value, max)
 	if value == 0 or max <= 0 then return 0 end
 	return U.Round1(value / max * 100)
 end
 
--- Percent as a string with "%", by `decimals`: 0 ("78%"), "low" ("78%", "4.2%" below 10%) or 1 ("78.1%").
+-- Percent with "%" by `decimals`: 0 ("78%"), "low" (one decimal under 10%, like "4.2%") or 1 ("78.1%").
 function U.FormatPercent(value, max, decimals)
 	if value <= 0 or max <= 0 then return "0%" end
 	local raw = value / max * 100
@@ -91,17 +84,15 @@ function U.FormatPercent(value, max, decimals)
 	return U.Num(U.Round1(raw)) .. "%"
 end
 
--- "rrggbb", each channel floored, not rounded.
+-- Returns "rrggbb". Channels are floored, not rounded.
 function U.Hex(r, g, b)
 	return format("%02x%02x%02x", floor(r * 255), floor(g * 255), floor(b * 255))
 end
 
--- Text counted in letters, not bytes: how many it has, and its letters first..last counted from 1.
+-- Counted in letters, not bytes. Length counts letters. Sub cuts letters first..last, counted from 1.
 U.Length, U.Sub = Shy.UI.Letters, Shy.UI.Cut
 
--- Identity
-
--- First name and surname joined. A secret name can't be joined: returns the two parts and `true`.
+-- First name and surname joined. A secret name can't be joined, so this returns both parts and `true`.
 function U.Name(unit)
 	local name, surname = UnitName(unit)
 	if Secret(name, surname) then return name, surname, true end
@@ -111,7 +102,7 @@ function U.Name(unit)
 	return name, nil, false
 end
 
--- A secret answer counts as not a friend: the texts then read as for anything else.
+-- A secret answer counts as not a friend, so the texts read as for anyone else.
 function U.IsFriend(unit)
 	local friend = UnitIsFriend("player", unit)
 	if Secret(friend) then return false end
@@ -127,14 +118,13 @@ function U.Offline(unit)
 	return (inParty or inRaid) and true or false
 end
 
--- A unit frame's bar colors by standing: the frames' own hues, not Theme.REACTION's. Each goes through Tone, so
--- only its hue counts.
+-- Bar colors by standing. These are the frames' own hues, not Theme.REACTION's. Tone keeps only the hue.
 local HOSTILE, NEUTRAL, FRIENDLY = { 226 / 255, 45 / 255, 75 / 255 }, { 1, 1, 34 / 255 }, { 0.2, 0.8, 0.15 }
 local CIVILIAN, TAPPED, UNKNOWN_COLOR = { 48 / 255, 113 / 255, 191 / 255 }, { 0.5, 0.5, 0.5 }, { 0.8, 0.8, 0.8 }
-U.FRIENDLY = FRIENDLY   -- (a friend's pet's bar wears it too)
+U.FRIENDLY = FRIENDLY   -- a friend's pet's bar uses it too
 
--- How a unit stands to you, as a color. In a fight the game can keep any of these answers secret
--- (seen on the target's target): then the grey of an unknown class, so nothing is tested that can't be.
+-- How a unit stands to you, as a color. In combat any of these answers can be secret (seen on the target's target).
+-- Then it returns the unknown grey and tests nothing.
 local function Standing(unit)
 	local isPlayer, controlled = UnitIsPlayer(unit), UnitPlayerControlled(unit)
 	if Secret(isPlayer, controlled) then return UNKNOWN_COLOR end
@@ -166,14 +156,13 @@ function U.HostileColor(unit)
 	return c[1], c[2], c[3]
 end
 
--- A class's color by its plain name (the theme's, read once a class), or grey.
 function U.ClassRGB(class)
 	local r, g, b = Shy.Theme.ClassRGB(class)
 	if r then return r, g, b end
 	return UNKNOWN_COLOR[1], UNKNOWN_COLOR[2], UNKNOWN_COLOR[3]
 end
 
--- Class color, or grey. The numbers can be secret: pass them straight to SetTextColor.
+-- Class color, or grey. The numbers can be secret, so pass them straight to SetTextColor.
 function U.ClassColor(unit)
 	local _, class = UnitClass(unit)
 	if Secret(class) then
@@ -184,12 +173,12 @@ function U.ClassColor(unit)
 	return U.ClassRGB(class)
 end
 
--- Health bar colors: a unit's own color at one lightness, so no class is louder than another,
--- and the same hue deep for the part that is missing. Worked out in OKLab.
+-- Health bar colors, worked out in OKLab. Every fill gets one lightness, so no class is louder than another.
+-- The missing part is the same hue, deep.
 
-local FILL_L, FILL_C = 0.63, 0.15     -- every fill's lightness, and the most chroma one keeps
-local PALE_L, DULL_L = 0.84, 0.48     -- a white (priest) and a grey (tapped) have no hue to carry them
-local DEEP_L, DEEP_C = 0.225, 0.45    -- the missing part: its lightness, and its share of the fill's chroma
+local FILL_L, FILL_C = 0.63, 0.15     -- fill lightness, and the chroma cap
+local PALE_L, DULL_L = 0.84, 0.48     -- white (priest) and grey (tapped) have no hue, so they get their own lightness
+local DEEP_L, DEEP_C = 0.225, 0.45    -- missing part lightness, and its share of the fill chroma
 
 local function Linear(c)
 	if c <= 0.04045 then return c / 12.92 end
@@ -221,12 +210,11 @@ local function FromLab(L, a, b)
 		Display(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
 end
 
-local tones = {}   -- a color, to a thousandth a part, as one number -> { fill r, g, b, missing r, g, b }
-local textTones = {}   -- the same color lifted to read crisply as digits over a bar
+local tones = {}   -- color key (each channel to 0.001) -> { fill r, g, b, missing r, g, b }
+local textTones = {}   -- same key -> text color { r, g, b, hex }
 
 local TEXT_L, TEXT_C = 0.86, 0.12
 
--- A color as digits over a bar: light enough to read on any fill while keeping its hue.
 function U.TextTone(r, g, b)
 	local key = (math.floor(r * 1000 + 0.5) * 1001 + math.floor(g * 1000 + 0.5)) * 1001 + math.floor(b * 1000 + 0.5)
 	local tone = textTones[key]
@@ -242,7 +230,7 @@ function U.TextTone(r, g, b)
 	return tone[1], tone[2], tone[3], tone[4]
 end
 
--- A unit's readable text ink by class (players) or standing. Plain values only; secret classes fall back to nil.
+-- Text color by class for players, else by standing. Returns nil for a secret class.
 function U.UnitInk(unit)
 	local isPlayer = UnitIsPlayer(unit)
 	if Secret(isPlayer) then return nil end
@@ -257,14 +245,13 @@ function U.UnitInk(unit)
 	return U.TextTone(r, g, b)
 end
 
--- A power type's readable text ink.
 function U.PowerInk(kind)
 	if Secret(kind) then kind = nil end
 	local r, g, b = Shy.Theme.Power(kind)
 	return U.TextTone(r, g, b)
 end
 
--- A color as a bar wears it: the fill, then the missing part.
+-- Returns the bar fill r, g, b, then the missing part r, g, b.
 function U.Tone(r, g, b)
 	local key = (math.floor(r * 1000 + 0.5) * 1001 + math.floor(g * 1000 + 0.5)) * 1001 + math.floor(b * 1000 + 0.5)
 	local tone = tones[key]
@@ -283,8 +270,7 @@ function U.Tone(r, g, b)
 	return tone[1], tone[2], tone[3], tone[4], tone[5], tone[6]
 end
 
--- A unit's health bar: class for a player, standing for anything else.
--- A secret class color can't be worked on: it comes back as it is, with no second color.
+-- Class color for players, standing otherwise. A secret class color comes back as is, with no missing part.
 function U.BarColors(unit)
 	local r, g, b
 	local isPlayer = UnitIsPlayer(unit)
@@ -308,14 +294,13 @@ function U.Classification(unit)
 	return CLASSIFICATION[UnitClassification(unit)]
 end
 
--- The level ("??" when unknown) and its difficulty color.
 function U.Level(unit)
 	local level = UnitLevel(unit)
 	local color = GetCreatureDifficultyColor(level > 0 and level or 99)
 	return level > 0 and level or "??", color.r, color.g, color.b
 end
 
--- A player's race, else creature family or type. Second result: whether it is secret.
+-- A player's race, else creature family or type. The second result says whether it is secret.
 function U.Race(unit)
 	local race
 	if UnitIsPlayer(unit) then
@@ -331,11 +316,10 @@ function U.Race(unit)
 	return race, Secret(race)
 end
 
--- Form buffs by spell ID.
 local FORMS = { { 24858, "Moonkin" }, { 1066, "Aquatic" }, { 783, "Travel" } }
 
--- A buff or debuff of that exact name, from any caster.
--- A secret aura is not returned at all, so false can also mean hidden (Texts.lua checks which).
+-- A buff or debuff by exact name, from any caster. The game can leave a secret aura out entirely.
+-- So false can also mean hidden.
 function U.HasAura(unit, name)
 	local aura = C_UnitAuras.GetAuraDataBySpellName(unit, name, "HELPFUL")
 	if Secret(aura) or aura then return true end
@@ -356,7 +340,6 @@ function U.DruidForm(unit)
 	return nil
 end
 
--- Your own raid subgroup, nil outside a raid.
 function U.RaidGroup()
 	if not IsInRaid() then return nil end
 	for i = 1, GetNumGroupMembers() do
@@ -369,8 +352,8 @@ function U.RaidGroup()
 	return nil
 end
 
--- A raid member's standing, as its roster has it: "MAINTANK", "MAINASSIST" or nil, and whether they are the
--- master looter. Nothing for anyone else, or while the game keeps it.
+-- A raid member's role from the roster: "MAINTANK", "MAINASSIST" or nil, and whether they're master looter.
+-- Returns nil, false for anyone else or when it's secret.
 function U.Standing(unit)
 	local index = unit and tonumber(unit:match("^raid(%d+)$"))
 	if not index then return nil, false end
@@ -379,9 +362,7 @@ function U.Standing(unit)
 	return (duty == "MAINTANK" or duty == "MAINASSIST") and duty or nil, loots == true
 end
 
--- Health and power
-
--- A ghost's 1 health counts as 0. Third result: the values are secret.
+-- A ghost's 1 health counts as 0. The third result says the values are secret.
 function U.Health(unit)
 	local hp, max = UnitHealth(unit), UnitHealthMax(unit)
 	if Secret(hp, max) then return hp, max, true end
@@ -394,7 +375,7 @@ function U.Power(unit)
 	return power, max, Secret(power, max)
 end
 
--- Mana and energy rest full, rage rests empty; other power types don't count. Nil when secret.
+-- Mana and energy rest full and rage rests empty. Other power types never count. Nil when secret.
 function U.PowerUnrested()
 	local power, max, secret = U.Power("player")
 	if secret then return nil end

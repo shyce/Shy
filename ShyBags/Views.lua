@@ -1,11 +1,11 @@
--- The side panels of the window (gold, search results, mail, auctions, make room): their data and their rows.
+-- The side panels of the window (gold, search results, mail, auctions, make room). Their data and their rows.
 --   Views.Gold()            { hand, mail, sold, today, week, ever, rows = { { guid, char, hand, mail, sold, note } } }
 --   Views.Results(text)     { { item, id, name, quality, total, places = n, chips = { { who, class, text, soon } } } }
 --   Views.Left(when)        "2 days left", and whether that is soon
---   Views.Currencies()      your currencies on this realm, the most held first: { { id, name, icon, total,
+--   Views.Currencies()      your currencies on this realm, most held first: { { id, name, icon, total,
 --                           rows = { { guid, char, n } } } }
---   Views.Carried(c, most)  the few a character's foot shows: those it put on its backpack, else its largest, at most
---                           `most`: { { id, icon, n } }
+--   Views.Carried(c, most)  the currencies a character's footer shows: those shown on its backpack, else its
+--                           largest, at most `most`: { { id, icon, n } }
 
 local ADDON, ns = ...
 local Store = ns.Store
@@ -73,16 +73,15 @@ end
 
 function Views.Gold()
 	local out = { hand = 0, mail = 0, sold = 0, today = 0, week = 0, ever = 0, rows = {} }
-	-- (Your realm's characters: Store.List, by the realm each one's GUID says.)
 	for _, entry in ipairs(Store.List()) do
 		local c = entry.char
 		if not c.skip then
 			local mail, sold = ns.Ledger.Waiting(c)
 			local row = { guid = entry.guid, char = c, hand = c.money or 0, mail = mail, sold = sold }
 			if not c.mail and not c.auctions then
-				row.note = "mailbox and auctions not scanned yet"
+				row.note = "mailbox and auctions not seen yet"
 			elseif not c.mail then
-				row.note = "mailbox not scanned yet"
+				row.note = "mailbox not seen yet"
 			end
 			out.rows[#out.rows + 1] = row
 			out.hand, out.mail, out.sold = out.hand + row.hand, out.mail + mail, out.sold + sold
@@ -120,7 +119,7 @@ function Views.Results(text)
 	return rows
 end
 
--- Wings: each a list panel beside the bags, built and shown by Window.lua.
+-- Wings: each is a list panel beside the bags. Window.lua builds and shows them.
 --   wing.Build(parent)
 --   wing.Show(c, guid, isMe, rows) returns width, title, detail, right
 
@@ -161,7 +160,6 @@ local function Icon(id)
 	return icon
 end
 
--- A small item icon with its count.
 local function Pic(parent)
 	local pic = parent:CreateTexture(nil, "ARTWORK")
 	pic:SetSize(17, 17)
@@ -191,7 +189,7 @@ local function Shell(parent, rowHeight, make, fill)
 	plate.list:SetPoint("TOPLEFT", 6, -3)
 	plate.list:SetPoint("RIGHT", plate, "RIGHT", -3, 0)
 	plate.rowHeight = rowHeight
-	-- none: the empty-state text; head: height reserved above the list.
+	-- none is the empty-state text. head is the height reserved above the list.
 	function plate:List(things, none, rows, head)
 		self.none:SetText(#things == 0 and none or "")
 		self.list:SetShownRows(math.max(1, (rows * STEP - 5 - 6 - (head or 0)) / self.rowHeight))
@@ -223,20 +221,17 @@ local function Misses(slots, guid, source)
 	return true
 end
 
--- Mail: what waits in a character's mailbox. Over the letters, what they hold in all and when the first goes; each
--- letter led by what it holds, who sent it and when it goes, its gold (or what it costs, cash on delivery) at the right.
 do
 	local wing, plate, owner = {}, nil, nil
 	Views.Wings.mail = wing
 	local HEAD = 40     -- height above the rows: two lines and a rule
 	local ROW = 40
-	local LEAD = 26     -- what a letter holds first, as a picture
-	local MORE = 3      -- the rest of what it holds, smaller, beside its gold
+	local LEAD = 26     -- size of the first item's picture
+	local MORE = 3      -- the other items, smaller, beside the gold
 	local COIN = "Interface\\Icons\\INV_Misc_Coin_01"
-	local mine = {}     -- your characters' names -> their class, for the senders
+	local mine = {}     -- your characters' names -> their class, to color senders
 
-	-- What a letter holds, as { item, count, mark } each: what a quest needs first (now, then later), so it is
-	-- among the few pictures a row has room for.
+	-- Quest items sort first so they land among the few pictures a row has room for.
 	local RANK = { quest = 1, needed = 1, starter = 1, ahead = 2 }
 	local function Held(mail)
 		local out = {}
@@ -261,7 +256,6 @@ do
 		row.fill:SetAllPoints()
 		UI.Paint(row.fill, C.row)
 		row.fill:Hide()
-		-- The lead: what it holds first, its gold, or the letter itself.
 		row.lead = Pic(row)
 		row.lead:SetSize(LEAD, LEAD)
 		row.lead:SetPoint("LEFT", 2, 0)
@@ -282,7 +276,6 @@ do
 		for i = 1, MORE do
 			row.pics[i] = Pic(row)
 			row.pics[i]:SetPoint("BOTTOMRIGHT", row.gold, "BOTTOMLEFT", -4 - (i - 1) * 20, -3)
-			-- (The quest's mark on what a letter holds, as on a slot: Marks.lua's word for it.)
 			row.pics[i].pin = Shy.Slot.Pin(row, row.pics[i], "TOPRIGHT", 10)
 		end
 		row.subject = UI.Text(row, "", UI.TYPE.detail, false, C.dim)
@@ -296,7 +289,6 @@ do
 	local function Fill(row, mail)
 		local from = mail.from ~= "" and mail.from or "The game"
 		row.from:SetText(from)
-		-- Your own characters in their class color; the game's letters (the auction house's) quieter.
 		local class = mail.sent and ns.Store.Me() and ns.Store.Me().class or mine[from]
 		if class then ClassColor(row.from, class) else UI.Ink(row.from, mail.sys and C.dim or C.text) end
 		if mail.sent then
@@ -347,7 +339,6 @@ do
 		plate.list:ClearAllPoints()
 		plate.list:SetPoint("TOPLEFT", 6, -HEAD)
 		plate.list:SetPoint("RIGHT", plate, "RIGHT", -3, 0)
-		-- The head: the gold waiting, what else waits, and when the first letter goes.
 		plate.gold = Rounded(plate, 12)
 		plate.gold:SetPoint("TOPLEFT", 8, -7)
 		plate.things = Rounded(plate, 10.5, C.dim)
@@ -378,20 +369,19 @@ do
 		plate.things:SetText(items > 0 and Count(items, "item") or "")
 		if first then
 			local left, soon = Views.Left(first)
-			plate.soon:SetText("The first goes: " .. left)
+			plate.soon:SetText("First to go back: " .. left)
 			UI.Ink(plate.soon, soon and C.alert or C.dim)
 		else
-			plate.soon:SetText(#list > 0 and "Nothing about to go" or "")
+			plate.soon:SetText(#list > 0 and "Nothing expiring" or "")
 			UI.Ink(plate.soon, C.dim)
 		end
 		local none = c.mail and "The mailbox was empty."
-			or ("Mailbox not scanned yet. Open a mailbox on " .. ns.Store.Name(c) .. " once.")
+			or ("You haven't opened a mailbox on " .. ns.Store.Name(c) .. " yet.")
 		plate:List(list, none, rows, HEAD)
 		return WIDTH, "Mail", Count(#list, "letter"), Seen(c.mail)
 	end
 end
 
--- Auctions
 do
 	local wing, plate, owner = {}, nil, nil
 	Views.Wings.auctions = wing
@@ -442,23 +432,22 @@ do
 			if auction.sold then sold = sold + 1 else up = up + 1 end
 		end
 		local none = c.auctions and "No auctions."
-			or ("Auctions not scanned yet. Visit an auctioneer on " .. ns.Store.Name(c) .. " once.")
+			or ("You haven't visited an auctioneer on " .. ns.Store.Name(c) .. " yet.")
 		plate:List(list, none, rows)
 		local detail = up .. " up" .. (sold > 0 and (", " .. Shy.Theme.Wrap(C.alert, sold .. " sold")) or "")
 		return WIDTH, "Auctions", detail, Seen(c.auctions)
 	end
 end
 
--- Gold
 do
 	local wing, plate = {}, nil
 	Views.Wings.gold = wing
 
-	local GOLD = 360                       -- the wing's width
+	local GOLD = 360                       -- width
 	local HAND, SOLD, MAIL = 86, 80, 70    -- column widths, from the right
-	local CUR, CURHEAD = 16, 20            -- a currency's line, and its heading's room (with the rule over it)
+	local CUR, CURHEAD = 16, 20            -- a currency's line, and its heading's height (rule included)
 	local HEAD = 40                        -- height above the rows (total, headings)
-	local FOOT = 4 + CUR + CURHEAD         -- below them: the auctions made, one line under its heading
+	local FOOT = 4 + CUR + CURHEAD         -- below the rows: the auctions made, one line under its heading
 
 	local function Column(parent, size, color, right, width)
 		local fs = Rounded(parent, size, color)
@@ -479,7 +468,7 @@ do
 		row.sold = Column(row, 10.5, C.alert, 2 + HAND, SOLD)
 		row.mail = Column(row, 10.5, C.alert, 2 + HAND + SOLD, MAIL)
 		row.note = Column(row, 10, C.dim, 2 + HAND, SOLD + MAIL)
-		row.note:SetJustifyH("CENTER")   -- it stands for both columns
+		row.note:SetJustifyH("CENTER")   -- spans both columns
 		row.name = Name(row, 12)
 		row.name:SetPoint("LEFT", 2, 0)
 		row.name:SetPoint("RIGHT", row.mail, "LEFT", -6, 0)
@@ -508,7 +497,7 @@ do
 		row.hand:SetText(Coins(entry.hand))
 		row.mail:SetText(entry.mail > 0 and Coins(entry.mail) or "")
 		row.sold:SetText(entry.sold > 0 and Coins(entry.sold) or "")
-		row.note:SetText((entry.note and entry.mail + entry.sold == 0) and "not scanned yet" or "")
+		row.note:SetText((entry.note and entry.mail + entry.sold == 0) and "not seen yet" or "")
 	end
 
 	local function Line(parent, point, y)
@@ -544,7 +533,7 @@ do
 		Column(heads, 8.5, C.dim, 2 + HAND, SOLD):SetText("SOLD, UNPAID")
 		Column(heads, 8.5, C.dim, 2 + HAND + SOLD, MAIL):SetText("IN MAIL")
 
-		-- Auctions made: a heading with its own column labels, the sums under them in the list's money columns.
+		-- The auction sums line up under the list's money columns.
 		Line(plate, "BOTTOM", FOOT - 2)
 		local sumHeads = CreateFrame("Frame", nil, plate)
 		sumHeads:SetPoint("BOTTOMLEFT", 6, 4 + CUR + 1)
@@ -564,7 +553,6 @@ do
 		plate.week = Column(sums, 10.5, C.text, 2 + HAND, SOLD)
 		plate.today = Column(sums, 10.5, C.text, 2 + HAND + SOLD, MAIL)
 
-		-- Currencies (Merchant's Favor) over the auction sums: each, all your characters' together; a hover says who.
 		plate.curRule = plate:CreateTexture(nil, "ARTWORK")
 		plate.curRule:SetHeight(1)
 		UI.Paint(plate.curRule, C.border, UI.RULE.faint)
@@ -605,12 +593,12 @@ do
 			self.fill:Hide()
 			UI.TipHide(self)
 		end)
-		UI.PadStop(line)   -- (its hover says who holds it)
+		UI.PadStop(line)   -- its hover says who holds it
 		plate.curLines[i] = line
 		return line
 	end
 
-	-- The currencies' room over the foot, laid from the bottom up; returns how tall it is.
+	-- Lays out the currencies above the footer, bottom up. Returns their height.
 	local function DrawCurrencies(list)
 		local n = #list
 		plate.curRule:SetShown(n > 0)
@@ -655,7 +643,6 @@ do
 	end
 end
 
--- Search results: a row per item, then a line per place it is in
 do
 	local wing, plate = {}, nil
 	Views.Wings.results = wing
@@ -711,8 +698,6 @@ do
 	end
 end
 
--- Make room: what Room.lua says can go, under what kind of thing it is, cheapest first in each. The row you pick is
--- what Drop (Sell, at a vendor) takes, lit alone in your bags. Until you pick one, the cheapest is picked.
 do
 	local wing, plate = {}, nil
 	Views.Wings.room = wing
@@ -723,7 +708,7 @@ do
 	local KIND = { "Junk", "Plain materials", "Outgrown gear" }
 	local shown = {}               -- the rows as last listed, captions among them
 	local picked                   -- { bag, slot, id } of the row you picked
-	local at = 1                   -- where in the list the pick stood, for after it is gone
+	local at = 1                   -- the pick's index in the list, used once it's gone
 
 	local function Items()
 		local out = {}
@@ -733,7 +718,7 @@ do
 		return out
 	end
 
-	-- The row picked, still where it was; gone, the one now where it stood; else the cheapest.
+	-- Returns the picked row if it's still there. If it's gone, the row now at its index. Otherwise the cheapest.
 	local function Picked()
 		local items = Items()
 		for index, entry in ipairs(items) do
@@ -763,7 +748,6 @@ do
 		row.fill:SetAllPoints()
 		UI.Paint(row.fill, C.row)
 		row.fill:Hide()
-		-- Picked: the row steeped in your color, an edge of it each side.
 		row.pick = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 		row.pick:SetAllPoints()
 		UI.Paint(row.pick, C.pick)
@@ -776,7 +760,7 @@ do
 			UI.Paint(t, C.hot, 0.8)
 			row.edges[i] = t
 		end
-		-- What has to go for the room asked: a gold mark down its left.
+		-- Marks what has to go for the room asked.
 		row.lead = row:CreateTexture(nil, "ARTWORK")
 		row.lead:SetPoint("TOPLEFT", 0, -3)
 		row.lead:SetPoint("BOTTOMLEFT", 0, 3)
@@ -793,7 +777,6 @@ do
 		row.name:SetWordWrap(false)
 		row.each = Rounded(row, 10, C.dim)
 		row.each:SetPoint("BOTTOMLEFT", row.pic, "BOTTOMRIGHT", 6, -1)
-		-- A caption: the kind of thing under it, a hairline, and what the kind is worth.
 		row.caption = UI.Text(row, "", UI.TYPE.small, true, C.dim)
 		row.caption:SetPoint("BOTTOMLEFT", 6, 5)
 		row.total = Rounded(row, 10, C.dim)
@@ -807,14 +790,13 @@ do
 			local entry = self.entry
 			if not entry then return end
 			self.fill:Show()
-			-- Its slot lit alone, and its tooltip off that slot's corner: the list and the bags stay in sight.
+			-- Anchor the tooltip off the slot's corner so the list and the bags stay in view.
 			if ns.Window.Point then ns.Window.Point(entry.bag, entry.slot) end
 			ns.Window.TipAt(self, entry.bag, entry.slot)
 		end)
 		row:SetScript("OnLeave", function(self)
 			self.fill:Hide()
 			GameTooltip:Hide()
-			-- The pick lit alone again.
 			local now = Picked()
 			if ns.Window.Point then ns.Window.Point(now and now.bag, now and now.slot) end
 		end)
@@ -844,7 +826,6 @@ do
 		row.pic:Set(thing.id, thing.count)
 		row.name:SetText(thing.name or ("item " .. tostring(thing.id)))
 		QualityColor(row.name, thing.quality)
-		-- The whole stack's worth; under the name, what one is worth, or why it can go.
 		row.worth:SetText(ns.Room.Coins(thing.value))
 		if thing.over then
 			row.each:SetText("Its quest is done")
@@ -862,8 +843,8 @@ do
 		for _, t in ipairs(row.edges) do t:SetShown(on) end
 	end
 
-	-- Picked out of its slot (still the item listed) and destroyed, or sold at a vendor. Nothing to drag to the world.
-	-- Never in a fight: a pickup of ours has the game show its action bars' empty buttons, which it may not do then.
+	-- Picks up the listed item and destroys it, or sells it at a vendor. Never in combat: our pickup makes the game
+	-- show empty action bar buttons, which it can't do in combat.
 	local function Act()
 		local entry = Picked()
 		if not entry or C_Container.GetContainerItemID(entry.bag, entry.slot) ~= entry.id then return end
@@ -897,7 +878,7 @@ do
 				ns.Room.Coins(entry.value)), { side = "TOP" })
 		end)
 		plate.key:HookScript("OnLeave", function(self) UI.TipHide(self) end)
-		-- One line each, never wrapped: another addon's reason is cut at the wing's edge.
+		-- One line each, never wrapped. Another addon's reason gets cut at the wing's edge.
 		plate.why = UI.Text(plate, "", UI.TYPE.body, true, C.alert)
 		plate.why:SetPoint("TOPLEFT", 8, -7)
 		plate.why:SetPoint("RIGHT", plate.key, "LEFT", -6, 0)
@@ -913,17 +894,16 @@ do
 		rule:SetPoint("TOPRIGHT", -6, -(HEAD - 3))
 		rule:SetHeight(1)
 		UI.Paint(rule, C.border, UI.RULE.faint)
-		-- Closed, nothing in the bags stays pointed at.
 		plate:HookScript("OnHide", function()
 			picked, at = nil, 1
 			if ns.Window.Point then ns.Window.Point(nil) end
 		end)
 	end
 
-	-- On a gamepad the pad starts on Drop: the cheapest is picked already, so a press makes room.
+	-- On a gamepad, focus starts on Drop. The cheapest is already picked, so one press makes room.
 	function wing.PadFirst() return plate and plate.key end
 
-	-- The head says what the key will do to the row picked. Drop waits out a fight.
+	-- The head says what the key will do to the picked row. Drop is off during combat.
 	function wing.Head()
 		local entry = Picked()
 		local vendor = Vendor()
@@ -943,7 +923,7 @@ do
 			return WIDTH, "Make room", "", ""
 		end
 		local things, why, how, pressing = room.Told()
-		-- Under what kind of thing each is, in the list's own order: the kinds as Room.lua ranks them.
+		-- Room.lua ranks the kinds.
 		shown = {}
 		local total, head = 0, nil
 		for _, entry in ipairs(things) do

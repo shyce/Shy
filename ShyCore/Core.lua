@@ -1425,7 +1425,8 @@ end
 --   ShyCoreDB.profiles[name] = { kind = "global" | "character" | "custom", data = { [addon] = settings } }
 --   ShyCoreDB.uses[character] = name     nil: Global
 --   ShyCoreDB.live[addon] = name         nil: Global. NONE: no profile's (P.CopyFrom, P.Fresh)
---   ShyCoreDB.seen[addon] = true         every addon that ever saved settings, loaded or not
+--   ShyCoreDB.seen[addon] = true         every addon that ever saved settings, loaded or not, and every one with
+--                                        no settings that ever loaded
 --
 --   P.Current()          profile this character uses
 --   P.Character()        name of this character's own profile ("First Surname - Realm")
@@ -2486,6 +2487,8 @@ local function Adopt(a)
 		local ok, err = pcall(Pour, a)
 		if not ok then geterrorhandler()(err) end
 		a.db = Shy.MergeDefaults(_G[a.savedVariables], a.defaults or {})
+	elseif ShyCoreDB then
+		Store().seen[a.name] = true   -- (one with no settings has loaded too: a part met, Carried.Met)
 	end
 	-- (The census, asked for before this reload: on before the core's own OnLoad and every addon after it,
 	-- for this session alone.)
@@ -2615,11 +2618,23 @@ function Carried.Before()
 	end)
 end
 
--- A part new to a character that has started stays off until you switch it on. The game switches a newly installed
--- addon on for every character, so the part is switched off for this one, once. Each character keeps the parts it
--- has met (ShyCoreDB.setup.chars[character].parts): every part installed as it started setup and at each login. One
--- that has no list yet has met every part that ever loaded on the account (ShyCoreDB.seen). A part with no switch
+-- A part new to a character that has started goes the way the character's start would have taken it (Carried.Held).
+-- The game switches a newly installed addon on for every character, so one the start leaves out is switched off for
+-- this one, once. Each character keeps the parts it has met (ShyCoreDB.setup.chars[character].parts): every part
+-- installed as it started setup and at each login. One that has no list yet has met every part that ever loaded on
+-- the account (ShyCoreDB.seen). Once met, a part is the player's: it is never switched again. A part with no switch
 -- (X-Shy-Always) always stays, and a carrying login keeps every part. Returns the names that stay.
+-- QUIET: parts with no settings. The account's list long named only those that saved some, so it can't speak for
+-- these: each is one a character set up before has met.
+Carried.QUIET = { ShyWay = true }
+
+-- Whether the character's start holds a part: Everything holds every one, Recommended the recommended ones
+-- (X-Shy-Default). So does a start from before starts were kept. Choose your own holds none it didn't pick.
+function Carried.Held(mine, name)
+	if mine.start == "game" then return false end
+	return mine.start == "all" or GetMeta(name, "X-Shy-Default") == "1"
+end
+
 function Carried.Met(names, wanted, guid)
 	local mine = Records().chars[P.Character()]
 	if not mine then return names end
@@ -2627,12 +2642,13 @@ function Carried.Met(names, wanted, guid)
 	local kept, dropped = {}, false
 	for _, name in ipairs(names) do
 		local met
-		if known then met = known[name] == true else met = seen[name] == true end
-		if met or Carried.on or GetMeta(name, "X-Shy-Always") == "1" then
+		if known then met = known[name] == true else met = seen[name] == true or Carried.QUIET[name] == true end
+		if met or Carried.on or GetMeta(name, "X-Shy-Always") == "1" or Carried.Held(mine, name) then
 			kept[#kept + 1] = name
 		else
 			wanted[name], dropped = nil, true
 			C_AddOns.DisableAddOn(name, guid)
+			Carried.Mark(mine, name)
 		end
 	end
 	if dropped then C_AddOns.SaveAddOns() end
@@ -2640,13 +2656,81 @@ function Carried.Met(names, wanted, guid)
 	return kept
 end
 
--- (Every part installed now, met by the character.)
+-- (Every part installed now, met by the character. A list made here needs no mending: Carried.Mend.)
 function Carried.Meet(mine)
-	mine.parts = mine.parts or {}
+	if not mine.parts then mine.parts, mine.mended = {}, true end
 	for i = 1, C_AddOns.GetNumAddOns() do
 		local name = C_AddOns.GetAddOnInfo(i)
 		if name and GetMeta(name, "X-Shy-Load") == "setup" then mine.parts[name] = true end
 	end
+end
+
+-- New to the character and left off by its start: a part it hasn't said yes or no to yet. Home marks it new and
+-- the change card offers it (Features). Turning it on or off anywhere, or saving setup, is its answer.
+--   Shy.IsNew(name)    whether a part waits for an answer on this character
+--   Shy.NewParts()     -> { name, ... } those still installed and still off
+--   Shy.Unnew(name)    one answered; nil: all of them
+function Carried.Mark(mine, name)
+	mine.new = mine.new or {}
+	mine.new[name] = true
+end
+
+function Shy.IsNew(name)
+	local mine = ShyCoreDB and ShyCoreDB.setup and ShyCoreDB.setup.chars and ShyCoreDB.setup.chars[P.Character()]
+	return mine ~= nil and mine.new ~= nil and mine.new[name] == true
+		and C_AddOns.GetAddOnEnableState(name, UnitGUID("player")) == Enum.AddOnEnableState.None
+end
+
+function Shy.NewParts()
+	local mine = ShyCoreDB and Records().chars[P.Character()]
+	local out = {}
+	if not (mine and mine.new) then return out end
+	local guid = UnitGUID("player")
+	for name in pairs(mine.new) do
+		-- (Gone, or on by some other way: nothing left to ask.)
+		if not C_AddOns.DoesAddOnExist(name) or C_AddOns.GetAddOnEnableState(name, guid) > Enum.AddOnEnableState.None then
+			mine.new[name] = nil
+		else
+			out[#out + 1] = name
+		end
+	end
+	if next(mine.new) == nil then mine.new = nil end
+	table.sort(out)
+	return out
+end
+
+function Shy.Unnew(name)
+	local mine = ShyCoreDB and ShyCoreDB.setup and ShyCoreDB.setup.chars and ShyCoreDB.setup.chars[P.Character()]
+	if not (mine and mine.new) then return end
+	if name then mine.new[name] = nil end
+	if name == nil or next(mine.new) == nil then mine.new = nil end
+end
+
+-- When parts were first counted, every new one stayed off on a character set up before, whatever its start. A quiet
+-- part was taken for new too. TAKEN: the parts that could go that way. A character that lost one has those its start
+-- holds (Carried.Held) on again, once (mine.mended). It was set up before COUNTED, or found set up before there was a
+-- window. One its start leaves out waits as a new part (Carried.Mark). A list the character has had since
+-- (Carried.Meet) means nothing was taken from it.
+Carried.COUNTED = 1797297640   -- (when parts were first counted, as a time())
+Carried.TAKEN = { ShyWay = true, ShyBars = true }
+function Carried.Mend(guid)
+	local mine = Records().chars[P.Character()]
+	if not (mine and mine.parts) or mine.mended then return end
+	mine.mended = true
+	local before = (mine.done ~= nil and mine.done < Carried.COUNTED) or (mine.done == nil and mine.settled == true)
+	if not before then return end
+	local back = false
+	for name in pairs(Carried.TAKEN) do
+		if C_AddOns.DoesAddOnExist(name) and C_AddOns.GetAddOnEnableState(name, guid) == Enum.AddOnEnableState.None then
+			if Carried.Held(mine, name) then
+				C_AddOns.EnableAddOn(name, guid)
+				back = true
+			else
+				Carried.Mark(mine, name)   -- (Choose your own: offered, as a new part is)
+			end
+		end
+	end
+	if back then C_AddOns.SaveAddOns() end
 end
 
 function Shy.Begin()
@@ -2670,6 +2754,7 @@ end
 local function Family(login)
 	Carried.Carry()
 	local guid = UnitGUID("player")
+	if login then Carried.Mend(guid) end
 	local names, wanted = {}, {}
 	for i = 1, C_AddOns.GetNumAddOns() do
 		local name = C_AddOns.GetAddOnInfo(i)
@@ -2969,6 +3054,7 @@ end
 -- One part switched off for this character. One that can sleep does so now. True while one is still here: the next
 -- reload takes it away.
 function Shy.Drop(name)
+	Shy.Unnew(name)
 	if Shy.Unreload then Shy.Unreload("part:" .. name) end   -- (one asked for as it came: it's gone again)
 	C_AddOns.DisableAddOn(name, UnitGUID("player"))
 	C_AddOns.SaveAddOns()
@@ -3009,6 +3095,7 @@ local function WaitingFor(name)
 end
 
 function Shy.Bring(name)
+	Shy.Unnew(name)
 	if Shy.Unreload then Shy.Unreload("part:" .. name) end   -- (one asked for as it went: it's back)
 	local guid = UnitGUID("player")
 	C_AddOns.EnableAddOn(name, guid)

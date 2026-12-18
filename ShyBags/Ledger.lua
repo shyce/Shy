@@ -2,7 +2,7 @@
 --   character.ledger = { "when;kind;gold;what;count;deposit;cut;who", ... }   oldest first, newest 500
 --   character.totals = { sale, mail, deposit, cut, sales }                    all time
 --   character.days   = { ["YYYYMMDD"] = { sale, mail } }                      last 31 days
--- kind is sale, mail, refund (outbid) or transfer (own character); only sale and mail count as gold made.
+-- kind is sale, mail, refund (outbid) or transfer (from your own character). Only sale and mail count as gold made.
 
 local ADDON, ns = ...
 
@@ -48,7 +48,7 @@ function Ledger.Book(c, kind, gold, what, count, deposit, cut, who)
 	Shy:Fire("SHY_BAGS_SCANNED", ns.Store.Guid(), "ledger")
 end
 
--- Gold from sales and from mail over the last `days` (nil: all time).
+-- Gold from sales and from mail over the last `days`. nil means all time.
 function Ledger.Made(c, days)
 	if not c.totals then return 0, 0 end
 	if not days then return c.totals.sale or 0, c.totals.mail or 0 end

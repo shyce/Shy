@@ -1,5 +1,5 @@
 -- Poison reminders: a box when a weapon's poison is missing or running out, with a reapply button per weapon.
--- The buttons are secure (use item on a weapon slot), so the box hides in combat and is only laid out outside it.
+-- The buttons are secure, so the box hides in combat and is only laid out outside it.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -7,7 +7,7 @@ local UI = Shy.UI
 local C = UI.colors
 
 local WIDTH, PAD, ROW = 290, 10, 40
-local LEAST, MOST, SIDE = 220, 480, 80   -- as narrow and as wide as you make it; a row's room beside its words
+local LEAST, MOST, SIDE = 220, 480, 80   -- min and max box width, and a row's room beside its text
 local TOP = UI.HEAD.piece.line + UI.LINE + 8   -- the first row, under the header
 
 local SLOTS = {
@@ -16,7 +16,7 @@ local SLOTS = {
 }
 
 local box, rows, lowStock
-local laying   -- the box is being told its height: its rows aren't laid again for that
+local laying   -- set while the box is told its height, so the rows aren't laid out again
 local state = {}
 
 local function PoisonKind(key)
@@ -25,7 +25,7 @@ local function PoisonKind(key)
 	end
 end
 
--- Highest usable rank in the bags: item ID, count.
+-- Highest usable rank in the bags. Returns item ID and count, or nil.
 function ns.BestPoison(key)
 	local kind = PoisonKind(key)
 	if not kind then return end
@@ -50,8 +50,8 @@ local function Coating(weaponSlot)
 	end
 end
 
--- The name comes from the weapon's tooltip line, "Instant Poison VI (29 min)".
--- A tooltip is built to read it, so a name found is kept by the enchant's ID: a scan runs at every bag change.
+-- The name comes from the weapon's tooltip line, "Instant Poison VI (29 min)". A scan runs on every bag change,
+-- so a name found is cached by the enchant's ID.
 local coatingNames = {}
 local function CoatingName(slot, enchant)
 	local id = enchant and enchant.enchantID
@@ -149,7 +149,6 @@ local function Layout()
 	if InCombatLockdown() then return end
 	local db = T.db.poisons
 	local shown = 0
-	-- (As wide as you made the box: its rows run from side to side.)
 	local wide = math.max(LEAST, box:GetWidth()) - PAD * 2
 	for i, s in ipairs(SLOTS) do
 		local st, row = state[s.key], rows[i]
@@ -194,7 +193,7 @@ local function Layout()
 	lowStock:ClearAllPoints()
 	lowStock:SetPoint("TOPLEFT", PAD, -TOP - shown * ROW)
 
-	-- Its height is its rows'. The width is yours: the box is told the size it comes to and wears the width you kept.
+	-- The box is told the size it comes to. The height follows the rows, and the box keeps the width you set.
 	local tall = TOP + shown * ROW + (#lowText > 0 and 20 or 4)
 	if Shy.HUD.Made then
 		laying = true
@@ -204,8 +203,8 @@ local function Layout()
 	if math.abs(box:GetHeight() - tall) > 0.5 then box:SetHeight(tall) end
 end
 
--- No event fires as a poison's time runs down: the next moment anything on show changes is waited for. That is
--- the next minute (or second) of a time the box shows, a poison coming within the warning, or one wearing off.
+-- No event fires as a poison's time runs down. So wait for the next visible change: the next minute or second
+-- shown, a poison crossing the warning, or one wearing off.
 local due = { token = 0 }
 local Update
 local function Next()
@@ -252,7 +251,6 @@ function ns.SetupPoisons()
 		point = { "CENTER", "CENTER", 0, 180 },
 		shown = Needed,
 		secure = true,
-		-- Its two sides make it wider or narrower. Its height is its rows'.
 		grip = { wide = true, points = { "LEFT", "RIGHT" }, min = { LEAST, ROW }, max = { MOST },
 			flow = function() if rows and not laying then Layout() end end },
 	})
@@ -265,7 +263,7 @@ function ns.SetupPoisons()
 	for i, s in ipairs(SLOTS) do rows[i] = CreateRow(i, s) end
 
 	local events = CreateFrame("Frame")
-	-- Yours alone: a party member changing gear says nothing of your weapons.
+	-- A party member changing gear says nothing about your weapons.
 	events:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
 	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP" }) do
 		events:RegisterEvent(event)

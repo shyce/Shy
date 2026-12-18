@@ -1,9 +1,8 @@
--- A virtual list: only as many row frames as fit, scrolled by mouse wheel or the thumb. It fills the height it is
--- given: a last row that only partly fits shows cut off at the foot, so there is no gap and more is seen to follow.
+-- A virtual list: only as many row frames as fit, scrolled by wheel or thumb. A last row that only partly fits is
+-- cut off at the bottom, so you can see more follows.
 --   Rows.New(parent, rowHeight, make, fill): make(row) once per row, fill(row, thing, index) on each show
---   list:SetShownRows(n) (n may be a fraction: the height in rows), list:SetThings(things), list:Refresh()
--- On a gamepad every row is a stop, but the cut-off last one and a row fill() marks `heading` (a caption). Pushed past
--- the first or last row, the list scrolls a row and the pad stays where it is, on the next thing.
+--   list:SetShownRows(n) (n may be a fraction, the height in rows), list:SetThings(things), list:Refresh()
+-- On a gamepad every row is a stop, except the cut-off last one and any row fill() marks `heading`.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -11,7 +10,7 @@ local UI = Shy.UI
 local Rows = {}
 ns.Rows = Rows
 
-local lists = setmetatable({}, { __mode = "k" })   -- every list made
+local lists = setmetatable({}, { __mode = "k" })
 
 local Methods = {}
 
@@ -71,12 +70,12 @@ function Rows.New(parent, rowHeight, make, fill)
 	for name, method in pairs(Methods) do list[name] = method end
 	list.rowHeight, list.make, list.fill = rowHeight, make, fill
 	list.rows, list.things, list.offset, list.shown, list.whole = {}, {}, 0, 0, 0
-	list:SetClipsChildren(true)   -- the row cut off at the foot
+	list:SetClipsChildren(true)   -- cuts off the last row at the bottom
 	list.thumb = list:CreateTexture(nil, "OVERLAY")
 	list.thumb:SetWidth(2)
 	UI.Paint(list.thumb, UI.colors.dim)
 	list.thumb:Hide()
-	-- Dragged, the thumb picks the row at the top; the bar reaches into the plate's margin.
+	-- Dragging the thumb picks the row at the top. The bar reaches into the plate's margin.
 	list.grip = UI.ThumbGrip(list, list.thumb, { width = 9, out = 3, drag = function(share)
 		local offset = math.floor(share * math.max(0, #list.things - list.whole) + 0.5)
 		if offset == list.offset then return end
@@ -98,7 +97,7 @@ UI.PadEdge(function(direction)
 	local was = list.offset
 	list:Scroll(direction == "DOWN" and 1 or -1)
 	if list.offset == was then return end
-	-- (Its hover again: the row holds another thing now.)
+	-- Run its hover again, since the row holds another thing now.
 	local enter = at:GetScript("OnEnter")
 	if enter then enter(at) end
 	return true

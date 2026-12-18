@@ -1,17 +1,13 @@
 -- Hides Blizzard's bag frames and follows their open state.
--- The frames are reparented to a never-shown frame (the attic): IsShown still answers for Blizzard's code, so bag
+-- The frames are reparented to a never-shown frame (the attic). IsShown still answers for Blizzard's code, so bag
 -- keys, vendors, mail, bank, AH and Escape keep working, and OnShow/OnHide never run.
--- Blizzard's bag functions are post-hooked; they nest, so state is read once on the next frame (last hook wins).
--- Never call those functions from addon code: CloseAllBags would taint FRAME_THAT_OPENED_BAGS, the bank reads it,
+-- Blizzard's bag functions are post-hooked. They nest, so state is read once on the next frame (the last hook wins).
+-- Never call those functions from addon code. CloseAllBags would taint FRAME_THAT_OPENED_BAGS, the bank reads it,
 -- and item clicks then get blocked. Our controls Show/Hide the reparented frames directly.
--- Frames are only reparented while none is shown; moving a shown one would run its scripts tainted.
--- On a gamepad too: the game hands its bags to its gamepad navigation from their own OnShow and OnHide, which never
--- run up in the attic, so only ours is ever handed over (as a window of the core's, UI.Window), and the bag column
--- stands in for the gamepad's bag bar.
--- A fight on a gamepad is the exception. Addon code can't hand a window to the game's navigation in a fight, so a
--- window of ours opened then would take neither A nor B. So as a fight starts with ours shut, the game's bag frames
--- go home for it (lent): the bag key opens the game's own, which the pad drives. They go back to the attic once the
--- fight is over and they are shut. A window of ours already up as the fight starts was handed over and stays.
+-- Frames are only reparented while none is shown. Moving a shown one would run its scripts tainted.
+-- Gamepad: the game hands bags to pad navigation from their OnShow/OnHide, which never run in the attic. So only our
+-- window is handed over (UI.Window). Addon code can't hand a window over in combat, so if combat starts with ours
+-- closed, the frames go home for it (lent) and the game's bags take the pad. They return after combat once closed.
 --   Takeover.Visible() returns window up, key ring up; OnChange(fn(visible, keys)); OnSwitch(fn(on));
 --   Takeover.Gamepad() whether you play on one
 
@@ -29,13 +25,13 @@ local want, on = false, false
 local soft = false     -- opened from our own controls while Blizzard's bags are closed
 local visible, keys = false, false
 local last             -- the last bag call: "toggle", "close", "bag" (one bag closed), "keys" or "sync"
-local lastAt           -- the frame it came in (its time)
+local lastAt           -- the frame it came in, as its time
 local changed          -- the frame the bags you wear, or the bank's, last changed in
-local held = false     -- kept up while the game has its bags closed over such a change
+local held = false     -- kept open while the game has its bags closed over such a change
 local listeners = {}
 local switches = {}
 local pending = false  -- Settle is due next frame
-local lent = false     -- on a gamepad, in a fight: the frames are home and the game's bags are the bags
+local lent = false     -- on a gamepad, in combat: the frames are home and the game's bags are the bags
 
 local function OnGamepad()
 	return C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Gamepad
@@ -93,7 +89,8 @@ local function Apply()
 	for _, fn in ipairs(switches) do ns.Guard(fn, on) end
 end
 
--- Lent for a fight on a gamepad: only with every bag shut and no window of ours up. Called just before the lockdown.
+-- Lends the frames for combat on a gamepad, only with every bag closed and no window of ours up. Runs just before
+-- the lockdown.
 local function Lend()
 	if not on or lent or visible or keys or not OnGamepad() then return end
 	local bags, ring = Shown()
@@ -102,7 +99,7 @@ local function Lend()
 	lent = true
 end
 
--- Back to the attic after the fight, once the game's bags are shut (a close settles again).
+-- Back to the attic after combat, once the game's bags are closed (a close settles again).
 local function Reclaim()
 	if not lent or InCombatLockdown() then return end
 	local bags, ring = Shown()
@@ -123,20 +120,19 @@ local function Settle()
 		Reclaim()
 		return
 	end
-	-- One window for every bag: any toggle while it is up closes it.
+	-- One window for every bag. Any toggle while it's up closes it.
 	if call == "toggle" and visible then
 		HideBags()
 		soft, held = false, false
 	elseif call == "bag" and lastAt == changed and visible then
-		-- A bag put on, taken off or swapped (the bank's too): the game closes its bags over the change, and
-		-- opens again only those it had up. That is no one closing the window, so it stays, and a bank visit
-		-- with it.
+		-- A bag was put on, taken off or swapped (the bank's too). The game closes its bags over the change, then
+		-- reopens only the ones it had up. Nobody closed the window, so it stays open, and a bank visit with it.
 		if not soft then soft, held = true, true end
 	elseif call == "close" or call == "bag" then
 		soft, held = false, false
 	end
 	local bags, ring = Shown()
-	if held and bags then soft, held = false, false end   -- (the game has its bags up again)
+	if held and bags then soft, held = false, false end   -- the game has its bags up again
 	Tell(bags or soft, ring)
 	if want ~= on then Apply() end
 end
@@ -148,8 +144,7 @@ local function Called(kind)
 	C_Timer.After(0, Settle)
 end
 
--- Switched off with our window up: it closes right then, and the bags are the game's from the next time
--- they open. (Switched on with the game's bags up, it waits for them to close: a shown one can't be moved.)
+-- Switched on with the game's bags up, it waits for them to close, since a shown frame can't be moved.
 function Takeover.Set(value)
 	want = value and true or false
 	if not want and on and (visible or keys) then
@@ -173,7 +168,6 @@ function Takeover.Open()
 	Settle()
 end
 
--- Bags and key ring.
 function Takeover.Close()
 	if not on or not (visible or keys) then return end
 	for _, frame in ipairs(frames) do
@@ -233,7 +227,7 @@ function Takeover.Init()
 	events:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")   -- mouse to gamepad and back
 	events:RegisterEvent("BAG_CLOSED")                          -- a bag left its slot
 	events:RegisterEvent("BAG_CONTAINER_UPDATE")                -- the bags in the slots changed
-	events:RegisterEvent("PLAYER_REGEN_DISABLED")               -- just before a fight's lockdown
+	events:RegisterEvent("PLAYER_REGEN_DISABLED")               -- just before combat lockdown
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:SetScript("OnEvent", function(_, event)
 		if event == "INPUT_DEVICE_INTERFACE_TRANSITION" then Called("sync")

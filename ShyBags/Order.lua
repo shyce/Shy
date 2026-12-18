@@ -1,25 +1,16 @@
--- Order: how your own bags are shown. Display only: nothing in the bags moves.
---   T.db.order    "bags" (as they are), "type" (by kind of item, then name), "worth" (by vendor price) or
---                 "age" (by when each item arrived)
---   T.db.backward by type: from the last slot back, the empty slots leading (otherwise from the first slot)
---   T.db.costly   by price: most expensive first (otherwise cheapest first)
---   T.db.oldest   by age: oldest first (otherwise newest first)
--- By type is the order a bag is read in, what to keep first and what can go last, so where one ends and
--- the other begins is plain: the hearthstone, what you wear, what you use up, what your class runs on
--- (ammunition, poisons, reagents), the rest, what your quests need (needed now, then needed later, each in
--- the order its quests come), and then what can go: quest items no quest needs any more, and junk. Within
--- each by kind, then name, the bigger stack of the same item first. How a thing stands with your quests is
--- what its mark shows (Marks.Stands).
--- Stacks without a price follow the priced ones; empty slots come last, except by type backward, where they
--- lead in the order the game fills them: what you pick up next lands in the top left, apart from the sort.
--- The layout is read when the window opens or a sort is picked. After that slots stay where they are, so
--- nothing moves under the mouse. Picking a sort again, the one in use included, lays the bags out afresh.
--- An item's age is when its count in your bags last went up:
---   character.age = { [itemID] = { time, count } }   time 0: held before ages were kept
---   Order.Key()                 names the layout (nil: bag order); changes when a fresh one is wanted
+-- How your own bags are shown. Display only: nothing in the bags moves.
+--   T.db.order    "bags" (as they are), "type", "worth" (vendor price) or "age" (when each item arrived)
+--   T.db.backward by type: from the last slot back, with the empty slots first
+--   T.db.costly   by price: most expensive first
+--   T.db.oldest   by age: oldest first
+-- By type puts what to keep first and what can go last. An item's quest status is what its mark shows (Marks.Stands).
+-- The layout is read when the window opens or a sort is picked. Then slots stay put, so nothing moves under the mouse.
+-- By type backward puts empty slots first in the order the game fills them, so what you pick up lands top left.
+--   character.age = { [itemID] = { time, count } }   when its count last went up. time 0: held before ages existed
+--   Order.Key()                 names the layout (nil for bag order). Changes when a new layout is wanted
 --   Order.Places(bags, sizes)   every slot as { bag, slot }, in order
 --   Order.Set(kind, reversed)   sorts once. reversed nil keeps that sort's saved direction
---   Order.Now()                 the sort in use: kind, reversed, its name (nil: bag order)
+--   Order.Now()                 the sort in use: kind, reversed, its name (nil for bag order)
 --   Order.Menu(owner, opts)     the sort button's menu; Order.Write(root) writes its rows
 
 local ADDON, ns = ...
@@ -39,8 +30,8 @@ local HEARTHSTONE = 6948
 local POOR = Enum.ItemQuality.Poor
 local CLASS, USE, MISC = Enum.ItemClass, Enum.ItemConsumableSubclass, Enum.ItemMiscellaneousSubclass
 
--- flip: the setting that holds its direction. rising: lowest first unless reversed. [false] / [true]: its name
--- in each direction, and what its row's hover says.
+-- flip: the setting that holds its direction. rising: lowest first unless reversed. [false] / [true]: its name in
+-- each direction, and what its row's hover says.
 local KINDS = {
 	type = {
 		flip = "backward",
@@ -61,7 +52,7 @@ local KINDS = {
 local AS_BAGS = "As your bags are"
 local LISTED = { "type", "worth", "age" }
 
-local serial = 0        -- bumped to force a fresh layout
+local serial = 0        -- bumped to force a new layout
 local partial = false   -- the layout was made before every price was loaded
 
 local function Kind()
@@ -79,7 +70,7 @@ function Order.Key()
 	return kind .. (Reversed(kind) and "-" or "+") .. serial
 end
 
--- By type, the kinds within a group stand in these orders; one not listed follows them.
+-- By type, the kinds within a group sort in these orders. Any kind not listed comes after them.
 local function Ranks(list)
 	local ranks = {}
 	for rank, kind in ipairs(list) do ranks[kind] = rank end
@@ -91,10 +82,10 @@ local REST = Ranks({ CLASS.Tradegoods, CLASS.Gem, CLASS.ItemEnhancement, CLASS.R
 	CLASS.Container, CLASS.Quiver, CLASS.Miscellaneous })
 local OTHER = 100
 
--- Where an item stands by type: its group, its kind within the group, and the kind within that.
+-- Where an item sorts by type. Returns its group, its kind within the group, and the kind within that.
 --   1 the hearthstone   2 what you wear   3 what you use up   4 what your class runs on (ammunition, then
---   poisons, stones and oils, then reagents)   5 the rest   6 what your quests need (now, then later; within
---   each the sooner its quest comes)   7 what can go (quest leftovers, then junk)
+--   poisons, stones and oils, then reagents)   5 the rest   6 what your quests need (now, then later. Within
+--   each, the sooner its quest comes, the earlier.)   7 what can go (quest leftovers, then junk)
 local QUESTS = { now = 1, later = 2 }
 local GOES = { over = 0, junk = 1 }
 local function Stand(id, quality, bag, slot)
@@ -107,14 +98,14 @@ local function Stand(id, quality, bag, slot)
 	if quality == POOR then return 7, GOES.junk + class, sub end
 	if class == CLASS.Weapon or class == CLASS.Armor then return 2, class, sub end
 	if class == CLASS.Projectile then return 4, 1, sub end
-	-- The game files these as consumables of no kind; the list is in Data/Coatings.lua.
+	-- The game files these as consumables with no subtype. The list is in Data/Coatings.lua.
 	if ns.coatings and ns.coatings[id] then return 4, 2, 0 end
 	if class == CLASS.Reagent or (class == CLASS.Miscellaneous and sub == MISC.Reagent) then return 4, 3, 0 end
 	if class == CLASS.Consumable then return 3, USED[sub] or (OTHER + sub), 0 end
 	return 5, REST[class] or (OTHER + class), sub
 end
 
--- By type: a place carries where it stands, its name and its item from the third field on, then its count.
+-- By type. A place carries its sort position, name and item from the third field on, then its count.
 local function ByType(a, b)
 	for field = 3, 7 do
 		if a[field] ~= b[field] then return a[field] < b[field] end
@@ -158,7 +149,6 @@ function Order.Places(bags, sizes)
 			for _, place in ipairs(bare) do ranked[#ranked + 1] = place end
 			return ranked
 		end
-		-- Backward: the sort ends in the last slot, and the empty slots lead as the game fills them.
 		for index = #ranked, 1, -1 do bare[#bare + 1] = ranked[index] end
 		return bare
 	end
@@ -184,7 +174,6 @@ function Order.Set(kind, reversed)
 	if ns.Window then ns.Window.Refresh() end
 end
 
--- The sort in use: its kind, whether it is reversed, and its name. Nil in bag order.
 function Order.Now()
 	local kind = Kind()
 	if not kind then return nil end
@@ -192,8 +181,7 @@ function Order.Now()
 	return kind, reversed, KINDS[kind][reversed].name
 end
 
--- The sort button's menu. Every sort is a row, one for each direction, and a click sorts once. The row a left
--- click on the button runs is the main action. The sort in use says "now".
+-- One row per sort and direction. A click sorts once. The row a left click on the button runs is the main one.
 local WAYS = { false, true }
 function Order.Write(root)
 	local now, way = Order.Now()
@@ -224,11 +212,7 @@ function Order.Priced()
 	if ns.Window then ns.Window.Refresh() end
 end
 
--- Ages
-
--- itemID -> how many are in the bags, from the last scan (Scan.lua).
--- Each bag's counts by item, kept while the scan keeps its list: a scan reads again only the bags that
--- changed (a new list for each), so a loot counts one bag, not every slot of every bag.
+-- itemID -> count in the bags at the last scan. Counts are cached per bag list, so looting recounts one bag.
 local counted = setmetatable({}, { __mode = "k" })   -- a bag's slot list -> { [item ID] = count }
 
 local function Counts(list)
@@ -260,7 +244,7 @@ local function Track()
 	if not (c and c.bags and c.bags[FIRST]) then return end
 	local age, now = c.age, ns.Now()
 	if not age then
-		-- The first time, everything was here already.
+		-- The first time, everything counts as already here.
 		age, now = {}, 0
 		c.age = age
 	end
@@ -288,10 +272,10 @@ function T:Sort(order, reversed)
 end
 
 function Order.Init()
-	T.db.latest = nil   -- kept by an older version; nothing reads it
+	T.db.latest = nil   -- saved by an older version. Nothing reads it.
 	local c = Store.Me()
 	if c and not c.age then Track() end
-	-- The scan made at login is not compared: only what arrives while you play is new.
+	-- The scan made at login isn't compared. Only what arrives while you play is new.
 	Shy:On("SHY_BAGS_SCANNED", function(guid, source)
 		if source == "bags" and guid == Store.Guid() then Track() end
 	end)

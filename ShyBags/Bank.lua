@@ -1,13 +1,10 @@
 -- The bank at a banker, shown in the ShyBags window while BankFrame is reparented out of sight.
--- BankFrame must stay shown during a visit: GetActiveBankType reads IsShown to make a right-click a deposit.
--- Reparented, it never runs OnShow/OnHide, so the visit is opened and ended (C_Bank.CloseBankFrame) here.
--- Its UIPanel "area" is removed while hidden so it holds no place among the side-by-side panels.
--- Without an area nothing places it, yet Blizzard's bag layout reads its right edge while it is shown:
--- it is given a point left of the screen, so it has an edge and the bags give it no room.
--- Every tab, the first (Bank.Fresh) and each bag slot after it, is bought through
--- BankPanelPurchaseButtonScriptTemplate, which asks with the game's own prompt; never by our code.
---   Bank.OnSlots(fn)   during a visit: a bag slot was bought or a bag put in or taken out, or your gold changed
---                      (what the next slot costs may now be within reach)
+-- BankFrame stays shown during a visit: GetActiveBankType reads IsShown to make a right-click a deposit.
+-- Reparented, it runs no OnShow/OnHide, so the visit is opened and closed (C_Bank.CloseBankFrame) here.
+-- Its UIPanel area is removed while hidden. Blizzard's bag layout still reads its right edge, so it is
+-- anchored left of the screen and the bags give it no room.
+-- Tabs are bought only through BankPanelPurchaseButtonScriptTemplate, which shows the game's own prompt.
+--   Bank.OnSlots(fn)   during a visit: a bag slot was bought, a bag moved, or your gold changed
 
 local ADDON, ns = ...
 
@@ -25,7 +22,7 @@ local opened = false   -- we opened the window for the visit
 local listeners = {}
 local watchers = {}    -- Bank.OnSlots
 
--- Only between visits.
+-- Only runs between visits.
 local function Apply()
 	local should = ns.Takeover.IsOn()
 	if should == away or open or BankFrame:IsShown() then return end
@@ -61,7 +58,7 @@ function Bank.Fresh()
 	return live and C_Bank.FetchNumPurchasedBankTabs(CHARACTER) == 0
 end
 
--- The bag slots: { slot, bought, icon, quality, locked } for each, its bag's while one is in it.
+-- Returns { slot, bought, icon, quality, locked } for each bag slot.
 function Bank.Sockets()
 	local list = {}
 	local bought = C_Bank.FetchNumPurchasedBankTabs(CHARACTER)
@@ -74,7 +71,7 @@ function Bank.Sockets()
 	return list
 end
 
--- One call for a bag slot: it picks its bag up, puts the bag you hold in, or swaps the two.
+-- One call for a bag slot. It picks its bag up, puts the bag you hold in, or swaps the two.
 function Bank.Take(slot)
 	C_Container.PickupContainerItem(SOCKETS, slot)
 end
@@ -86,8 +83,7 @@ function Bank.Next()
 	return data.tabCost, data.canAfford
 end
 
--- The game's template for an addon's purchase button: its click opens the game's own prompt, with the price,
--- for the next tab of the bank its attribute names. Never give it an OnClick of ours.
+-- Its click shows the game's own price prompt for the tab its attribute names. Never give it an OnClick of ours.
 Bank.PURCHASE = "BankPanelPurchaseButtonScriptTemplate"
 
 function Bank.Arm(button)

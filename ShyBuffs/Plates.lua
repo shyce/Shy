@@ -1,27 +1,18 @@
--- Buffs and debuffs on ShyFrames' unit frames, standing over each one's top edge with nothing round them: a small gap
--- apart, and that gap over the frame's line.
+-- Buffs and debuffs on ShyFrames' unit frames, over each frame's top edge.
 --
---   you         your debuffs, then your short buffs (a heal over time, a shield): what a fight puts on you
---   target      as the game orders them: its buffs (half a row at most), then every debuff on it, yours first (a hair of your
---               color under each), everyone's with its time: a raid boss's whole set, so a raid leader sees what is up
---               and a warlock whose curse is on
+--   you         your debuffs, then your short buffs (a heal over time, a shield)
+--   target      its buffs (half a row at most), then every debuff on it, yours first
 --   party       debuffs on the cell, then its buffs, up to the reminders at the cell's other end
---   focus       the target's row again, smaller and in one line: by default only what you put on it
+--   focus       the target's row again, smaller and on one line
 --
--- A row is yours to shape (T.db.rows): whose debuffs lead, how many, its buffs, its size, and which spells never
--- show (Never.lua). All of it is told to the game's container as groups and filters, so it holds in a fight too.
--- What the game lets a filter do: a kind of debuff or buff (magic, curse...), yours or not, and a count, anywhere.
--- A spell by name only where the game hands spells over: buffs on you and your group, debuffs on what you can
--- attack. A debuff on you or a buff on an enemy can't be picked out by spell in a fight, so it stays.
+-- Each row is set in T.db.rows and passed to the game's container as groups and filters, so it holds in combat.
+-- Filters can always match an aura type, yours or not, and a count. Matching by spell only works where the game
+-- exposes spells: buffs on you and your group, debuffs on enemies.
 --
--- Each frame's row grows from its portrait's end (ShyFrames' T:IconStart): yours from the left, your target's from
--- the right, so the pair mirrors. Past a round portrait it starts after the circle, on the housing's top edge.
---
--- A plate's icons stand in two rows at most, a party cell's in one: the room ShyFrames makes over each (T:Riser),
--- with the party's row, the target's target or the cooldown manager above it. One pitch for every icon. Each group's
--- cap is what its rows hold after the groups before it (`caps`), so nothing ever passes the room: the order of the
--- groups says what goes first, and your own auras come first within each (the game's order).
--- Each row is one container, a child of its secure button: it shows, hides, scales and fades with it.
+-- Each row grows from the portrait end of its frame (ShyFrames' T:IconStart), in the space ShyFrames leaves above it
+-- (T:Riser): two rows at most, one on a party cell. Each group's cap is the room the groups before it left (`caps`),
+-- so nothing overflows. Each row is one container, a child of its secure button, so it shows, hides, scales and
+-- fades with it.
 
 local ADDON, ns = ...
 local T, K, Learn = ns.T, ns.Kit, ns.Learn
@@ -30,32 +21,30 @@ local P = {}
 ns.Plates = P
 
 local GAP = 2
-local MINE = 5             -- your own debuffs on your target at most
-local SHORT = 5            -- your short buffs on your frame at most
-local HARM_CELL = 3        -- a party member's debuffs at most
-local LEVEL = 8            -- a container over its frame's own art, marks and words (seven over the frame)
--- An icon's size against the frames' own. A large one takes the room of two rows: it stands in one.
+local MINE = 5             -- max of your own debuffs on your target
+local SHORT = 5            -- max short buffs on your frame
+local HARM_CELL = 3        -- max debuffs on a party cell
+local LEVEL = 8            -- container frame level over the frame's art, marks and text (which sit at +7)
+-- Icon size relative to the frames. Large takes the space of two rows and fills it with one.
 local SIZES = { small = 0.8, normal = 1, large = 1.5 }
-local MAGIC = { Magic = true }                                              -- a buff that can be taken off
-local TYPED = { Magic = true, Curse = true, Disease = true, Poison = true } -- a debuff someone can take off
+local MAGIC = { Magic = true }                                              -- a buff that can be dispelled
+local TYPED = { Magic = true, Curse = true, Disease = true, Poison = true } -- a debuff someone can remove
 local NONE = {}
 
 local rows = {}          -- unit -> { button, room, list = { { c, rows, line(), caps(cols) }, ... } }
-local bands = {}           -- unit -> a frame of ours over the rows' place: a container's size is kept from us
-local room = {}            -- unit -> what stands at the row's far end (the reminders' tray), its width
+local bands = {}           -- unit -> our own frame over the rows' area, since a container's size is hidden from us
+local room = {}            -- unit -> what sits at the row's far end (the reminders' tray), by width
 local frames               -- ShyFrames
 
--- How many icons a line `line` long holds.
 local function Fit(line, size)
 	return math.max(1, math.floor((line + GAP) / (size + GAP)))
 end
 
--- A row's line for `cols` icons, exactly: the next one wraps.
+-- The exact line length for `cols` icons, so the next one wraps.
 local function Long(cols, size)
 	return cols * (size + GAP) - GAP
 end
 
--- The room a frame's icons have over it.
 local function Room(r, lift, lines)
 	return lift + r.foot + lines * r.size + (lines - 1) * GAP + r.pad
 end
@@ -68,22 +57,22 @@ local function Stand(button, side, line)
 	return c
 end
 
--- A group of a row, at one pitch with the group before it; on to the next row inside the room (its cap keeps it).
+-- One group of a row. Its cap keeps it inside the row's space when it wraps.
 local function Group(r, spec)
 	spec.size, spec.gap, spec.after, spec.line = r.size, GAP, 0, GAP
 	return K.Group(spec)
 end
 
--- Where a frame's row starts: the side it grows from, how far in, and how far down the frame's housing stands
--- (ShyFrames' T:IconStart; the left, the plate's own ends and no drop where it can't tell).
+-- Where a frame's row starts: the side it grows from, how far in, and how far down the housing sits
+-- (ShyFrames' T:IconStart). Falls back to the left, the frame's ends and no drop when it can't tell.
 local function Start(kind, r)
 	local side, past, drop = "LEFT", 0, 0
 	if frames.IconStart then side, past, drop = frames:IconStart(kind) end
 	return side, past > 0 and past + GAP or r.ends, drop
 end
 
--- A row: its container, how many rows it may take, its line's room (`line()`, from where it starts), and each group's
--- cap for so many icons a row (`caps(cols)`). It stands `lift` over the frame's line.
+-- A row: its container, how many rows it may take, its line length (`line()`, from where it starts), and each
+-- group's cap at so many icons per row (`caps(cols)`). It sits `lift` above the frame's line.
 local function Row(button, r, kind, lift, lines, line, caps)
 	local side, inset, drop = Start(kind, r)
 	local row = { rows = lines, line = line, caps = caps, side = side, inset = inset, rise = lift, lift = lift - drop,
@@ -93,8 +82,8 @@ local function Row(button, r, kind, lift, lines, line, caps)
 	return row
 end
 
--- A row's icons `foot` over its frame's line, from the corner it starts at, on whole pixels. (A container laid
--- bigger or smaller counts its place in its own units.)
+-- Places a row's icons `foot` above its frame's line, from its starting corner, on whole pixels. A scaled container
+-- measures its position in its own units.
 local function Seat(button, r, row)
 	local right = row.side == "RIGHT"
 	local inset = K.Whole(button, row.inset) / row.scale
@@ -102,7 +91,7 @@ local function Seat(button, r, row)
 		K.Whole(button, row.lift + r.foot) / row.scale)
 end
 
--- How a kind of row is shaped (T.db.rows), and the size and lines that gives it.
+-- How a kind of row is shaped (T.db.rows), and the size and line count that gives it.
 local function Shape(kind)
 	return T.db.rows[kind] or NONE
 end
@@ -115,9 +104,8 @@ end
 
 local BUILD = {}
 
--- Your debuffs a row, your short buffs after them.
 function BUILD.player(unit, button, r)
-	-- (Each row's room fills the same table again: it is asked at every fit.)
+	-- Each fit refills the same table, since it's asked every time.
 	local caps = {}
 	local row = Row(button, r, "player", 0, r.lines, function(row) return button:GetWidth() - row.inset - r.ends end, function(cols)
 		caps.harm, caps.short = cols, math.min(SHORT, (r.lines - 1) * cols)
@@ -133,19 +121,16 @@ function BUILD.player(unit, button, r)
 	return { room = Room(r, 0, r.lines), list = { row } }
 end
 
--- Someone you aim at, your target or your focus. As the game orders them: its buffs, half a row at most, then its
--- debuffs through the rest. Whose debuffs: yours first then everyone's ("mine"), yours alone ("only"), or all as
--- they come ("all"). A group that isn't wanted is switched off, never left with no room.
+-- Your target's or focus's row. An unwanted group is switched off, never left with zero room.
 local function Aimed(kind)
 	return function(unit, button, r)
-		-- Combo points have the edge itself on a rogue's or a druid's target: the rows stand on their housing.
+		-- On a rogue's or druid's target the combo points take the frame's edge, so the rows sit on their housing.
 		local lift = kind == "target" and r.stacked and r.combo or 0
 		local caps = {}
 		local row = Row(button, r, kind, lift, r.lines, function(row) return button:GetWidth() - row.inset - r.ends end,
 			function(cols, row)
 				local shape = Shape(kind)
 				local room = row.lines * cols
-				-- (Half a row of buffs at most: the rest of the room is the debuffs'.)
 				local buffs = shape.buffs ~= "off" and math.floor(cols / 2) or 0
 				local most = math.min(shape.most or room, room - buffs)
 				local lead = shape.lead or "mine"
@@ -158,14 +143,13 @@ local function Aimed(kind)
 		K.AddGroup(row.c, "buffs", "HELPFUL", Group(r, { most = math.max(1, most.buffs) }))
 		K.AddGroup(row.c, "mine", "HARMFUL|PLAYER", Group(r, { most = math.max(1, most.mine), time = "in", harm = true, mine = true }))
 		K.AddGroup(row.c, "theirs", "HARMFUL|!PLAYER", Group(r, { most = math.max(1, most.theirs), time = "in", harm = true }))
-		-- (Everyone's as they come is a group of its own, made the first time it's asked for: Dress.)
+		-- "All in order" is its own group, built the first time it's needed (Dress).
 		Seat(button, r, row)
 		return { room = Room(r, lift, r.lines), list = { row } }
 	end
 end
 BUILD.target, BUILD.focus = Aimed("target"), Aimed("focus")
 
--- Debuffs, then buffs, in one row up to the reminders at the cell's other end.
 function BUILD.party(unit, button, r)
 	local caps = {}
 	local row = Row(button, r, "party", 0, 1, function(row)
@@ -183,13 +167,12 @@ function BUILD.party(unit, button, r)
 	return { room = Room(r, 0, 1), list = { row } }
 end
 
--- A frame's row, made. Each group of it has the game make ten icons at once, so a frame's row is made when the frame
--- first needs it: at login for the frames the first screen shows, else as one of them comes (SHY_PLATE) or in its
--- turn after the frames (ShyFrames' T:Later), whichever is first. Out of a fight only, as everything that tells a
--- container anything.
+-- Each group makes the game create ten icons at once, so a row is built when its frame first needs it: at login
+-- for frames on the first screen, else on SHY_PLATE or in its turn after the frames (ShyFrames' T:Later).
+-- Out of combat only, like anything that configures a container.
 local waiting = {}   -- unit -> { kind, button }: rows not made yet
 local built = false
-local Fitted         -- (below: every row fitted to its frame, watched or not, and the test party's drawn)
+local Fitted         -- defined below: fits every row to its frame, shown or not, and draws the test party
 
 local function Make(unit, kind, button, r)
 	local made = BUILD[kind](unit, button, r)
@@ -201,7 +184,7 @@ local function Make(unit, kind, button, r)
 	P.Band(unit, made.list[1].lift - made.list[1].rise)
 end
 
--- The rows still waiting made: `unit`'s, every one of `kind`'s, or all. Then all are fitted together. Out of a fight.
+-- Builds the rows still waiting: `unit`'s, every one of `kind`, or all. Then fits them all together. Out of combat.
 local function Grow(unit, kind)
 	if not next(waiting) or not ns.Free() then return end
 	local r = frames:Riser()
@@ -236,8 +219,8 @@ local function Build()
 	end)
 end
 
--- What a group lets through, told only when it changes: a kind of aura (`types`), never the spells on your list,
--- and for your short buffs their length.
+-- What a group lets through, only sent when it changes: a type of aura (`types`), never the spells on your list,
+-- and for your short buffs their duration.
 local function Filter(row, key, types, short)
 	local never = ns.Never and ns.Never.Set() or nil
 	local stamp = never and ns.Never.Stamp() or false
@@ -252,7 +235,6 @@ local function Filter(row, key, types, short)
 	K.Filters(row.c, key, { includeDispelTypes = types, excludeSpellIDs = never, maxDuration = short })
 end
 
--- A row's groups as its settings have them: which are on, and what each lets through.
 local function Dress(made, r)
 	local kind = made.kind
 	local shape = Shape(kind)
@@ -286,10 +268,8 @@ local function Dress(made, r)
 	end
 end
 
--- The test party's rows. A sample member has no auras for the game to draw: the row's own recipes (K.Maker) are run
--- on buttons of ours (the grid's stand-ins, Grid.lua) and told what a member would carry, in the row's place, at its
--- pitch and size, as many as its room and its settings let through. Ours alone, children of the cell: gone with it.
--- By seat: debuffs (a kind each; one you can take off lights its kind), then buffs (one a heal over time).
+-- The test party's rows. Sample members have no auras for the game to draw, so the row's recipes (K.Maker) run on
+-- our own buttons (Grid.lua's stand-ins), parented to the cell.
 local EXAMPLE = {
 	{ harm = { { 2818, "Poison" } }, buffs = { 1243, 1126, 139 } },
 	{ buffs = { 1459, 1243 } },
@@ -297,8 +277,8 @@ local EXAMPLE = {
 	{ buffs = { 1126, 19740, 467 } },
 }
 
--- One stand-in laid `at` places along its example's row, made the first time with its group's recipe (a debuff's:
--- `harm`). The example's corner and way (`right`) and the row's pitch are the caller's.
+-- Places one stand-in `at` slots along its example's row, built the first time with its group's recipe (`harm` for
+-- a debuff). The caller passes the corner, direction (`right`) and the row's spacing.
 local function Lay(ex, list, i, harm, size, picture, kind, corner, right, at)
 	local b = list[i]
 	if not b then
@@ -335,11 +315,11 @@ local function Examples()
 			local corner = right and "BOTTOMRIGHT" or "BOTTOMLEFT"
 			ex:SetScale(row.scale)
 			ex:ClearAllPoints()
-			-- (Where the row's first icon stands, from the frame: the game lays its aura row out itself and lets
-			-- nothing of ours hang from it.)
+			-- Where the row's first icon sits relative to the frame. The game lays out its aura row
+			-- itself and won't let us anchor anything to it.
 			local at = K.Plans()[row.c].at
 			ex:SetPoint(corner, at.frame, at.corner, at.x, at.y)
-			-- (Debuffs first, up to their cap; one you can't take off stays away while the row keeps only those.)
+			-- Debuffs first, up to their cap. One you can't remove stays out while the row only keeps removable ones.
 			local caps, at = row.caps(row.cols), 0
 			local laid = 0
 			for _, def in ipairs(plan.harm or NONE) do
@@ -369,13 +349,13 @@ local function Examples()
 end
 P.Examples = Examples
 
--- For tests: a test party member's stand-ins, { harm = { buttons }, buffs = { buttons } } on a frame shown while they stand.
+-- For tests: a test party member's stand-ins, { harm = { buttons }, buffs = { buttons } }, on a frame shown while
+-- they're up.
 function P.Example(unit)
 	if waiting[unit] then Grow(unit) end
 	return rows[unit] and rows[unit].example
 end
 
--- Each row fitted to its frame as it stands now: where it starts, its size, its line, its caps, its housings.
 local function Refit()
 	if not next(rows) then return end
 	local r = frames:Riser()
@@ -393,7 +373,7 @@ local function Refit()
 				row.cols = cols
 				K.Line(row.c, Long(cols, r.size))
 				for key, most in pairs(row.caps(cols, row)) do
-					-- (A group with no room is switched off by Dress: the game is never told "none".)
+					-- A group with no room gets switched off by Dress. The game is never told "none".
 					row.none[key] = most <= 0 or nil
 					if key ~= "all" or row.all then K.Most(row.c, key, math.max(1, most)) end
 				end
@@ -405,7 +385,6 @@ local function Refit()
 	Examples()
 end
 
--- The unit whose rows the mouse is over.
 function P.Under()
 	if not P.On() then return nil end
 	for unit, band in pairs(bands) do
@@ -416,7 +395,7 @@ function P.Under()
 	end
 end
 
--- The frame over a unit's rows (the mouse's), and, with `y`, laid that far up from its frame's top.
+-- The frame over a unit's rows (for the mouse). With `y`, placed that far above its frame's top.
 function P.Band(unit, y)
 	local band = bands[unit]
 	if band and y and band.y ~= y then
@@ -430,18 +409,17 @@ function P.Band(unit, y)
 end
 
 -- A unit's rows: { { c, cols, rows, side, inset, lift }, ... }, for tests and the tooltip.
--- (A row still waiting its turn is made for whoever asks, out of a fight.)
+-- A row still waiting its turn is built for whoever asks, out of combat.
 function P.Rows(unit)
 	if waiting[unit] then Grow(unit) end
 	return rows[unit] and rows[unit].list
 end
 
--- Whether the unit frames carry buffs and debuffs: ShyFrames is there, and the setting is on.
 function P.On()
 	return frames ~= nil and T.db.frames
 end
 
--- Something `width` wide stands at the far end of `unit`'s row (0: nothing): the row stops short of it.
+-- Something `width` wide sits at the far end of `unit`'s row (0 for nothing), so the row stops short of it.
 function P.Room(unit, width)
 	if (room[unit] or 0) == width then return end
 	room[unit] = width
@@ -450,7 +428,7 @@ end
 
 function Fitted()
 	Refit()
-	-- A cell of the healing grid carries its marks inside it (Grid.lua): no row over it.
+	-- A healing grid cell shows its marks inside it (Grid.lua), so no row goes over it.
 	local grid = ns.Grid ~= nil and ns.Grid.On()
 	for unit, made in pairs(rows) do
 		local on = T.db.frames and not (grid and made.kind == "party")
@@ -469,7 +447,7 @@ function P.Apply()
 	Shy:Fire("SHY_BUFFS_ROWS")
 end
 
--- A row whose unit became someone else: the game refreshes on aura events, not on this.
+-- A row whose unit is someone else now. The game refreshes on aura events, not on this.
 local function Refresh(prefix)
 	for unit, made in pairs(rows) do
 		if unit:find(prefix, 1, true) == 1 then
@@ -490,14 +468,11 @@ function P.Start()
 	events:RegisterEvent("PLAYER_FOCUS_CHANGED")
 	events:SetScript("OnEvent", function(_, event)
 		Refresh(event == "PLAYER_TARGET_CHANGED" and "target" or event == "PLAYER_FOCUS_CHANGED" and "focus" or "party")
-		-- (A seat the test party held may be someone's now, or free again.)
+		-- A seat the test party held may belong to a real player now, or be empty.
 		if event == "GROUP_ROSTER_UPDATE" then Examples() end
 	end)
-	-- Your "Never show" list changed: every row takes it.
 	Shy:On("SHY_BUFFS_NEVER", function() ns.WhenFree("plates-fit", Refit) end)
-	-- ShyFrames sized its frames again (a layout's party cells are narrower or wider), or laid them out again (a round
-	-- portrait came or went: where each row starts).
-	-- (The two come together as the party is laid: fitted once, at the next frame.)
+	-- SHY_FRAMES_FIT and SHY_FRAMES fire together when the party is laid out, so we fit once, on the next frame.
 	local due = false
 	local function Due()
 		due = false
@@ -510,7 +485,6 @@ function P.Start()
 	end
 	Shy:On("SHY_FRAMES_FIT", Soon)
 	Shy:On("SHY_FRAMES", Soon)
-	-- One of the frames came on screen: its kind's rows still waiting are made now (the frame shows them at once).
 	Shy:On("SHY_PLATE", function(kind, shown)
 		if shown and waiting and next(waiting) then ns.WhenFree("plates grow " .. kind, function() Grow(nil, kind) end) end
 	end)

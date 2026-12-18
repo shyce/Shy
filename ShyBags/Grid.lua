@@ -1,28 +1,21 @@
--- A grid of slots: live (following the game's bags) or stored (showing saved slot strings).
+-- A grid of slots, either live (following the game's bags) or stored (showing saved slot strings).
 --   grid:SetBags({ 0, 1, ... })                    live
 --   grid:SetLists({ slots, ... }, guid, source)    stored
---   grid.columns / grid.rows fix the shape (set before either); grid.least is a minimum row count
---   grid.prefer is the column count the player chose: kept within what the slots allow (Grid.Columns).
---     When it alone changes, the slots slide to their new places and nothing is read again (grid:Lay).
---   grid:Morph(from, to, f) draws the slots a share f of the way between two column counts.
---   grid.order(bags, sizes) returns every slot as { bag, slot } in layout order; grid.sort names that order.
---     A special bag's slots (herbs, souls, arrows, the reagent bag...) are framed and welled in their kind's
---     color (BagBar.Kind). With grid.apart they stand after the ordinary ones whatever the order, a run for
---     each kind on rows of its own under the kind's name; without it they stand in with the rest. The key
---     ring's keys are a run of their own either way, the last one: a key is never in with your items.
---     The order is read only on Build, so slots don't move under the mouse; grid:Settled() is false once
---     a fresh Build would lay them out differently.
+--   grid.columns / grid.rows fix the shape (set before either). grid.least is a minimum row count
+--   grid.prefer is the column count the player chose, kept within Grid.Columns. Changing only it slides the
+--     slots (grid:Lay) and reads nothing again.
+--   grid:Morph(from, to, f) draws the slots a fraction f of the way between two column counts.
+--   grid.order(bags, sizes) returns every slot as { bag, slot } in layout order. grid.sort names that order.
+--     With grid.apart, special bags' slots follow the rest in a run per kind. The keys are always the last run.
+--     The order is read only on Build, so slots don't move under the mouse. grid:Settled() turns false once
+--     a new Build would lay them out differently.
 --   grid:Filter(test), grid:Room() (free, total), grid:Shape() (columns, rows), grid.onChange
---   grid:Down(columns) the rows the slots take that many across; grid.gap the room the runs' names take,
---     over the rows' own height
--- A live slot is the game's own button (Tile.lua). Every slot of every bag has one of its own for good
--- (grid.where), made, told its bag and place and seated out of a fight: at login and whenever a bag changes
--- size, shown or not. So a fight finds the window whole and only paints. A fight never makes, moves, shows,
--- hides or retargets a slot (doing any of it then taints the click or clears the button off the window):
--- a new bag's slots, another order, a slide or a dragged edge that a fight interrupts wait where they are,
--- and the layout catches up once the fight ends (grid.pending, PLAYER_REGEN_ENABLED).
--- Shown, a live grid follows every bag event and paints the slots that changed; closed, it only keeps its
--- seats (a bag put on or taken off), so nothing is read for a window nobody sees.
+--   grid:Down(columns) the rows the slots take at that many columns. grid.gap is the height the run names
+--     add on top of the rows
+-- A live slot is the game's own button (Tile.lua), one per bag slot for good (grid.where). It's made, assigned and
+-- seated out of combat only. Doing any of that in combat taints the click or clears it off the window, so combat
+-- only paints. What combat stopped catches up on PLAYER_REGEN_ENABLED (grid.pending).
+-- While closed, a live grid only keeps its seats, so nothing is read for a window nobody sees.
 
 local ADDON, ns = ...
 local Tile = ns.Tile
@@ -34,7 +27,7 @@ ns.Grid = Grid
 local KEYS = Enum.BagIndex.Keyring
 local STEP = Tile.SIZE + Tile.GAP
 local MOST, LEAST = 10, 4   -- most columns; fewest columns, and rows filled before widening
-local CAPTION = 14          -- room over a run that stands apart, for its name
+local CAPTION = 14          -- height above a separate run, for its name
 Grid.SLIDE = 0.16           -- seconds a slot takes to slide to a new place as the grid is reshaped
 Grid.CAPTION = CAPTION
 
@@ -44,17 +37,16 @@ local function Key(bag, slot)
 	return bag * 1000 + slot
 end
 
--- GetKeyRingSize is the key ring's used length, not its mostly empty capacity. Nil when the count
--- can't be read (a secret, or a bank tab asked away from the banker), so that is never taken for an
--- empty bag.
+-- GetKeyRingSize is the key ring's used length, not its mostly empty capacity. Returns nil when the count
+-- can't be read (a secret value, or a bank tab asked for away from the banker). So it's never mistaken for
+-- an empty bag.
 local function Size(bag)
 	local ok, n = pcall(bag == KEYS and GetKeyRingSize or C_Container.GetContainerNumSlots, bag)
 	if not ok or type(n) ~= "number" or issecretvalue(n) then return nil end
 	return n
 end
 
--- Layout key: bags, shape and sort; and the same without the column count the player chose, which alone
--- moves the slots without changing what any of them holds.
+-- Layout keys. Held covers bags, shape and sort. Asked adds the chosen column count, which only moves slots.
 local function Held(self)
 	return table.concat(self.bags or {}, ",") .. "|" .. tostring(self.rows) .. "|" .. tostring(self.columns) .. "|" .. tostring(self.sort)
 		.. "|" .. tostring(self.apart)
@@ -64,14 +56,14 @@ local function Asked(self)
 	return Held(self) .. "|" .. tostring(self.prefer)
 end
 
--- Work a fight stopped: done once it ends.
+-- Queues work that combat stopped. It runs once combat ends.
 local function Queue(self)
 	self.pending = true
 	self:RegisterEvent("PLAYER_REGEN_ENABLED")
 end
 
--- True while a live slot must not be made, moved, shown, hidden or told its bag. Doing any of it in a
--- fight clears it off the window for the rest of the fight, or taints its click.
+-- True while a live slot must not be made, moved, shown, hidden or assigned its bag. Doing any of that in combat
+-- clears it off the window for the rest of combat, or taints its click.
 local function Frozen(self)
 	return self.live and InCombatLockdown()
 end
@@ -105,13 +97,13 @@ function Methods:SetLists(lists, guid, source)
 	end
 end
 
--- The fewest and the most columns n slots may be laid in: the title and footer need LEAST columns, and
--- LEAST rows are filled before a grid widens, so the widest shape is LEAST rows tall.
+-- The fewest and most columns n slots may use. The title and footer need LEAST columns. LEAST rows are filled
+-- before a grid widens, so the widest shape is LEAST rows tall.
 function Grid.Columns(n)
 	return LEAST, math.max(LEAST, math.ceil(n / LEAST))
 end
 
--- The rows n slots take with `columns` across: a run that stands apart starts a row of its own.
+-- The rows n slots take with `columns` across. A separate run starts a row of its own.
 local function Down(self, n, columns)
 	local spans, rows = self.spans, 0
 	if spans and #spans > 1 then
@@ -124,7 +116,7 @@ end
 
 local function Fit(self, n)
 	local columns, rows
-	-- (The key ring's slots don't count toward how wide the bags are: its run only adds rows under them.)
+	-- The key ring's slots don't count toward the bags' width. Its run only adds rows under them.
 	local body = n - (self.sizes and self.sizes[KEYS] or 0)
 	if self.columns then
 		columns = self.columns
@@ -134,20 +126,19 @@ local function Fit(self, n)
 		local least, most = Grid.Columns(body)
 		columns = math.max(least, math.min(most, self.prefer))
 	else
-		-- The title and footer need at least LEAST columns.
 		columns = math.max(LEAST, math.min(MOST, math.ceil(body / LEAST)))
 	end
 	rows = self.rows or Down(self, n, columns)
 	return columns, rows
 end
 
--- Columns, rows for n slots: by itself, or as near `prefer` columns as n slots allow.
+-- Returns columns and rows for n slots: on its own, or as close to `prefer` columns as n slots allow.
 function Grid.Fit(n, prefer)
 	return Fit({ prefer = prefer }, n)
 end
 
--- Where each slot stands is kept here by its number, not on the slot (a live one is the game's button):
--- { x, y } its place, and while it slides { fromX, fromY } where it left from and { nowX, nowY }.
+-- Each slot's position is kept here by its index, not on the slot (a live one is the game's button).
+-- { x, y } is its place. While it slides, { fromX, fromY } is where it started and { nowX, nowY } where it is.
 local function Put(self, tile, x, y)
 	if Frozen(self) then return end
 	tile:SetPoint("TOPLEFT", self, "TOPLEFT", x, -y)
@@ -172,8 +163,7 @@ local function Place(self, tile, n, columns, slide)
 	PlaceAt(self, tile, n, (cell % columns) * STEP, math.floor(cell / columns) * STEP, slide)
 end
 
--- The name over a run that stands apart, in its kind's color, and a rule on to the grid's right edge.
--- Made as they are needed and kept. y: the middle of its line, down from the grid's top.
+-- The name over a separate run. Made as needed and kept. y is the middle of its line, measured down from the top.
 local function Caption(self, k, span, y)
 	self.heads = self.heads or {}
 	local head = self.heads[k]
@@ -206,9 +196,7 @@ local function HideCaptions(self, from)
 	end
 end
 
--- Every slot to its place, `columns` across and `rows` down, from the top left: a short row is the last
--- one. A run that stands apart starts a row of its own, under its name. Keeps the room the names take
--- (grid.gap).
+-- Puts every slot in place from the top left. A separate run starts its own row under its name. Sets grid.gap.
 local function Stand(self, columns, rows, slide)
 	local spans = self.spans
 	local runs = spans and #spans or 1
@@ -231,11 +219,11 @@ local function Stand(self, columns, rows, slide)
 	self.gap = gap
 end
 
--- Every slot in its place at once, whatever was sliding.
+-- Puts every slot in place at once, ending any slide.
 local function Arrive(self)
 	self:SetScript("OnUpdate", nil)
 	if not self.sliding then return end
-	-- Still on the way when a fight starts: leave every button where it is. Snapping it now clears it.
+	-- Still sliding when combat starts, so leave every button where it is. Snapping it now would clear it.
 	if Frozen(self) then
 		self.sliding = nil
 		self:UnregisterEvent("PLAYER_REGEN_DISABLED")
@@ -265,7 +253,7 @@ local function Slide(self, elapsed)
 	end
 	self.sliding = t
 	local left = 1 - t
-	local eased = 1 - left * left * left   -- quick away, soft to rest
+	local eased = 1 - left * left * left   -- fast start, soft landing
 	for n = 1, self.count do
 		local at = self.at[n]
 		if at and at.fromX then
@@ -275,7 +263,7 @@ local function Slide(self, elapsed)
 	end
 end
 
--- The same slots in another shape: each slides to its new place. Nothing is read or painted again.
+-- The same slots in another shape. Each slides to its new place. Nothing is read or painted again.
 function Methods:Lay(slide)
 	if Frozen(self) then
 		Queue(self)
@@ -286,7 +274,7 @@ function Methods:Lay(slide)
 	Stand(self, columns, rows, slide)
 	self.across, self.down = columns, rows
 	self:SetSize(columns * STEP - Tile.GAP, rows * STEP - Tile.GAP + self.gap)
-	-- A live slot is the game's button and can't be moved in a fight: a slide stops where it is.
+	-- A live slot is the game's button and can't move in combat. A slide stops where it is.
 	if slide and not InCombatLockdown() then
 		if self.live and not self.sliding then self:RegisterEvent("PLAYER_REGEN_DISABLED") end
 		self.sliding = 0
@@ -297,8 +285,8 @@ function Methods:Lay(slide)
 	end
 end
 
--- Between two shapes: every slot a share `f` of the way from its place with `from` columns to its place
--- with `to`. The mouse drives it as the window's edge is dragged; nothing is read or painted.
+-- Draws each slot a fraction `f` of the way from its place at `from` columns to its place at `to`. A dragged edge
+-- drives it. Nothing is read or painted.
 function Methods:Morph(from, to, f)
 	if Frozen(self) then return end
 	Arrive(self)
@@ -332,10 +320,9 @@ function Methods:Down(columns)
 	return Down(self, self.count, columns)
 end
 
--- Seating: a button of its own for every slot the bags have, kept for good (a slot gone keeps its button
--- aside, hidden, for its return). Follows the bags out of a fight; in one it stands as it was, and the
--- fight's end seats what it missed. Returns the slots seated and whether the seating changed; nil when
--- the bags can't be read, or nothing was ever seated and a fight is on.
+-- Gives every bag slot a button of its own, kept for good. A gone slot's button waits aside, hidden. Only out of
+-- combat. The end of combat seats what it missed. Returns the slots seated and whether the seating changed, or nil
+-- when the bags can't be read, or when nothing was ever seated and combat is on.
 local function Seat(self)
 	local sizes, total = {}, 0
 	for _, bag in ipairs(self.bags) do
@@ -386,8 +373,9 @@ local function Seat(self)
 	return total, true
 end
 
--- Made ahead, out of a fight: a button for each slot of these bags that has none, kept aside until it is seated. At
--- most `most` of them, and none once debugprofilestop() reaches `stop`. True once every slot has one.
+-- Makes buttons ahead of time, out of combat: one for each slot of these bags that has none, kept aside until it's
+-- seated. At most `most` of them, and none once debugprofilestop() reaches `stop`. Returns true once every slot
+-- has one.
 function Methods:Ahead(bags, most, stop)
 	if InCombatLockdown() then return false end
 	local made = 0
@@ -407,9 +395,8 @@ function Methods:Ahead(bags, most, stop)
 	return true
 end
 
--- Special bags (herbs, souls, arrows, the reagent bag...) and the key ring: by bag, their kind's color as the
--- bag column shows it, its name and its name for several (BagBar.Kind); an ordinary bag has none.
--- A live grid only: a stored one can't be asked.
+-- Special bags and the key ring, by bag: { color, name, plural } (BagBar.Kind). Live grids only. A stored grid
+-- can't look these up.
 local function Kinds(self)
 	local kind = ns.BagBar and ns.BagBar.Kind
 	local colors, names, many = {}, {}, {}
@@ -418,7 +405,7 @@ local function Kinds(self)
 	return colors, names, many
 end
 
--- A kind's color as a slot's well: deep, so the item in it still reads (one table per color, kept).
+-- A kind's color as a slot's well. It's deep so the item still reads (one table per color, kept).
 local DEEP = 0.26
 local deep = {}
 local function Deep(color)
@@ -427,10 +414,10 @@ local function Deep(color)
 	return deep[color]
 end
 
--- The slots in the runs they are laid out in: the ordinary bags' first, then with grid.apart a run for each
--- kind of special bag in the order its first slot came, whatever the sort, and last the key ring's keys (apart
--- or not). Returns the list in that order and its runs, the ordinary one first: { first, count, name, color }.
--- Nothing to stand apart: the list as it came, and no runs. bagOf(entry) is an entry's bag.
+-- Splits the list into runs. Ordinary bags come first. With grid.apart, each special kind gets a run in the order
+-- its first slot came, whatever the sort. The keys come last either way. Returns the list in that order and its
+-- runs ({ first, count, name, color }, ordinary first). With nothing to separate, returns the list as it came and
+-- no runs. bagOf(entry) is an entry's bag.
 local function Runs(self, list, bagOf)
 	local colors, names, many = Kinds(self)
 	if not self.apart then names = { [KEYS] = names[KEYS] } end
@@ -456,7 +443,7 @@ local function Runs(self, list, bagOf)
 		end
 	end
 	if #runs == 0 then return list end
-	-- (The keys' run last, wherever a sort put its first key.)
+	-- The keys' run goes last, wherever a sort put its first key.
 	for at, run in ipairs(runs) do
 		if run.keys and at < #runs then
 			table.remove(runs, at)
@@ -472,7 +459,7 @@ local function Runs(self, list, bagOf)
 	return out, spans
 end
 
--- The runs in a word, to tell when they change though no slot moved (a bag swapped for one of another kind).
+-- The runs as a string, to tell when they change even though no slot moved (a bag swapped for another kind).
 local function Told(spans)
 	local out = ""
 	for _, span in ipairs(spans or {}) do out = out .. span.first .. ":" .. tostring(span.name) .. ";" end
@@ -482,9 +469,8 @@ end
 local function PlaceBag(place) return place[1] end
 local function TileBag(tile) return (Tile.At(tile)) end
 
--- The seated buttons in the order they are laid out, and their runs: the sort's order, else bag by bag,
--- the special bags' apart when asked (Runs). (A sort that misses a slot, or names one with no seat, falls
--- back to bag order.)
+-- The seated buttons in layout order, and their runs. A sort that misses a slot or names an unseated one falls
+-- back to bag order.
 local function Arrange(self)
 	local list
 	local places = self.order and self.order(self.bags, self.sizes)
@@ -516,7 +502,7 @@ local function SameOrder(self, list)
 	return true
 end
 
--- Stored slots: plain frames, one per saved slot string, made as they are needed.
+-- Stored slots: plain frames, one per saved slot string, made as needed.
 local function BuildStored(self)
 	local total = 0
 	for _, list in ipairs(self.lists or {}) do total = total + #list end
@@ -544,16 +530,14 @@ local function BuildStored(self)
 	self:Paint()
 end
 
--- Live slots: seated, put in order and laid out (out of a fight), then painted (while shown). In a fight
--- the buttons stand as they were, painted afresh; what the fight stopped is done once it ends.
+-- Out of combat, live slots are seated, ordered and laid out, then painted while shown. In combat they're only
+-- painted. The rest waits for combat to end.
 function Methods:Build()
 	if not self.live then return BuildStored(self) end
 	if not self.bags then return end
 	local total, reseated = Seat(self)
 	if total == nil then return end
 	if self.pending and Frozen(self) then
-		-- A fight has work waiting (a bag more or fewer than the seats were made for, another order): the slots
-		-- stand as they were, painted afresh, and the rest is done once it ends.
 		if self:IsVisible() then self:Paint() end
 		return
 	end
@@ -594,7 +578,6 @@ function Methods:Paint(only)
 	if self.onChange then self.onChange(self) end
 end
 
--- One slot painted again (a lock picked up or let go): the rest of its bag is as it was.
 function Methods:PaintOne(bag, slot)
 	local tile = self.where and self.where[Key(bag, slot)]
 	if not tile then return self:Paint({ [bag] = true }) end
@@ -625,14 +608,13 @@ function Methods:Filter(test)
 	self.hits = hits
 end
 
--- One bag's slots, empty ones too, stand out in `color` while the rest dim (nil: none).
+-- One bag's slots, empty ones too, are highlighted in `color` while the rest dim (nil clears it).
 function Methods:Focus(bag, color)
 	self.focus, self.focusColor = bag, color
 	self:Filter(self.test)
 end
 
--- Its slots in the bank's gold (Tile.Gild), or the bags' again: every one it has made, seated or spare, and every
--- one it makes from now.
+-- Tints its slots in the bank's gold (Tile.Gild), or back. Covers spare slots and those made later.
 function Methods:Gild(on)
 	on = on and true or false
 	if self.gold == on then return end
@@ -682,10 +664,10 @@ local function Resized(self, dirty)
 	return false
 end
 
--- Followed while shown: what the slots paint from.
+-- Watched while shown. These are what the slots paint from.
 local PAINTING = { "BAG_UPDATE", "ITEM_LOCK_CHANGED", "BAG_UPDATE_COOLDOWN", "BAG_NEW_ITEMS_UPDATED" }
--- Followed always: a bag put on or taken off changes the seats, and the end of a burst is when a grid with
--- no seat yet (the bags not known at login) looks again.
+-- Watched always. A bag put on or taken off changes the seats. The end of a burst is when a grid with no seats
+-- yet (bags unknown at login) checks again.
 local SEATING = { "BAG_UPDATE_DELAYED", "BAG_CONTAINER_UPDATE" }
 
 local function OnEvent(self, event, bag, slot)
@@ -696,8 +678,8 @@ local function OnEvent(self, event, bag, slot)
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		Arrive(self)
 	elseif event == "BAG_CONTAINER_UPDATE" then
-		-- A bag put on or taken off: the seats follow, shown or not. Only then; the order is read again
-		-- on no other account, so nothing moves under the mouse.
+		-- A bag put on or taken off. The seats follow, shown or not. Only this rereads the order, so nothing moves
+		-- under the mouse.
 		if self.bags and Resized(self, self.sizes) then self:Build() end
 	elseif event == "BAG_UPDATE" then
 		self.dirty = self.dirty or {}
@@ -706,7 +688,7 @@ local function OnEvent(self, event, bag, slot)
 		local dirty = self.dirty
 		self.dirty = nil
 		if (self.seated or 0) == 0 then
-			-- No seat yet (the bags not known when the grid was made): looked at again at the end of a burst.
+			-- No seats yet (the bags weren't known when the grid was made). Check again at the end of a burst.
 			if self.bags and (dirty or not self:IsVisible()) then self:Build() end
 		elseif not self:IsVisible() then
 			return   -- closed: nothing is read for it
@@ -716,10 +698,9 @@ local function OnEvent(self, event, bag, slot)
 			self:Paint(dirty)
 		end
 	elseif event == "ITEM_LOCK_CHANGED" then
-		-- Without a slot it is an equipped item.
+		-- Without a slot, it's an equipped item.
 		if slot and self.sizes[bag] then self:PaintOne(bag, slot) end
 	elseif event == "BAG_NEW_ITEMS_UPDATED" then
-		-- Only the slots whose "new" mark changed paint again.
 		local all = {}
 		for held in pairs(self.sizes) do all[held] = true end
 		self:Paint(all)

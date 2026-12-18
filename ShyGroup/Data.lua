@@ -249,6 +249,16 @@ function D.KindName(kind)
 	return D.KIND_NAME[kind] or kind
 end
 
+-- The Quests & Zones listing for a zone, by its name; the first of `names` the Group Finder lists. nil for none.
+function D.ZoneNamed(names)
+	for _, name in ipairs(names or {}) do
+		local plain = type(name) == "string" and Plain(name)
+		for _, d in ipairs(D.list) do
+			if plain and d.kind == "zone" and Plain(d.name) == plain then return d end
+		end
+	end
+end
+
 -- Everything of one kind, in level order.
 function D.OfKind(kind)
 	local out = {}

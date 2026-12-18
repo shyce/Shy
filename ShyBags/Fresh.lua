@@ -1,12 +1,7 @@
--- What just came in. A new item glows (the "new" mark); a stack that is new also says how many of it you
--- picked up since you last looked in your bags ("+12"), and the search word "new" finds everything that came
--- in at once. Both follow the New items switch: no setting of their own.
---
--- Counted from when your bags were last shut (or you logged in) and read only while something asks: nothing
--- is counted for bags nobody is looking at.
---
---   Fresh.Seen()      you looked: counted from here
---   Fresh.Came(id)    how many of it came since then; nil for none
+-- What just came in: a new item glows, and a new stack shows how many came since you last looked ("+12").
+-- Counts are read only when something asks, so bags nobody looks at cost nothing.
+--   Fresh.Seen()      you looked, so counting starts again from here
+--   Fresh.Came(id)    how many of it came in since then; nil for none
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -17,7 +12,7 @@ local Fresh = {}
 ns.Fresh = Fresh
 
 local FIRST, LAST = Enum.BagIndex.Backpack, Enum.BagIndex.Bag_4
-local base                  -- item id -> how many you carried when you last looked; nil: never counted
+local base                  -- item id -> how many you carried when you last looked; nil if never counted
 local now, stale = {}, true
 
 local function Count(into)
@@ -58,7 +53,7 @@ local function New(item)
 	return item.live == true and item.source == "bags" and item.bag ~= nil and Marks.IsNew(item.bag, item.slot)
 end
 
--- The count on the slot: a small plate in its top left corner, inside the frame, so the quality color stays.
+-- The count sits inside the slot's frame so the quality color still shows.
 local function Make(tile)
 	local mark = { tile = tile }
 	mark.band = tile:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -87,7 +82,7 @@ Marks.Register({
 	test = function(item)
 		if not New(item) then return nil end
 		local came = Fresh.Came(item.id)
-		-- (One thing in a slot of its own is said by its glow alone.)
+		-- A single new item shows only by its glow.
 		if came and (came > 1 or (item.count or 1) > 1) then return came end
 	end,
 	make = Make,

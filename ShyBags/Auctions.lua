@@ -1,6 +1,6 @@
--- Owned auctions: what is listed, and what has sold but is not yet paid.
+-- Your own auctions. What's listed, and what has sold but isn't paid yet.
 --   character.auctions = { at = time, { id, item, n, bid, buyout, exp, sold, soldAt }, ... }
--- A sale only marks the auction sold; Mail.lua books the gold and drops the auction when the invoice arrives.
+-- A sale only marks the auction sold. Mail.lua books the gold and drops the auction when the invoice arrives.
 
 local ADDON, ns = ...
 local Store = ns.Store
@@ -15,12 +15,12 @@ local wanted = false   -- a query is pending
 
 local function Ask()
 	if not (open and wanted) then return end
-	-- The auction house window asks for them itself: its answer is read here (OWNED_AUCTIONS_UPDATED).
+	-- ShyAuction's window queries them itself. Its answer is read here, on OWNED_AUCTIONS_UPDATED.
 	if Shy.addons.Auction then
 		wanted = false
 		return
 	end
-	if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end   -- AUCTION_HOUSE_THROTTLED_SYSTEM_READY asks again
+	if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end   -- AUCTION_HOUSE_THROTTLED_SYSTEM_READY retries
 	wanted = false
 	C_AuctionHouse.QueryOwnedAuctions({})
 end
@@ -66,7 +66,7 @@ end
 
 function Auctions.IsOpen() return open end
 
--- An invoice for this item at this price is in the mailbox.
+-- Drops the sold auction an invoice for this item and price pays. Matches on price first, then on name alone.
 function Auctions.Paid(c, name, price)
 	local list = c.auctions
 	if not list then return end

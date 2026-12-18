@@ -1,24 +1,8 @@
--- Sell: what's in your bags that the auction house takes, as a queue that holds still for the visit, and the listing
--- of the item picked.
--- The price is picked for you. It's a copper under the cheapest listing (or a share under: the setting), unless that's under your floor: a share of
--- the market (the setting), never less than a vendor pays. Then it's the market. Nobody selling it: the market. The
--- cheapest over twice the market: twice the market. The card says which and why, and draws them on one line: the
--- vendor, the floor, each listing, the market and your price. What you type, or a listing you click, wins.
--- The card waits for the auction house's listings before it prices anything, so the price is set once.
--- The list is the queue. Space (or Post) posts the next post of the item picked; once all of it is up, the next one
--- is picked. Skip moves on. Picked by the queue, an item a vendor pays more for (or with no price) is skipped by itself,
--- and its row says why. What went up keeps its row for the visit, so nothing below it moves.
--- How many goes up in as many posts as the game needs: one post takes what the game says it can from your biggest
--- stack (all of it, or that stack alone), so the rest goes up a press at a time, your biggest stacks first. The posts
--- are drawn as a strip, what is up filled in. What went up is read from your bags, so the strip is right whatever the
--- auction house took.
--- Post waits for the auction house's answer before the next can go. A post goes only from your press (the game allows it no
--- other way): while the auction house is busy Post rests and says so, ready again as soon as the auction house is (or after a few
--- seconds, should it not say). A search asked while it is busy is sent once it is ready. This auction house leaves a single
--- item (not a commodity) priced under a silver unanswered, and answers nothing more until you log in again: such a
--- post isn't sent, and the card says why. The auction house's warning is answered here (Post anyway) and its errors said
--- under Post: the game's own sell frames, hidden, can't answer for ours.
--- Your bags are read only when they change, and an item the auction house took once stays on the list for the visit.
+-- Sell page: what's in your bags that the auction house takes, as a queue that holds still for the visit, and a card
+-- that prices and posts the picked item. ns.SellItem(location) opens it with a bag item picked.
+-- The price undercuts the cheapest listing, kept between your floor and twice the market. A typed price or a clicked
+-- listing wins.
+-- This auction house never answers a single item under a silver, and then answers nothing until you log in again.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -28,17 +12,16 @@ local Theme = Shy.Theme
 local Shop = Shy.Shop
 local P = ns.Parts
 
--- rung: a listing's row; rungs: the most listings shown. skip: Skip's width. ceiling: the most you post at, in markets.
+-- `ceiling` is the highest price you post at, in multiples of the market.
 local L = { list = 300, row = 34, rung = 20, rungs = 12, field = 70, price = 110, count = 150, rail = 6, gap = 2,
 	segs = 24, digits = 18, skip = 72, skipKey = 108, keyShift = 14, ceiling = 2, line = 14, swatch = 9 }
--- Where each line of the card stands, from its top.
+-- Card line offsets from its top.
 local Y = { facts = -48, values = -61, rail = -84, each = -104, reason = -130, many = -148, strip = -174, ["for"] = -200,
 	sums = -228, post = -260, why = -292, kick = -320, rungs = -340 }
 local DURATION = { 1, 2, 3 }                      -- the game's three: 2, 8 and 24 hours here (AUCTION_DURATION_*)
--- Which of them you post for (the setting; a pick on the card sets it too).
 local function Length() return DURATION[T.db.duration] and T.db.duration or 3 end
 local WAIT = 10                                   -- seconds a post waits for the auction house's answer
-local BUSY = 3                                    -- seconds Post rests for a busy auction house that doesn't say it is ready
+local BUSY = 3                                    -- seconds Post waits on a busy auction house that stays silent
 local SETTLE = 5                                  -- seconds the card waits for the listings before pricing without them
 local AHEAD = 1                                   -- seconds a card is up before the next one is asked for
 local LEAST = 100                                 -- the least a single item's buyout may be here (a silver)
@@ -58,32 +41,26 @@ local WORDS = { busy = "The auction house is busy. One moment.", reading = "Read
 	alone = "Only yours are up. You'll match your price.",
 	none = "No price yet. Type one.",
 	typed = "Your price.",
-	-- What a skipped row says.
 	skipped = { vendor = "vendor pays more", upgrade = "upgrade for you", other = "upgrade for your other spec", none = "no price yet", least = "under 1 silver", you = "skipped" } }
 local STATUS = Enum.ItemCommodityStatus
 
 local page, listWell, scroll, list, cardWell, card
--- pick: the item picked; at: its place in the list; auto: picked by the queue (it may skip it); count: how many still
--- to post (nil: all you have); run: the posts made of the item picked ({ item, done = { n a press }, last = how many
--- you had }); up: the last item all posted ({ item, n }); asked, askedAt: the item whose listings this visit asked
--- for, and when; heard: item -> when its listings came; posted: item -> how many went up this visit; skipped: item ->
--- why; posting: when a post was sent; kept: that post, should the auction house ask to be sure; sure: the auction house
--- asked (Post anyway); busy: since when the auction house has been busy; said: words under Post; advice: why it's
--- better passed by, which Space then does.
+-- `auto`: the queue picked it, so it may skip it. `count`: how many are left to post, nil for all you have.
+-- `run`: { item, done = { n per press }, last = how many you had }. `up`: the last item fully posted, { item, n }.
+-- `heard` maps an item to when its listings came, `posted` to how many went up, `skipped` to why.
+-- `kept` is the sent post, in case the auction house asks to confirm. `sure` means it asked. `advice`: why to skip.
 local state = { pick = nil, price = nil, typed = false, count = nil, heard = {}, posted = {}, skipped = {} }
 local goods = {}
 local plan = {}
--- What needs doing again: bags read, the list laid. drawn: the size it was laid at.
+-- `drawn` is the size the list was laid out at.
 local dirty = { bags = true, list = true }
 local drawn = {}
 
--- Items the auction house took this visit. The game may say no for a moment (an item not loaded, a stack you are
--- moving), so one taken stays taken. Forgotten as the auction house closes.
+-- The game may refuse an item for a moment (not loaded, a stack you're moving), so one accepted stays accepted.
 local sellable = {}
 
--- The list holds still for the visit: each item's place (worth first, as the auction house opened or a whole scan
--- ended; what comes into your bags after, after them). item -> { rank, unit, vendor }; forgotten as the auction house
--- closes or a whole scan ends.
+-- Maps item -> { rank, unit, vendor }. The list's order holds still for the visit, and later items go after.
+-- Cleared when the auction house closes or a full scan ends.
 local held, ranks = {}, 0
 local function Forget()
 	wipe(held)
@@ -91,7 +68,6 @@ local function Forget()
 	dirty.bags = true
 end
 
--- Posted from first: a stack you aren't moving, the biggest.
 local function BySize(a, b)
 	if a.locked ~= b.locked then return not a.locked end
 	if a.count ~= b.count then return a.count > b.count end
@@ -100,9 +76,8 @@ end
 
 local function ByRank(a, b) return held[a.item].rank < held[b.item].rank end
 
--- What the auction house takes from your bags, an entry an item: { item, count, stacks (biggest first: { location, count }),
--- location (the biggest stack's), worth, unit, vendor }; and what went up this visit, gone from your bags: { item,
--- gone = true }. Where your stacks stand in your bags changes nothing.
+-- Returns one entry per sellable item: { item, count, stacks (biggest first), location, worth, unit, vendor }.
+-- Items posted this visit that left your bags get { item, gone = true }.
 local function Read()
 	dirty.bags, dirty.list = false, true
 	wipe(goods)
@@ -132,7 +107,7 @@ local function Read()
 			end
 		end
 	end
-	-- What went up since the last press: what left your bags while it was sent (the auction house took it), counted to it.
+	-- Whatever left your bags while a post was out was taken by the auction house, so it counts toward that press.
 	local run = state.run
 	if run then
 		local have = by[run.item] and by[run.item].count or 0
@@ -156,7 +131,7 @@ local function Read()
 			held[g.item] = h
 			new[#new + 1] = g
 		end
-		-- (The vendor's price is kept once the game has it: an item not yet loaded says none at first.)
+		-- An item that isn't loaded yet has no vendor price at first. Once the game has it, it's kept.
 		if not h.vendor then
 			local _, _, _, _, _, _, _, _, _, _, sell = C_Item.GetItemInfo(g.item)
 			if sell then h.vendor = sell else C_Item.RequestLoadItemDataByID(g.item) end
@@ -164,7 +139,6 @@ local function Read()
 		g.unit, g.vendor = h.unit, h.vendor or 0
 		g.worth = (g.unit or 0) * g.count
 	end
-	-- Newcomers take their places after the rest, worth first among themselves.
 	table.sort(new, function(a, b)
 		if (a.unit ~= nil) ~= (b.unit ~= nil) then return a.unit ~= nil end
 		if a.worth ~= b.worth then return a.worth > b.worth end
@@ -174,7 +148,6 @@ local function Read()
 		ranks = ranks + 1
 		held[g.item].rank = ranks
 	end
-	-- What went up stays in its place.
 	for item in pairs(state.posted) do
 		if not by[item] and held[item] and held[item].rank then
 			goods[#goods + 1] = { item = item, count = 0, stacks = {}, gone = true, vendor = held[item].vendor or 0 }
@@ -194,8 +167,8 @@ local function Typed(copper)
 	return table.concat(out, " ")
 end
 
--- Whether an item in your bags is an immediate upgrade (ShyGear): for what gear is weighed for now, its words;
--- else for your other talent group's build (dual spec), nil and that build's name.
+-- Returns words when the item is an upgrade for what gear is weighed for now. Returns nil and a build name when it's
+-- an upgrade for your other spec.
 local function UpgradeWords(g)
 	local gear = Shy.addons.Gear
 	if not (gear and gear.Judge and g) then return nil end
@@ -215,14 +188,12 @@ local function UpgradeWords(g)
 	return nil
 end
 
--- The item picked, still in your bags, and its place.
 local function Picked()
 	for i, g in ipairs(goods) do
 		if g.item == state.pick and not g.gone then return g, i end
 	end
 end
 
--- The next in the queue from a place on: in your bags, not skipped, not the one picked.
 local function Next(from)
 	for i = math.max(1, from or 1), #goods do
 		local g = goods[i]
@@ -230,8 +201,8 @@ local function Next(from)
 	end
 end
 
--- What is listed of an item, cheapest first: the first few ({ quantity, unit, mine }), how many listings, how many items.
--- Read once an answer comes and kept, so a redraw reads nothing and an answer for another item leaves the card be.
+-- Returns the cheapest few listings ({ quantity, unit, mine }), the number of listings and the number of items.
+-- Cached when the answer comes, so a redraw reads nothing and another item's answer leaves the card alone.
 local seen = {}
 local function Live(item)
 	local out, total = {}, 0
@@ -246,7 +217,7 @@ local function Live(item)
 		end
 		return out, n, total
 	end
-	-- (An item listing's buyout is the price each, however many it holds.)
+	-- An item listing's buyout is the price each, however many it holds.
 	local key = C_AuctionHouse.MakeItemKey(item)
 	n = C_AuctionHouse.GetNumItemSearchResults(key) or 0
 	for i = 1, n do
@@ -269,13 +240,12 @@ end
 
 local function Ready() return C_AuctionHouse.IsThrottledMessageSystemReady() end
 
--- A price the auction house takes: whole silver at an auction house that takes no copper.
 local function Fit(copper)
 	if not copper or C_AuctionHouse.SupportsCopperValues() then return copper end
 	return math.max(COPPER_PER_SILVER, math.floor(copper / COPPER_PER_SILVER) * COPPER_PER_SILVER)
 end
 
--- How far a price is off the market, in a few words: "40% under", "12% over", or none near it.
+-- How far a price is from the market, in a few words: "40% under" or "12% over". Returns nothing when it's close.
 local function Off(unit, market)
 	if not (unit and market and market > 0) then return "", C.dim end
 	local off = (unit - market) / market
@@ -284,14 +254,12 @@ local function Off(unit, market)
 	return ("%d%% over"):format(math.floor(off * 100 + 0.5)), C.bad
 end
 
--- The listings of the item picked are in (or waited on long enough).
 local function Heard(item)
 	return state.heard[item] ~= nil or (state.asked == item and state.askedAt ~= nil and GetTime() - state.askedAt >= SETTLE)
 end
 
--- The price for the item picked, and why: { price, why, tone, skip (why the queue passes it), cheapest, floor,
--- vendor (the least that beats a vendor, after the cut) }. trusted: the market is from more than one day (or from
--- other players' scans), so it may stand against what is listed now.
+-- The picked item's price and why: { price, why, tone, skip, cheapest, floor, vendor }. `vendor` is the lowest price
+-- that beats a vendor after the cut. `trusted` means the market covers more than a day, or other players' scans.
 local decision = {}
 local function Decide(g, ladder, market, cut, commodity, trusted)
 	local d = decision
@@ -310,7 +278,6 @@ local function Decide(g, ladder, market, cut, commodity, trusted)
 	if state.typed then
 		d.price, d.why = Fit(state.price), WORDS.typed
 	elseif d.cheapest then
-		-- (Under by the setting: a coin, or a share of the cheapest.)
 		local by = T.db.undercut or 0
 		local under = Fit(math.max(1, d.cheapest - (by > 0 and math.max(1, math.floor(d.cheapest * by / 100)) or 1)))
 		local said = by > 0 and WORDS.by:format(by) or copper and WORDS.undercut or WORDS.under
@@ -343,7 +310,7 @@ local function Decide(g, ladder, market, cut, commodity, trusted)
 	return d
 end
 
--- The auction house busy, and not yet waited on long enough: Post rests, and looks again once the auction house is ready.
+-- True while the auction house is busy and BUSY seconds haven't passed. Post checks again once it's ready.
 local function Busy()
 	if Ready() then
 		state.busy = nil
@@ -351,22 +318,22 @@ local function Busy()
 	end
 	if not state.busy then
 		state.busy = GetTime()
-		C_Timer.After(BUSY, ns.Window.Stale)   -- drawn again once waited on long enough
+		C_Timer.After(BUSY, ns.Window.Stale)
 	end
 	if GetTime() - state.busy >= BUSY then return false end
 	ns.OnReady("sell", ns.Window.Stale)
 	return true
 end
 
--- What is listed of the item picked, sent once the auction house can take it: asked by the key of the very item in your bags,
--- as the game's own sell window does. Asked again each pick and each visit, as the auction house forgets it when it closes.
+-- Asks by the key of the exact item in your bags, as the game's sell window does. It asks again each visit, since
+-- the auction house forgets when it closes.
 local function Key(g, item)
 	return g and C_Item.DoesItemExist(g.location) and C_AuctionHouse.GetItemKeyFromItem(g.location) or C_AuctionHouse.MakeItemKey(item)
 end
 local function Ask()
 	state.asked, state.askedAt = state.pick, GetTime()
-	C_Timer.After(SETTLE, ns.Window.Stale)   -- priced without them, should none come
-	-- Asked ahead while the last one was up: its answer is in, or on its way.
+	C_Timer.After(SETTLE, ns.Window.Stale)   -- price without them if none come
+	-- It was asked ahead while the last one was showing, so its answer is in or on its way.
 	if state.ahead == state.pick then
 		state.ahead = nil
 		return
@@ -374,7 +341,7 @@ local function Ask()
 	ns.Search(Key(Picked(), state.pick))
 end
 
--- The next in the queue asked for while you look at this one, so its card is ready the moment you get there.
+-- Asks for the next item's listings early, so its card is ready when you get there.
 local function Ahead(at)
 	local nxt = Next((at or 0) + 1)
 	if not nxt or state.ahead == nxt.item or state.heard[nxt.item] then return end
@@ -382,10 +349,9 @@ local function Ahead(at)
 	ns.Search(Key(nxt, nxt.item))
 end
 
--- auto: picked by the queue, which may pass it by. Picked by you, it isn't skipped.
 local function Pick(item, auto)
 	state.pick, state.typed, state.price, state.count, state.run, state.auto = item, false, nil, nil, nil, auto == true
-	ns.lastPick = item   -- (the Farm tab's For an item)
+	ns.lastPick = item   -- the Farm tab's default item
 	state.sure, state.kept, state.said, state.advice = nil, nil, nil, nil
 	if not auto then state.skipped[item] = nil end
 	dirty.list = true
@@ -393,8 +359,7 @@ local function Pick(item, auto)
 	ns.Window.Stale()
 end
 
--- Moves on from the item picked without posting it. The last of the queue stays picked, yours to post or leave:
--- passed by the queue, its row still says why.
+-- The last item in the queue stays picked, yours to post or leave.
 local function Skip(why)
 	if not state.pick then return end
 	local _, at = Picked()
@@ -407,7 +372,7 @@ local function Skip(why)
 	ns.Window.Stale()
 end
 
--- An item right-clicked in your bags: Sell, with it picked (whatever was picked before).
+-- An item right-clicked in your bags opens Sell with it picked, replacing whatever was picked before.
 function ns.SellItem(location)
 	if not (location and location:IsValid() and C_Item.DoesItemExist(location)) then return end
 	local item = C_Item.GetItemID(location)
@@ -418,14 +383,14 @@ function ns.SellItem(location)
 	ns.Window.Open("sell")
 end
 
--- How many one post takes: what the game says can go from your biggest stack (all you hold, or that stack alone).
+-- How many one post takes, per the game: all you hold, or the biggest stack alone.
 local function Each(g)
 	local most = C_Item.DoesItemExist(g.location) and C_AuctionHouse.GetAvailablePostCount(g.location) or 0
 	if most <= 0 then most = g.stacks[1].count end
 	return math.max(1, math.min(g.count, most))
 end
 
--- The posts that put want up, the next first: one, a stack a post (your biggest first), or as much as a post takes.
+-- Returns the posts that put `want` up, next first: one post, one per stack, or as much as each post takes.
 local function Plan(g, want)
 	wipe(plan)
 	local each = Each(g)
@@ -450,12 +415,11 @@ local function Settled()
 	state.posting, state.kept, state.sure = nil, nil, nil
 end
 
--- From a press only (Post, or Space while the page is up).
+-- Runs only from a press (Post, or Space). The game allows posting no other way.
 local function Post()
 	local g = Picked()
 	if not (g and state.price) or state.posting or g.stacks[1].locked or Busy() then return end
 	if state.sure then
-		-- The auction house asked to be sure: the same post, confirmed.
 		local p = state.sure
 		state.sure, state.said, state.posting = nil, nil, GetTime()
 		ns.Note("ConfirmPost", p.location, p.duration, p.quantity, p.unit)
@@ -481,14 +445,14 @@ local function Post()
 		return ns.Window.Stale()
 	end
 	p.quantity = Plan(g, math.min(state.count or g.count, g.count))[1]
-	-- What leaves your bags from here is counted to this press.
+	-- Whatever leaves your bags from here counts toward this press.
 	local run = state.run
 	if not (run and run.item == g.item) then
 		run = { item = g.item, done = {}, last = g.count }
 		state.run = run
 	end
 	run.done[#run.done + 1], run.sent = 0, GetTime()
-	-- Kept first: the auction house may ask to be sure before the call returns.
+	-- Kept first, because the auction house may ask for confirmation before the call returns.
 	state.kept, state.posting, state.said = p, GetTime(), nil
 	local asks
 	if p.commodity then
@@ -502,8 +466,7 @@ local function Post()
 	ns.Window.Stale()
 end
 
--- The posts as a strip across the card: what is up filled with your color, the next lit, the rest waiting; each
--- one's count under it where there's room. Past L.segs posts the strip is one bar filled as far as is up.
+-- Past L.segs posts, the strip is one bar filled up to what's posted.
 local function DrawStrip(width, done, todo, sending)
 	local strip = card.strip
 	local up, left = 0, 0
@@ -557,8 +520,6 @@ local function DrawStrip(width, done, todo, sending)
 	return up, left
 end
 
--- The prices on one line: under your floor shaded, each listing a dot, the market a notch, your price a pin, the
--- vendor a tick.
 local function DrawRail(width, d, market, ladder)
 	local rail = card.rail
 	local lo, hi = math.huge, 0
@@ -568,7 +529,7 @@ local function DrawRail(width, d, market, ladder)
 	Take(market)
 	Take(d.price)
 	for _, rung in ipairs(ladder) do Take(rung.unit) end
-	-- (A vendor alone makes no line worth reading.)
+	-- A vendor price alone isn't worth a line.
 	if hi <= 0 or not (market or d.price or ladder[1]) then return rail:Hide() end
 	rail:Show()
 	lo, hi = lo * 0.85, hi * 1.08
@@ -624,9 +585,8 @@ local function DrawCard(width, height)
 	local d = Decide(g, ladder, heard and market or nil, cut, commodity or not exists, trusted)
 	if not heard then d.price, d.why, d.tone, d.skip = nil, WORDS.checking, C.dim, nil end
 	if not state.typed then state.price = d.price end
-	-- Picked by the queue, and nothing to post it at: passed by.
 	if heard and state.auto and d.skip and not state.typed then return Skip(d.skip) end
-	-- Up a beat, and no post on its way: the next one asked for. (A press in that beat isn't kept waiting.)
+	-- After AHEAD seconds with no post out, ask for the next item. A press in that moment isn't kept waiting.
 	local since = state.heard[g.item]
 	if since and not state.posting and GetTime() - since >= AHEAD then Ahead(at) end
 	if not state.typed and not card.price:HasFocus() then
@@ -634,7 +594,6 @@ local function DrawCard(width, height)
 		if card.price:GetText() ~= want then card.price:SetText(want) end
 	end
 
-	-- The three prices that decide it, and the line they stand on.
 	local f = card.facts
 	local column = math.floor(width / 3)
 	if card.column ~= column then
@@ -663,12 +622,11 @@ local function DrawCard(width, height)
 	card.reason:SetText(d.why or "")
 	UI.Ink(card.reason, d.tone or C.dim)
 
-	-- How many: all you have unless you say; the posts it takes drawn under it.
 	local count = math.max(1, math.min(state.count or g.count, g.count))
 	card.count:Set(count, 1, g.count, 1)
 	local run = state.run and state.run.item == g.item and state.run or nil
 	local done = run and run.done or {}
-	-- (The press being sent shows as the next post until its count is read from your bags.)
+	-- The press being sent shows as the next post until its count is read from your bags.
 	local last = done[#done]
 	local sending = state.posting ~= nil
 	if sending and last == 0 then done = { unpack(done, 1, #done - 1) } end
@@ -700,11 +658,10 @@ local function DrawCard(width, height)
 	card.deposit:SetText(UI.Money(deposit, true, 10, card.deposit))
 	card.cutWord:SetText(("The auction house keeps %d%%"):format(cut * 100))
 	card.cut:SetText(UI.Money(math.floor(total * cut), true, 10, card.cut))
-	card.netWord:SetText(count < g.count and ("You get for %d"):format(count) or "You get")
+	card.netWord:SetText(count < g.count and ("For %d, you get"):format(count) or "You get")
 	card.net:SetText(state.price and UI.Money(net, true, 13, card.net) or "")
-	-- A post sent waits for the auction house's answer (or a while, should none come).
 	if state.posting and GetTime() - state.posting > WAIT then
-		-- No answer: the auction house holds that post, and answers nothing more until you log in again.
+		-- No answer means the auction house holds that post and answers nothing more until you log in again.
 		Settled()
 		state.said = WORDS.unanswered
 	end
@@ -716,18 +673,16 @@ local function DrawCard(width, height)
 	local cheap = exists and not commodity and state.price ~= nil and Fit(state.price) < LEAST
 	card.usable = heard and state.price ~= nil and not poor and not state.posting and not busy and not cheap and not moving
 	card.post:SetUsable(card.usable, (not heard and WORDS.checking) or (not state.price and "Type a price first.") or (poor and WORDS.poor) or (moving and WORDS.moving) or nil)
-	-- What a vendor pays, should it be more than the auction house would; or an upgrade for your build.
 	local vendor = g.vendor * count
 	local low = state.price and vendor > 0 and vendor >= net
 	local upgrade, otherSpec = UpgradeWords(g)
-	-- Better passed by, unless you typed a price: Space skips it. A click on Post still posts it.
+	-- Space skips an advised item, but a click on Post still posts it.
 	state.advice = heard and not state.typed and not state.sure and not state.posting
 		and (d.skip or (low and WORDS.skipped.vendor) or (upgrade and WORDS.skipped.upgrade)
 			or (otherSpec and WORDS.skipped.other)) or nil
 	card.post:SetPrimary(not state.advice)
 	card.skip:SetPrimary(state.advice ~= nil)
 	card.post.key:SetShown(T.db.spacePosts == true and not state.posting and not state.advice)
-	-- (Saying Space too, Skip widens and its word moves left to make room.)
 	local keyed = T.db.spacePosts == true and state.advice ~= nil
 	card.skip.key:SetShown(keyed)
 	if card.skip.keyed ~= keyed then
@@ -748,7 +703,6 @@ local function DrawCard(width, height)
 	card.kick:Say("On the auction house now", not heard and "" or listings == 0 and "nobody is selling it"
 		or ("%d %s  \194\183  %d %s"):format(listings, listings == 1 and "listing" or "listings", items, items == 1 and "item" or "items"))
 	card.kick.tail:SetText(heard and #ladder > 0 and "click one to price under it" or "")
-	-- As many listings as there's room for.
 	local room = math.max(1, math.min(L.rungs, math.floor((height + Y.rungs) / L.rung)))
 	local top = 1
 	for i = 1, math.min(room, #ladder) do top = math.max(top, ladder[i].quantity) end
@@ -775,7 +729,8 @@ local function Field(parent, label, y)
 	return word
 end
 
--- Space posts while this page is up (out of a fight: the game refuses keys changed in one, and a fight takes it back).
+-- Space posts while this page is up, outside combat. The game refuses binding changes in combat, and combat gives the
+-- key back to the game.
 local keys = CreateFrame("Frame")
 local function Keys()
 	if InCombatLockdown() or not (card and card.made) then return end
@@ -787,7 +742,6 @@ local function Keys()
 end
 ns.SellKeys = Keys
 
--- The three prices over the line, each with the mark it has on the line.
 local function Facts()
 	card.facts = {}
 	local words = { "Market", "Lowest now", "You post" }
@@ -842,8 +796,8 @@ local function Rail()
 	card.rail = rail
 end
 
--- Made in steps, a group of widgets each, so the window can make it in turns while another page is up (Window.lua).
--- Nothing reads the card before the last step: the page is drawn only once it is whole.
+-- Built in steps so the window can build it in turns while another page is up. Nothing reads the card before the
+-- last step, since the page is only drawn once whole.
 local Steps = {}
 
 Steps[1] = function(frame)
@@ -851,7 +805,7 @@ Steps[1] = function(frame)
 	local kick = Shop.Kicker(page)
 	kick:SetPoint("TOPLEFT", 18, -12)
 	kick:SetWidth(L.list - 16)
-	kick:Say("In your bags", "worth first")
+	kick:Say("In your bags", "most valuable first")
 	page.kick = kick
 	scroll = UI.ScrollArea(page, L.list - 16, 300, { quiet = true, smooth = true })
 	scroll:SetPoint("TOPLEFT", 18, -34)
@@ -861,7 +815,7 @@ Steps[1] = function(frame)
 		if not g or g.gone then return end
 		state.up = nil
 		Pick(row.id)
-		-- (On a gamepad, an item picked: the pad goes on to Post, its card drawn now; B there comes back here.)
+		-- On a gamepad, focus moves to Post. B there comes back to this row.
 		if not UI.PadOn() then return end
 		ns.Window.Draw()
 		if card and card.post:IsVisible() then ns.Window.Step(card.post, row) end
@@ -932,13 +886,12 @@ Steps[#Steps + 1] = function()
 		if not typed then return end
 		local copper = UI.ParseMoney(self:GetText())
 		if copper and copper > 0 then
-			state.price, state.typed, state.said, state.auto = copper, true, nil, false   -- (a new price: old words go)
+			state.price, state.typed, state.said, state.auto = copper, true, nil, false
 			ns.Window.Stale()
 		end
 	end)
 	card.hint = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.hint:SetPoint("LEFT", card.price, "RIGHT", 8, 0)
-	-- Why the price is what it is.
 	card.reason = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.reason:SetPoint("TOPLEFT", 0, Y.reason)
 	card.reason:SetPoint("RIGHT")
@@ -972,12 +925,11 @@ Steps[#Steps + 1] = function()
 	UI.Paint(card.strip.lit, C.hot, 0.9)
 end
 
--- (How long it goes up for: the game's three lengths, a button a step.)
 Steps[#Steps + 1] = function()
 	Field(card, "For", Y["for"])
 	card.duration = UI.Segments(card, { AUCTION_DURATION_ONE }, function(i)
-		T.db.duration = i
-		ns.Window.Stale()
+		-- (Through the settings, so the Post for row and anything listening hear it.)
+		Shy.Settings.Change("Auction", "duration", i)
 	end, { height = 22 })
 	card.duration:SetPoint("TOPLEFT", L.field, Y["for"])
 end
@@ -985,7 +937,6 @@ Steps[#Steps + 1] = function() card.duration:Add(AUCTION_DURATION_TWO) end
 Steps[#Steps + 1] = function() card.duration:Add(AUCTION_DURATION_THREE) end
 
 Steps[#Steps + 1] = function()
-	-- The money: the deposit and the cut on the left, what you get on the right.
 	local depositWord = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	depositWord:SetPoint("TOPLEFT", 0, Y.sums)
 	depositWord:SetText("Deposit, back when it sells")
@@ -1018,14 +969,13 @@ Steps[#Steps + 1] = function()
 	card.post:SetHeight(26)
 	card.post:SetPoint("TOPLEFT", 0, Y.post)
 	card.post:SetPoint("RIGHT", card.skip, "LEFT", -6, 0)
-	-- The key that posts too, said at the button's end.
 	card.post.key = Shop.Text(card.post, UI.NameFont(UI.TYPE.tiny), C.dim)
 	card.post.key:SetPoint("RIGHT", -10, 0)
 	card.post.key:SetText(Shop.Upper(KEY.word))
 end
 
 Steps[#Steps + 1] = function()
-	-- (What Space clicks: a button of ours with a name, as a key can only click one by its name.)
+	-- What Space clicks. A key binding can only click a button by its name.
 	local press = CreateFrame("Button", KEY.button, card)
 	press:SetSize(1, 1)
 	press:SetPoint("TOPLEFT")
@@ -1039,7 +989,6 @@ Steps[#Steps + 1] = function()
 			Post()
 		end
 	end)
-	-- Under Post: what holds it back, the auction house's warning or error. Its two lines are kept, said or not.
 	card.why = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.bad)
 	card.why:SetPoint("TOPLEFT", 0, Y.why)
 	card.why:SetPoint("RIGHT")
@@ -1055,7 +1004,6 @@ Steps[#Steps + 1] = function()
 	card.kick.tail:SetJustifyH("RIGHT")
 	card.rungs = {}
 
-	-- The gamepad's keys on the page: A posts (or skips) from the card, X skips to the next.
 	UI.PadAction(page, "A", { text = function(at)
 		if at == card.post or at == card.skip then return at.text:GetText() end
 		if at and at.id and at:GetParent() == scroll.content then return "Choose" end
@@ -1066,7 +1014,6 @@ Steps[#Steps + 1] = function()
 		run = function() local b = Skips() if b then b:Click() end end })
 end
 
--- Where the gamepad starts: Post, the item picked by the queue waiting on it; else the first in your bags.
 local function First()
 	if card and card.post:IsVisible() then return card.post end
 	for _, row in ipairs(list.rows) do
@@ -1074,11 +1021,10 @@ local function First()
 	end
 end
 
--- The auction house's rows, a few a step.
+-- Listing rows made per build step.
 local RUNGS = 2
 local function Rungs(from)
 	for i = from, math.min(L.rungs, from + RUNGS - 1) do
-		-- A row of the auction house's: clicked, your price a copper under it (or at it, where it's yours).
 		local r = CreateFrame("Button", nil, card)
 		r:SetHeight(L.rung)
 		r:SetPoint("TOPLEFT", 0, Y.rungs - (i - 1) * L.rung)
@@ -1126,7 +1072,6 @@ Steps[#Steps + 1] = function()
 	page:HookScript("OnHide", Keys)
 end
 
--- A row of the list: the market each (the card's own), and where the item stands in the queue.
 local function Fill(row, i)
 	local g = goods[i]
 	row:Item(g.item, g.count)
@@ -1158,7 +1103,6 @@ end
 
 local function Draw(frame, width, height)
 	if dirty.bags then Read() end
-	-- All of the item picked is up (or gone): the next in the queue, and the list says what went up.
 	local run = state.run
 	if state.pick and not Picked() then
 		if run and run.item == state.pick then
@@ -1175,7 +1119,6 @@ local function Draw(frame, width, height)
 		if first then
 			Pick(first.item, true)
 		else
-			-- Everything skipped: the first still in your bags, yours to post.
 			for _, g in ipairs(goods) do
 				if not g.gone then
 					Pick(g.item)
@@ -1192,7 +1135,8 @@ local function Draw(frame, width, height)
 	end
 	local done = state.up
 	page.kick:Say("In your bags", done and ("all %d %s up"):format(done.n, (P.Name(done.item)))
-		or up > 0 and ("%d up  \194\183  %d to go"):format(up, left) or "worth first", (done or up > 0) and C.good or nil)
+		or up > 0 and ("%d up  \194\183  %d to go"):format(up, left) or "most valuable first",
+		(done or up > 0) and C.good or nil)
 	if dirty.list or drawn.w ~= width or drawn.h ~= height then
 		dirty.list, drawn.w, drawn.h = false, width, height
 		local viewH = height - 46
@@ -1208,14 +1152,14 @@ local function Count()
 	return 0
 end
 
--- (Build: every step at once, for whatever asks for the page whole.)
+-- Build runs every step at once, for anything that asks for the whole page.
 local function Build(frame)
 	for _, step in ipairs(Steps) do step(frame) end
 end
 ns.AddPage({ key = "sell", label = "Sell", order = 2, Steps = Steps, Build = Build, Draw = Draw, Count = Count, First = First })
--- (Exposed for inspection.)
+-- For tests.
 ns.SellPage = { state = state, Parts = function() return list, card end, Post = Post, Skip = Skip }
--- A whole scan read the prices afresh: the list is ranked by them again. A price seen: the rows show it.
+-- A full scan re-ranks the list by the new prices.
 Shy:On("SHY_AUCTION", function(why)
 	if why == "scan" then Forget() end
 	if why == "scan" or why == "price" then dirty.list = true end
@@ -1228,17 +1172,16 @@ for _, event in ipairs({ "BAG_UPDATE_DELAYED", "AUCTION_HOUSE_AUCTION_CREATED", 
 	"AUCTION_MULTISELL_FAILURE", "AUCTION_HOUSE_CLOSED", "ITEM_LOCK_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do
 	events:RegisterEvent(event)
 end
--- An answer for an item: its listings read again. Asked ahead, read now, while they're the latest.
+-- An item asked ahead is read now, while its answer is the latest.
 local function Came(item)
 	state.heard[item], seen[item] = GetTime(), nil
 	if item == state.ahead then Listed(item) end
 	if item == state.pick then C_Timer.After(AHEAD, ns.Window.Stale) end
 end
--- The game's words with its line breaks as spaces.
 local function Words(text) return type(text) == "string" and text:gsub("|n", " "):gsub("%s+", " ") or "" end
 events:SetScript("OnEvent", Shy.Clocked("auction: sell", function(_, event, arg)
 	if event == "PLAYER_REGEN_DISABLED" then
-		-- (Just before the lockdown: Space jumps again for the fight.)
+		-- Just before the lockdown. Space goes back to jumping for combat.
 		if keys.on then
 			keys.on = false
 			ClearOverrideBindings(keys)
@@ -1258,7 +1201,7 @@ events:SetScript("OnEvent", Shy.Clocked("auction: sell", function(_, event, arg)
 		Settled()
 		PlaySound(SOUNDKIT.AUCTION_WINDOW_OPEN)
 	elseif event == "AUCTION_HOUSE_POST_WARNING" then
-		-- Ours to answer: the game's dialog can only confirm its own frames' posts.
+		-- We answer it ourselves, since the game's dialog can only confirm posts from its own frames.
 		if state.kept then
 			Shy.UI.GamePopupHide("AUCTION_HOUSE_POST_WARNING")
 			state.sure, state.kept, state.posting = state.kept, nil, nil

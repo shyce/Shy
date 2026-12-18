@@ -1,7 +1,6 @@
--- What you give your group: one icon a buff, with how many near you need it, first in the row beside the minimap
--- (what you lack follows it). A click casts it on the next one who needs it, nearest first; so does the key "Buff the next friend"
--- (the game's Key Bindings, under ShyBuffs). A right click opens what you give whom (Assign.lua). Read out of a
--- fight only: the game keeps auras to itself in one, and the buttons can't change.
+-- The buffs you give your group: one icon per buff, with how many near you need it, first in the row by the
+-- minimap. A click, or the "Buff the next friend" key, casts it on the next person who needs it, nearest first.
+-- Only read out of combat: auras are secret in combat, and the buttons can't change.
 
 local ADDON, ns = ...
 local T, B, M = ns.T, ns.GroupBuffs, ns.Missing
@@ -11,19 +10,19 @@ local V = {}
 ns.Give = V
 
 local NAMES = 4           -- names a hover gives before "and N more"
-local TICK = 1            -- seconds between looks at who is in reach
-local SETTLE = 0.2         -- seconds an aura event waits, for the rest of its burst
-local FAR = 0.45          -- an icon when everyone who needs it is out of reach
--- How many near you must share a group spell's reach for it: a party, or one class for a greater blessing.
+local TICK = 1            -- seconds between range checks
+local SETTLE = 0.2         -- seconds an aura event waits, so a burst counts once
+local FAR = 0.45          -- icon alpha when everyone who needs it is out of range
+-- Targets in range needed before the group version is worth casting: a party, or one class for a greater blessing.
 local GROUP = { party = 3, class = 2 }
 
 BINDING_HEADER_SHYBUFFS = "ShyBuffs"
 _G["BINDING_NAME_CLICK ShyBuffsGive:LeftButton"] = "Buff the next friend"
 
 local rows = {}      -- buff index -> { count, far, unit, spell, need = { unit, spell, ... }, near = { unit, ... }, attrs }
-local order = {}     -- the buffs with someone to give to, in the list's order
-local fresh = false  -- whether who needs what is still as last read (a look at who's in reach then does)
-local key            -- the button the key presses
+local order = {}     -- buffs with someone to give them to, in list order
+local fresh = false  -- whether the needs list is current, so a range check is all that's due
+local key            -- the button the keybind presses
 local tray
 
 local function Near(spell, unit)
@@ -33,8 +32,7 @@ local function Near(spell, unit)
 	return near == true
 end
 
--- Whom a group spell reaches with the first: the party a raid member stands in, or (a greater blessing) everyone
--- of their class.
+-- Who else a group cast on this unit covers: their raid subgroup, or their whole class for greater blessings.
 local function Reach(buff, unit)
 	if buff.blessing then
 		local _, class = UnitClass(unit)
@@ -46,8 +44,8 @@ local function Reach(buff, unit)
 	return party or unit
 end
 
--- The group spell, when it's worth one: you know it, have its reagent, and enough near you share the first's
--- reach. -> its name and the lowest level among them (it must be a rank they all can take), or nil
+-- Returns the group spell and the lowest target level, so we pick a rank everyone can take.
+-- Nil if you don't know it, lack the reagent, or too few targets are in range.
 local function Group(buff, row)
 	local id = B.Grouped(buff, row.spell)
 	if not id then return nil end
@@ -65,12 +63,12 @@ local function Group(buff, row)
 	end
 	if n < (buff.blessing and GROUP.class or GROUP.party) then return nil end
 	local name = B.Name(id)
-	if not B.Rank(name, lowest) then return nil end   -- (One of them is too low for any rank of it.)
+	if not B.Rank(name, lowest) then return nil end   -- one of them is too low for any rank
 	return name, lowest
 end
 
--- Who needs each of your buffs, and what to cast on them: read again only when auras, the group or your spells
--- change. (In a raid that's forty people's auras: not something to read every second.)
+-- Rebuilds who needs each buff. Runs only on aura, roster or spell changes, since scanning 40 raid members every
+-- tick is too slow.
 local function Needs()
 	for i, buff in ipairs(B.LIST) do
 		local row = rows[i]
@@ -83,7 +81,7 @@ local function Needs()
 			for _, unit in ipairs(B.Units()) do
 				if B.Open(unit) then
 					local needs, spell = B.NeedsYours(unit, buff)
-					-- (Someone too low for any rank you know of it is left out: the game would refuse it.)
+					-- Skip anyone too low for every rank you know. The game would refuse the cast.
 					if needs and spell and B.Rank(spell, unit) then
 						need[n + 1], need[n + 2] = unit, spell
 						n = n + 2
@@ -99,7 +97,7 @@ local function Needs()
 	fresh = true
 end
 
--- Who of them is in reach: all a second's look does.
+-- Which of them are in range. The only per-second work.
 local function Read()
 	wipe(order)
 	if not (T.db.give and ns.Free()) then return end
@@ -134,7 +132,7 @@ local function Read()
 	end
 end
 
--- The key casts what the first icon would.
+-- The keybind casts what the first icon would.
 local function Key()
 	if InCombatLockdown() then return end
 	if not key then
@@ -192,7 +190,7 @@ local function Icon(i)
 	icon:EnableMouse(true)
 	Shy.Hover.Attach(icon, function(self) return self.name end, Tip)
 	M.Hot(icon)
-	-- (With nobody in reach no secure button lies on it: the right click is its own.)
+	-- With nobody in range there's no secure button on it, so we handle the right click ourselves.
 	icon:SetScript("OnMouseUp", function(self, button)
 		if button == "RightButton" and self.buff and self:IsMouseOver() and ns.Assign then ns.Assign.Open(self, self.buff) end
 	end)
@@ -219,11 +217,9 @@ local function Fill()
 			end
 			icon.name = row.spell or ""
 			K.Shape(icon, shape)
-			-- (Out of everyone's reach it rests: dim, its bar empty.)
 			K.Say(icon, icon.name, row.count > 1 and tostring(row.count) or "", false, row.attrs and 1 or FAR)
 			K.Run(icon, row.attrs and 1 or 0, glow)
 			icon.picture:SetAlpha(row.attrs and 1 or FAR)
-			-- (What you could cast now glimmers, as on your target's row: out of reach, it rests.)
 			UI.Glimmer(icon.cell, row.attrs ~= nil, glow)
 			if icon.at ~= at or icon.side ~= ns.Shelf.Side() then
 				icon.at, icon.side = at, ns.Shelf.Side()
@@ -244,7 +240,6 @@ local function Fill()
 		if shape.down then
 			tray:SetSize(tall, long)
 		else
-			-- (Folded, as wide as its longest line and as tall as its lines.)
 			local across, _, step, down = ns.Shelf.Fold()
 			local lines = ns.Shelf.Lines(count)
 			if lines > 1 then long = across * step - shape.gap end
@@ -254,9 +249,8 @@ local function Fill()
 	tray.count = count
 end
 
--- One run out from the shelf: what you give first, then what you lack, so everything in color stands together and
--- the grey ones you'd ask for come last. Across, the two are one run of slots from the shelf's end, folding as one
--- (Shelf.Seat): what you lack starts at the slot after your last. Past bars, what you lack hangs under yours.
+-- Lays out the run past the shelf: what you give first, then what you lack. Horizontally both wrap as one
+-- (Shelf.Seat). In bars mode, what you lack hangs under yours.
 function V.Place()
 	local lack = M.Tray()
 	if not (tray and lack) then return end
@@ -280,8 +274,8 @@ function V.Slots()
 	return tray and tray:IsShown() and tray.count or 0
 end
 
--- Who is in reach changes with no word from the game: looked at again while there's anyone to give to, else
--- nothing runs.
+-- The game sends no event when people move in or out of range, so we poll while there's anyone to buff, and
+-- stop otherwise.
 local watch
 local Looked = Shy.Clocked("ShyBuffs: who needs your buffs", function()
 	if T.db.give and (#order > 0 or IsInGroup()) and ns.Free() then V.Refresh(true) end
@@ -297,7 +291,7 @@ local function Watch()
 	end
 end
 
--- Read anew: who needs what, then who's in reach. `reach`: only the second, nothing else having changed.
+-- Rereads who needs what, then who's in range. With `reach`, only the range check, since nothing else changed.
 function V.Refresh(reach)
 	if not tray or not ns.Free() then return end
 	if not reach then fresh = false end
@@ -310,7 +304,7 @@ end
 
 function V.Apply()
 	if not tray then return end
-	-- (The look may have changed: this row and what you lack after it are placed anew.)
+	-- The look may have changed, so this row and the missing row after it are placed again.
 	ns.Shelf.Beyond(tray, (ns.Shelf.End()), ns.Shelf.Shape().out)
 	local lack = M.Tray()
 	if lack then lack.after = nil end
@@ -323,23 +317,23 @@ function V.Apply()
 	end
 end
 
--- Where the menu of what you give whom opens from: this row, or the shelf while it is empty.
+-- Where the buff assignment menu opens from: this row, or the shelf while the row is empty.
 function V.Anchor()
 	if tray and tray:IsShown() then return tray end
 	return (ns.Shelf.End())
 end
 
--- The row, while it shows, for what stands under it past bars (Offer.lua).
+-- The row while it shows, for what hangs under it in bars mode (Offer.lua).
 function V.Foot()
 	return tray and tray:IsShown() and tray or nil
 end
 
--- For tests: how many icons stand, and the buff and row of each.
+-- For tests: how many icons show, and each one's buff and row.
 function V.Shown() return tray and tray:IsShown() and tray.count or 0 end
 function V.Icons() return tray and tray.icons or {} end
 function V.Key() return key end
 
--- A raid buffing up fires a storm of aura events: read at most a few times a second.
+-- Throttled. A raid rebuffing floods UNIT_AURA.
 local pending
 local function Soon()
 	if pending then return end
@@ -358,8 +352,6 @@ function V.Start()
 	ns.Shelf.Beyond(tray, box, ns.Shelf.Shape().out)
 	tray:Hide()
 	Key()
-	-- The shelf turned to the map's other side, or its run folds another way: the row and what you lack after it are
-	-- laid again.
 	ns.Shelf.OnSide(function()
 		ns.Shelf.Beyond(tray, box, ns.Shelf.Shape().out)
 		for _, icon in pairs(tray.icons) do icon.at = nil end
@@ -375,10 +367,10 @@ function V.Start()
 	events:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 	events:RegisterEvent("UNIT_CONNECTION")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
-	events:RegisterEvent("UNIT_LEVEL")   -- (the rank they can take)
+	events:RegisterEvent("UNIT_LEVEL")   -- a level-up changes the rank they can take
 	Shy.Entered(events)
 	events:SetScript("OnEvent", function(_, event, unit)
-		-- (Only a fight's end or the group's own units: nameplates and the target fire too.)
+		-- Only combat ending or the group's own units. Nameplates and the target fire these too.
 		if (event == "UNIT_AURA" or event == "UNIT_LEVEL")
 			and (InCombatLockdown() or not unit or not (unit == "player" or unit:find("^party%d") or unit:find("^raid%d"))) then
 			return

@@ -1,6 +1,5 @@
 -- The talent window (PlayerSpellsFrame.TalentsFrame, in load-on-demand Blizzard_PlayerSpells), painted by the
--- "spells" module in Spellbook.lua while the talent window is ours (the game's is left for another player's talents).
--- With "Game's talent window" on, the game's window is its own and this paints nothing. The game's three trees
+-- "spells" module in Spellbook.lua. The game's three trees
 -- stay, all three at once, closed up: the talents
 -- stand on a tighter grid than the game's (its rows and columns 60 apart, the trees 400), the heads just over
 -- the first row, the window as small as that makes it. Talents are slots: your color with the icon in full once
@@ -52,9 +51,9 @@ local ICON = UI.ICON_TRIM
 local STATE                       -- TalentButtonUtil.BaseVisualState, once loaded
 
 local M
--- The game's window is restyled only while the talent window is ours: with "Game's talent window" on it is the
--- game's own, its art and its animations as made, and your build's next talents are numbered on it (TalentBuild.lua).
-local function Styled() return M ~= nil and M.on and M.opt.gameTalents ~= true end
+-- The game's window is restyled while the spells module is on; your build's next talents are numbered on it
+-- (TalentBuild.lua).
+local function Styled() return M ~= nil and M.on end
 Talents.Styled = Styled
 local painted = false              -- Paint has laid the window out, and Clear has not put it back
 function Talents.Painted() return painted end
@@ -132,6 +131,97 @@ end
 -- The points left, as the Classic window had them: in the foot, left of Apply ("Talent points" and the
 -- number on a plate, green while there is one to spend). The game's own display is faded; its SetAmount
 -- says the number.
+local function GuideBar(window)
+	local g = own.guide
+	if not g and UI.MenuButton then
+		g = CreateFrame("Frame", nil, window)
+		g:SetSize(1, 22)
+		g.build = UI.MenuButton(g, {
+			plate = true, height = 22, inset = 10,
+			font = UI.NameFont(UI.TYPE.note),
+			tip = "Choose which talent guide and gear build to follow",
+			write = function(root)
+				local Build = Shy.Build
+				if not Build then return end
+				local builds = Build.Builds and Build.Builds() or {}
+				local current = Build.Followed and Build.Followed()
+				local plan = ns.TalentBuild and ns.TalentBuild.Plan()
+				local className = UnitClass and select(1, UnitClass("player")) or nil
+				local title = root:CreateTitle(className and (className .. " talent guides") or "Talent guides")
+				if current and Build.Icon then
+					local icon = Build.Icon(current)
+					if icon then title:SetIcon(icon) end
+				end
+				local spent = Build.Spent and Build.Spent() or 0
+				if plan and plan.strayed and current then
+					title:SetSub(("Spent points don't fit %s — reset at a class trainer"):format(current.name))
+				else
+					title:SetSub(spent > 0 and ("%d talent points spent  ·  updates live"):format(spent) or "Numbers your next talent picks live")
+				end
+				if #builds > 0 then
+					root:CreateSection("Follow talent guide")
+					for _, one in ipairs(builds) do
+						local b = one.build
+						local isCurrent = current == b
+						local entry = root:CreateRadio(b.name,
+							function() return current == b end,
+							function()
+								if Build.Choose then
+									Build.Choose(b.id)
+									if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+								else
+									Build.Pick(b.id)
+								end
+							end)
+						local bIcon = Build.Icon and Build.Icon(b)
+						if bIcon then entry:SetIcon(bIcon) end
+						local detail = isCurrent and "following" or (one.reset and "needs trainer reset" or one.tag)
+						if detail then entry:SetDetail(detail) end
+						local tip = b.note and ((b.why or "") .. " " .. b.note) or b.why
+						if one.reset and not isCurrent then
+							tip = (tip and (tip .. "\n\n") or "") .. "Your spent talents belong to another tree. Visit a class trainer to reset them."
+						end
+						if tip then entry:SetTooltip(tip) end
+					end
+				end
+				if current and Shy.Lineup and Shy.Lineup.Has and Shy.Lineup.Has(current.id) and Build.Lineup then
+					root:CreateDivider()
+					local sameLineup = Shy.Lineup.Current and Shy.Lineup.Current() == current.id
+					local cd = root:CreateButton("Lay out cooldown bars for " .. current.name, function()
+						if Build.Lineup(current.id) then Shy.Reload(Build.RELOAD) end
+					end)
+					cd:SetDetail(sameLineup and "active" or "reloads UI")
+					cd:SetTooltip("Arranges the game's Cooldown Manager for " .. current.name .. " (main abilities first, buffs you keep up as bars). Needs a UI reload so the game loads the new cooldown layout.")
+				end
+				local auction = Shy.addons.Auction
+				if auction and auction.IsOpen and auction:IsOpen() and auction.FindGear and Shy.addons.Gear then
+					root:CreateDivider()
+					local go = root:CreateButton("Find gear at Auction House", function()
+						local followed = Build.Followed and Build.Followed()
+						auction:FindGear("all", followed and followed.id or nil)
+					end)
+					go:SetPrimary()
+				end
+			end,
+		})
+		g.build:SetPoint("RIGHT", g, "RIGHT", 0, 0)
+		g.label = g:CreateFontString(nil, "OVERLAY")
+		UI.TitleFace(g.label, UI.TYPE.label)
+		g.label:SetPoint("RIGHT", g.build, "LEFT", -7, 0)
+		g.label:SetText("Guide")
+		g.stray = UI.Words(g, UI.TYPE.small)
+		g.stray:SetPoint("RIGHT", g.label, "LEFT", -10, 0)
+		g.stray:Hide()
+		own.guide = g
+	end
+	if g then
+		g:ClearAllPoints()
+		g:SetPoint("RIGHT", window, "BOTTOMRIGHT", -(MARGIN - PANE_OUT + 2), 19)
+		UI.Ink(g.label, C.dim)
+	end
+	return g
+end
+
 local function Points(window)
 	local p = own.points
 	if not p then
@@ -153,8 +243,34 @@ local function Points(window)
 	p:SetPoint("LEFT", window, "BOTTOMLEFT", MARGIN - PANE_OUT + 2, 19)
 	UI.Skin(p.plate, C.panel, C.border)
 	UI.Ink(p.label, C.dim)
+	GuideBar(window)
 	return p
 end
+
+local function ShowGuide()
+	local g = own.guide
+	local window = Window()
+	if not (g and g.build and window) then return end
+	local Build = Shy.Build
+	local builds = Build and Build.Builds and Build.Builds() or {}
+	local show = Styled() and not window:IsInspecting() and #builds > 0
+	g:SetShown(show)
+	if not show then
+		g.stray:Hide()
+		return
+	end
+	local followed = Build.Followed and Build.Followed()
+	g.build:SetIcon(followed and Build.Icon and Build.Icon(followed) or nil)
+	local plan = ns.TalentBuild and ns.TalentBuild.Plan()
+	local strayed = plan and plan.strayed and followed ~= nil
+	g.build:SetLabel(followed and followed.name or "Build", strayed and C.alert or C.text, 160)
+	g.stray:SetShown(strayed)
+	if strayed then
+		g.stray:SetText("reset needed")
+		UI.Ink(g.stray, C.alert)
+	end
+end
+Talents.RefreshGuide = ShowGuide
 
 local function ShowPoints(amount)
 	local p = own.points
@@ -165,6 +281,7 @@ local function ShowPoints(amount)
 	local on = amount > 0 and not Window():IsInspecting()
 	UI.Ink(p.number, on and C.good or C.dim)
 	UI.SetBorder(p.plate, on and C.good or C.border)
+	ShowGuide()
 end
 
 -- Painting
@@ -203,8 +320,25 @@ local function Ink(button, state)
 	if not d or d.game then return end
 	local color = Colors(state)
 	local dim = STATE and (state == STATE.Gated or state == STATE.Disabled or state == STATE.Locked or state == STATE.Selectable)
-	if color then d.slot:Mark(color[1], color[2], color[3]) else d.slot:Mark() end
-	d.slot:Empty(dim)
+	if button.StateBorder then
+		if state == STATE.Maxed or state == STATE.Normal then
+			button.StateBorder:SetDesaturated(true)
+			button.StateBorder:SetVertexColor(Theme.Accent())
+		else
+			button.StateBorder:SetDesaturated(false)
+			button.StateBorder:SetVertexColor(1, 1, 1)
+		end
+	end
+	if button.StateBorderHover then
+		if state == STATE.Maxed or state == STATE.Normal then
+			button.StateBorderHover:SetDesaturated(true)
+			button.StateBorderHover:SetVertexColor(Theme.Accent())
+		else
+			button.StateBorderHover:SetDesaturated(false)
+			button.StateBorderHover:SetVertexColor(1, 1, 1)
+		end
+	end
+	if button.Icon then button.Icon:SetAlpha(dim and 0.65 or 1) end
 	local ink = color or C.dim
 	d.text:SetTextColor(ink[1], ink[2], ink[3])
 	UI.SetBorder(d.rank, color or C.border)
@@ -238,29 +372,16 @@ local function DressButton(kit, button)
 		return
 	end
 	if d then d.game = nil end
-	kit:Hide(button.Shadow)
-	kit:Hide(button.StateBorder)
-	kit:Hide(button.StateBorderHover)
 	kit:Hide(button.SpendText)
 	for _, shadow in ipairs(button.spendTextShadows or {}) do kit:Hide(shadow) end
-	-- The game sets these two's alpha itself (the sheen by state, the glow by an animation).
-	kit:Art(button.BorderSheen, { 0, 0, 0, 0 })
-	kit:Art(button.SelectableGlow, { 0, 0, 0, 0 })
-	-- The starter build's glow, as the slot's light: gold, never the accent a talent you hold wears.
+	-- Keep Blizzard's ornate talent frames (Shadow, StateBorder, StateBorderHover, BorderSheen, SelectableGlow)
+	-- and starter build glow, with our rank plate at the corner.
 	if button.Glow then kit:Lit(button.Glow, icon, C.alert) end
-	-- A choice node's two halves keep their own masks; a round node's icon is made square.
-	if not button.Icon2 then
-		kit:Unmask(icon, button.IconMask)
-		kit:Unmask(button.DisabledOverlay, button.DisabledOverlayMask)
-		kit:Crop(icon, unpack(ICON))
-	end
-	local slot = kit:Tile(button, { to = icon, icon = icon })
 	if not d then
 		local plate, text = RankPlate(button)
 		d = { rank = plate, text = text }
 		dressed[button] = d
 	end
-	d.slot = slot
 	d.kit = kit
 	Ink(button, button.visualState)
 end
@@ -663,6 +784,7 @@ function Talents.Paint(m, kit)
 	Points(window):Show()
 	local amount = window.ClassCurrencyDisplay and window.ClassCurrencyDisplay.CurrentAmountContainer.CurrencyAmount:GetText()
 	ShowPoints(tonumber(amount) or 0)
+	ShowGuide()
 	DressChrome(kit, window)
 	Panes(kit, window)
 	DressAll(kit)
@@ -681,6 +803,7 @@ function Talents.Clear(m)
 	end
 	StandTabs(window, false)
 	if own.points then own.points:Hide() end
+	if own.guide then own.guide:Hide() end
 	UndressGates()
 	if window.edgePool then
 		for edge in window.edgePool:EnumerateActive() do UninkEdge(edge) end

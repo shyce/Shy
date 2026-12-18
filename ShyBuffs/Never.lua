@@ -1,9 +1,6 @@
--- Your "Never show" list: spells no row of ours shows, kept by spell (T.db.never), every rank of a name together.
--- The rows and the shelf hand it to the game as a filter (Plates.lua, Shelf.lua), so it holds in a fight wherever
--- the game lets a spell be picked out: buffs on you and your group, debuffs on what you can attack.
--- The list to pick from stands in the settings: what is hidden now, what is on you, your target and your focus
--- right now (out of a fight, when auras can be read), then every aura each class's spells put up
--- (Data/Upkeep.lua). A click on a row hides it or brings it back.
+-- Your "Never show" list: spells our rows never show, by spell ID (T.db.never), every rank of a name together.
+-- The rows and the shelf pass it to the game as a filter, so it holds in combat wherever the game filters by spell:
+-- buffs on you and your group, debuffs on enemies.
 
 local ADDON, ns = ...
 local T, B = ns.T, ns.GroupBuffs
@@ -13,19 +10,19 @@ local C = UI.colors
 local N = {}
 ns.Never = N
 
-local ROW, HEAD, ROWS = 26, 20, 9    -- a spell's row, a heading, and how many rows the list shows
+local ROW, HEAD, ROWS = 26, 20, 9    -- spell row height, heading height, rows visible
 local ICON, PIP = 18, 5
 local WORDS, SEARCH, GAP = 18, 28, 6
 local FIND = 240
-local CROP = 0.08                    -- a spell picture's own border, cut away
+local CROP = 0.08                    -- trims the border baked into spell icons
 local LIVE = { { "player", "On you now" }, { "target", "On your target now" }, { "focus", "On your focus now" } }
 
 local stamp = 0
-local set, stamped                   -- the list as the rows were last given it, and the stamp it was copied at
+local set, stamped                   -- the list as last given to the rows, and the stamp it was copied at
 local sections = setmetatable({}, { __mode = "k" })
 
--- The list as a filter takes it: nil while it's empty, so no row is told about spells for nothing. A copy made as
--- the list changes: what a row was told stays what it was told until it is told again.
+-- The list as the filter takes it: nil while empty, so rows aren't told about spells for nothing. It's a copy made
+-- when the list changes, so a row keeps what it was given until it's given a new one.
 function N.Set()
 	if not next(T.db.never) then return nil end
 	if stamped ~= stamp then
@@ -44,7 +41,7 @@ function N.Has(id)
 	return T.db.never[id] == true
 end
 
--- Every rank of the aura `id` is one of, where a class's spells put it up; else itself.
+-- Every rank of the aura `id` belongs to, from the class spell data. Otherwise just `id`.
 local ranks
 local function Ranks(id)
 	if not ranks then
@@ -66,7 +63,7 @@ local function Changed()
 	end
 end
 
--- Hides a spell from every row (on = false: shows it again), every rank of it.
+-- Hides a spell, every rank of it, from every row. on = false shows it again.
 function N.Put(id, on)
 	local list = Ranks(id)
 	if list then
@@ -81,7 +78,7 @@ function N.Clear()
 	Changed()
 end
 
--- What a unit wears now, by spell: { id, name, icon }. Nothing in a fight or where auras are kept from us.
+-- What a unit has on it now, by spell: { id, name, icon }. Empty in combat or where auras are secret.
 local WAYS = { "HELPFUL", "HARMFUL" }
 local function Take(unit, out, seen, token, ...)
 	for i = 1, select("#", ...) do
@@ -107,8 +104,7 @@ local function Worn(unit, out, seen)
 	end
 end
 
--- Everything to pick from, under its headings: { group, id, name, icon, key }. A spell stands once under each
--- heading it belongs to.
+-- Everything to pick from, under headings: { group, id, name, icon, key }. A spell can sit under several.
 function N.List()
 	local out = {}
 	local hidden, named = {}, {}
@@ -130,7 +126,6 @@ function N.List()
 			out[#out + 1] = entry
 		end
 	end
-	-- Each class's own, yours first.
 	local _, mine = UnitClass("player")
 	local order = { mine }
 	for _, class in ipairs(B.CLASSES) do
@@ -149,7 +144,6 @@ function N.List()
 	return out
 end
 
--- The list, for the settings: search over it, a heading a group, a row a spell.
 function N.Section(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, WORDS + SEARCH + GAP + ROWS * ROW)
@@ -286,7 +280,7 @@ function N.Section(parent, width)
 		Find(box:GetText())
 	end
 	f.list, f.box = list, box
-	-- (For the tests: a spell's row once drawn.)
+	-- For tests: a spell's row once drawn.
 	function f:RowOf(key) return rowsOf[key] end
 
 	sections[f] = true

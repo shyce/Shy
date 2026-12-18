@@ -1,16 +1,11 @@
--- The portrait: a picture at one end of a frame, in one of two styles (T.db.portrait.style):
---   ours      set into the frame: a square as tall as the bars' room, on the look's own well, with no border of its
---             own (the frame's housing is its border)
---   blizzard  like the game's: a circle as tall as the frame at its very end, in the family's dial (a dark face, a
---             thin steel ring) under the look's own fine ring (UI.LookRing: every look's frame bent round). Or the dial's ring
---             alone in your color or a player's class (T.db.portrait.ring), or a hunter pet's mood
--- In either a picture is a class icon (the game's class picture, cropped as icons are), a 2D face (the game's own flat
--- portrait) or a 3D head. A model takes no mask, so a round 3D head is the same head drawn in strips, each clipped
--- by a frame of its own to a band of the circle no wider than the ring's outer edge allows (Strips): the strips meet
--- under the ring's inner line, and nothing of the head reaches past the ring. Where a head can't be drawn a player's
--- class picture stands in, anyone else's flat portrait.
--- Which frames take one, and at which end, is Layout.lua's (L.PORTRAITS, L.UNITS). Only our own regions move, so a
--- portrait comes and goes in a fight.
+-- Portraits at one end of a unit frame, in two styles (T.db.portrait.style):
+--   ours      a square inset in the frame, as tall as the bars' room. The frame's housing is its border.
+--   blizzard  a circle as tall as the frame at its end. Our dial sits under the look's fine ring (UI.LookRing), or
+--             the dial's ring is tinted by your color, a player's class (T.db.portrait.ring) or a pet's mood.
+-- A picture is a class icon, the game's flat portrait, or a 3D head. A model takes no mask, so a round head is drawn
+-- in strips, each clipped by its own frame to a band inside the ring (Strips).
+-- Layout.lua decides which frames get one and at which end (L.PORTRAITS, L.UNITS). Only our own regions move, so a
+-- portrait can come and go in combat.
 
 local ADDON, ns = ...
 local T, L = ns.T, ns.Layout
@@ -19,37 +14,33 @@ local UI, Theme, Slot = Shy.UI, Shy.Theme, Shy.Slot
 local P = {}
 ns.Portrait = P
 
--- Frame levels over the host frame: the well or the dial's face, the head on it, the picture and the ring over the
--- head, crowd control's cover over them (its button a level up, its shade and time two more), under the marks (6) and
--- the words (7). The level's circle stands over the cover, so crowd control never hides it.
+-- Frame levels over the host. Marks sit at 6 and words at 7. The level badge sits over the crowd control cover.
 local LEVELS = { col = 2, head = 3, rim = 4, cover = 4, button = 5, badge = 8 }
-local CROP = UI.ICON_TRIM[1]                                     -- the family's crop of an icon's picture
-local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"   -- the game's round mask, and a round swipe
+local CROP = UI.ICON_TRIM[1]
+local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"   -- the game's round mask, also a round swipe
 local SOLID = "Interface\\Buttons\\WHITE8X8"
-local SHADE = Theme.SWIPE                                        -- a cooldown's dark (the game's own)
-local GLASS = { 0.16, 0.16, 0.19 }   -- the dial's ring under a look's own ring (two rings would show)
-local ACCENT, CLASS = {}, {}         -- your color and a player's class, asked again each time the ring is tinted
+local SHADE = Theme.SWIPE
+local GLASS = { 0.16, 0.16, 0.19 }   -- the dial's ring under a look's ring, toned down so two rings don't show
+local ACCENT, CLASS = {}, {}         -- reused color tables, filled again on every tint
 local COVER_FILTER = "HARMFUL|CROWD_CONTROL"
-local FADE, TIME = 0.52, 0.36   -- the cover's foot shade and its time's text, as shares of its side
-local CLEAR = 0.25              -- how far inside the ring's outer edge a strip of a round head stops (units)
+local FADE, TIME = 0.52, 0.36   -- the cover's bottom shade and its time text, as fractions of its side
+local CLEAR = 0.25              -- how far inside the ring's outer edge a round head's strip stops, in units
 local Light = Shy.Head.Light
 
--- "none", "class", "face" or "head" for a kind of frame.
+-- Returns "none", "class", "face" or "head" for a kind of frame.
 function P.Mode(kind)
 	local key = L.PORTRAITS[kind]
 	local db = T.db.portrait
 	return key and db and db[key] or "none"
 end
 
--- Whether portraits are like the game's: round, in a ring.
 function P.Ringed()
 	local db = T.db.portrait
 	return db ~= nil and db.style == "blizzard"
 end
 
--- Whether a frame has a portrait, and what it takes from the bars (L.Bars): the width they give up, whether it
--- stands at the right end, how far the housing stands in from the frame's top and foot, and the radius of a ring the
--- bars start under.
+-- Whether a frame has a portrait, and what it takes from the bars (L.Bars). Returns on, the width given up, whether
+-- it's on the right, the housing's inset from top and bottom, and the radius of a ring the bars start under.
 function P.Room(plate)
 	if P.Mode(plate.kind) == "none" then return false, 0, false, 0, 0 end
 	local side, _, _, give, inset, _, ring = L.Portrait(L.Of(plate.kind), P.Ringed(), plate.pad)
@@ -57,16 +48,15 @@ function P.Room(plate)
 	return true, give, L.Mirrored(plate.kind), inset, ring
 end
 
--- The plate's housing: over the whole frame, or (like the game's) standing back behind the circle and on its
--- middle. What stands on the housing's top edge (combo points, a buff row) stands as far down (plate.drop).
--- (foot: how far up from the frame's foot, when not the same as from its top.)
+-- Insets the plate's housing behind the circle, or not at all. Things on the housing's top edge (combo points, a
+-- buff row) drop by the same amount (plate.drop). `foot` is the bottom inset when it differs from the top.
 local function House(plate, inX, inset, mirrored, foot)
 	local house = plate.house
 	foot = foot or inset
 	if not house or (plate.houseX == inX and plate.drop == inset and plate.houseFoot == foot and plate.houseMirrored == mirrored) then return end
 	local dropped = plate.drop ~= inset
 	plate.houseX, plate.drop, plate.houseFoot, plate.houseMirrored = inX, inset, foot, mirrored
-	-- (It hangs by the same two corners always: each is told only when it is another place.)
+	-- Always anchored by the same two corners. Each is set only when it moves.
 	local left, right = mirrored and 0 or inX, mirrored and -inX or 0
 	if house.shyLeft ~= left or house.shyTop ~= inset then
 		house.shyLeft, house.shyTop = left, inset
@@ -76,7 +66,6 @@ local function House(plate, inX, inset, mirrored, foot)
 		house.shyRight, house.shyFoot = right, foot
 		house:SetPoint("BOTTOMRIGHT", plate.owner, "BOTTOMRIGHT", right, foot)
 	end
-	-- (What stands on its top edge goes by how far down that is.)
 	if dropped and plate.SeatRiser then plate:SeatRiser() end
 end
 
@@ -94,17 +83,17 @@ local function Build(plate)
 	box.icon = rim:CreateTexture(nil, "ARTWORK")
 	box.mask = rim:CreateMaskTexture()
 	box.mask:SetTexture(CIRCLE, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-	box.ring = rim:CreateTexture(nil, "ARTWORK", nil, 3)   -- over the picture; a look's own ring over it (4 to 7)
+	box.ring = rim:CreateTexture(nil, "ARTWORK", nil, 3)   -- over the picture. A look's ring sits over it (4 to 7).
 	for _, t in ipairs({ box.face, box.ring }) do
-		t:SetSnapToPixelGrid(false)   -- (on the circle's own middle)
+		t:SetSnapToPixelGrid(false)   -- keeps it centered on the circle
 		t:SetTexelSnappingBias(0)
 	end
 	plate.portrait = box
 	return box
 end
 
--- The ring's own color, where it wears one instead of the look's ring: a hunter pet's mood (Mood.lua), your color, or
--- a player's class where it can be read (T.db.portrait.ring). nil: the look's ring.
+-- The ring's own color, used instead of the look's ring: a hunter pet's mood (Mood.lua), your color, or a player's
+-- class (T.db.portrait.ring). Returns nil for the look's ring.
 local function OwnColor(unit)
 	local mood = ns.Mood and ns.Mood.Ring(unit)
 	if mood then return mood end
@@ -126,7 +115,7 @@ local function OwnColor(unit)
 	return nil
 end
 
--- The ring: the look's own over the dial's put to glass, or the dial's own in a color of its own.
+-- Either the look's ring over a dimmed dial ring, or the dial ring alone in its own color.
 local function Tint(box, unit)
 	if not box.ringed then return end
 	local own = OwnColor(unit)
@@ -139,7 +128,7 @@ local function Tint(box, unit)
 	end
 end
 
--- A dial piece (Media\Portrait<piece>) on the circle's middle, its art past the circle by the pad all round.
+-- A dial piece (Media\Portrait<piece>) centered on the circle. Its art extends past the circle by the pad.
 local function Dial(t, piece, across, col)
 	UI.Mipped(t, L.RING.media .. "Portrait" .. piece)
 	local span = across * (1 + 2 * L.RING.pad)
@@ -148,14 +137,13 @@ local function Dial(t, piece, across, col)
 	t:SetSize(span, span)
 end
 
--- The bands of a circle in which a round head is drawn (Shy.Head.Strips).
 local Strips = Shy.Head.Strips
 P.Strips = Strips
 
 local Camera
-local heads = setmetatable({}, { __mode = "k" })   -- every head's model, to be framed again (P.Refocus)
+local heads = setmetatable({}, { __mode = "k" })   -- every head model, for P.Refocus
 
--- A model takes no alpha from its frames. So a head is given its frame's own, or it stays solid while the HUD fades.
+-- A model doesn't inherit alpha from its frames. Without this a head stays solid while the HUD fades.
 local function SeeThrough(model)
 	local a = Shy.Alpha(model)
 	if a ~= nil and a ~= model.shyAlpha then
@@ -166,7 +154,7 @@ local function SeeThrough(model)
 	return false
 end
 
--- The heads the style draws: one filling the square, or one a band of the circle. Made once each, and kept.
+-- The head models for the style: one for the square, or one per band of the circle. Made once and kept.
 local function Heads(plate, box)
 	local key = box.ringed and "round" or "square"
 	local set = box.heads[key]
@@ -222,7 +210,6 @@ local function Heads(plate, box)
 	return set
 end
 
--- Every head of a style put away.
 local function HideHeads(box, key)
 	local set = box.heads[key]
 	if not set then return end
@@ -232,7 +219,7 @@ local function HideHeads(box, key)
 	end
 end
 
--- The portrait dressed for the style and size: the square's well, or the dial round the circle.
+-- Sets up the square's well or the dial round the circle for the current style and size.
 local function Dress(plate, box)
 	local side, ringed = box.side, box.ringed
 	local col, icon, mask = box.col, box.icon, box.mask
@@ -253,7 +240,7 @@ local function Dress(plate, box)
 			icon:AddMaskTexture(mask)
 			box.masked = true
 		end
-		-- (The look's fine ring: as thin as the frame beside it.)
+		-- The look's fine ring, as thin as the frame beside it.
 		box.look = box.look or UI.LookRing(box.ring, side, nil, true)
 		box.look.size = side
 		box.look:Dress()
@@ -261,7 +248,7 @@ local function Dress(plate, box)
 		Tint(box, plate.unit)
 	else
 		box.face:Hide()
-		box.ring:Hide()   -- (a look's own ring follows its dial)
+		box.ring:Hide()   -- the look's ring follows it
 		if box.masked then
 			icon:RemoveMaskTexture(mask)
 			box.masked = false
@@ -276,7 +263,7 @@ end
 
 local Unwatch
 
--- Seated where Plate:Arrange left the bars: at the frame's left end, or its right when mirrored.
+-- Placed where Plate:Arrange left the bars: the frame's left end, or the right when mirrored.
 function P.Arrange(plate, on, mirrored)
 	local box = plate.portrait
 	if not on then
@@ -297,7 +284,7 @@ function P.Arrange(plate, on, mirrored)
 	if box.side ~= side or box.x ~= x or box.top ~= top or box.ringed ~= ringed or box.k ~= 1 then
 		box.side, box.x, box.top, box.ringed = side, x, top, ringed
 		local col = box.col
-		-- (At its true size again, where P.Flow had it scaled.)
+		-- Back to true size after P.Flow scaled it.
 		if box.k and box.k ~= 1 then col:SetScale(1) end
 		box.k, box.flowX, box.flowY = 1, x, top
 		col:ClearAllPoints()
@@ -312,19 +299,19 @@ function P.Arrange(plate, on, mirrored)
 		box.mode = mode
 		P.Draw(plate)
 	end
-	Tint(box, plate.unit)   -- (the ring's color may be what changed)
+	Tint(box, plate.unit)   -- the ring color may be what changed
 	P.Framed(plate)
 	P.Cover(plate)
 end
 
--- The frame only sized again (Plate:Flow): the portrait as it was last dressed, scaled to the side it has now and
--- seated where that puts it. Nothing is drawn again: P.Arrange dresses it at its true size once the size is kept.
+-- The frame was only resized (Plate:Flow). The portrait is scaled and moved, not redrawn. P.Arrange redraws it at
+-- true size once the size settles.
 function P.Flow(plate, on, mirrored)
 	local box = plate.portrait
 	if not (on and box and box.side) then return end
 	local side, inX, top, _, inset, behind, _, foot = L.Portrait(plate.layout, box.ringed, plate.pad)
 	House(plate, behind, inset, mirrored, foot)
-	-- (Its place is in its own scale.)
+	-- The offset is in the scaled frame's units.
 	local k = side / box.side
 	local x, y = (mirrored and plate.width - inX - side or inX) / k, top / k
 	if box.k ~= k then
@@ -337,10 +324,9 @@ function P.Flow(plate, on, mirrored)
 	end
 end
 
--- In the game's frame art (Plate:DressGame) the portrait is the game's, drawn as the game stacks its own: its flat
--- picture and the black behind it on the art's own frame, under the art, so the art's ring covers the picture's
--- edge; where the game's stands, its size, cut by the game's own portrait mask (L.GAME_ART's portrait). Our picture
--- and ring stand down meanwhile, the look's ring with ours (UI.LookRing follows its dial). P.Draw draws the picture.
+-- In the game's frame art (Plate:DressGame) the portrait is stacked as the game does it. The flat portrait and a
+-- black back sit under the art on its frame, so the art's ring covers the edge. The game's portrait mask cuts it
+-- (L.GAME_ART's portrait). Our picture and ring hide meanwhile, and the look's ring with them.
 function P.Framed(plate)
 	local box = plate.portrait
 	if not (box and box.ringed) then return end
@@ -354,7 +340,7 @@ function P.Framed(plate)
 	end
 	box.ring:SetShown(not framed)
 	box.face:SetShown(not framed)
-	box.rim:SetAlpha(framed and 0 or 1)   -- (our picture and ring: only they hang there)
+	box.rim:SetAlpha(framed and 0 or 1)   -- only our picture and ring live on the rim
 	local pic = plate.gamePic
 	if framed then
 		if not pic then
@@ -371,8 +357,8 @@ function P.Framed(plate)
 		pic:ClearAllPoints()
 		plate:At(pic, "TOPLEFT", (p[1] - at[1]) * k, -(p[2] - at[2]) * k)
 		pic:SetSize(p[3] * k, p[3] * k)
-		-- (Made as the game's: past its edge everything is cut. Never turned with turned art: a mirrored mask cuts away
-		-- all it covers in game, and the circle is the same both ways.)
+		-- Never mirrored with mirrored art. A mirrored mask cuts away everything it covers in game, and a circle is
+		-- symmetric anyway.
 		local mask = pic.mask
 		mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 		mask:SetAtlas(p[4])
@@ -386,14 +372,14 @@ function P.Framed(plate)
 		pic:Hide()
 		pic.back:Hide()
 	end
-	-- (In or out of the game's art: the picture drawn again, the game's flat one or the style picked.)
+	-- Entering or leaving the game's art redraws the picture.
 	if box.framedWas ~= framed then
 		box.framedWas = framed
 		P.Draw(plate)
 	end
 end
 
--- A readable class of a player, or nil.
+-- Returns a player's class if it can be read, else nil.
 local function ClassOf(unit)
 	local player = UnitIsPlayer(unit)
 	if issecretvalue(player) or not player then return nil end
@@ -402,7 +388,7 @@ local function ClassOf(unit)
 	return class
 end
 
--- The class picture, cut from the game's class atlas as an icon is cropped. False where the game has none.
+-- The class picture from the game's class atlas, cropped like an icon. Returns false where there's none.
 local function ClassPicture(box, class)
 	if box.class == class then return true end
 	local info = C_Texture.GetAtlasInfo(GetClassAtlas(class))
@@ -415,8 +401,7 @@ local function ClassPicture(box, class)
 	return true
 end
 
--- The game's own flat portrait, square, cropped as an icon is: a ring cuts it round. Drawn again whenever asked:
--- the game says when it changed (UNIT_PORTRAIT_UPDATE).
+-- The game's flat portrait, cropped like an icon. Redrawn on UNIT_PORTRAIT_UPDATE.
 local function FlatPicture(box, unit)
 	local icon = box.icon
 	if not box.flat then icon:SetTexCoord(unpack(UI.ICON_TRIM)) end
@@ -424,20 +409,19 @@ local function FlatPicture(box, unit)
 	SetPortraitTexture(icon, unit, true)
 end
 
--- The head: a model of the unit, still, filling the square, or each band of the circle. Asked for only when the unit
--- is someone new (an animation restarts at every ask), and again when it shows after being out of sight.
+-- Poses a loaded head, still. A model is set only for a new unit, because each set restarts its animation.
 function Camera(model)
-	Shy.Head.Refocus(model)   -- (framed for the size it's drawn at now)
+	Shy.Head.Refocus(model)   -- frames it for its current size
 	model:SetPortraitZoom(1)
 	model:SetRotation(0)
 	model:SetLight(true, Light())
 	model:FreezeAnimation(0, 0, 0)
-	model.shyAlpha = nil   -- (a new model may come in solid)
+	model.shyAlpha = nil   -- a new model may load solid
 	SeeThrough(model)
 end
 
--- Heads drawn at a new size are framed again: your frames scaled by a layout or a size picked, or the screen's scale
--- changed. A frame later, once every scale is set.
+-- Reframes heads drawn at a new size: a layout or size change, or a UI scale change. Waits a frame so every scale
+-- is set.
 local refocusing = false
 local Refocused = Shy.Clocked("ShyFrames portrait refocus", function()
 	refocusing = false
@@ -461,7 +445,7 @@ do
 	events:SetScript("OnEvent", P.Refocus)
 end
 
--- A head's models given its frame's alpha (SeeThrough) where it changed.
+-- Returns true if any head model's alpha changed.
 local function Fade(box)
 	local set = box.headShown and box.heads[box.ringed and "round" or "square"]
 	if not set then return false end
@@ -472,8 +456,8 @@ local function Fade(box)
 	return changed
 end
 
--- Every frame while something fades the HUD (the idle fade, or your frame's own out of a fight), and until the
--- heads stop changing.
+-- Runs every frame while the HUD fades (idle fade, or your frame's out-of-combat fade) and until the heads stop
+-- changing.
 local follow = CreateFrame("Frame")
 local function Fading()
 	local hud, fader = Shy.Immersion, ns.Fader
@@ -482,7 +466,7 @@ end
 local followed = Shy.Clocked("ShyFrames portrait fade", function()
 	local changed = false
 	for _, frame in ipairs(ns.Frames and ns.Frames.list or {}) do
-		local plate = rawget(frame, "plate")   -- (one still to be built has no head yet)
+		local plate = rawget(frame, "plate")   -- a plate not built yet has no head
 		local box = plate and plate.portrait
 		if box and box.col:IsShown() and Fade(box) then changed = true end
 	end
@@ -491,16 +475,14 @@ end)
 function P.Follow()
 	follow:SetScript("OnUpdate", followed)
 end
--- Whether the heads are being followed.
 function P.Following()
 	return follow:GetScript("OnUpdate") ~= nil
 end
 P.FollowStep = followed
 Shy:On("SHY_IMMERSION_FADE", P.Follow)
 
--- Whether the head is drawn: the game answers false, or nothing to be read, when it can't be. The models keep theirs
--- while hidden: the same one coming back (a frame shown again for whoever it showed) is not asked for again, which
--- would load it anew. `again`: asked for all the same (the game says its look changed).
+-- Returns whether the head is drawn. SetUnit returns false, or a secret, when it can't be. Models keep their unit
+-- while hidden, so a frame shown again for the same unit isn't set again, which would reload it. `again` forces it.
 local function Head(plate, box, unit, again)
 	local set = Heads(plate, box)
 	for i = 1, set.count do
@@ -531,7 +513,7 @@ local function Head(plate, box, unit, again)
 	return shown
 end
 
--- One event frame a portrait, told its unit the first time the frame draws it.
+-- One event frame per portrait, registered for its unit the first time the frame draws it.
 local EVENTS = { "UNIT_MODEL_CHANGED", "UNIT_PORTRAIT_UPDATE" }
 local heard = Shy.Clocked("ShyFrames portrait", function(events, event)
 	local plate = events.plate
@@ -564,8 +546,7 @@ function Unwatch(box)
 	end
 end
 
--- Drawn when the frame shows someone new, when the game says the unit's look changed (`again`: its head asked for
--- anew), and when a setting changes.
+-- Draws on a new unit, on a model change (`again` reloads the head), and on a setting change.
 function P.Draw(plate, again)
 	local box = plate.portrait
 	if not box or not box.col:IsShown() then return end
@@ -574,7 +555,7 @@ function P.Draw(plate, again)
 	if not unit then return end
 	local exists = UnitExists(unit)
 	if not issecretvalue(exists) and not exists then
-		-- A test member has no face to draw: their class's picture, never an empty well.
+		-- A test member has no unit. Show their class picture, never an empty well.
 		local s = plate.sample
 		if not (s and s.class and ClassPicture(box, s.class)) then return end
 		HideHeads(box, box.ringed and "round" or "square")
@@ -586,15 +567,13 @@ function P.Draw(plate, again)
 	end
 	Watch(plate, box, unit)
 	Tint(box, unit)
-	-- (In the game's frame art its own flat portrait, whole, under its art, as the game's (P.Framed): no head, which no
-	-- mask of the game's can cut.)
+	-- In the game's art only the flat portrait shows. No game mask can cut a head.
 	local pic = plate.gameFramed and plate.gamePic
 	if pic and pic:IsShown() then SetPortraitTexture(pic, unit, true) end
 	local mode = plate.gameFramed and "face" or box.mode
 	local head = mode == "head" and Head(plate, box, unit, again)
 	if mode ~= "head" then HideHeads(box, box.ringed and "round" or "square") end
 	if not head then
-		-- A face is the flat portrait; a class icon, or a head that can't be drawn, a player's class.
 		local class = mode ~= "face" and ClassOf(unit)
 		if not (class and ClassPicture(box, class)) then FlatPicture(box, unit) end
 	end
@@ -605,14 +584,10 @@ function P.Draw(plate, again)
 	if head then Fade(box) end
 end
 
--- The level in a circle of its own (T.db.portrait.level), as the game's frames of old held it: the family's small dial
--- (ShyCore's dial) on the round picture's lower edge, toward the frame's end, the level in its
--- difficulty's color. Your frame and your target's only. -> whether the level shows there (the class line then leaves
--- it out).
--- The number's ink stands on the circle's middle, whatever its digits (Theme.Centre).
-local BADGE = { ring = 24, face = 29, x = 0.6, y = 0.62, font = UI.TYPE.note,   -- circle, art, its middle off the ring's (of R)
-	-- On the game's own circle: a quarter larger, its art's rim round the number, its middle further out on the
-	-- portrait's edge (less of it over the frame).
+-- The level in a small dial on the round picture's lower edge (T.db.portrait.level). Your frame and target only.
+-- Returns whether the level shows there. The class line then leaves it out.
+local BADGE = { ring = 24, face = 29, x = 0.6, y = 0.62, font = UI.TYPE.note,   -- x, y: offset as a fraction of r
+	-- On the game's own level circle: a quarter larger, and further out on the portrait's edge.
 	game = { ring = 34, font = UI.TYPE.note, x = 0.72, y = 0.74 } }
 
 local function Badge(plate, box)
@@ -625,12 +600,12 @@ local function Badge(plate, box)
 	UI.Mipped(badge.dial, Shy.MEDIA .. "Dial")
 	badge.dial:SetSize(BADGE.face, BADGE.face)
 	badge.dial:SetPoint("CENTER", badge, "CENTER", 0, 0)
-	UI.Concentric(badge.dial)   -- on the circle's own middle, not snapped a pixel off it
+	UI.Concentric(badge.dial)   -- centered on the circle, not snapped a pixel off
 	badge.look = UI.LookRing(badge.dial, BADGE.ring)
 	badge.word = UI.Words(badge, UI.NameFont(BADGE.font, "OUTLINE"), UI.colors.text, { world = true, justify = "CENTER" })
 	badge.word:SetWordWrap(false)
 	Theme.Centre(badge.word, badge)
-	badge.sized = false   -- (made at our own size: P.Level changes it only for the game's circle)
+	badge.sized = false   -- made at our size. P.Level resizes it only for the game's circle.
 	box.badge = badge
 	return badge
 end
@@ -640,7 +615,7 @@ function P.Level(plate)
 	local on = box ~= nil and box.ringed and box.col:IsShown() and plate.layout.texts.class ~= nil
 		and T.db.portrait.level and plate.unit ~= nil
 	on = on and true or false
-	-- (The cover's time keeps clear of the circle: Fit, once it may be moved.)
+	-- The cover's time text moves to clear the badge (Fit).
 	if box and box.leveled ~= on then
 		box.leveled = on
 		P.Cover(plate)
@@ -654,8 +629,7 @@ function P.Level(plate)
 	local word = badge.word
 	word:SetText(level)
 	word:SetTextColor(red, green, blue)
-	-- In the game's own art: our badge, its size, number and place, on the game's own circle (its face and inset shade,
-	-- the look's ring put away with our dial); greyed and lit in your color.
+	-- In the game's art the badge uses the game's level circle, desaturated and tinted to the metal color.
 	local border, game = plate:Worn("border")
 	local art = border == "game" and L.GAME_ART[game]
 	local gameFace = art and art.level and true or false
@@ -672,7 +646,6 @@ function P.Level(plate)
 	end
 	if badge.game then badge.game:SetShown(gameFace) end
 	if badge.dial:IsShown() == gameFace then badge.dial:SetShown(not gameFace) end
-	-- (Its size and number's with it, the number seated on the circle's middle again.)
 	if badge.sized ~= gameFace then
 		badge.sized = gameFace
 		local size = gameFace and BADGE.game or BADGE
@@ -696,9 +669,9 @@ function P.Level(plate)
 	return true
 end
 
--- A spot on the portrait's edge, `degrees` round from its side toward the bars (counter-clockwise, 90 its top): on the
--- ring's middle when round, else where that way meets the square's edge (`round`: the ring only). Mirrored with the
--- frame. -> its middle from the frame's top left (y down), or nil while there is no such portrait.
+-- A point on the portrait's edge, `degrees` counter-clockwise from the side facing the bars (90 is the top). On the
+-- ring's middle when round, else on the square's edge. `round` means ring only. Mirrored with the frame.
+-- Returns its center from the frame's top left (y down), or nil without such a portrait.
 function P.Spot(plate, degrees, round)
 	local box = plate.portrait
 	if not (box and box.side and box.col:IsShown()) then return nil end
@@ -711,18 +684,18 @@ function P.Spot(plate, degrees, round)
 	return box.x + half + dx * along, box.top + half - dy * along
 end
 
--- The ring's color asked again (a pet's mood changed).
+-- Tints the ring again, for example when a pet's mood changes.
 function P.Retint(plate)
 	local box = plate.portrait
 	if box and box.ringed and box.col:IsShown() then Tint(box, plate.unit) end
 end
 
--- The ring's colors follow the theme: now on a frame in sight, as it is drawn on one that shows later (P.Draw).
+-- Retints visible rings now. Hidden ones pick up the theme when drawn (P.Draw).
 Shy:On("SHY_THEME", function()
 	local list = ns.Frames and ns.Frames.list
 	if not list then return end
 	for _, frame in ipairs(list) do
-		local plate = rawget(frame, "plate")   -- (one still to be built takes the theme as it is)
+		local plate = rawget(frame, "plate")   -- a plate not built yet takes the theme when it is
 		local box = plate and plate.portrait
 		if box and box.ringed then
 			wipe(box.tint)
@@ -732,17 +705,15 @@ Shy:On("SHY_THEME", function()
 	end
 end)
 
--- Crowd control: the game's own aura container with one slot, over the portrait, in its shape. The game shows and
--- hides its button, so a sheeped or feared unit's picture is covered and uncovered with nothing of ours asking. In the
--- round the cover wears its own ring, in gold. A container can only be made, placed, sized and switched while auras
--- can be read: out of a fight, or it waits for the end.
+-- Crowd control cover: the game's aura container with one slot, shaped like the portrait. The game shows and hides
+-- its button, so we never read the aura. A container can only be made, placed, sized and toggled while auras aren't
+-- secret. Otherwise it waits for the end of combat.
 
 local function Free()
 	return not InCombatLockdown() and not C_Secrets.ShouldAurasBeSecret()
 end
 
--- The cover's button stands where the portrait does and is as big as it: on the frame, never on the portrait's own
--- frame, which Arrange moves in a fight.
+-- Anchored to the frame, never to the portrait's frame, which Arrange may move in combat.
 local function Fit(box, owner)
 	local parts, side = box.parts, box.side
 	local button, icon, ringed = parts.button, parts.icon, box.ringed
@@ -775,8 +746,8 @@ local function Fit(box, owner)
 	local across = ringed and 2 * box.r or side
 	local size = Slot.NumberSize(across, Slot.WIDEST.time, math.max(9, math.floor(side * TIME + 0.5)))
 	parts.time:SetFontObject(UI.NumberFont(size, "OUTLINE"))
-	-- With the level's circle on the ring's foot, the time stands in the picture's middle, clear of it, and needs no shade.
-	-- In the round without it, the foot narrows: the figures stand where the circle is as wide as the widest time.
+	-- With the level badge on the ring's foot, the time sits in the middle and needs no shade. Round without the badge,
+	-- the time sits where the circle is as wide as the widest time.
 	local leveled = ringed and box.leveled == true
 	parts.time:ClearAllPoints()
 	if leveled then
@@ -792,7 +763,7 @@ local function Fit(box, owner)
 	box.fitSide, box.fitX, box.fitTop, box.fitRinged, box.fitLeveled = side, box.x, box.top, ringed, leveled
 end
 
--- The button is the game's, shown and hidden with a value kept from us: it takes no script of ours.
+-- The button is the game's, shown and hidden by a secret value. It takes no scripts of ours.
 local function MakeButton(button, plate)
 	Shy.Scriptless(button)
 	local box = plate.portrait
@@ -830,7 +801,7 @@ local function MakeButton(button, plate)
 	parts.ring = ring
 	local time = UI.Words(over, UI.NumberFont(UI.TYPE.note, "OUTLINE"), UI.colors.text, { world = true, justify = "CENTER" })
 	time:SetWordWrap(false)
-	parts.time = time   -- (seated by Fit)
+	parts.time = time   -- placed by Fit
 	button:SetIcon(icon)
 	button:SetDurationCooldown(cooldown)
 	button:SetDurationText(time, { textFormatter = UI.AuraTime() })   -- "8s", not the game's wider "8 s"
@@ -851,14 +822,14 @@ local function MakeCover(plate)
 	return c
 end
 
-local waiting, order = {}, {}   -- the plates whose cover waits for the fight to end
+local waiting, order = {}, {}   -- plates whose cover waits for combat to end
 
 local function Fitted(box)
 	return box.fitSide == box.side and box.fitX == box.x and box.fitTop == box.top and box.fitRinged == box.ringed
 		and box.fitLeveled == (box.ringed and box.leveled == true)
 end
 
--- Switched on, off, seated and told its unit only when that changed.
+-- Changes the cover only when its state, fit or unit changed.
 function P.Cover(plate)
 	local box = plate.portrait
 	if not box then return end

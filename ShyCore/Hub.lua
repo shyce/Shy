@@ -376,10 +376,11 @@ end
 -- The entry every addon with a piece on screen ends its list with: a button to Edit Mode, opened on that
 -- addon's piece (the one picked and lit: HUD.OpenFor).
 --   Shy.Settings.Layout(desc, piece)   desc: what is moved there, in a sentence; piece: the id of the one to
---                                      open on, where the addon has several (its first on the screen, unless told)
+--                                      open on, where the addon has several (its first on the screen, unless told).
+--                                      Its id is "position", for Shy.Settings.Entry
 function Settings.Layout(desc, piece)
 	local addon = Shy.AddonOf(2)   -- whose options file asked
-	return { label = "Position", button = "Edit Mode", words = "move place drag unlock size where",
+	return { id = "position", label = "Position", button = "Edit Mode", words = "move place drag unlock size where",
 		desc = desc or "Move and size it on your screen.", run = function()
 			Hub.Close()
 			Shy.HUD.OpenFor(addon, piece)

@@ -1129,12 +1129,8 @@ local function WriteUnit(row, line, entry, y, width)
 		line.right:Show()
 		taken = line.right:GetStringWidth() + 6
 	end
-	line:SetWidth(width - GUTTER - PAD - taken)
 	-- (Its words wrap, never cut: the quiet line under them moves down by `more`.)
-	line:SetWordWrap(true)
-	line:SetMaxLines(0)
-	line:SetText(entry.text)
-	local more = ZONE.More(line, ZONE.wrap.line)
+	local more = ZONE.Fit(line, width - GUTTER - PAD - taken, entry.text)
 	UI.Ink(line, entry.color or C.text)
 	line:ClearAllPoints()
 	line:SetPoint("TOPLEFT", GUTTER, -y)
@@ -1260,6 +1256,22 @@ function written.Lines(fs)
 	end
 	return fs.linesCount
 end
+-- Writes a line's words in `room` and returns how much taller than one line they stand (ZONE.wrap.line a line more).
+-- Words that fit are one line that can't wrap, sized to themselves. Words within a pixel of the room were counted as
+-- one line and then drawn on two (measured in game: 126 wide, "1" counted, 2 drawn). A pixel over now runs into the
+-- gap at its right instead.
+function ZONE.Fit(line, room, text)
+	line:SetText(text)
+	if line:GetUnboundedStringWidth() <= room then
+		line:SetWordWrap(false)
+		line:SetWidth(0)
+		return 0
+	end
+	line:SetWordWrap(true)
+	line:SetMaxLines(0)
+	line:SetWidth(room)
+	return ZONE.More(line, ZONE.wrap.line)
+end
 
 -- Writes `entry` as the row's i-th line, `y` under the row's top, in a row `width` wide. Returns
 -- the height it takes. A line written with the same as last time is left as it stands.
@@ -1363,13 +1375,9 @@ function Writing(row, line, i, entry, y, width, wrap)
 		line.right:SetPoint("TOPRIGHT", -PAD, -y - 1 - drop)
 		line.right:Show()
 	end
-	line:SetWidth(width - x - PAD - taken)
 	-- Every line wraps: its words are never cut, on the lead or on a later row, with a count or without.
 	-- `more` is the height of the lines past the first.
-	line:SetWordWrap(true)
-	line:SetMaxLines(0)
-	line:SetText(entry.text)
-	local more = ZONE.More(line, ZONE.wrap.line)
+	local more = ZONE.Fit(line, width - x - PAD - taken, entry.text)
 	UI.Ink(line, entry.color or C.text)
 	line:ClearAllPoints()
 	line:SetPoint("TOPLEFT", x, -y)
@@ -3827,6 +3835,12 @@ local function HelpMenu(root, id, title, stop, named)
 	end
 end
 
+-- A quest you haven't taken yet: with ShyGroup loaded, a row that finds a group for it before you pick it up.
+local function FindGroupFor(root, id, title, stop)
+	if not Shy.addons.Group then return end
+	Row(root, "Find a group for " .. title, "group", function() ns.RecruitFor(id, title, stop) end)
+end
+
 -- Opens a quest's page: in the Quests window beside ShyMaps' map while that is the map you use (LogRows.lua,
 -- T:QuestPage), else the game's map at its quest log. `stop`: the route's stop it was opened from, for a quest
 -- that is not in your log yet. Returns true when something opened.
@@ -3934,6 +3948,7 @@ local function QuestMenus(root, stop, heading, opts)
 		local entry
 		if action.kind == "pickup" then
 			if stop.kind ~= "guide" then
+				FindGroupFor(root, action.id, action.title, stop)
 				entry = Row(root, "Never suggest " .. action.title, "hide", function() ns.HideQuest(action.id, action.title) end)
 				entry:SetTooltip("Bring it back in Settings, under Hidden quests.")
 			end
@@ -4170,6 +4185,13 @@ local function StopMenu(root, stop)
 		local dungeon = ns.Detour(G.Dungeon(index, stop.view.guide))
 		if ns.CanRecruit(dungeon) then
 			Row(root, "Find a group for " .. dungeon.name, "group", function() ns.Recruit(dungeon) end)
+		else
+			-- Out in the world, a group for each quest the step has you pick up, listed under its zone.
+			for _, line in ipairs(stop.view.lines or {}) do
+				if line.command == "accept" and line.id and not line.done and not line.dropped and not L.Has(line.id) then
+					FindGroupFor(root, line.id, D.Name("quests", line.id) or ("Quest " .. line.id), stop)
+				end
+			end
 		end
 		-- During a dungeon run (Run.lua), any of its steps leads back to your guide instead.
 		if G.current and G.current.run and ns.Run then

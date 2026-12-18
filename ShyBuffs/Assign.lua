@@ -1,8 +1,5 @@
--- What you give whom: each buff you can give, class by class, on or off, or as suits them (Auto). A paladin picks
--- the blessing a class gets, and can give one person something else. Beside a class stand the blessings other
--- paladins have put on it, read from the group, so you work round them whether or not they run Shy.
--- Opened by a right click on a buff you give (beside the minimap or on a party frame), from Settings, or with
--- /shy buffs assign.
+-- Buff assignments: each buff you can give, per class, set on, off or Auto. Paladins pick each class's blessing and
+-- can override it per person. Opens from a right click on a buff you give, from Settings, or /shy buffs assign.
 
 local ADDON, ns = ...
 local T, B = ns.T, ns.GroupBuffs
@@ -26,7 +23,7 @@ local function ClassColor(class)
 	return { r, g, b }
 end
 
--- How many of a class are with you, you too.
+-- How many of a class are with you, counting you.
 local function Here(class)
 	local n = 0
 	for _, unit in ipairs(B.Units()) do
@@ -38,7 +35,6 @@ end
 
 local function Texture(id) return id and C_Spell.GetSpellTexture(id) end
 
--- A blessing's choices for one class or one person: Auto, each blessing, none.
 local function Blessings(buff, who, reopen)
 	local set = B.Assigned(buff, who)
 	local list = {
@@ -63,7 +59,6 @@ local function Says(buff, set)
 	return B.Name(B.BLESSINGS[set].spells[1])
 end
 
--- What other paladins have put on a class, in a few words.
 local function Theirs(class)
 	B.Others(class, others)
 	local parts
@@ -90,8 +85,8 @@ local function ClassRow(buff, class, reopen)
 		row.sub = theirs or with
 		row.items = Blessings(buff, class, reopen)
 	else
-		-- A click turns Auto round, and the next one goes back to Auto. One given by role (Thorns, to tanks) goes
-		-- Auto, everyone, no one.
+		-- A click flips Auto to its opposite. The next click goes back to Auto.
+		-- Role-based buffs (Thorns for tanks) cycle Auto, everyone, no one.
 		local byRole = buff.only ~= nil and buff.only(nil, class) == nil
 		local auto = not buff.only or buff.only(nil, class) == true
 		row.on = B.Goes(buff, class) and not (set == nil and byRole)
@@ -112,7 +107,6 @@ local function ClassRow(buff, class, reopen)
 	return row
 end
 
--- Classes with you first, then the rest.
 local sorted = {}
 local function Classes()
 	wipe(sorted)
@@ -124,17 +118,13 @@ local function Classes()
 	return sorted
 end
 
--- The heading a buff's classes stand under.
 local function Heading(buff)
 	return buff.blessing and "Your blessings" or B.Name(buff.spells[1])
 end
 
--- Titled by the one buff it was opened on, else "Your buffs" with a section for each. The choice in use is each
--- class row's value.
 local function Items(owner, only, unit)
 	local items = { { heading = only and Heading(only) or "Your buffs" } }
 	local function reopen() A.Open(owner, only, unit, true) end
-	-- One person first, when opened on their frame.
 	local name = unit and unit ~= "player" and B.FullName(unit)
 	if only and only.blessing and name then
 		local first = UnitName(unit)
@@ -161,8 +151,8 @@ local function Items(owner, only, unit)
 	return items
 end
 
--- Opens at `owner`: every buff you give, or `buff` alone (with `unit`, that person's own choice first).
--- `again`: filled again where it stands, after a pick.
+-- Opens at `owner`: every buff you give, or just `buff` (with `unit`, that person's override first).
+-- `again`: refills it in place after a pick.
 function A.Open(owner, buff, unit, again)
 	owner = owner or (ns.Give and ns.Give.Anchor())
 	if not owner then return end
@@ -174,7 +164,7 @@ function A.Open(owner, buff, unit, again)
 		at = ns.Kit.MenuAt(owner) })
 end
 
--- Whether you have anything to give: the menu's entry points show only then.
+-- Returns whether you have any buff to give.
 function A.Any()
 	for _, buff in ipairs(B.LIST) do
 		if not buff.self and not buff.ask and not buff.item and B.Yours(buff) then return true end
@@ -182,7 +172,7 @@ function A.Any()
 	return false
 end
 
-T:Command("assign", "What you give whom", function()
+T:Command("assign", "Who gets your buffs", function()
 	local tray = ns.Give and ns.Give.Anchor()
 	if tray then A.Open(tray) end
 end)

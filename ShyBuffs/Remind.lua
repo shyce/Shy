@@ -1,27 +1,21 @@
--- What your class keeps up that isn't a buff someone casts on you, and when any of it is worth saying.
--- Your weapon: a shaman's weapon spell, a rogue's poison, or a stone or oil you carry that fits it. Food that leaves
--- a buff, while you carry some. Your pet: gone, dead or unhappy. Each stands in your row of missing buffs
--- (Missing.lua) and a click puts it right, out of a fight. Which spells and items count is the game's own data
--- (Data/Upkeep.lua).
+-- What your class keeps up that isn't a buff someone casts on you: a weapon spell, poison, stone or oil, buff food,
+-- your pet. Each shows in your missing buffs row (Missing.lua). Spells and items come from Data/Upkeep.lua.
 --
--- When: never while you rest in town, ride, fly, are dead, or stand at a bank, mailbox, vendor or auction house.
--- Each reminder is yours to switch (T.db.remind[key]): "all" everywhere, "group" in dungeons and raids only, "off".
--- A ready check shows every one that is on, wherever you are.
--- Auras can't be read in a fight, so there a reminder stands as it last was. A pet or a weapon is no aura: an
--- entry with `fight` is looked at again in one.
+-- Auras are secret in combat, so reminders freeze at their last state. Entries flagged `fight` (pets, weapon
+-- enchants) aren't auras and keep updating.
 
 local ADDON, ns = ...
 local T, B = ns.T, ns.GroupBuffs
 
 local R = {}
 ns.Remind = R
-R.LIST = {}   -- your class's, made at Start: { key, upkeep, self, fight, Lacks, Attrs, Shows, Why }
+R.LIST = {}   -- your class's reminders, built at Start: { key, upkeep, self, fight, Lacks, Attrs, Shows, Why }
 
 local U = ns.Upkeep
-local LOW = 60        -- seconds left at which what's on a weapon counts as running out
-local READY = 40      -- seconds a ready check counts for when its end isn't heard
-local GRACE = 3       -- seconds a pet has to come back after you land or dismount
-local PULSE = 5       -- seconds between looks at what fires no event
+local LOW = 60        -- seconds left before a weapon enchant counts as running out
+local READY = 40      -- how long a ready check counts for when we don't hear it end
+local GRACE = 3       -- seconds a pet gets to come back after you land or dismount
+local PULSE = 5       -- seconds between polls for things with no event
 local UNHAPPY = 1     -- C_PetInfo.GetPetHappiness
 
 local HANDS = {
@@ -30,9 +24,9 @@ local HANDS = {
 }
 
 local class, again
-local busy = {}       -- the windows you stand at, by name
+local busy = {}       -- the windows you have open, by name
 local ready           -- when the ready check ends (GetTime)
-local grace = 0       -- till when a missing pet isn't said
+local grace = 0       -- until when a missing pet isn't reported
 
 local function Secret(value) return issecretvalue(value) end
 
@@ -40,12 +34,11 @@ local function Again()
 	if again then again() end
 end
 
--- Whether a ready check is running.
 local function Ready()
 	return ready ~= nil and GetTime() < ready
 end
 
--- Nothing is said here: in town, riding, flying, dead, or at a window you came to use.
+-- Quiet here: in town, mounted, flying, dead, or at a window you came to use.
 function R.Quiet()
 	if IsResting() or IsMounted() or UnitOnTaxi("player") then return true end
 	local dead = UnitIsDeadOrGhost("player")
@@ -58,7 +51,6 @@ local function Grouped()
 	return inside and (kind == "party" or kind == "raid") or false
 end
 
--- Something to fight is in front of you.
 local function Enemy()
 	if not UnitExists("target") then return false end
 	local can, dead = UnitCanAttack("player", "target"), UnitIsDead("target")
@@ -71,18 +63,18 @@ function R.How(key)
 	return T.db.remind[key] or "all"
 end
 
--- Whether a reminder may show now. `entry`: one of a class's own buffs (GroupBuffs' list) or one of these.
+-- Whether a reminder can show now. `entry` is one of a class's buffs (GroupBuffs' list) or one of these.
 function R.Allows(entry)
 	local how = R.How(entry.key)
 	if how == "off" then return false end
 	if Ready() then return true end
 	if R.Quiet() then return false end
-	-- (A seal lasts half a minute: only with something to hit in front of you.)
+	-- A seal only lasts 30 seconds, so only remind with an enemy in front of you.
 	if entry.brief and not Enemy() then return false end
 	return how == "all" or Grouped()
 end
 
--- The same attributes while they say the same, so the button over an icon is set once.
+-- Reuse the same attributes while they're unchanged, so the button over an icon is set once.
 local made = {}
 local function Attrs(kind, what, slot)
 	local key = kind .. ":" .. what .. ":" .. (slot or "")
@@ -100,7 +92,7 @@ local function Attrs(kind, what, slot)
 	return a
 end
 
--- The best of `items` (item -> level, or -> { level, ... }) in your bags that you can use, read once a change of bags.
+-- The best usable item of `items` (item -> level, or -> { level, ... }) in your bags. Read once per bag change.
 local held = {}
 local function Best(name, items, fits)
 	local got = held[name]
@@ -124,7 +116,7 @@ local function ItemName(item)
 	return name or ""
 end
 
--- A hand's weapon: its kind, or nil with none there (a shield, a fishing pole, nothing).
+-- A hand's weapon type, or nil if there's no weapon (a shield, a fishing pole, nothing).
 local function Weapon(hand)
 	local id = GetInventoryItemID("player", hand.slot)
 	if not id then return nil end
@@ -133,7 +125,7 @@ local function Weapon(hand)
 	return sub
 end
 
--- Whether something that wears off is on a hand's weapon. -> on it, running out. (Unreadable counts as on.)
+-- Whether a hand's weapon has an enchant that wears off. Returns on, running out. Unreadable counts as on.
 local function Coated(hand)
 	local list = C_Item.GetWeaponEnchantInfo(hand.weapon)
 	if Secret(list) or type(list) ~= "table" then return true, false end
@@ -147,7 +139,7 @@ local function Coated(hand)
 	return false, false
 end
 
--- The first of `spells` you know: the one you last used when you know it still.
+-- The first of `spells` you know, preferring the one you last used if you still know it.
 local function Known(spells, last)
 	if last and spells[last] and B.Knows(spells[last]) then return spells[last] end
 	for _, id in ipairs(spells) do
@@ -155,14 +147,14 @@ local function Known(spells, last)
 	end
 end
 
--- Whether the rogue's own poison box is saying it.
+-- Whether the rogue's own poison box is already reminding.
 local function RoguesBox()
 	local rogue = Shy.addons.Rogue
 	return rogue ~= nil and rogue.Poisons ~= nil and rogue:Poisons() and true or false
 end
 R.RoguesBox = RoguesBox
 
--- Whether a stone or an oil fits a weapon of kind `sub`: one test a kind, made once.
+-- Whether a stone or oil fits a weapon of type `sub`. One check per type, cached.
 local fitting = {}
 local function Fits(sub)
 	local fits = fitting[sub]
@@ -174,8 +166,8 @@ local function Fits(sub)
 	return fits
 end
 
--- What goes on a hand's weapon of kind `sub`. -> "spell" or "item", which
--- A rogue: a poison, or before poisons a stone that fits. Nothing while the rogue's own poison box says it.
+-- What goes on a hand's weapon of type `sub`. Returns "spell" or "item", and which one.
+-- Rogues get a poison, or before poisons a stone that fits. Nothing while the rogue's poison box is reminding.
 local function Onto(sub)
 	if class == "SHAMAN" then
 		local id = Known(U.imbues.spells, T.db.wore.imbue)
@@ -227,7 +219,7 @@ local function WeaponEntry(key)
 	return e
 end
 
--- The names of every buff food leaves, read once.
+-- The names of every buff food gives, read once.
 local fed
 local function FedNames()
 	if not fed then
@@ -247,7 +239,7 @@ local function FedNames()
 	return fed
 end
 
--- Whether a food buff is on you. -> on, running out. (Unreadable counts as on.)
+-- Whether a food buff is on you. Returns on, running out. Unreadable counts as on.
 local function Fed()
 	for _, name in ipairs(FedNames()) do
 		local aura = C_UnitAuras.GetAuraDataBySpellName("player", name, "HELPFUL")
@@ -319,7 +311,7 @@ local function HunterPet()
 	return e
 end
 
--- Whether you gave your demon up on purpose (its buff is on you). Unreadable counts as given.
+-- Whether you sacrificed your demon on purpose (its buff is on you). Unreadable counts as sacrificed.
 local function GaveUp(pets)
 	for _, id in ipairs(pets.given) do
 		local aura = C_UnitAuras.GetAuraDataBySpellName("player", B.Name(id), "HELPFUL")
@@ -353,11 +345,11 @@ function R.Has(key)
 	return false
 end
 
--- What changes with no event of its own: a coat running low, a flight begun. Read again only when it differs.
+-- Polls what has no event of its own: an enchant running low, a flight starting. Only rereads when it differs.
 local was
 local function Pulse()
 	if not T.db.missing then return end
-	-- (One number says it all: quiet or not, each hand's coat, the pet.)
+	-- One number covers it all: quiet or not, each hand's enchant, the pet.
 	local now = R.Quiet() and 1 or 0
 	for _, hand in ipairs(HANDS) do
 		local on, low = Coated(hand)
@@ -379,7 +371,6 @@ local WINDOWS = {
 }
 local OPENS = { BANKFRAME_OPENED = true, MERCHANT_SHOW = true, MAIL_SHOW = true, AUCTION_HOUSE_SHOW = true }
 
--- Your class's reminders, made (R.LIST).
 function R.Make()
 	wipe(R.LIST)
 	wipe(held)
@@ -392,7 +383,7 @@ function R.Make()
 	if class == "WARLOCK" then R.LIST[#R.LIST + 1] = WarlockPet() end
 end
 
--- `read`: reads your row again soon (Missing.lua).
+-- `read` rereads your row soon (Missing.lua).
 function R.Start(read)
 	again = read
 	R.Make()
@@ -425,7 +416,7 @@ function R.Start(read)
 			grace = GetTime() + GRACE
 			C_Timer.After(GRACE + 0.1, Again)
 		elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-			-- The weapon spell or the demon you chose: the one a click gives you next time.
+			-- The weapon spell or demon you chose, so a click gives you the same one next time.
 			if Secret(c) or not c then return end
 			if class == "SHAMAN" and U.imbues.ranks[c] then
 				T.db.wore.imbue = U.imbues.ranks[c]

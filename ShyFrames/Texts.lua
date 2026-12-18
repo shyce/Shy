@@ -1,10 +1,5 @@
--- The frame texts: name, health, class line, power and druid mana.
--- Each Write function has a secret-value path that compares and cuts nothing:
---   Name    the whole name through SetFormattedText; the font string's width truncates it.
---   Health  separate font strings in a row, colored and faded by curves on UnitHealthPercent.
---   Class   the race or creature type formatted in unread.
---   Power   separate font strings in a row, colored and faded by curves on UnitPowerPercent.
---   Druid   mana percent or exact numbers; percent through UnitPowerPercent when secret.
+-- Frame texts: name, health, class line, power and druid mana (ns.Texts). Secret values are never compared or cut.
+-- Secret health and power split into font strings colored by curves on UnitHealthPercent and UnitPowerPercent.
 
 local ADDON, ns = ...
 local Units = ns.Units
@@ -20,8 +15,6 @@ local function Paint(hex, text)
 	return "|cff" .. hex .. text .. "|r"
 end
 
--- Name
-
 -- A name over `limit` characters keeps its last word and the initials of the rest:
 -- "Lieutenant General Andorov" -> "LG. Andorov". One long word is cut to the limit.
 function T.NameText(name, raidGroup, limit)
@@ -32,13 +25,12 @@ end
 
 local SEPARATOR = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR
 
--- The bar's color says who it is, so every name is one light ink.
+-- The bar color shows who it is, so every name uses one light color.
 T.INK = Shy.UI.colors.worldInk
 T.GONE = Shy.Theme.SIGN.dead       -- dead or offline
 
--- Dead and offline are never secret. A name is inked on every change of health: told only when it changes.
--- (In a look that letters our words its way, the game's, a name is in its gold, as its frames have theirs.)
--- `game`: a frame in the game's own art, whose name keeps its ink whatever becomes of the unit, as the game's does.
+-- Dead and offline are never secret. Runs on every health change and sets the color only when it differs.
+-- A look with its own lettering uses its title color. `game`: a frame in the game's art, whose name never greys out.
 function T.InkName(fs, unit, game)
 	local letters = Shy.UI.LookLetters()
 	local gone = not game and (Shy.UI.UnitDead(unit, true) or Units.Offline(unit))
@@ -48,8 +40,7 @@ function T.InkName(fs, unit, game)
 	fs:SetTextColor(ink[1], ink[2], ink[3])
 end
 
--- A name cut to its frame, kept by limit, raid group and name: working it out takes a dozen strings.
--- (Kept by limit, then group, then name: asking builds no key.)
+-- Cut names cached by limit, group and name in nested tables, so a lookup builds no key. A cut builds a dozen strings.
 local cut, cutCount = {}, 0
 local function Cut(name, group, limit)
 	local byLimit = cut[limit]
@@ -76,7 +67,7 @@ local function Cut(name, group, limit)
 	return text
 end
 
--- Plain text told only when it differs from what the font string was last told here; a secret is always told.
+-- Skips SetText when plain text hasn't changed. Secrets can't be compared, so they skip this and always set.
 local function Say(fs, text)
 	if fs.shySaid == text then return end
 	fs.shySaid = text
@@ -87,12 +78,10 @@ local function SayFormatted(fs, ...)
 	fs:SetFormattedText(...)
 end
 
--- `first`: the first name alone, for a frame too narrow for both. `whole`: the name as the game writes it, cut by its
--- box with three dots where it runs out (a frame in the game's own art).
+-- `first`: the first name alone, for a narrow frame. `whole`: the name as the game writes it, cut by its box.
 function T.WriteName(fs, unit, limit, first, whole)
 	T.InkName(fs, unit, whole)
 	if whole then
-		-- (First name and surname, as the game writes them: formatted together where they are secret.)
 		local name, surname, secret = Units.Name(unit)
 		if secret then
 			local both = Secret(surname) or (surname ~= nil and surname ~= "")
@@ -116,7 +105,6 @@ function T.WriteName(fs, unit, limit, first, whole)
 	local name, surname, secret = Units.Name(unit)
 	local group = Units.RaidGroup()
 	if secret then
-		-- Secret: formatted in unread, first name and surname if there is one.
 		local pattern = "%s"
 		local both = Secret(surname) or (surname ~= nil and surname ~= "")
 		if both then pattern = "%s" .. SEPARATOR .. "%s" end
@@ -127,8 +115,6 @@ function T.WriteName(fs, unit, limit, first, whole)
 	end
 end
 
--- Palettes, dividers and curves
-
 local BONE, DIM, LOST, LOW = "ece8de", "b7b3a8", "ff6b61", "ffb08a"
 local HIGH_HEX, MID_HEX, CRIT_HEX = "b8f2c8", "ffe082", "ff7a66"
 local STEP_HIGH, STEP_MID, STEP_LOW = "7ee094", "ffd966", "ff6b61"
@@ -138,7 +124,7 @@ local BAR = Paint(DIM, "||")
 local DOT = Paint(DIM, "\194\183")
 local GHOST, REZ, AWAY = Paint("ff7a5c", "Ghost"), Paint("ffcf61", "Rez"), Paint("9b9b9b", "Away")
 
-local inks = {}   -- hex -> { r, g, b }: a handful, read once each
+local inks = {}   -- hex -> { r, g, b }. Few hexes, so it never needs clearing.
 local function Rgb(hex)
 	local ink = inks[hex]
 	if not ink then
@@ -161,10 +147,7 @@ local function GradientHex(share)
 	return LerpHex(CRIT_HEX, MID_HEX, (share - 0.15) / 0.35)
 end
 
--- How multi-part numbers join (`sep`: "slash", "parens" or "compact"):
---   slash    "25.0k / 32.0k" and "25.0k | 78%"
---   parens   "25.0k / 32.0k (78%)"
---   compact  "25.0k/32.0k · 78%"
+-- `sep`: "slash" ("25.0k / 32.0k"), "parens" ("25.0k / 32.0k (78%)") or "compact" ("25.0k/32.0k · 78%").
 local function JoinPair(cur, max, sep)
 	local slash = sep == "compact" and "/" or " / "
 	return cur .. Paint(DIM, slash .. max)
@@ -180,7 +163,7 @@ end
 
 local EXACT_MODES = { exact = true, exactcur = true, exactall = true, exactmiss = true }
 
--- Curves the game evaluates on a secret percent. Each channel is a plain curve returning a number (no color tables).
+-- Curves the game evaluates on a secret percent. Each color is one number curve per channel.
 local curves
 local function Curves()
 	if curves then return curves end
@@ -223,7 +206,7 @@ local function Curves()
 	return curves
 end
 
--- Every event writes only what changed; a secret or formatted piece is always told and forgets what it held.
+-- Sets only what changed. Secret or formatted text and secret colors always set and clear the cache.
 local function Segment(fs, r, g, b, alpha, text, ...)
 	if not fs then return end
 	if select("#", ...) > 0 then
@@ -250,7 +233,7 @@ local function Segment(fs, r, g, b, alpha, text, ...)
 	end
 end
 
--- Secret pieces are staged right-to-left (1 = rightmost), then flushed in order for right/center or reversed for left.
+-- Secret pieces stage right to left (1 is rightmost). Flush writes them in order, or reversed for a left side.
 T.SEGMENTS = 6
 local staged = { n = 0 }
 for i = 1, T.SEGMENTS do staged[i] = {} end
@@ -300,8 +283,6 @@ local function StageAmount(r, g, b, alpha, val, style, exact)
 	if raw then Stage(r, g, b, alpha, "%s", out) else Stage(r, g, b, alpha, out) end
 end
 
--- Health
-
 local function Out(parts, s)
 	if #parts == 0 and s.away then return AWAY end
 	return table.concat(parts, " ")
@@ -323,8 +304,7 @@ local function HealthInkHex(hp, max, inkMode, customHex)
 end
 
 -- s: { hp, max, dead, offline, friend, own, rez, short, mode, cell, ghost, away,
---      style, decimals, sep, inkMode, inkHex, split, restingMode }.
--- Returns `mainText` (and `splitText` when `s.split` is true).
+--      style, decimals, sep, inkMode, inkHex, split, restingMode }. Returns `mainText`, plus `splitText` when split.
 local spoken = {}
 function T.HealthText(s)
 	local hp, max = s.hp, s.max
@@ -539,7 +519,7 @@ function T.WriteHealth(segs, unit, short, mode, cell, opts)
 		told.style, told.decimals, told.sep, told.inkMode, told.inkHex = style, decimals, sep, inkMode, inkHex
 		told.split, told.resting = useSplit, restingMode
 		ClearRest(segs)
-		-- Fast allocation-free path on frequent health ticks for the default percentage readout.
+		-- Allocation-free path for the default percent readout, since health ticks often.
 		if not useSplit and not short and not dead and not offline and max > 0 then
 			local said = Mode(mode, own, friend)
 			if said == "percent" and decimals == 0 and (inkMode == "warm" or inkMode == "clean") then
@@ -655,7 +635,7 @@ function T.WriteHealth(segs, unit, short, mode, cell, opts)
 		return
 	end
 
-	-- In "full" mode the game's secret percent is always whole ("62%"), matching the classic secret layout.
+	-- In "full" mode the secret percent is always whole ("62%").
 	pctFmt = "%.0f%%"
 
 	if useSplit then
@@ -705,8 +685,6 @@ function T.WriteHealth(segs, unit, short, mode, cell, opts)
 	if splitFs then Segment(splitFs, 1, 1, 1, 1, "") end
 end
 
--- Class line: classification, level, druid form, race or creature type
-
 function T.ClassText(classification, level, r, g, b, form, race)
 	local text = (classification and classification .. " " or "") .. (level and Paint(Hex(r, g, b), level) .. " " or "")
 		.. (form and "(" .. form .. ") " or "") .. (race or "")
@@ -725,8 +703,6 @@ function T.WriteClass(fs, unit, apart)
 	end
 end
 
--- Power: percentages by default, exact on hover, and every resting / color / alignment choice.
-
 local function PowerMode(mode, kind)
 	if mode ~= "smart" then return mode or "percent" end
 	if kind == nil or kind == Enum.PowerType.Mana then return "percent" end
@@ -734,7 +710,7 @@ local function PowerMode(mode, kind)
 end
 T.PowerMode = PowerMode
 
--- Classic step colors (tested directly by shyframes_texts.lua and legacy opted-in tests).
+-- The "steps" hex. Returns nil when full or empty, which hides an idle number.
 local function LegacyPowerInk(power, max)
 	local percent = Units.Percent(power, max)
 	if percent == 100 or power == 0 then return nil end
@@ -860,7 +836,7 @@ function T.WritePower(target, unit, opts)
 		if segs then ClearRest(segs) end
 
 		local resolved = PowerMode(mode, kind)
-		-- Fast allocation-free path on frequent power ticks for single-part modes without split.
+		-- Allocation-free path for single-part modes, since power ticks often.
 		if not useSplit then
 			if max <= 0 or resolved == "none" or (idle and not hovered and inkMode ~= "steps" and PowerResting(power, max, kind)) then
 				Segment(fs, 1, 1, 1, 1, "")
@@ -920,7 +896,6 @@ function T.WritePower(target, unit, opts)
 	local pctFmt = decimals == 1 and "%.1f%%" or "%.0f%%"
 	local exact = EXACT_MODES[resolved] == true
 
-	-- Single-piece secret modes need only the primary font string.
 	if not useSplit and (resolved == "percent" or resolved == "current" or resolved == "exactcur"
 		or resolved == "missing" or resolved == "exactmiss") then
 		if segs then ClearRest(segs) end
@@ -939,10 +914,8 @@ function T.WritePower(target, unit, opts)
 		return
 	end
 
-	-- Multi-piece secret modes borrow or request the full segment row.
 	if not segs and opts and opts.segsFn then segs = opts.segsFn() end
 	if not segs then
-		-- Fallback if no segment row was supplied: show current or percent alone.
 		Segment(fs, r, g, b, alpha, pctFmt, UnitPowerPercent(unit, nil, false, CurveConstants.ScaleTo100))
 		return
 	end
@@ -1010,8 +983,6 @@ function T.WritePower(target, unit, opts)
 	Flush(segs, side)
 	if splitFs and not splitDone then Segment(splitFs, 1, 1, 1, 1, "") end
 end
-
--- Druid mana: on a druid's own frame while shapeshifted
 
 function T.WriteDruid(fs, hovered)
 	if not fs then return end

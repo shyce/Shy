@@ -1,4 +1,4 @@
--- Account-wide data (ShyBagsStore), separate from settings so profiles never touch it.
+-- Account-wide data (ShyBagsStore). It's separate from settings so profiles never touch it.
 --   ShyBagsStore = { version, chars = { [guid] = character }, items = { [itemID] = "quality;level;bind;name" },
 --       checks = { [id] = { ok, at, note } } }
 --   character = { name, surname, realm, class, faction, level, seen, money, moneyAt,
@@ -9,7 +9,7 @@
 --     <flags>  b bound, q quest item, s starts a quest
 --     <name>   only when it differs from the base name ("... of the Monkey")
 -- `items` caches what the client may not have loaded for another character's items.
--- A store written by a newer version is left untouched: this session works on a copy.
+-- A store written by a newer version is left untouched. This session works on a copy.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -26,9 +26,7 @@ local newer = false
 local fresh = {}       -- itemID -> base name, once the client has loaded it
 local asked = {}       -- itemID -> load requested
 
--- Slots
-
--- (Kept by link: a bag or bank read asks it of every slot, and the same links come again and again.)
+-- Cached by link: a bag or bank read asks for every slot, and the same links come up again and again.
 local strung = { by = {}, n = 0, MOST = 512 }
 if Shy.Memory then
 	Shy.Memory.Cache("bags: item strings by link", function()
@@ -88,8 +86,6 @@ function Store.Link(item)
 	return "item:" .. item
 end
 
--- Item facts
-
 function Store.Learn(id, quality, level, bind, name)
 	db.items[id] = (quality or "") .. ";" .. (level or "") .. ";" .. (bind or "") .. ";" .. (name or "")
 end
@@ -102,7 +98,7 @@ function Store.Fact(id)
 	return tonumber(quality), tonumber(level), tonumber(bind), name ~= "" and name or nil
 end
 
--- Records an item. Returns its base name once the client has it; until then requests the load.
+-- Records an item. Returns its base name once the client has it. Until then it requests the load.
 function Store.Note(id, quality, name)
 	if fresh[id] then return fresh[id] end
 	local base, _, q, _, level, _, _, _, _, _, _, _, _, bind = C_Item.GetItemInfo(id)
@@ -118,8 +114,6 @@ function Store.Note(id, quality, name)
 	end
 end
 
--- Characters
-
 function Store.Me() return me end
 function Store.Guid() return myGuid end
 function Store.Char(guid) return db.chars[guid] end
@@ -133,8 +127,8 @@ function Store.Name(c)
 	return c.name
 end
 
--- Your realm's ruleset where the game hasn't said its name yet: as this character last had it, else another of yours
--- on that realm (asked in one order, so the answer is always the same).
+-- Your realm's ruleset while the game hasn't given the realm name yet. Uses this character's last realm, or else
+-- another of yours on that realm (sorted by GUID, so the answer is always the same).
 local function Ruleset()
 	if me and me.realm and me.realm ~= "" then return Shy.Ruleset(me.realm) end
 	local mine, guids = Shy.RealmOf(myGuid), {}
@@ -145,10 +139,9 @@ local function Ruleset()
 	return guids[1] and Shy.Ruleset(db.chars[guids[1]].realm) or nil
 end
 
--- { guid, char } each of the characters on your realm (Shy.SameServer: and on a PvP one your side): this character
--- first whatever its level, then the highest level down, then the most gold, then by name. The rest are kept, not shown.
--- Made again only when something it is made of may have moved (a scan, a level, a character forgotten, the ruleset
--- known): every count and tooltip of the account asks for it. Read it, don't change it.
+-- { guid, char } for each character on your realm (Shy.SameServer; only your faction on a PvP realm). This
+-- character first, then by level, gold and name. Rebuilt only when something it's made from may have changed.
+-- Every count and tooltip asks for it. Read it, don't change it.
 local listed = { list = {} }
 local function Before(a, b)
 	if (a.guid == myGuid) ~= (b.guid == myGuid) then return a.guid == myGuid end
@@ -164,7 +157,7 @@ end
 local function Unlist() listed.stamp = nil end
 Store.Unlist = Unlist
 
--- (Characters counted, and each listed one still the one kept: a character come or gone is always seen.)
+-- Checks the count and that each listed character is still the stored one, so one added or removed is noticed.
 local function Kept(ruleset)
 	if not listed.stamp or listed.ruleset ~= ruleset or listed.me ~= myGuid then return false end
 	local n = 0
@@ -189,7 +182,7 @@ function Store.List()
 	return list
 end
 
--- Never the current character.
+-- Never forgets the current character.
 function Store.Forget(guid)
 	if guid == myGuid or not db.chars[guid] then return false end
 	db.chars[guid] = nil
@@ -211,8 +204,6 @@ function Store.Verdict(id, ok, note)
 end
 
 function Store.Checks() return db.checks end
-
--- Opening and closing
 
 -- Drops cached facts for items nobody holds, has in the mail or has listed.
 local function Sweep()
@@ -258,8 +249,8 @@ function Store.Open()
 	db.chars, db.items, db.checks = db.chars or {}, db.items or {}, db.checks or {}
 end
 
--- Your realm's name, once the game says it: a moment into a session it may still be empty, and an empty one is never
--- kept over the one known.
+-- Your realm's name, once the game gives it. Early in a session it may still be empty, and an empty one never
+-- replaces a known one.
 function Store.Realm(c)
 	local realm = GetRealmName()
 	if type(realm) == "string" and not issecretvalue(realm) and realm ~= "" then c.realm = realm end
@@ -280,7 +271,7 @@ function Store.Login()
 	local _, class = UnitClass("player")
 	if class and not issecretvalue(class) then c.class = class end
 	Store.Realm(c)
-	c.ruleset = nil   -- (once kept, and read from an empty name: the realm's name says it)
+	c.ruleset = nil   -- older versions saved this from an empty realm name
 	c.faction = UnitFactionGroup("player")
 	c.level = UnitLevel("player")
 	c.seen = ns.Now()
@@ -314,5 +305,5 @@ events:SetScript("OnEvent", function(_, event, a, b)
 		ns.Guard(Sweep)
 	end
 end)
--- (Anything said of a character can move it in the list: its gold, a letter sent its way.)
+-- Anything scanned for a character can move it in the list, like its gold or a letter sent to it.
 Shy:On("SHY_BAGS_SCANNED", Unlist)

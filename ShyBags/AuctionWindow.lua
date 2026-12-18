@@ -1,16 +1,7 @@
--- Your auctions, in a window of their own beside the bags window: docked to its side and moving with it, or wherever
--- it is dragged (dragged back near either side, it docks there again; Shy.HUD's `dock`). It shows the auctions of the
--- character the bags window shows, as last seen at an auctioneer, and answers what you look at them for:
---   along its top, three figures: the gold sold and on its way to your mail, what your listings come to on the auction house,
---   and how many are undercut (with the auction house's prices, ShyAuction's: yours only, as its prices are your
---   market's);
---   then each under the family's group heads, in the order you act on them: sold, undercut (cancel and post again:
---   an auction can't be reposted in place), on the auction house (how long each has left, a meter of it), and back in your
---   mail (run out). A row: the item in its quality's color and count, its price each and all of it, and its time or
---   what it sold for; an undercut one the cheapest now. Its card on hover, standing off the row's top right
---   corner, clear of the row.
---   Its foot: when they were seen, and at an auctioneer, your auctions at the auction house (ShyAuction's page).
--- The bags' auctions door and menu open and close it; closing the bags closes it.
+-- Your auctions, in their own window that docks beside the bags window (Shy.HUD's `dock`). It shows the auctions
+-- of the character the bags window shows, as last seen at an auctioneer: sold, undercut, listed, then expired.
+-- Undercuts use ShyAuction's prices, and only for the character you're on, since those prices are your market's.
+-- An undercut is cancelled and posted again, since an auction can't be reposted in place.
 --   AuctionWindow.Toggle()   AuctionWindow.IsShown()   AuctionWindow.Refresh()
 
 local ADDON, ns = ...
@@ -23,12 +14,12 @@ local AuctionWindow = {}
 ns.AuctionWindow = AuctionWindow
 
 local L = {
-	w = 320, edge = 8, top = 35,           -- the window's made width, its margin, the list's top under the head
-	least = { 300, 220 },                  -- the least you can size it to
+	w = 320, edge = 8, top = 35,           -- the window's default width, its margin, the list's top under the head
+	least = { 300, 220 },                  -- the smallest you can size it to
 	figures = 48, figGap = 10,             -- the three figures' band: a word, the figure, a line under it
 	row = 36, slot = 26, most = 9,         -- a row, its picture, the most rows before the list scrolls
-	head = 26, between = 4,                -- a group's head, and the room after a group
-	foot = 17, meter = 64, day = 86400,    -- the foot; a time-left meter, and what fills it (a day)
+	head = 26, between = 4,                -- a group's head, and the gap after a group
+	foot = 17, meter = 64, day = 86400,    -- the footer; a time-left meter, and what fills it (a day)
 	side = 104,                            -- a row's right column: its time over the meter
 }
 local GROUPS = {
@@ -41,11 +32,11 @@ local WORDS = {
 	title = "Auctions", theirs = "%s auctions", soldHead = "SOLD", upHead = "LISTED", underHead = "UNDERCUT",
 	coming = "on its way to your mail", nothingSold = "nothing yet", listings = "%d listings", listing = "1 listing",
 	cancel = "cancel and post again", cheapest = "you're the cheapest", noPrices = "no prices yet",
-	inMail = "on its way to you", toCancel = "to cancel, post again", allCheapest = "you're the cheapest",
+	inMail = "on its way to you", toCancel = "cancel and post again", allCheapest = "you're the cheapest",
 	each = "%s each  \194\183  %s in all", back = "in your mailbox",
 	soldAgo = "sold %s", yours = "yours %s  \194\183  cheapest %s", seen = "seen %s", live = "at the auction house now",
-	notSeen = "Not seen yet. Visit an auctioneer on %s once.", none = "No auctions.",
-	open = "Open at the auction house", visit = "update at an auctioneer",
+	notSeen = "Not seen yet. Visit an auctioneer on %s to see them.", none = "No auctions.",
+	open = "Open at the auction house", visit = "visit an auctioneer to update",
 }
 
 local box, win
@@ -58,7 +49,7 @@ local function Coins(copper, size, at)
 	return UI.Money(math.floor((copper or 0) + 0.5), true, size, at)
 end
 
--- What the window shows: the character the bags window shows, while it is up and asked for.
+-- Returns the character the bags window shows, while the window is up and asked for.
 local function Showing()
 	if not (wanted and Takeover.IsOn() and Takeover.Visible()) then return nil end
 	return Window.Looked()
@@ -68,8 +59,8 @@ function AuctionWindow.IsShown()
 	return box ~= nil and box:IsShown()
 end
 
--- An auction as the window reads it: price each and all of it (the auction house gives a listing's price each and a sale's
--- whole), and the auction house's cheapest where it is below yours.
+-- Reads an auction: price each and in total, and the auction house's cheapest where it's below yours.
+-- The auction house gives a listing's price each and a sale's price in total.
 local function Read(c, isMe)
 	local now = ns.Now()
 	local auction = Shy.addons.Auction
@@ -101,7 +92,6 @@ local function Read(c, isMe)
 			end
 		end
 	end
-	-- Sold newest first; on the auction house by the time left, the soonest first.
 	table.sort(groups.sold, function(x, y) return (x.a.soldAt or 0) > (y.a.soldAt or 0) end)
 	for _, key in ipairs({ "under", "up" }) do
 		table.sort(groups[key], function(x, y) return (x.a.exp or math.huge) < (y.a.exp or math.huge) end)
@@ -109,12 +99,9 @@ local function Read(c, isMe)
 	return groups, { sold = sold, up = up, under = under, listed = #groups.up + #groups.under, priced = auction ~= nil and isMe }
 end
 
--- Building
-
 local function Figure(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetHeight(L.figures)
-	-- Three lines, each the cell's width: the word, the figure, what it means.
 	f.label = Window.Rounded(f, 9, C.dim)
 	f.label:SetPoint("TOPLEFT", 0, -3)
 	f.label:SetPoint("RIGHT", f, "RIGHT", -2, 0)
@@ -156,7 +143,6 @@ local function Row(i)
 	row.slot = Shy.Slot.New(row.pic, { icon = row.icon, size = L.slot, hover = false })
 	row.count = row.pic:CreateFontString(nil, "OVERLAY")
 	row.slot:Count(row.count)
-	-- At the right: how long it has left (or when it sold) over a meter of the day; nothing else stands there.
 	row.right = Window.Rounded(row, 10.5, C.dim)
 	row.right:SetPoint("TOPRIGHT", -4, -6)
 	row.right:SetJustifyH("RIGHT")
@@ -168,7 +154,6 @@ local function Row(i)
 	row.fill:SetHeight(3)
 	row.fill:SetPoint("LEFT", row.track, "LEFT")
 	row.fill:SetColorTexture(1, 1, 1, 1)
-	-- At the left: the name, and under it the price, once.
 	row.name = Window.Rounded(row, 12)
 	row.name:SetPoint("TOPLEFT", L.slot + 10, -5)
 	row.name:SetPoint("RIGHT", row, "RIGHT", -(L.side + 10), 0)
@@ -182,7 +167,7 @@ local function Row(i)
 	row:SetScript("OnEnter", function(self)
 		self.hot:Show()
 		if not self.id then return end
-		UI.GameTipAt(self)   -- off the row's top right corner: its name stays in sight
+		UI.GameTipAt(self)   -- off the row's top right corner, so its name stays in view
 		GameTooltip:SetItemByID(self.id)
 		GameTooltip:Show()
 	end)
@@ -231,7 +216,6 @@ local function FillRow(row, r, key)
 	local live = key == "up" or key == "under"
 	row.track:SetShown(live)
 	row.fill:SetShown(live)
-	-- The price, once: each and all of it (one alone: its price); undercut, yours against the cheapest now.
 	local each, all = Coins(r.each, 10, row.sub), Coins(r.all, 10, row.sub)
 	local price = r.n > 1 and WORDS.each:format(each, all) or each
 	if key == "under" then
@@ -289,14 +273,12 @@ local function Lay()
 	local name = Store.Name(c)
 	P.head.title:SetText(isMe and WORDS.title or WORDS.theirs:format(name .. (name:sub(-1) == "s" and "'" or "'s")))
 	local groups, sums = Read(c, isMe)
-	-- As wide as you made it, else its made width. Beside the bags as tall as they are; else as tall as you made it,
-	-- else as its list asks. The list flows to fill it.
+	-- Width: yours, else the default. Height: the bags' beside them, else yours, else what the list needs.
 	local l, t, r, b = UI.BodyIn(win)
 	local bodyW = math.max(L.least[1], P.hand and P.hand[1] or L.w) - l - r
 	local width = bodyW - 2 * L.edge
 	Figures(sums, width)
 	local listTop = L.top + L.figures + 6
-	-- The groups, each under its head.
 	local y, rowAt, headAt = 0, 0, 0
 	for _, g in ipairs(GROUPS) do
 		local list = groups[g.key]
@@ -351,7 +333,6 @@ local function Lay()
 	P.none:ClearAllPoints()
 	P.none:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", L.edge + 4, -(listTop + 8))
 	P.none:SetPoint("RIGHT", UI.Body(win), "RIGHT", -(L.edge + 4), 0)
-	-- The foot.
 	local at = Shy.addons.Auction
 	local open = isMe and ns.Auctions.IsOpen() and at and at.Show
 	P.foot:ClearAllPoints()
@@ -360,12 +341,12 @@ local function Lay()
 	P.seen:SetText(isMe and ns.Auctions.IsOpen() and WORDS.live or (c.auctions and c.auctions.at and WORDS.seen:format(ns.Ago(c.auctions.at)) or ""))
 	P.go:SetShown(open and true or false)
 	P.hint:SetShown(not open and isMe and c.auctions ~= nil)
-	-- Its content on its body (UI.Body), the window that much bigger than it.
+	-- Its content goes on its body (UI.Body), and the window grows by the body's margin.
 	local W, H = bodyW + l + r, listTop + tall + below + t + b
 	if math.abs(W - box:GetWidth()) > 0.5 or math.abs(H - box:GetHeight()) > 0.5 then Shy.HUD.Resize(box, W, H) end
 end
 
--- The look keeps another clearance round the body (UI.Body): laid out again, the window that much bigger.
+-- The look changed the margin around the body (UI.Body). Lay out again so the window grows by it.
 Shy:On("SHY_BODY", function(f)
 	if f == win then AuctionWindow.Refresh() end
 end)
@@ -380,7 +361,6 @@ function AuctionWindow.Refresh()
 	if not ok then geterrorhandler()(err) end
 end
 
--- Open or close the auctions of the character the bags window shows.
 function AuctionWindow.Toggle()
 	wanted = not AuctionWindow.IsShown()
 	AuctionWindow.Refresh()
@@ -422,7 +402,6 @@ local function Build()
 	P.hint = Window.Rounded(P.foot, 10.5, C.dim)
 	P.hint:SetPoint("RIGHT", P.foot, "RIGHT", -6, 0)
 	P.hint:SetText(WORDS.visit)
-	-- At an auctioneer: your auctions at the auction house.
 	P.go = CreateFrame("Button", nil, P.foot)
 	P.go:SetHeight(L.foot)
 	P.go:SetPoint("RIGHT", P.foot, "RIGHT", -2, 0)
@@ -440,8 +419,7 @@ local function Build()
 		end
 	end)
 	P.go:Hide()
-	-- Sized by any corner or side, its list flowing to fill it. (Last: the grip flows it as it takes hold. A size
-	-- counts as yours once you sized it by hand.)
+	-- Done last, because the grip lays the list out as it attaches.
 	if Shy.HUD.Grip then
 		Shy.HUD.Grip(box, { over = win, min = L.least, tip = "Drag to make it wider or taller.", flow = function()
 			P.hand = Shy.HUD.HasSize(box) and { box:GetWidth(), box:GetHeight() } or nil
@@ -451,7 +429,7 @@ local function Build()
 end
 
 local function Made()
-	-- (It may be told to lay out while it is still being made: it lays out once, at the end.)
+	-- It may be asked to lay out while still being built. It lays out once, at the end.
 	building = true
 	local ok, err = pcall(Build)
 	building = false
@@ -462,21 +440,20 @@ local function Made()
 		return
 	end
 	Takeover.OnChange(function(visible)
-		-- Closing the bags puts the auctions away with them.
 		if not visible then wanted = false end
 		AuctionWindow.Refresh()
 	end)
 	Shy:On("SHY_BAGS_SCANNED", function(_, source)
 		if source == "auctions" or source == "forgotten" then AuctionWindow.Refresh() end
 	end)
-	-- The auction house's prices changed, or it opened or closed: undercuts and the foot again.
+	-- The auction house's prices changed, or it opened or closed.
 	Shy:On("SHY_AUCTION", function() AuctionWindow.Refresh() end)
 	AuctionWindow.Refresh()
 end
 
--- Made in the turns after login (Window.Ahead): it stands only beside the open bags.
+-- Made in the turns after login (Window.Ahead). It only shows beside the open bags.
 function AuctionWindow.Init()
-	-- (Made after the bags window: not at all if it failed to build.)
+	-- Made after the bags window, and not at all if that failed to build.
 	Window.Ahead(function()
 		if Window.Looked and Shy.HUD.Find("shybags") then Made() end
 	end)

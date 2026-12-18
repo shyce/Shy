@@ -1,8 +1,5 @@
--- What you could cast on the friendly player you target, in a row of its own under the one beside the minimap:
--- "Buff Ruth Ashby", then what they lack of yours, glimmering in your class's color (a click casts it), then what they
--- have that you could renew, quieter, its frame running out with the time it has left. Only what's of use to them:
--- no Might for a priest, no Intellect for a warrior (GroupBuffs.lua, B.Offers). Read out of a fight only: in one,
--- the row steps aside.
+-- What you can cast on your friendly target, in a row under the one by the minimap. Only buffs that help them
+-- (GroupBuffs.lua, B.Offers). Only read out of combat. In combat the row hides.
 
 local ADDON, ns = ...
 local T, B, M = ns.T, ns.GroupBuffs, ns.Missing
@@ -11,13 +8,13 @@ local UI, Slot, K, Theme = Shy.UI, Shy.Slot, ns.Kit, Shy.Theme
 local O = {}
 ns.Offer = O
 
-local BELOW, LABEL = 6, 6          -- under the row above; between the words and the icons
-local OVER = 15                     -- past bars: the words' line over the column
-local SHADE = 3                     -- how far the shade under the words stands clear of their ink
-local QUIET = 0.8                   -- one they have: how bright
-local FAR = 0.45                    -- one you can't reach them with
-local TICK = 1                      -- seconds between looks at the time left and your reach, while it shows
-local SETTLE = 0.2                  -- seconds an aura event waits, for the rest of its burst
+local BELOW, LABEL = 6, 6          -- gap under the row above; gap between the label and the icons
+local OVER = 15                     -- in bars mode: the label's line above the column
+local SHADE = 3                     -- how far the shadow under the label reaches past its letters
+local QUIET = 0.8                   -- alpha of a buff they already have
+local FAR = 0.45                    -- alpha when they're out of range
+local TICK = 1                      -- seconds between checks of time left and range, while shown
+local SETTLE = 0.2                  -- seconds an aura event waits, so a burst counts once
 
 local tray, label, shade, ticker, box
 local offers = {}
@@ -37,7 +34,6 @@ local function Long(left)
 	return ("%d s"):format(math.max(0, math.floor(left)))
 end
 
--- An icon's hover: what it is, for whom, and what a click does.
 local function TipOf(icon)
 	local o = icon.offer
 	if not o then return nil end
@@ -52,17 +48,16 @@ local function TipOf(icon)
 	local text = C_Spell.GetSpellDescription(o.id)
 	if issecretvalue(text) or text == "" then text = nil end
 	lines[#lines + 1] = text
-	-- (What they said they'd like: the first they named.)
 	local wish = ns.Wish and o.kind and ns.Wish.Of("target")
 	if wish and wish[1] == o.kind then lines[#lines + 1] = ("%s would like this one."):format(name) end
 	if o.replaces then
 		lines[#lines + 1] = ("It takes the place of your %s on them."):format(B.Name(B.BLESSINGS[o.replaces].spells[1]) or "blessing")
 	end
-	if icon.far then lines[#lines + 1] = "Out of your reach." end
+	if icon.far then lines[#lines + 1] = "Out of range." end
 	return { title = o.spell, sub = sub, text = #lines > 0 and table.concat(lines, "\n") or nil,
 		hints = { { "left", o.fresh and ("Cast it on " .. name) or "Renew it" } } }
 end
-O.TipOf = TipOf   -- (for tests)
+O.TipOf = TipOf   -- for tests
 
 local function ShowTip(icon)
 	local content = TipOf(icon)
@@ -73,7 +68,6 @@ local function Icon(n)
 	local icon = tray.icons[n]
 	if icon then return icon end
 	icon = K.Entry(tray)
-	-- One they have: its frame runs out round it with the time left (a bar's fill does, past bars).
 	icon.ring = CreateFrame("Cooldown", nil, icon.cell, "CooldownFrameTemplate")
 	icon.ring:SetAllPoints(icon.picture)
 	icon.ring:SetDrawBling(false)
@@ -89,7 +83,6 @@ local function Icon(n)
 	return icon
 end
 
--- How far each stands, and the time left on what they have: looked at each second while the row shows.
 local function Tick()
 	local now = GetTime()
 	for n = 1, tray.count or 0 do
@@ -123,7 +116,7 @@ local function Fill()
 	tray:SetScale(scale)
 	local color = B.Glow()
 	tray.color = color
-	-- (Across, it folds where the room past the shelf ends, as the run over it does: by each one's own width.)
+	-- Horizontal: wraps where the space past the shelf ends, like the row above, by each icon's width.
 	local _, room, _, down = ns.Shelf.Fold()
 	local at, tall, line, long = 0, 0, 0, 0
 	for n = 1, math.max(count, #tray.icons) do
@@ -139,8 +132,6 @@ local function Fill()
 			end
 			icon.name = o.spell or ""
 			K.Shape(icon, shape)
-			-- What they lack: whole, in your color, glimmering, its bar empty. What they have: quieter, its time
-			-- running out round it, or down its bar.
 			icon.picture:SetAlpha(o.fresh and 1 or QUIET)
 			if o.fresh and color then K.Mark(icon, color[1], color[2], color[3]) else K.Mark(icon) end
 			UI.Glimmer(icon.cell, o.fresh, color)
@@ -186,7 +177,7 @@ local function Fill()
 			name = ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5), name)
 		end
 		label:SetText("Buff " .. name)
-		-- A soft shade under the words, laid by their capitals' ink, so they read over anything behind.
+		-- A soft shadow under the label, sized to its capital letters, so it reads over anything behind it.
 		local top, foot = Theme.Capitals(label)
 		top, foot = top or 2, foot or label:GetStringHeight()
 		local gap = SHADE + UI.WORD_SHADE.fade / 2
@@ -203,7 +194,6 @@ local function Fill()
 	end
 end
 
--- Read anew: who you target, and what you could give them.
 function O.Refresh()
 	if not tray then return end
 	local unit = T.db.offer and T.db.missing and ns.Free() and B.Aimed() or nil
@@ -224,8 +214,7 @@ function O.Apply()
 	O.Refresh()
 end
 
--- The words over the row, from its near end: past bars, and where the room past the shelf ends before their end.
--- Cut to that room, so they never run on into what stands there.
+-- Puts the label above the row, from its near end. Cut to `room` so it never runs into what's beside it.
 local function Over(right, room)
 	label:SetPoint(right and "BOTTOMLEFT" or "BOTTOMRIGHT", tray, right and "TOPLEFT" or "TOPRIGHT", 0, 3)
 	label:SetJustifyH(right and "LEFT" or "RIGHT")
@@ -233,9 +222,7 @@ local function Over(right, room)
 	label:SetWidth(room and wide > room and room or 0)
 end
 
--- Under the run beside the buffs (what you give, then what you lack), on as many lines as that folds onto, its near
--- end on that run's, the words past its far end while they fit there, else over it. Past bars: down the column under
--- them, the words over it.
+-- Lines the row up under the row by your buffs, on as many lines as that one wraps to.
 function O.Stand()
 	if not tray then return end
 	local shape = ns.Shelf.Shape()
@@ -262,7 +249,7 @@ function O.Stand()
 		return
 	end
 	ns.Shelf.Beyond(tray, box, shape.out, -y)
-	-- (Level with the icons by the middle of the capitals' ink, not of the line's box.)
+	-- Centered on the icons by the middle of the capital letters, not the line's box.
 	local top, foot = Theme.Capitals(label)
 	local up = top and (top + foot) / 2 - label:GetStringHeight() / 2 or 0
 	if right then
@@ -272,7 +259,7 @@ function O.Stand()
 	end
 end
 
--- For tests: how many stand, and the icons.
+-- For tests: how many show, and the icons.
 function O.Shown() return tray and tray:IsShown() and tray.count or 0 end
 function O.Icons() return tray and tray.icons or {} end
 function O.Label() return label and label:GetText() end
@@ -294,7 +281,7 @@ function O.Start()
 	tray.icons = {}
 	tray:SetSize(1, 1)
 	tray:Hide()
-	-- (Words over the world: outlined, so they read on any ground.)
+	-- Text over the game world: outlined so it reads on any background.
 	label = UI.Words(tray, UI.NameFont(10, "OUTLINE"), UI.colors.text, { world = true })
 	shade = UI.WordShade(tray)
 	O.Stand()
@@ -309,7 +296,7 @@ function O.Start()
 	events:RegisterUnitEvent("UNIT_AURA", "target")
 	events:RegisterUnitEvent("UNIT_LEVEL", "target")
 	events:SetScript("OnEvent", function(_, event)
-		-- (A fight: the row steps aside at once, its buttons can't change in one.)
+		-- Entering combat: the row hides at once, since its buttons can't change in combat.
 		if event == "PLAYER_REGEN_DISABLED" then
 			wipe(offers)
 			Fill()

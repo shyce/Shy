@@ -1,24 +1,16 @@
--- The marks inside a cell of ShyFrames' healing grid (your party and you): what a healer goes by, each in a
--- place of its own, so where a mark stands says what it is before its picture does.
+-- The marks inside a cell of ShyFrames' healing grid (your party and you), each in a fixed spot:
 --
---   your heals   along the foot of the health bar from its left, a seat each (Data/Heals.lua, by class): a
---                priest's Renew is always the first, the shield the second. A hair of your color under each runs
---                out with its time; what stacks or has charges carries its count. Where a spell can't be cast
---                again for a while (the shield's Weakened Soul), that stands in its seat once the spell is gone.
---   a debuff     at the foot's right end. One you can remove comes first and lights the whole cell in its
---                kind's color: a glow in from its edges that breathes and a faint wash. No line round it: a line
---                round a cell is your target's. The thing to act on is the cell that changed color.
+--   your heals   along the bottom of the health bar from the left, one seat each (Data/Heals.lua, by class).
+--                A spell's lockout (the shield's Weakened Soul) takes its seat once the spell is gone.
+--   a debuff     at the bottom right. One you can remove goes first and lights the whole cell in its type's
+--                color. No outline, since an outline means your target.
 --
--- Each mark is a slot of the game's aura container (one aura in one fixed place), so all of it works in a
--- fight, where an addon is told nothing of auras. The marks take no mouse: a click anywhere on a cell is a
--- click on the cell. A cell's own row of icons over it (Plates.lua) and its reminders (Missing.lua) stand
--- down while it is one of the grid's.
+-- Each mark is a slot in the game's aura container, so it works in combat, where addons can't read auras. Marks
+-- ignore the mouse, so a click on a cell clicks the cell. While a cell is in the grid, its icon row and reminders
+-- are off.
 --
--- One plan says what a cell's marks are and where they stand (Marks); the game's slots are made from it
--- (Build), and so are the stand-ins on ShyFrames' test party (Stand): sample members have no auras for the game
--- to draw, so the same recipes are run on buttons of ours and told what a fight would bring. A stand-in is
--- the real mark's pieces in the real mark's place, and a child of its cell: gone with it when a fight hides
--- the samples.
+-- One plan (Marks) builds both the game's slots (Build) and the stand-ins on ShyFrames' test party (Stand).
+-- Sample members have no auras for the game to draw, so the same recipes run on our own buttons.
 
 local ADDON, ns = ...
 local T, K = ns.T, ns.Kit
@@ -28,24 +20,22 @@ local G = {}
 ns.Grid = G
 
 local SOLID = "Interface\\Buttons\\WHITE8X8"
-local LEVEL = 8            -- a cell's marks over its bars and its words (ShyFrames' texts are seven over the cell)
-local OVER = 2             -- a mark that covers the one in the same seat stands this much higher
--- The light of a debuff you can remove, in the cell's own levels: over its bars, under its words.
+local LEVEL = 8            -- marks' frame level over the cell's bars and text (ShyFrames' text sits at +7)
+local OVER = 2             -- a mark covering another in the same seat sits this much higher
+-- Glow for a debuff you can remove, within the cell's levels: over its bars, under its text.
 local LIGHT = { level = 6, wash = 0.14, glow = 1, low = 0.5, beat = 0.75, reach = 1 }
 
 local frames               -- ShyFrames
 local cells = {}           -- key -> { c, unit, button, bar, index, sample }
 local was = false          -- whether the grid's marks were on, when last applied
 
--- Whether the marks stand: ShyFrames' party is the grid, and the frames carry buffs and debuffs at all.
+-- Whether marks show: ShyFrames' party is in grid mode, and the frames show buffs and debuffs at all.
 function G.On()
 	return frames ~= nil and T.db.frames and frames:Grid() and true or false
 end
 
--- The whole cell in the kind's color while a debuff you can remove is on its member. All of it is the mark's own
--- children, so it shows and goes with the mark, and none of it takes the mouse:
---   a glow in from the cell's edges, breathing (it plays from the moment the debuff shows)
---   a wash over its bars, faint: the health under it still reads
+-- Lights the cell by debuff type while its member has one you can remove. It's all children of the mark, so it
+-- shows and hides with it, and none of it takes the mouse.
 local function Light(button, cell)
 	local level = cell:GetFrameLevel() + LIGHT.level
 	local glow = CreateFrame("Frame", nil, button)
@@ -78,7 +68,7 @@ local function Light(button, cell)
 	K.Kind(button, fill)
 end
 
--- A cell's marks, in the order they are made:
+-- A cell's marks, in build order:
 --   { key, filter, spec (Kit.Maker's), corner, x (from the health bar's corner), lift (levels over the
 --     container), filters (candidate filters), light (it lights the cell), seat (which of your seats) }
 local function Marks(room, seats)
@@ -89,8 +79,8 @@ local function Marks(room, seats)
 	for i, seat in ipairs(seats) do
 		if i > room.seats then break end
 		local x = room.ends + (i - 1) * (room.mark + room.gap)
-		-- What stops the spell being cast again: a debuff of yours on them, no longer than that one lasts. The game
-		-- matches no debuff on a friend by spell.
+		-- A spell's lockout: any debuff of yours on them lasting no longer than the lockout. The game can't match a
+		-- friend's debuff by spell ID.
 		if seat.after then
 			marks[#marks + 1] = { key = seat.key .. "-after", filter = "HARMFUL|PLAYER", spec = after, corner = "BOTTOMLEFT", x = x,
 				lift = 0, filters = { maxDuration = seat.after } }
@@ -98,23 +88,21 @@ local function Marks(room, seats)
 		marks[#marks + 1] = { key = seat.key, filter = "HELPFUL|PLAYER", spec = heal, corner = "BOTTOMLEFT", x = x, lift = OVER,
 			filters = { includeSpellIDs = seat.spells }, seat = i }
 	end
-	-- Any debuff; over it, one you can remove (the game's own test: "RAID" among debuffs).
+	-- Any debuff. Above it, one you can remove (the game's own check: "RAID" in the debuff filter).
 	marks[#marks + 1] = { key = "harm", filter = "HARMFUL", spec = harm, corner = "BOTTOMRIGHT", x = -room.ends, lift = 0 }
 	marks[#marks + 1] = { key = "cure", filter = "HARMFUL|RAID", spec = harm, corner = "BOTTOMRIGHT", x = -room.ends, lift = OVER,
 		light = true }
 	return marks
 end
 
--- A mark's button made by its recipe, standing where the plan says.
 local function Make(mark, b, level, cell, bar, room)
-	pcall(b.SetFrameLevel, b, level + 1 + mark.lift)   -- before its pieces are made: they stand over it
+	pcall(b.SetFrameLevel, b, level + 1 + mark.lift)   -- set before its pieces exist, so they sit above it
 	K.Maker(mark.spec)(b)
 	b:ClearAllPoints()
 	b:SetPoint(mark.corner, bar, mark.corner, mark.x, room.foot)
 	if mark.light then Light(b, cell) end
 end
 
--- One cell's marks: a container of slots on its button, each placed from the health bar's own corners.
 local function Build(key, unit, button, bar, room, seats, into)
 	local c = K.Container(button, { point = "BOTTOMLEFT", across = "Right", up = "Up" })
 	c:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
@@ -135,12 +123,8 @@ local function BuildAll()
 	end)
 end
 
----------------------------------------------------------------------------
--- The test party's stand-ins
----------------------------------------------------------------------------
-
--- What a sample member wears, by the party's own numbers: which of your seats are lit (the share of its time
--- left; `count` on a seat: what it stacks to), a debuff's kind, whether you could remove it.
+-- What a sample member has on, from the party's own numbers: which of your seats are lit (fraction of time left;
+-- `count` on a seat is its stack size), a debuff's type, and whether you could remove it.
 local SAMPLE = {
 	{ seats = { 0.8, 0.35, 0.6 }, count = { [3] = 3 }, harm = "None" },
 	{ seats = {} },
@@ -148,8 +132,8 @@ local SAMPLE = {
 	{ seats = { 0.25, false, false, 0.9 } },
 }
 
--- A button of ours that takes what the game's aura button is told, and keeps it: the recipe then makes on it
--- exactly what it makes on the game's.
+-- Our own button that records what the game's aura button would be told, so the recipe builds exactly what it
+-- builds on the game's.
 local function Button(parent)
 	local b = CreateFrame("Frame", nil, parent)
 	b.kinds, b.shown = {}, {}
@@ -165,8 +149,8 @@ local function Button(parent)
 	return b
 end
 
--- A debuff's picture for a stand-in: a spell for enemies out of your own book (a real debuff's art, whatever
--- your class), else none (the kind's own sign stands in).
+-- A debuff icon for a stand-in: an enemy spell from your spellbook (real debuff art, any class), or none, so the
+-- type's own icon shows.
 local harmIcon
 local function HarmIcon()
 	if harmIcon == nil then
@@ -188,8 +172,7 @@ local function HarmIcon()
 	return harmIcon
 end
 
--- Tells a stand-in what the game would tell the mark: its picture, how much of its time is left, its count, its
--- kind's color; and starts what plays as it shows.
+-- Tells a stand-in what the game would tell the real mark, and starts its on-show animation.
 local function Tell(b, picture, left, count, kind)
 	if b.icon and picture then b.icon:SetTexture(picture) end
 	if b.bar then b.bar:SetValue(left or 1) end
@@ -203,7 +186,7 @@ local function Tell(b, picture, left, count, kind)
 	for _, group in ipairs(b.shown) do group:Play() end
 end
 
--- One stand-in on `holder`, for mark `mark` of plan `plan`, if a fight would have lit it.
+-- One stand-in on `holder` for `mark` of `plan`, if combat would have lit it.
 local function StandIn(holder, level, mark, plan, cell, room, seats)
 	local left = mark.seat and plan.seats[mark.seat]
 	local harm = plan.harm and ((mark.key == "cure" and plan.cure) or (mark.key == "harm" and not plan.cure))
@@ -211,7 +194,6 @@ local function StandIn(holder, level, mark, plan, cell, room, seats)
 	local b = Button(holder)
 	Make(mark, b, level, cell.button, cell.bar, room)
 	if left then
-		-- The seat's own picture: its first spell's.
 		local first
 		for id in pairs(seats[mark.seat].spells) do
 			if not first or id < first then first = id end
@@ -224,8 +206,8 @@ local function StandIn(holder, level, mark, plan, cell, room, seats)
 	end
 end
 
--- The stand-ins on a sample member's cell: the plan's own marks, those a fight would have lit. (Each on its own: one
--- that fails leaves the rest, and the holder is kept all the same, never made again.)
+-- A sample member's stand-ins: the plan's marks that combat would light. Each is made on its own, so one failing
+-- leaves the rest. The holder is kept either way and never rebuilt.
 local function Stand(cell, room, seats)
 	local plan = cell.plan or SAMPLE[cell.index] or SAMPLE[2]
 	local button = cell.button
@@ -239,11 +221,11 @@ local function Stand(cell, room, seats)
 	return holder
 end
 
--- The same stand-ins for the party's own rows of icons (Plates.lua).
+-- The same stand-ins, for the party's icon rows (Plates.lua).
 G.Button, G.Tell, G.HarmIcon = Button, Tell, HarmIcon
 
--- The stand-ins show on every cell that holds a sample member, and nowhere else. They are made out of a fight
--- (a cell is a secure button); shown and hidden at any time.
+-- Stand-ins show on every cell holding a sample member, and nowhere else. They're built out of combat (a cell is
+-- a secure button) but can show and hide any time.
 local function Sample()
 	local on = G.On() and frames.Sampling ~= nil and frames:Sampling()
 	local room, seats
@@ -258,13 +240,8 @@ local function Sample()
 	end
 end
 
----------------------------------------------------------------------------
--- The raid's cells
----------------------------------------------------------------------------
-
--- ShyFrames' raid cells wear the same marks while the raid's frames are ours. A cell holds whoever the game gives
--- it, so its marks are told who that is again whenever it changes, once and after the fight. A sample member's
--- stand-ins are the ones its own sample asks for, kept by what was asked.
+-- ShyFrames' raid cells get the same marks. A cell holds whoever the game puts in it, so its marks are told again
+-- whenever that changes, and after combat.
 local raid = {}            -- key -> { c, unit, button, bar, live, plan, sample, stands = { plan -> holder } }
 local raidDue = false
 
@@ -305,7 +282,6 @@ local function RaidCells()
 	end
 end
 
--- Who a raid cell holds changed, or the raid was laid out again: every cell told, in one go.
 local function RaidDue()
 	ns.WhenFree("grid-raid", RaidCells)
 end
@@ -315,7 +291,7 @@ function G.RaidApply()
 	C_Timer.After(0, RaidDue)
 end
 
--- The raid changed: a cell that holds the same seat may hold someone else in it now. Only those read again.
+-- The raid changed, so a cell in the same seat may hold someone else now. Only those are reread.
 local function RaidSeats()
 	for _, cell in pairs(raid) do
 		if cell.live and cell.unit then
@@ -334,8 +310,8 @@ function G.RaidCell(key)
 	return raid[key]
 end
 
--- The test party's stand-ins made ahead, out of sight, in their turn after the frames: the screen arranged for the
--- first time only shows them.
+-- Builds the test party's stand-ins ahead of time, hidden, after the frames. The first time you arrange the
+-- screen, they only need showing.
 local function Ahead()
 	if not G.On() or InCombatLockdown() then return end
 	local room, seats
@@ -347,7 +323,7 @@ local function Ahead()
 			cell.sample:Hide()
 		end
 	end
-	if room then Sample() end   -- (up at once where the test party stands now)
+	if room then Sample() end   -- show them now if the test party is already up
 end
 
 local function Applied()
@@ -360,7 +336,7 @@ local function Applied()
 	Sample()
 	if on ~= was then
 		was = on
-		-- The cells' rows over them and their reminders stand down for the grid, or come back.
+		-- Turns the cells' icon rows and reminders off for the grid, or back on.
 		ns.Plates.Apply()
 		ns.Missing.Apply()
 	end
@@ -382,19 +358,19 @@ function G.Start()
 		frames = nil
 		return
 	end
-	-- The frames were laid out again: the party may have become the grid, or stopped being it.
-	-- (It says whose cells: "party", "raid", or nothing for both. Each is marked again only for its own.)
+	-- The frames were laid out again, so the party may have switched into or out of grid mode. `whose` says which
+	-- cells: "party", "raid", or nil for both. Only those are redone.
 	Shy:On("SHY_FRAMES_FIT", function(whose)
 		if whose ~= "raid" then G.Apply() end
 		if whose ~= "party" then G.RaidApply() end
 	end)
 	Shy:On("SHY_FRAMES_CELL", G.RaidApply)
-	-- A seat may hold someone else now: the game refreshes on aura events, not on this.
+	-- A seat may hold someone else now. The game refreshes on aura events, not on this.
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("GROUP_ROSTER_UPDATE")
 	events:SetScript("OnEvent", function()
 		for _, cell in pairs(cells) do ns.Try(cell.c.UpdateAllAuras, cell.c) end
 		RaidSeats()
-		Sample()   -- a sample member's seat may be someone's now, or free again
+		Sample()   -- a sample member's seat may belong to a real player now, or be empty
 	end)
 end

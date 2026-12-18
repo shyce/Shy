@@ -1,5 +1,5 @@
 -- ShyFrames: unit frames for player, target, target's target, pet, focus, party and party pets.
--- The frames are secure buttons: never moved, sized, shown or hidden in combat (ns.AfterCombat).
+-- The frames are secure buttons. Never move, size, show or hide them in combat (ns.AfterCombat).
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyFrames\\Media\\"
@@ -10,51 +10,45 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyFrames",
 	smallIcon = MEDIA .. "ShyFramesSmall",
 	savedVariables = "ShyFramesDB",
-	-- What a code of your setup carries. `mine` stays yours: where the game's layout had your frames.
+	-- `mine` is personal: where the game's layout had your frames.
 	share = { settings = "barAlign border cell control decimals doom druidText fade fill glow grid healthHover healthInk healthText height hideBlizzard hoverScope hurtOnly mend mood nameSize "
 		.. "numberOutline numberSize numberStyle partyShape partyYou portrait powerHover powerIdle powerInk powerText press raid rest separator units", places = "size", mine = "gameAt" },
-	-- Off with no reload: none of ours, the game's own frames back (each frame's switch off; they hide and show out of
-	-- a fight, as switching one does).
+	-- Off without a reload. Every frame's switch goes off and the game's frames come back, out of combat.
 	rest = { ["units.player"] = false, ["units.target"] = false, ["units.targettarget"] = false, ["units.pet"] = false,
 		["units.focus"] = false, ["units.party"] = false, ["units.partypet"] = false, ["raid.on"] = "game" },
 	defaults = {
 		units = { player = true, target = true, targettarget = true, pet = true, focus = true, party = true, partypet = true },
 		hideBlizzard = true,
-		-- A frame's parts where it stands in for the game's: "look" (the game's while the look wears the game's art,
-		-- ours otherwise) or one picked.
+		-- "look" uses the game's parts while the look wears the game's art, and ours otherwise.
 		border = "look",       -- "look" | "game" | "theme" | "none"
 		fill = "look",         -- the bars' fill: "look" | "game" | "theme"
-		gameAt = false,        -- where the game's layout had its unit frames when ours last took them (Place.lua)
+		gameAt = false,        -- where the game's layout had its unit frames when ours took over (Place.lua)
 		fade = false,
-		doom = true,           -- what your damage over time still has to deal, on the target's bar (ShyDots)
-		mend = true,           -- what your heals over time still have to heal, at the end of a friend's health (ShyHots)
+		doom = true,           -- damage your DoTs still have to deal, on the target's bar (ShyDots)
+		mend = true,           -- healing your HoTs still have to do, at the end of a friend's health (ShyHots)
 		size = 0.94,           -- two 248 wide plates span ShyDock's 468 wide housing
 		nameSize = "theme",    -- names' size: "theme" (the theme's, Theme.NameBoost), or points larger (smaller below 0)
 		grid = "auto",         -- the party as a healing grid: "auto" (while you're the healer), "on" or "off"
-		-- The party's shape: "console" (as the console's room has it), "row", "column" or "grid" (two across, three
-		-- with you in it). And whether you have a cell among them: "grid" (in the healing grid), "on" or "off".
+		-- partyShape: "console" (fits the console's room), "row", "column" or "grid" (two across, three with you).
+		-- partyYou: your own cell among them: "grid" (only in the healing grid), "on" or "off".
 		partyShape = "console",
 		partyYou = "grid",
-		-- The raid (Raid.lua): the game's own raid frames ("game", untouched) or ours in their place ("ours"). Its
-		-- cells in the order they stand ("group", "role" or "class"), each group a column or a row ("auto": as the
-		-- game's layout has its own), how many stand in a line by role or class, and the raid's pets under it.
+		-- Raid.lua. on: the game's raid frames ("game") or ours ("ours"). order: "group", "role" or "class".
+		-- shape: each group as a column or row ("auto" follows the game's layout).
+		-- line: cells per line by role or class. pets: the raid's pets under it.
 		raid = { on = "game", order = "group", shape = "auto", line = 5, pets = false },
-		-- A group member's cell, the party's and the raid's: what its health says ("missing", "percent", "current" or "none"),
-		-- what hovering its bar reveals ("exact", "both", "percent" or "off"), who has a power line ("auto": all of a
-		-- party, a raid's healers; "all" or "none"), and its health bar's color ("class", or "dark": dark while full,
-		-- what is missing in the class's color).
+		-- Party and raid cells. text: "missing", "percent", "current" or "none". hover: "exact", "both", "percent" or
+		-- "off". power: who gets a power line ("auto" is the whole party and a raid's healers, "all" or "none").
+		-- fill: "class", or "dark" (dark while full, missing health in class color).
 		cell = { text = "missing", hover = "exact", power = "auto", fill = "class" },
-		-- Each kind's picture: "none", "class", "face" (2D) or "head" (3D); the style, "ours" (set into the frame) or
-		-- "blizzard" (round in a ring, like the game's); the ring: "look" (the look's own), "accent" or "class" (Portrait.lua).
-		-- In the round, your level and your target's in a small circle of their own on the picture (`level`).
-		-- By default the classic silhouette: heads in rings on you, your target, your pet and focus, faces on the party.
+		-- Per kind: "none", "class", "face" (2D) or "head" (3D). style: "ours" (inset square) or "blizzard" (round).
+		-- ring: "look", "accent" or "class" (Portrait.lua). level: a level badge on the round picture, you and target.
 		portrait = { pair = "head", small = "head", party = "face", style = "blizzard", ring = "look", level = true },
-		mood = true,           -- a hunter's pet wears its mood on its frame (Mood.lua)
-		rest = true,           -- the game's zzz on your frame while you rest (Rest.lua)
-		glow = true,           -- your frame lit gold while you rest, red while you attack; your pet's too (Glow.lua)
-		hurtOnly = false,      -- health numbers stay hidden until someone takes damage or you hover the bar (Plate:HurtOnly)
+		mood = true,           -- a hunter pet's mood on its frame (Mood.lua)
+		rest = true,           -- the game's zzz on your frame while resting (Rest.lua)
+		glow = true,           -- gold while resting, red while attacking, on you and your pet (Glow.lua)
+		hurtOnly = false,      -- health numbers hide until someone takes damage or you hover the bar (Plate:HurtOnly)
 		height = "game",       -- your frame and your target's: "game" (as tall as the game's) or "compact" (L.HEIGHTS)
-		-- Bar numbers at rest and on hover: percentages by default, exact current and max when you point at either bar.
 		healthText = "percent",
 		healthHover = "exact",
 		powerText = "percent",
@@ -70,17 +64,16 @@ local T = Shy:NewAddon(ADDON, {
 		numberOutline = "outline", -- "outline", "shadow" or "thick"
 		healthInk = "warm",    -- "warm" (warm below 35%), "clean", "gradient" or "class"
 		powerInk = "match",    -- "match" (crisp white), "power" (resource color), "gradient" or "steps"
-		control = true,        -- crowd control takes a portrait over while it lasts
-		press = true,          -- a click bound to a spell casts as the button goes down (Clicks.lua)
-		-- Click casting, by class: [class][mod .. button] = "target", "menu", a spell's name or its ID.
+		control = true,        -- crowd control covers the portrait while it lasts
+		press = true,          -- a click bound to a spell casts on the down (Clicks.lua)
+		-- [class][input] = "target", "menu", a spell name or a spell ID (Clicks.lua).
 		clicks = {},
 	},
-	keep = { clicks = true, portraitsMoved = true, numbersMoved = true, alignMoved = true },   -- what you bound is no setting: a reset keeps it
+	keep = { clicks = true, portraitsMoved = true, numbersMoved = true, alignMoved = true },   -- a reset keeps these
 })
 ns.T = T
 
--- Whether the party should stand as the healing grid: tight cells with you among them. By default while you're
--- the healer (the role your group gave you, else a healer's layout in use: Shy.Role).
+-- Whether the party should be the healing grid. With "auto", while you're the healer (Shy.Role).
 function ns.GridWanted()
 	local mode = T.db.grid
 	if mode == "on" then return true end
@@ -88,8 +81,8 @@ function ns.GridWanted()
 	return Shy.Role() == "healer"
 end
 
--- Whether it stands so now. The frames are secure: they change over out of a fight only, when Place.lua lays
--- them out (ns.TakeGrid), and everything else goes by how they stand.
+-- Whether it is the grid now. Secure frames switch only out of combat, when Place.lua lays them out (ns.TakeGrid).
+-- Everything else reads this, not ns.GridWanted.
 local grid = false
 function ns.Grid()
 	return grid
@@ -100,8 +93,8 @@ function ns.TakeGrid()
 	return grid
 end
 
--- Whether you have a cell among your party's (T.db.partyYou): in the healing grid by default, so you heal yourself
--- with a click; elsewhere your own frame is yours. `inGrid`: as the grid stands (ns.Grid) unless told.
+-- Whether you have a cell in the party (T.db.partyYou). By default only in the healing grid, so you can click-heal
+-- yourself. `inGrid` defaults to ns.Grid.
 function ns.YouIn(inGrid)
 	local you = T.db.partyYou
 	if you == "on" then return true end
@@ -110,11 +103,9 @@ function ns.YouIn(inGrid)
 	return inGrid and true or false
 end
 
--- The test party: every seat of the party's box nobody holds shows a sample member (Frames.lua's F.SAMPLES), so
--- the frames can be looked at, placed and set up without a group. On while the screen is being arranged (Edit Mode's
--- samples, Shy.HUD.Sampling) and while asked for (T:Test, `/shy frames test`); never kept past a reload. Taken up
--- and put away with the frames, as the grid is (ns.TakeSample); in a fight the game itself hides the samples, and
--- shows them after.
+-- The test party fills empty party seats with samples (F.SAMPLES). It's on during Edit Mode (Shy.HUD.Sampling) or
+-- when asked (T:Test). It never survives a reload. It switches with the frames (ns.TakeSample). The game hides the
+-- samples in combat.
 local testing, sampling = false, false
 function ns.SampleWanted()
 	return (testing or Shy.HUD.Sampling(Shy.HUD.Find("shyframes-party"))) and T.db.units.party == true
@@ -129,11 +120,11 @@ function ns.TakeSample()
 	return sampling
 end
 
--- Turns the test party on or off (toggles it when not told which). Returns whether it is on now.
+-- Turns the test party on or off, or toggles it with nil. Returns whether it's on.
 function T:Test(on)
 	if on == nil then on = not testing end
 	testing = on and true or false
-	if ns.Place and ns.Place.boxes.party then ns.Place.Reseat() end   -- once the frames stand
+	if ns.Place and ns.Place.boxes.party then ns.Place.Reseat() end   -- only once the frames exist
 	if ns.RefreshOptions then ns.RefreshOptions() end
 	return testing
 end
@@ -142,20 +133,20 @@ function T:Testing()
 	return testing
 end
 
--- Whether sample members stand in the empty seats just now (ShyBuffs marks their cells as it would in a fight).
+-- Whether samples fill empty seats now. ShyBuffs marks their cells as it would in combat.
 function T:Sampling()
 	return sampling
 end
 
 local started
 
-local jobs, order = {}, {}   -- key -> job, and the keys in the order queued
+local jobs, order = {}, {}   -- key -> job, and the keys in queue order
 local combat = CreateFrame("Frame")
 combat:RegisterEvent("PLAYER_REGEN_ENABLED")
 combat:RegisterEvent("PLAYER_REGEN_DISABLED")
 combat:SetScript("OnEvent", function(_, event)
-	-- A fight begins. A box of secure buttons is hidden for all of it, so no frame of ours may be in one, whoever
-	-- was to have closed Edit Mode: out they come here, before the game locks anything (it does after this event).
+	-- A secure box is hidden for all of combat. So our frames leave their boxes here, even with Edit Mode open.
+	-- The game locks frames right after this event.
 	if event == "PLAYER_REGEN_DISABLED" then
 		if not InCombatLockdown() then
 			if ns.Place and ns.Place.Out then ns.Place.Out() end
@@ -163,7 +154,7 @@ combat:SetScript("OnEvent", function(_, event)
 		end
 		return
 	end
-	-- A fight is over. Frames it took out of their boxes go back while Edit Mode is still open.
+	-- After combat, frames go back into their boxes while Edit Mode is still open.
 	if ns.Place and ns.Place.House then ns.Place.House() end
 	if ns.Raid and ns.Raid.House then ns.Raid.House() end
 	local todo, keys = jobs, order
@@ -185,8 +176,8 @@ end
 -- Applies every setting. Safe at any time.
 function T:Apply()
 	if not started then return end
-	local placed = ns.Place.Apply(true)   -- waits for combat to end; laid now, it drew every frame but the raid's
-	if ns.Raid then ns.Raid.Apply() end   -- so does the raid
+	local placed = ns.Place.Apply(true)   -- waits for combat. When it runs now, it draws every frame but the raid.
+	if ns.Raid then ns.Raid.Apply() end
 	if not placed then
 		ns.Frames.Redraw()
 	elseif ns.Raid then
@@ -195,13 +186,13 @@ function T:Apply()
 	ns.Fader.Apply()
 	ns.Blizzard.Apply()
 	if ns.Clicks then ns.Clicks.Apply() end
-	-- ShyDock listens for this; ShyBuffs too (where a frame's icons start: T:IconStart).
+	-- ShyDock and ShyBuffs listen for this (T:IconStart).
 	Shy:Fire("SHY_FRAMES")
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- Portraits left as they first came (none anywhere, set into the frame) take today's defaults, once. Any one of
--- them picked keeps them all as they are. A ring kept plain steel wears your look's now: every look has its own.
+-- One-time migration. If all portraits are still off and inset, they take today's defaults. Any pick keeps them.
+-- A "steel" ring becomes "look", since every look has its own ring.
 function ns.NewPortraits(db)
 	if db.portrait and db.portrait.ring == "steel" then db.portrait.ring = "look" end
 	if db.portraitsMoved then return end
@@ -213,8 +204,8 @@ function ns.NewPortraits(db)
 	end
 end
 
--- Bars left on the old smart words move once to percentages with exact hover, and bar alignment moves once to mirror
--- away from portraits (right on you, left on your target). Any pick of your own stays.
+-- One-time migration. The old "smart" health text becomes percent with exact hover. Bar alignment "right" becomes
+-- "outer". Any other pick stays.
 function ns.NewNumbers(db)
 	if not db.alignMoved then
 		db.alignMoved = true
@@ -228,7 +219,7 @@ function ns.NewNumbers(db)
 	end
 end
 
--- The Everything start: the raid's frames ours too. (Picked before this was in, it is kept for OnLogin.)
+-- The Everything start also makes the raid frames ours.
 function T:Everything()
 	if ns.Raid and Shy.Settings.Entry("Frames", "raid.on") then Shy.Settings.Change("Frames", "raid.on", "ours") end
 end
@@ -236,7 +227,7 @@ end
 function T:OnLogin()
 	ns.NewPortraits(self.db)
 	ns.NewNumbers(self.db)
-	-- (Picked on setup's Start page before this was in: the raid's frames ours.)
+	-- Picked on setup's Start page before the addon loaded.
 	local raid, everything = Shy.Pended("raid"), Shy.Pended("everything.ShyFrames")
 	if ns.Raid and (raid or everything) then self.db.raid.on = "ours" end
 	started = true
@@ -245,28 +236,26 @@ function T:OnLogin()
 	if ns.Raid then ns.Raid.Start() end
 	ns.Fader.Start()
 	if ns.Clicks then ns.Clicks.Listen() end
-	-- (The first screen's apply: what it doesn't show, the raid's cells, waits its turn.)
+	-- The first apply defers what it doesn't show, like the raid cells.
 	ns.Frames.first = true
 	self:Apply()
 	ns.Frames.first = nil
 end
 
--- For ShyDock: height of the player and target plates, in UIParent units.
--- Your health's fill as your frame draws it (the color picked, toned to read under the frame's words), for the
--- other bar of your health (the cockpit's under your character) to wear the same.
+-- Your health fill color as your frame draws it, for other health bars that should match.
 function T:HealthFill()
 	local r, g, b = Shy.Skin.HealthRGB()
 	return ns.Units.Tone(r, g, b)
 end
 
+-- For ShyDock: the height of the player and target plates at your size.
 function T:PlatesHeight()
 	local _, height = ns.Layout.Size("player")
 	return height * self.db.size
 end
 
--- For ShyDock: how wide the small frames beside the plates are, in UIParent units, the left side's (pet
--- and focus, the wider) and the right's (the target's target); 0 for a side with none there (switched off,
--- or moved somewhere of the player's own).
+-- For ShyDock: widths of the small frames beside the plates, in UIParent units. Returns the left side (the wider of
+-- pet and focus) and the right (target's target). A side is 0 when its frame is off or placed by you.
 function T:Beside()
 	local function Width(kind)
 		if not self.db.units[kind] then return 0 end
@@ -277,37 +266,34 @@ function T:Beside()
 	return math.max(Width("pet"), Width("focus")), Width("targettarget")
 end
 
--- What rises over the player's and target's plates, in layout units: combo points, and ShyBuffs' row of icons
--- when it is there (on the combo points for a class that builds them). The same for both: they stay level.
+-- What rises over the player and target plates, in layout units: combo points and ShyBuffs' icon row. Both get the
+-- same, so they stay level.
 function ns.Rise()
 	return ns.Layout.Overhang(Shy.addons.Buffs ~= nil, UnitClassBase("player"))
 end
 
--- What rises over a party member's cell: ShyBuffs' row of icons, or nothing. A cell of the healing grid carries
--- its marks inside it, so the cells stand close.
+-- What rises over a party cell: ShyBuffs' icon row, or 0. Grid cells carry their marks inside, so they stay close.
 function ns.CellRise()
 	if Shy.addons.Buffs == nil or ns.Grid() then return 0 end
 	local L = ns.Layout
 	return L.Rise(L.RISER.cell, 1)
 end
 
--- Whether ShyBuffs' icons on your target's plate stand on the combo points' housing just now: the housing is then
--- always there under them, empty or not, so they never float over the edge.
+-- Whether ShyBuffs' icons on the target sit on the combo point housing. The housing then always shows under them, so
+-- they never float past the edge.
 function ns.Plinth()
 	local buffs = Shy.addons.Buffs
 	return ns.Layout.Stacked(UnitClassBase("player")) and buffs ~= nil and buffs.Rows ~= nil and buffs:Rows() and true or false
 end
 
--- For ShyDock's layouts by role, which stand these frames round your character: each frame's size in UIParent
--- units ({ w, h, foot } by kind: player, target, targettarget, focus, pet), at its box's scale and its own (your
--- focus smaller, as the game's), with what rises over your frame and your target's (the riser: combo points,
--- ShyBuffs' icons) counted in their height. `foot` is how far the bars' housing stands up from the frame's foot: a
--- round portrait hangs lower than the bars. `rise` is the riser's part of the height, over the frame's own top. Each
--- box is where its border is drawn, in every look.   { w, h, foot, rise }
-function T:Sizes()   -- (and `cell`, below)
+-- For ShyDock's role layouts. Each frame's size in UIParent units by kind, at its box's scale and its own.
+-- Heights include the riser (combo points, ShyBuffs' icons) over player and target. Returns { w, h, foot, rise }:
+-- `foot` is how far the bars' housing sits above the frame's bottom, since a round portrait hangs lower. `rise` is
+-- the riser's share of the height. Also returns `cell`, `squad`, `column`, `row` and `seats` below.
+function T:Sizes()
 	local out = {}
 	local rise = ns.Rise()
-	-- (ShyBuffs' row on your focus, while it is on: room over it too.)
+	-- ShyBuffs' row on your focus needs room too.
 	local buffs = Shy.addons.Buffs
 	local focusRow = buffs and buffs.FocusRow and buffs:FocusRow() or false
 	for _, kind in ipairs({ "player", "target", "targettarget", "focus", "pet" }) do
@@ -319,16 +305,15 @@ function T:Sizes()   -- (and `cell`, below)
 		local _, _, inset = self:IconStart(kind)
 		out[kind] = { w * k, (h + over) * k, inset * k, over * k }
 	end
-	-- One cell of the healing grid too (`cell`): the console draws its screen by it where the party stands so.
+	-- A healing grid cell. The console draws its screen with it.
 	local make = ns.Layout.LAYOUTS.grid
 	local box = Shy.HUD.Find("shyframes-party")
 	local k = self.db.size * (box and box:GetScale() or 1)
 	out.cell = { make.width * k, make.height * k }
-	-- And a cell of the row as it is made (`squad`): the row is never narrower than four of them.
+	-- A row cell as made. A row is never narrower than four.
 	local squad = ns.Layout.CELL.squad
 	out.squad = { squad[1] * k, squad[2] * k }
-	-- And the party standing as a column (`column`; the console reads its height): its seats (four, and you where
-	-- you have one: `seats`), with what rises over each and the seams between them; and as one row (`row`: its height).
+	-- The party as a column (its seats, with the rise over each and the seams) and as one row.
 	local cells = ns.Place.SeatCount()
 	local w, h = ns.Layout.Size("party")
 	out.seats = cells
@@ -337,8 +322,8 @@ function T:Sizes()   -- (and `cell`, below)
 	return out
 end
 
--- Whether the party would stand as the healing grid in a layout made for `layoutRole` ("healer", "tank" or nil):
--- the console asks for the layouts it draws, the one in use or not. (As Shy.Role: your group's word first.)
+-- Whether the party would be the grid in a layout for `layoutRole` ("healer", "tank" or nil). The console asks for
+-- layouts not in use too. Your group role wins, as in Shy.Role.
 function T:GridIn(layoutRole)
 	local mode = self.db.grid
 	if mode ~= "auto" then return mode == "on" end
@@ -347,26 +332,23 @@ function T:GridIn(layoutRole)
 	return layoutRole == "healer"
 end
 
--- How far ShyFrames reaches over the player's and target's plates: the tallest riser (combo points, or the icons
--- ShyBuffs stands there). Your party never stands there in the console's plan: its row on the plates stands on top of
--- this (ShyDock's Dock:PartyRoom), so counting it here would lift it by itself.
+-- How far ShyFrames reaches over the player and target plates. The party row isn't counted. ShyDock stacks it on top
+-- of this (Dock:PartyRoom), so counting it would lift it twice.
 function T:Overhang()
 	return ns.Rise() * self.db.size
 end
 
--- For ShyBuffs, which draws every buff and debuff on these frames.
---   fn(key, kind, unit, button)   kind: "player", "target", "party" ...; a party member's pet has none
+-- For ShyBuffs. fn(key, kind, unit, button). Party pets are skipped.
 function T:EachFrame(fn)
 	for _, frame in ipairs(ns.Frames.list) do
 		if frame.kind ~= "partypet" and frame.index ~= 0 then fn(frame.key, frame.kind, frame.unit, frame.button) end
 	end
 end
 
--- The healing grid, for ShyBuffs, which marks its cells.
---   T:Grid()       whether the party stands as the grid just now ("SHY_FRAMES_FIT" fires when that changes)
---   T:EachCell(fn) fn(key, unit, button, bar) for each of its cells, yours included: `bar` is the cell's health
---                  bar, whose foot the marks stand in
---   T:GridRoom()   that room, in a cell's own units: { seats, mark, gap, hair, harm, foot, ends } (Layout.lua, L.GRID)
+-- The healing grid, for ShyBuffs.
+--   T:Grid()       whether the party is the grid now. "SHY_FRAMES_FIT" fires when that changes.
+--   T:EachCell(fn) fn(key, unit, button, bar) for each cell, yours included. `bar` is the health bar the marks sit in.
+--   T:GridRoom()   the mark room in a cell's units: { seats, mark, gap, hair, harm, foot, ends } (L.GRID)
 function T:Grid()
 	return ns.Grid()
 end
@@ -377,8 +359,8 @@ function T:EachCell(fn)
 	end
 end
 
--- For ShyBuffs, whose rows on these frames are made as the frames are: `fn` run in its turn, after the frames still
--- to be built (a few a frame; a fight's start runs whatever is left). `job` names it: given again, the new one waits.
+-- For ShyBuffs. Runs `fn` after the frames still to be built, a few per frame. Combat start runs the rest. A repeat
+-- `job` replaces the queued one.
 function T:Later(job, fn)
 	ns.Frames.Later(job, fn)
 end
@@ -387,15 +369,12 @@ function T:GridRoom()
 	return ns.Layout.GRID
 end
 
--- The raid's cells, for ShyBuffs, which marks them as it marks the grid's. A cell's member changes as the raid
--- does: bus "SHY_FRAMES_CELL" (key, unit) says who a cell holds now (nil: nobody); "SHY_FRAMES_FIT" fires when
--- the raid comes, goes or is made anew. It says whose cells were fitted ("party" or "raid"; nothing: both), so
--- each is marked again only for its own.
---   T:RaidOn()          whether the raid's frames are ours
---   T:EachRaidCell(fn)  fn(key, unit, button, bar) for each cell that stands, whoever it holds; pets have none
---   T:RaidRoom()        the room in the foot of a cell's health bar, as T:GridRoom
---   T:RaidSample(key)   the sample member a cell shows just now (the test raid), or nil: { name, class, hp, max,
---                       marks = which of the stand-ins it wears, ... }
+-- The raid cells, for ShyBuffs. "SHY_FRAMES_CELL" (key, unit) says who a cell holds now, nil for nobody.
+-- "SHY_FRAMES_FIT" (which) fires when the raid comes, goes or is rebuilt. `which` is "party", "raid" or nil for both.
+--   T:RaidOn()          whether the raid frames are ours
+--   T:EachRaidCell(fn)  fn(key, unit, button, bar) for each live cell. Pets are skipped.
+--   T:RaidRoom()        the mark room at the foot of a cell's health bar, like T:GridRoom
+--   T:RaidSample(key)   the test raid's sample in a cell, or nil: { name, class, hp, max, marks, ... }
 function T:RaidOn()
 	return ns.Raid ~= nil and ns.Raid.On()
 end
@@ -415,21 +394,18 @@ function T:RaidSample(key)
 	return ns.Raid and ns.Raid.SampleOf(key) or nil
 end
 
--- Click casting, for whoever binds by being clicked or pressed on (ShySkin's spellbook): Clicks.lua's own.
---   T:ClickInput(click)     the mouse click being made now, as an input ("LeftButton" with Shift held -> "shift-1")
---   T:ClickKeyInput(key)    the key being pressed now, as one ("F" with Ctrl held -> "key:CTRL-F"); nil for a key
---                           that is none of its own (Shift, Escape)
---   T:ClickWords(input)     "Shift + Left click", "Ctrl + F"
---   T:ClicksOf(name, id)    the inputs bound to a spell, by name or by that rank's ID
---   T:BindClick(input, what)   what: a spell's name (its highest rank), its ID (that rank), "target", "menu", or
---                           nil to unbind  -> true, or false and why not
---   T:ClickIcon(what)       the picture of "target" or "menu"; with nothing, only the ground of click casting's own
---   T:ClickArt(texture, what)   that picture laid on a texture and worn as it should be. Click casting's own is
---                           its ground in the theme's icon color, with its spark and pointer laid over it: they
---                           keep to the texture's showing, alpha and crop. Lay it with this, never SetTexture
---   T:ClickPanel(parent)    the list of every binding, for whoever binds to stand beside its spells (Clicks.lua's
---                           C.Panel: :Fit(width, height) its room, .how (what it says while nothing is bound),
---                           .changed (called after any change), :Refresh(), :Say(text | nil))
+-- Click casting, for ShySkin's spellbook (Clicks.lua).
+--   T:ClickInput(click)        the current click as an input ("LeftButton" with Shift -> "shift-1")
+--   T:ClickKeyInput(key)       the pressed key as an input ("F" with Ctrl -> "key:CTRL-F"). nil for Shift, Escape.
+--   T:ClickWords(input)        "Shift + Left click", "Ctrl + F"
+--   T:ClicksOf(name, id)       the inputs bound to a spell, by name or by one rank's ID
+--   T:BindClick(input, what)   what: a spell name, a spell ID, "target", "menu", or nil to unbind.
+--                              Returns true, or false and the reason.
+--   T:ClickIcon(what)          the icon for "target" or "menu". With nil, the click casting icon's base layer.
+--   T:ClickArt(texture, what)  sets that icon on a texture. Use this, never SetTexture. The click casting icon adds
+--                              overlay layers that follow the texture's show, alpha and crop.
+--   T:ClickPanel(parent)       the bindings list (C.Panel): :Fit(width, height), .how (text with nothing bound),
+--                              .changed (called after any change), :Refresh(), :Say(text | nil)
 function T:ClickInput(click) return ns.Clicks.Input(click) end
 function T:ClickKeyInput(key) return ns.Clicks.KeyInput(key) end
 function T:ClickWords(input) return ns.Clicks.Words(input) end
@@ -439,10 +415,9 @@ function T:ClickIcon(what) return ns.Clicks.Picture(what) end
 function T:ClickArt(texture, what) return ns.Clicks.Lay(texture, what) end
 function T:ClickPanel(parent) return ns.Clicks.Panel(parent) end
 
--- The housing icons stand in on a plate's top edge: its art and its measures, in a plate's own units. `size` is a
--- plate's icons, in `lines` rows at most, `cell` a party member's, in one; `stacked`: your target's stand on its
--- combo points, `combo` high. The room made over the frames is that and no more: nothing may stand past it.
--- (Made once and handed out again: it is asked at every fit of the rows. Read it, never change it.)
+-- For ShyBuffs: the riser art and measures, in plate units. `size` is a plate's icons, up to `lines` rows. `cell` is
+-- a party cell's, one row. `stacked`: the target's icons sit on its combo points, `combo` high. Nothing may go past
+-- this room. Cached and shared, so read it and never change it.
 local riser
 function T:Riser()
 	local L = ns.Layout
@@ -455,9 +430,8 @@ function T:Riser()
 	return riser
 end
 
--- For ShyBuffs: where a frame's row of icons starts on its top edge. -> the side it grows from ("LEFT" or "RIGHT":
--- your target's mirrors yours), how far in past a round portrait it starts (0: none), and how far down the housing's
--- top stands from the frame's.
+-- For ShyBuffs: where a frame's icon row starts. Returns the side it grows from ("LEFT" or "RIGHT", mirrored on the
+-- target), the offset past a round portrait (0 for none), and how far the housing's top sits below the frame's.
 function T:IconStart(kind)
 	local L, P = ns.Layout, ns.Portrait
 	local side = L.Mirrored(kind) and "RIGHT" or "LEFT"
@@ -477,7 +451,7 @@ end)
 
 T:Command("test","show a sample party, to place the party frames without a group", function()
 	if not T.db.units.party then
-		T:Print("the party frames are off, so there is no test party to show.")
+		T:Print("the party frames are off, so there's no test party to show.")
 	elseif T:Test() then
 		T:Print("the test party is on: a sample member in every empty seat. /shy frames test again turns it off.")
 	else

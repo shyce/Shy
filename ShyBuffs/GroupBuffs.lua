@@ -1,29 +1,25 @@
--- Buffs one player casts on another, and the ones a class keeps on itself: who in your group lacks which, who
--- could give it, and whether you can. Everything comes from the game alone (classes, levels, auras), so it works
--- with players who don't run Shy. Auras can only be read out of a fight: in one, a buff counts as it last was.
+-- Buffs one player casts on another, and the ones a class keeps on itself. Works out who in your group lacks
+-- which, who could give it, and whether you can. Reads only the game, so it works with players who don't run Shy.
+-- Auras can't be read in combat, so there a buff counts as it last was. Exported as ns.GroupBuffs.
 --
--- A buff: the spells that give it (any of them counts as worn), the class that casts it and the level it comes
--- at. only(unit, class): who wants it; with no unit, by class alone (nil: it depends on the person).
--- self: kept on yourself, cast by you alone. It counts only when it's yours: another paladin's aura or another
--- hunter's aspect on you leaves yours still to run. shared: anyone's will do (one Trueshot Aura is enough).
--- The blessing is a paladin's: each paladin puts one of theirs on each friend, so a friend lacks one while
--- fewer are on them than paladins with you. Each friend is given the one that suits them best.
--- say: what players call it when they ask for it in chat.
--- item: something made and handed over (water, food, a healthstone): "worn" while your bags hold one of a rank
--- good for your level. makes: for one the game names no item for, the end of the items' names. fare: food or drink,
--- where anything you'd eat or drink of that level counts, bought or baked, not just what's conjured.
--- ask: one you only need now and then (breathing under water, walking on it). Never given unasked: it shows
--- while your target can cast it, and the breathing ones under water. also: spells that do the same job.
--- short: what players call it in a list of several ("Mark"). chat: what they call it in chat, always ("int").
--- tank: one that matters to a tank: offered to anyone, but the ask button asks for it only while you tank.
+-- Buff entry fields:
+-- spells: the spells that give it; any counts as worn. class, level: who casts it and when it's learned.
+-- only(unit, class): whether that player wants it. With no unit it judges by class (nil means it depends).
+-- self: kept on yourself and cast only by you; only your own copy counts. shared: anyone's copy will do.
+-- blessing: the paladin buff. A friend lacks one while fewer are on them than there are paladins with you.
+-- say: its name when asking in chat. short: its name in a list. chat: the name always used in chat.
+-- item: a conjured or crafted item. Counts as worn while your bags hold a rank good for your level.
+-- makes: the end of the item's name, for one the game names no item for. fare: food or drink; any of that level counts.
+-- ask: needed now and then, never offered unasked. also: spells that do the same job.
+-- tank: matters to tanks. Anyone is offered it, but the ask button only asks for it while you tank.
 
 local ADDON, ns = ...
 
 local B = {}
 ns.GroupBuffs = B
 
-local LOW = 60   -- seconds left at which a buff counts as running out
-local TAKES = 10 -- a rank of a spell goes only on someone at most this many levels under the level it's learned at
+local LOW = 60   -- seconds left when a buff counts as running out
+local TAKES = 10 -- a spell rank can only go on someone at most this many levels below the rank's learn level
 
 local function Mana(_, class) return class ~= "WARRIOR" and class ~= "ROGUE" end
 local Suits
@@ -39,14 +35,13 @@ local function Tank(unit)
 	return Role(unit) == "TANK"
 end
 
--- Whether you tank: your role as ShyCore has it (the group's, or the one you picked).
+-- By ShyCore's role: the group's, or the one you picked.
 local function Tanking()
 	return Shy.ThreatRole ~= nil and Shy.ThreatRole() == "tank"
 end
 B.Tanking = Tanking
 
--- Thorns goes on a tank. You're offered it to ask for whatever you play: nice to have, and it matters when you tank.
--- A druid gives it to the tanks of the group (and to themselves when they tank).
+-- Thorns matters most on a tank, but anyone may ask. A druid casts it on tanks, and on themselves when tanking.
 local function Thorny(unit, class)
 	if unit == "player" then return class ~= "DRUID" or Tanking() end
 	return Tank(unit)
@@ -59,14 +54,12 @@ B.LIST = {
 	{ key = "spirit", say = "Spirit", class = "PRIEST", level = 30, spells = { 14752, 27681 }, only = Mana },   -- Divine Spirit
 	{ key = "blessing", class = "PALADIN", level = 4, blessing = true },
 	{ key = "thorns", say = "Thorns", class = "DRUID", level = 6, spells = { 467 }, only = Thorny, tank = true },
-	-- Made and handed over: asked for while your bags hold none good for your level.
 	{ key = "water", say = "water", class = "MAGE", level = 4, item = true, fare = "drink", only = Mana,
 		spells = { 5504 } },                                                                                 -- Conjure Water
 	{ key = "food", say = "food", class = "MAGE", level = 6, item = true, fare = "food", spells = { 587 } },      -- Conjure Food
 	{ key = "healthstone", say = "a healthstone", class = "WARLOCK", level = 10, item = true, makes = "Healthstone",
 		spells = { 6201 } },                                                                                 -- Create Healthstone
-	-- (Kept on yourself: they join here, from the game's data.)
-	-- Asked for now and then.
+	-- Self buffs are inserted here from Data/Upkeep.lua, before the first `ask` entry.
 	{ key = "unendingBreath", say = "Unending Breath", class = "WARLOCK", level = 16, ask = true, water = true, spells = { 5697 }, also = { 131 } },   -- Unending Breath
 	{ key = "waterBreathing", say = "Water Breathing", class = "SHAMAN", level = 22, ask = true, water = true, spells = { 131 }, also = { 5697 } },    -- Water Breathing
 	{ key = "waterWalking", say = "Water Walking", class = "SHAMAN", level = 28, ask = true, spells = { 546 }, also = { 1706 } },                  -- Water Walking
@@ -74,9 +67,8 @@ B.LIST = {
 	{ key = "fearWard", say = "Fear Ward", class = "PRIEST", level = 20, ask = true, spells = { 6346 }, only = Tank },                      -- Fear Ward
 }
 
--- Kept on yourself: which spells, and which of them take each other's place, is the game's data (Data/Upkeep.lua).
--- How one is wanted is said here. brief: one too short to ever count as running out (a seal). leads: how many of
--- its spells may be the one a click casts after you wore it last.
+-- Self buffs. These fields only say how each is wanted. brief: too short to ever count as running out (a seal).
+-- leads: how many of its spells a click may recast after you wore it last.
 local OWN = {
 	righteousFury = { only = Tank },
 	paladinAura = { prefer = "auras" },
@@ -92,13 +84,12 @@ do
 	end
 end
 
-local BLESSING   -- the list's blessing entry
+local BLESSING
 for _, buff in ipairs(B.LIST) do
 	if buff.blessing then BLESSING = buff end
 end
 B.BLESSING = BLESSING
 
--- The blessings, each with its greater one, and the level it comes at.
 B.BLESSINGS = {
 	might = { say = "Might", level = 4, spells = { 19740, 25782 } },      -- Blessing of Might, Greater
 	wisdom = { say = "Wisdom", level = 14, spells = { 19742, 25894 } },    -- Blessing of Wisdom, Greater
@@ -106,7 +97,7 @@ B.BLESSINGS = {
 }
 local KINDS = { "might", "wisdom", "kings" }
 
--- Which blessing suits whom, best first: by the role the group gave them, else by class.
+-- Keyed by the role the group assigned, else by class.
 local SUITS = {
 	TANK = { "kings", "might", "wisdom" },
 	HEALER = { "wisdom", "kings", "might" },
@@ -119,21 +110,20 @@ local SUITS = {
 	DRUID = { "wisdom", "kings", "might" },
 	SHAMAN = { "wisdom", "kings", "might" },
 	PALADIN = { "wisdom", "kings", "might" },
-	MELEE = { "kings", "might", "wisdom" },   -- a hybrid that fights in melee: Retribution, Feral, Enhancement
+	MELEE = { "kings", "might", "wisdom" },   -- melee hybrids: Retribution, Feral, Enhancement
 }
 
--- Your own build's tab (a paladin's Holy 1, Protection 2, Retribution 3), as ShyCore reads your talents; nil before
--- it can tell.
+-- Your current talent tab as ShyCore reads it (for a paladin: Holy 1, Protection 2, Retribution 3).
+-- nil until it can tell.
 local function Tab()
 	local build = Shy.Build and Shy.Build.Played and Shy.Build.Played()
 	return build and build.tab or nil
 end
 
--- The tab of the hybrids' builds that fight in melee.
+-- The talent tab of each hybrid class's melee build.
 local MELEE = { PALADIN = 3, DRUID = 2, SHAMAN = 2 }
 
--- The aura a paladin runs, best first, by the build: Holy keeps mana with Concentration, Protection wears Devotion,
--- Retribution its own (Sanctity when talented). The rest after, for when another paladin's is on you already.
+-- Best first, per build. The rest follow for when another paladin's aura is on you.
 local AURAS = {
 	[1] = { 19746, 465, 7294, 20218, 19876, 19888, 19891 },
 	[2] = { 465, 7294, 19746, 20218, 19876, 19888, 19891 },
@@ -147,7 +137,6 @@ local function Secret(...)
 	return false
 end
 
--- A spell's name, asked of the game once it has one.
 local names = {}
 function B.Name(id)
 	local name = names[id]
@@ -170,8 +159,7 @@ local function Level(unit)
 	return level
 end
 
--- Your class's color: the glimmer on whatever you should cast now, in every row. -> { r, g, b } or nil
--- (One table, kept: the glimmer knows a color by it, so it isn't started again on every refresh.)
+-- Returns { r, g, b } or nil. The table is kept because the glow keys on it; a new one restarts the animation.
 local glow
 function B.Glow()
 	if glow then return glow end
@@ -182,8 +170,7 @@ function B.Glow()
 	return glow
 end
 
--- Whether you know a spell at any rank. Once a higher rank is learned, the game says the first isn't known: its
--- name is looked for in your spellbook too. Kept until your spells change.
+-- Once a higher rank is learned the game reports the first rank as unknown, so the spellbook is checked by name.
 local known = {}
 local function Knows(id)
 	local got = known[id]
@@ -200,10 +187,9 @@ end
 Shy:On("SHY_SPELLS", function() wipe(known) end)
 B.Knows = Knows
 
--- The units of your group, you first: party or raid tokens. The others are kept by class too, so a look for
--- who could give something reads a raid's few of that class, not all forty.
+-- Unit tokens, you first. Others are also indexed by class, so finding a giver scans a few, not forty.
 local units, stale = {}, true
-local byClass = {}   -- class -> the others' units
+local byClass = {}   -- class -> unit tokens of the others
 local NONE = {}
 local function Read()
 	stale = false
@@ -232,13 +218,12 @@ function B.Units()
 	return units
 end
 
--- The others of a class in your group (you aren't among them).
+-- The others of a class in your group, not counting you.
 function B.Of(class)
 	if stale then Read() end
 	return byClass[class] or NONE
 end
 
--- Someone a buff can go to now: there, a player, a friend, alive and online.
 function B.Open(unit)
 	if not (UnitExists(unit) and UnitIsPlayer(unit)) then return false end
 	local friend, dead, on = UnitIsFriend("player", unit), UnitIsDeadOrGhost(unit), UnitIsConnected(unit)
@@ -246,12 +231,11 @@ function B.Open(unit)
 	return friend and on and not dead
 end
 
--- The group was told anew: who is in it is read again.
 function B.Stale()
 	stale = true
 end
 
--- One aura of that name from any caster. -> aura or true (one that can't be read), or nil.
+-- Returns the aura, true for one that can't be read (secret), or nil.
 local function Find(unit, name)
 	if not name then return nil end
 	local aura = C_UnitAuras.GetAuraDataBySpellName(unit, name, "HELPFUL")
@@ -259,7 +243,7 @@ local function Find(unit, name)
 	return aura
 end
 
--- Seconds left on an aura; nil for one that never runs out or can't be read.
+-- Returns seconds left, or nil if it never expires or can't be read.
 local function Left(aura)
 	if type(aura) ~= "table" then return nil end
 	local ends = aura.expirationTime
@@ -273,7 +257,7 @@ local function Mine(aura)
 	return not Secret(from) and from == "player"
 end
 
--- When the next worn buff will start running out (GetTime), so it is read again then.
+-- When the next worn buff starts running out (GetTime), so it's read again then.
 local soonest
 function B.Soonest() return soonest end
 function B.ResetSoonest() soonest = nil end
@@ -283,12 +267,12 @@ local function Watch(left)
 	if not soonest or at < soonest then soonest = at end
 end
 
--- Whether any of the spells is on the unit (own: one you cast). -> worn, running out, whether a "no" can be trusted
+-- own: only ones you cast. Returns worn, running out, and whether a "no" can be trusted.
 local function Wears(unit, spells, own)
 	local open = true
 	for _, id in ipairs(spells) do
 		local aura = Find(unit, B.Name(id))
-		-- (One that can't be read counts as yours.)
+		-- An aura that can't be read counts as yours.
 		if aura and (not own or aura == true or Mine(aura)) then
 			local left = Left(aura)
 			Watch(left)
@@ -299,8 +283,8 @@ local function Wears(unit, spells, own)
 	return false, false, open
 end
 
--- The blessings on a unit: kind -> true (from you: "mine"); how many, and whether any of them runs out.
--- sources: filled with who gave them, by GUID (one from someone no longer near says nothing).
+-- out: kind -> true, or "mine" for yours. Returns how many, and whether any is running out.
+-- sources: filled with the casters' GUIDs.
 local function Blessings(unit, out, sources)
 	wipe(out)
 	if sources then wipe(sources) end
@@ -326,12 +310,12 @@ local function Blessings(unit, out, sources)
 	return count, low
 end
 
--- Whether this person could cast it: of its class and level, there, a friend, alive and online.
+-- Whether this unit could cast the buff: right class and level, and reachable.
 function B.Can(unit, buff)
 	return Class(unit) == buff.class and Level(unit) >= (buff.level or 1) and B.Open(unit)
 end
 
--- The friendly player you have targeted, when they aren't in your group: someone you could ask too.
+-- Your target when it's a friendly player outside your group, so you can ask them too.
 function B.Outside()
 	if not (UnitExists("target") and UnitIsPlayer("target")) then return nil end
 	local inParty, inRaid = UnitInParty("target"), UnitInRaid("target")
@@ -341,9 +325,8 @@ function B.Outside()
 	return B.Open("target") and "target" or nil
 end
 
--- Whether someone could come and buff you: in sight (the game draws people about a hundred yards out), or out
--- of it a moment in the same zone, as one who turned a corner. One who went home, to another zone or into a
--- dungeon is out at once.
+-- Someone can buff you while in sight (about a hundred yards), or briefly out of sight in the same zone.
+-- Going home, changing zone or entering a dungeon counts as gone at once.
 local GRACE = 15   -- seconds out of sight before they count as gone
 local seen = {}    -- GUID -> when last in sight
 function B.Reach(unit)
@@ -356,7 +339,7 @@ function B.Reach(unit)
 		seen[guid] = now
 		return true
 	end
-	-- (The game knows the zone of those in your group alone.)
+	-- The game only reports the zone of group members.
 	local grouped = unit:find("^party") or unit:find("^raid")
 	if grouped then
 		local here, there = C_Map.GetBestMapForUnit("player"), C_Map.GetBestMapForUnit(unit)
@@ -366,46 +349,48 @@ function B.Reach(unit)
 	return at ~= nil and now - at < GRACE
 end
 
--- Friendly players near you outside your group, as the game's nameplates find them (only while friendly players'
--- plates are on: the game names no one else). The game gives the nearest forty, so a plate is near enough to ask.
--- unit -> class, and class -> { unit = true }.
-local near, nearOf = {}, {}
+-- Friendly players near you outside your group, through nameplates. Only works while friendly nameplates are on,
+-- since the game names no one else. Maps class -> { unit = true }.
+-- Read again from the plates on screen, never kept plate event by plate event: the game reuses a plate's unit, and
+-- as plates are switched its removal can come after the next player's arrival on the same unit.
+local nearOf = {}
+local had = {}   -- classes near at the last read
 
--- A plate came. -> true when the first of its class near you did (who can give you what changed)
-function B.Spotted(unit)
-	local was = B.Lost(unit)
-	if not (UnitIsPlayer(unit) and UnitIsFriend("player", unit)) then return was end
-	local class = Class(unit)
-	if not class then return was end
-	near[unit] = class
-	nearOf[class] = nearOf[class] or {}
-	local first = next(nearOf[class]) == nil
-	nearOf[class][unit] = true
-	return was or first
-end
-
--- A plate went. -> true when it was the last of its class near you
-function B.Lost(unit)
-	local class = near[unit]
-	if not class then return false end
-	near[unit] = nil
-	nearOf[class][unit] = nil
-	return next(nearOf[class]) == nil
+-- Returns whether a class came or went.
+function B.Recount()
+	wipe(had)
+	for class, set in pairs(nearOf) do
+		if next(set) then had[class] = true end
+		wipe(set)
+	end
+	for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
+		local unit = not plate:IsForbidden() and plate.unitToken
+		if unit then
+			local player, friend = UnitIsPlayer(unit), UnitIsFriend("player", unit)
+			local class = not Secret(player, friend) and player and friend and Class(unit)
+			if class then
+				nearOf[class] = nearOf[class] or {}
+				nearOf[class][unit] = true
+			end
+		end
+	end
+	for class, set in pairs(nearOf) do
+		if (next(set) ~= nil) ~= (had[class] == true) then return true end
+	end
+	return false
 end
 
 function B.Forget()
-	wipe(near)
 	for _, set in pairs(nearOf) do wipe(set) end
 end
 
--- Someone near of a class you could ask: their plate is there, not in your group, a friend, alive, online.
 local function Stranger(unit)
 	local inParty, inRaid = UnitInParty(unit), UnitInRaid(unit)
 	if Secret(inParty, inRaid) or inParty or inRaid then return false end
 	return B.Open(unit)
 end
 
--- The nameplate units near you of a class. -> list (made anew: asked on a click, not every frame)
+-- Returns a new list, which is fine since it's only built on a click.
 function B.Near(class)
 	local out = {}
 	if ns.T.db.askNear == false then return out end
@@ -415,8 +400,7 @@ function B.Near(class)
 	return out
 end
 
--- Whether someone could give it to `unit`: one of its class and level in the group, or (for you) your target or
--- anyone near you. For you they must be able to reach you.
+-- A group member of the right class and level, or for you, your target or anyone nearby who can reach you.
 local function Given(buff, unit)
 	local mine = unit == "player"
 	local kind = mine and buff.blessing and (B.AskKind() or "might") or nil
@@ -433,7 +417,7 @@ local function Given(buff, unit)
 	return false
 end
 
--- Your target, when they're a friendly player other than you, in your group or not.
+-- Your target, when it's a friendly player other than you, in your group or not.
 function B.Aimed()
 	if not (UnitExists("target") and UnitIsPlayer("target")) then return nil end
 	local me = UnitIsUnit("target", "player")
@@ -441,8 +425,7 @@ function B.Aimed()
 	return B.Open("target") and "target" or nil
 end
 
--- Whether a unit wears it, or something that does the same job.
--- Who put a buff on you, by full name. -> name (nil when it can't be told), whether it's on you at all
+-- Returns the giver's full name (nil when it can't be told) and whether the buff is on you at all.
 function B.GiverOf(buff)
 	local function Of(spells)
 		for _, id in ipairs(spells or NONE) do
@@ -460,7 +443,7 @@ function B.GiverOf(buff)
 	return Of(buff.also)
 end
 
--- Whether you want to be offered this one to ask for: the kinds you pick in settings. Lasting buffs always.
+-- By the kinds picked in settings. Lasting buffs always are.
 function B.Asking(buff)
 	local db = ns.T.db
 	if buff.blessing then return db.askBlessings ~= false end
@@ -470,12 +453,13 @@ function B.Asking(buff)
 	return true
 end
 
+-- Whether a unit wears the buff, or something that does the same job.
 function B.Worn(unit, buff)
 	if Wears(unit, buff.spells) then return true end
 	return buff.also ~= nil and (Wears(unit, buff.also))
 end
 
--- Each paladin puts one blessing on a person. Whether `giver` has one of theirs on `unit` already.
+-- Whether `giver` already has one of their blessings on `unit`.
 local sources = {}
 local function Gave(giver, given)
 	local guid = UnitGUID(giver)
@@ -488,7 +472,7 @@ function B.BlessedBy(unit, giver)
 	return Gave(giver, sources)
 end
 
--- Who has a blessing on `unit`, read once for many questions: a set of GUIDs, for B.Gave.
+-- Returns a set of GUIDs for B.Gave, read once for many checks.
 function B.Blessers(unit)
 	local out = {}
 	Blessings(unit, {}, out)
@@ -496,9 +480,8 @@ function B.Blessers(unit)
 end
 B.Gave = Gave
 
--- How many paladins near could still bless a unit: in the group, and for you your target, with none of theirs
--- on them yet (`sources`, as Blessings read them). You count for others, not yourself: your own blessing on you
--- is the row you give from.
+-- Paladins nearby who could still bless a unit, with none of theirs on it yet. You count for others but not for
+-- yourself, because your own blessing on you is the row you cast from.
 local function Unblessed(unit)
 	local n = 0
 	local mine = unit == "player"
@@ -520,7 +503,6 @@ local function Unblessed(unit)
 	return n
 end
 
--- Whether you can cast it.
 function B.Yours(buff)
 	local _, mine = UnitClass("player")
 	if Secret(mine) or mine ~= buff.class then return false end
@@ -536,8 +518,8 @@ function B.Yours(buff)
 	return false
 end
 
--- What you give each class, kept by character: assign[buff][CLASS] = "on", "off", or for the blessing one of its
--- kinds. Nothing kept: as suits them (Auto). One person can be given something else: assign[buff]["@First Surname"].
+-- Saved per character: assign[buff][CLASS] = "on", "off", or a blessing kind. Nothing saved means Auto.
+-- One person can be overridden with assign[buff]["@First Surname"].
 B.CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 
 local function Book(make)
@@ -557,7 +539,7 @@ function B.Assigned(buff, who)
 	return mine and mine[who] or nil
 end
 
--- who: a class, or "@" and a person's name. value nil: back to Auto.
+-- who: a class, or "@" plus a player's name. A nil value resets it to Auto.
 function B.Assign(buff, class, value)
 	local book = Book(true)
 	if not book then return end
@@ -567,13 +549,13 @@ function B.Assign(buff, class, value)
 	Shy:Fire("SHY_BUFFS_ASSIGN", buff.key, class)
 end
 
--- What you give this person: theirs, else their class's.
+-- Their own setting, else their class's.
 function B.For(buff, unit)
 	local name = B.FullName(unit)
 	return name and B.Assigned(buff, "@" .. name) or B.Assigned(buff, Class(unit))
 end
 
--- Whether a buff goes to a class as you have it, or as suits them.
+-- By your setting or by what suits them.
 function B.Goes(buff, class)
 	local set = B.Assigned(buff, class)
 	if set == "off" then return false end
@@ -581,8 +563,8 @@ function B.Goes(buff, class)
 	return not buff.only or buff.only(nil, class) ~= false
 end
 
--- Whether a unit is too low for even the first rank of a buff: Divine Spirit is learned at 30, so it goes only on
--- someone of 20 or more. (A level that can't be read is no reason to leave a buff out.)
+-- Too low for even the first rank (Divine Spirit, learned at 30, only goes on 20 and up).
+-- An unreadable level is no reason to leave a buff out.
 local function TooLow(buff, unit)
 	if buff.item or buff.blessing or not unit then return false end
 	local list = ns.Ranks and ns.Ranks[buff.spells[1]]
@@ -596,10 +578,7 @@ local function Wants(buff, unit)
 end
 B.Wants = Wants
 
--- The blessing that suits a unit best of those that could still go on: not on them, and one you know
--- (yours = true) or any (another paladin's).
--- Which blessings suit someone, best first: by the role the group gave them; for you, by your own build too (a
--- Retribution paladin wants Kings and Might, a Holy one Wisdom); else by class.
+-- Best first, by the group's assigned role. For you, your build too. Falls back to class.
 local function Usual(unit)
 	local role = Role(unit)
 	if SUITS[role or ""] then return SUITS[role] end
@@ -613,7 +592,7 @@ local function Usual(unit)
 	return SUITS[class or ""] or KINDS
 end
 
--- What they said they'd like comes first (Wish.lua). Yours: the one you picked, then the rest as usual.
+-- What they asked for comes first (Wish.lua). For you: the one you picked, then the usual order.
 local picked = {}
 function Suits(unit)
 	local said = ns.Wish and ns.Wish.Of(unit)
@@ -634,6 +613,7 @@ function Suits(unit)
 end
 B.Suits, B.Usual = Suits, Usual
 
+-- The best-suited blessing still free on a unit. yours: only ones you know, else any (for another paladin).
 local worn = {}
 local function SuitedOf(unit, yours)
 	local list = Suits(unit)
@@ -650,8 +630,7 @@ function B.Suited(unit, yours)
 	return SuitedOf(unit, yours)
 end
 
--- The blessing you put on yourself, as a paladin: the first that suits you of those you know (Kings for a
--- Retribution paladin who has it). One paladin gives one, so the rest are for others to give.
+-- The first that suits you among those you know. One paladin gives one, so the rest are left for others.
 function B.OwnKind()
 	if not B.Yours(BLESSING) then return nil end
 	for _, kind in ipairs(Suits("player")) do
@@ -660,8 +639,7 @@ function B.OwnKind()
 	return nil
 end
 
--- The blessing you'd ask another paladin for: one that suits you and isn't on you, never the one you give
--- yourself, one you can't give at all first.
+-- One that suits you and isn't on you, never the one you cast on yourself. Ones you can't cast come first.
 function B.AskKind()
 	local list = Suits("player")
 	local own = B.OwnKind()
@@ -676,7 +654,7 @@ function B.AskKind()
 	return fallback
 end
 
--- The spell to cast for a buff on a unit: the blessing that suits them, else the first you know.
+-- The blessing that suits them, else the first rank you know.
 function B.Spell(buff, unit)
 	if buff.blessing then
 		local kind = B.Suited(unit, true)
@@ -684,7 +662,7 @@ function B.Spell(buff, unit)
 	end
 	local first, firstId
 	local ids = buff.prefer == "auras" and AURAS[Tab() or 0] or buff.spells
-	-- (Of several that take each other's place, the one you wore last.)
+	-- Of spells that replace each other, the one you wore last.
 	local last = buff.self and not buff.prefer and ns.T.db.wore[buff.key]
 	if last and Knows(last) and not Find(unit, B.Name(last)) then return B.Name(last), last end
 	for _, id in ipairs(ids) do
@@ -697,8 +675,7 @@ function B.Spell(buff, unit)
 	return first, firstId
 end
 
--- The group version of what `spell` is (Prayer of Fortitude for Power Word: Fortitude, a greater blessing for a
--- blessing), if you know it. -> its spell ID, or nil
+-- Returns the ID of the group version of `spell` if you know it (Prayer of Fortitude, a greater blessing), or nil.
 function B.Grouped(buff, spell)
 	if buff.blessing then
 		for _, kind in ipairs(KINDS) do
@@ -711,7 +688,7 @@ function B.Grouped(buff, spell)
 	return id and Knows(id) and id or nil
 end
 
--- The spell a buff is shown by on a unit.
+-- The spell whose icon shows a buff on a unit.
 function B.Picture(buff, unit)
 	if buff.blessing then
 		local kind
@@ -726,9 +703,8 @@ function B.Picture(buff, unit)
 	return buff.spells[1]
 end
 
--- A better one for your build than your own on you: an aura or blessing of yours that another you know would beat
--- (Retribution Aura over Concentration on a Retribution paladin, Might over Wisdom). Never one already on you from
--- anyone. -> its name, its ID, the name of yours it replaces; or nil
+-- A better aura or blessing of yours for your build than the one you wear. Never one already on you from anyone.
+-- Returns its name, its ID and the name of yours it replaces, or nil.
 function B.Better(buff)
 	if buff.prefer == "auras" then
 		local order = AURAS[Tab() or 0]
@@ -762,16 +738,15 @@ function B.Better(buff)
 	return nil
 end
 
--- Whether a unit lacks a buff that someone with you could give. -> lacks, sure (a "no" that can be trusted),
--- running out. Yours count too: you could give it.
+-- Your own buffs count too, since you could cast them. Returns lacks, sure (a "no" to trust) and running out.
 function B.Lacks(unit, buff)
 	if buff.item then
-		-- Yours alone, while someone who could make it is near and your bags hold none good for you.
+		-- Items: only for you, while someone who could make it is nearby and your bags hold none good for you.
 		if unit ~= "player" or not Wants(buff, unit) or B.Yours(buff) or not Given(buff, unit) then return false, true end
 		return not B.Has(buff), true, false
 	end
 	if buff.ask then
-		-- Yours: only while your target can cast it, or (breathing) under water with someone who can.
+		-- Situational: only for you, while your target can cast it, or (breathing) under water with someone who can.
 		if unit ~= "player" or not Wants(buff, unit) then return false, true end
 		local aimed = B.Aimed()
 		local can = (aimed and B.Can(aimed, buff) and B.Reach(aimed) and B.Worth(aimed, buff, unit))
@@ -783,13 +758,13 @@ function B.Lacks(unit, buff)
 		if unit ~= "player" or not B.Yours(buff) or not Wants(buff, unit) then return false, true end
 		local on, low, sure, id = Wears(unit, buff.spells, not buff.shared)
 		if buff.brief then low = false end
-		-- (Which of several you chose: a click gives you that one next time.)
+		-- Remember which of several you wore, so a click casts that one next time.
 		if id and buff.spells[2] and not buff.prefer then
 			for index = 1, buff.leads or #buff.spells do
 				if buff.spells[index] == id then ns.T.db.wore[buff.key] = id end
 			end
 		end
-		-- (Yours is on, but another suits your build better: a switch.)
+		-- Yours is on, but another suits your build better, so it's a switch.
 		if on and not low and buff.prefer and B.Better(buff) then return true, true, false end
 		return (not on) or low, sure, low
 	end
@@ -801,22 +776,61 @@ function B.Lacks(unit, buff)
 		if low then return true, true, true end
 		if count >= #KINDS or Unblessed(unit) == 0 then return false, true end
 		if unit == "player" then return B.AskKind() ~= nil, true, false end
-		-- (Only if one that suits them is left: Might is no use to a priest.)
+		-- Only if a suitable one is left: Might does nothing for a priest.
 		return SuitedOf(unit) ~= nil, true, false
 	end
 	local on, low, sure = Wears(unit, buff.spells)
 	return (not on) or low, sure, low
 end
 
--- Whether a unit needs your buff: not on them, or running out. For a blessing: none of yours on them.
--- -> needs, the spell to cast
+-- Friendly nameplates. The game names players outside your group only through them (B.Recount).
+local PLATES = "nameplateShowFriendlyPlayers"
+B.PLATES = PLATES
+
+function B.PlatesOff()
+	return C_CVar.GetCVar(PLATES) ~= "1"
+end
+
+-- Whether turning the plates on could find you someone: you ask people near you, their plates are off, you're
+-- out in the world, and you lack a buff nobody in reach can give. The cheap checks go first.
+function B.Unseen()
+	if ns.T.db.askNear == false or not B.PlatesOff() or IsInInstance() then return false end
+	for _, buff in ipairs(B.LIST) do
+		if not (buff.self or buff.ask) and B.Asking(buff) and not B.Yours(buff) and Wants(buff, "player")
+			and not Given(buff, "player") then
+			if buff.item then
+				if not B.Has(buff) then return true end
+			elseif buff.blessing then
+				if Blessings("player", worn) == 0 then return true end
+			elseif not Wears("player", buff.spells) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Turns the plates on through the game settings row setup uses, so both read the same. With ShyPlates drawing
+-- them, a friend shows as a name unless you picked bars yourself. Returns whether the plates are on now.
+function B.ShowPlates()
+	local S = Shy.Settings
+	if not (S and S.Change("Game", "friendPlates", true)) and not InCombatLockdown() then
+		C_CVar.SetCVar(PLATES, "1")
+	end
+	local plates = Shy.addons.Plates
+	local m = S and plates and plates.IsOn and plates:IsOn() and S.Entry("Plates", "friendPlayers")
+	if m and not S.Changed(m) then S.Change("Plates", "friendPlayers", "name") end
+	return not B.PlatesOff()
+end
+
+-- Missing or running out. For a blessing: none of yours on them. Returns needs and the spell to cast.
 function B.NeedsYours(unit, buff)
 	if buff.self or buff.ask or buff.item then return false end
 	local set = B.For(buff, unit)
 	if set == "off" or TooLow(buff, unit) or (set == nil and not Wants(buff, unit)) then return false end
 	if buff.blessing and set and B.BLESSINGS[set] then
-		-- Yours to give this class. Another paladin's of that kind already on them: what suits them of the rest, so
-		-- two paladins with the same plan never cast over each other.
+		-- If another paladin's blessing of that kind is already on them, pick the next that suits them, so two paladins
+		-- with the same plan never overwrite each other.
 		local b = B.BLESSINGS[set]
 		if not Knows(b.spells[1]) then return false end
 		local aura = Find(unit, B.Name(b.spells[1])) or Find(unit, B.Name(b.spells[2]))
@@ -846,11 +860,9 @@ function B.NeedsYours(unit, buff)
 	return true, (B.Spell(buff, unit))
 end
 
--- What you could put on `unit` from your own spells, into `out`: each { buff, spell (the name to cast), id (its
--- picture), kind (a blessing's), fresh (not on them), left and length (seconds: the one on them now), mine (that one
--- is yours), replaces (the blessing of yours on them this one would take the place of) }. Only what's of use to them:
--- no Intellect for a warrior, no Might for a priest. What they lack comes first, one blessing at most (the one that
--- suits them best); then what they have, soonest gone first.
+-- Appends what you could cast on `unit` to `out`: { buff, spell (name to cast), id (icon), kind (blessing kind),
+-- fresh (not on them), left and length (seconds on the current one), mine (current one is yours), replaces (your
+-- blessing it would replace) }. Only what's useful to them. Missing first, one blessing at most, then soonest out.
 local function Offer(out, buff, id, aura, kind)
 	local o = { buff = buff, id = id, spell = B.Name(id), kind = kind, fresh = aura == nil }
 	if type(aura) == "table" then
@@ -908,7 +920,7 @@ function B.Offers(unit, out)
 	return out
 end
 
--- The blessings other paladins have put on a class in your group: kind -> the caster's first name.
+-- kind -> caster's first name.
 function B.Others(class, out)
 	wipe(out)
 	for _, unit in ipairs(B.Of(class)) do
@@ -928,9 +940,8 @@ function B.Others(class, out)
 	return out
 end
 
--- The rank of a spell to cast on someone: the best you know that they can take (a rank goes only on one at most
--- ten levels under it). -> its name while the top one you know will do, else that rank's ID; nil if none will.
--- who: a unit, or a level (the lowest of a group the spell reaches).
+-- The best rank you know that they can take: a rank only lands at most ten levels below it.
+-- who: a unit, or a level. Returns the name while your top rank works, else that rank's ID, or nil if none do.
 local ranks
 local function Ranks(name)
 	if not ranks then
@@ -939,7 +950,7 @@ local function Ranks(name)
 			local known = B.Name(first)
 			if known then built[known] = list else whole = false end
 		end
-		-- (Kept once the game has named them all; till then made again when asked.)
+		-- Cached once the game has named every rank. Until then it's rebuilt on each call.
 		if not whole then return built[name] end
 		ranks = built
 	end
@@ -965,7 +976,7 @@ function B.Rank(spell, who)
 	return nil
 end
 
--- How many of a spell's ranks come by `level`. (One with no ranks known: one.)
+-- How many ranks are learned by `level`. A spell with no known ranks counts as one.
 local function RanksBy(first, level)
 	local list = ns.Ranks and ns.Ranks[first]
 	if not list then return 1 end
@@ -976,7 +987,6 @@ local function RanksBy(first, level)
 	return n
 end
 
--- How many ranks of what a spell makes can be used by `level`.
 local function UsableBy(first, level)
 	local list = ns.Makes and ns.Makes[first]
 	if not list then return 1 end
@@ -987,9 +997,8 @@ local function UsableBy(first, level)
 	return n
 end
 
--- Ranks a giver may fall short of the best you can take and still be worth asking: one while you level, none at the
--- top (there you want the best).
--- askRank: "close" (the default), "best" (nothing short of your best) or "any" (whatever they have).
+-- Ranks short of your best a giver can be and still be worth asking: one while leveling, none at max level.
+-- askRank: "close" (default), "best" (only your best) or "any".
 local SHORT = 1
 local function Short(unit)
 	local rank = ns.T.db.askRank
@@ -998,16 +1007,14 @@ local function Short(unit)
 	return Level(unit) >= GetMaxPlayerLevel() and 0 or SHORT
 end
 
--- The best rank `unit` can take of a buff: by its level (and ten under, for a spell; for something made, the level
--- its item is used from).
+-- By level: ten under for a spell, the item's use level for something conjured.
 local function BestFor(buff, first, unit)
 	if buff.item then return UsableBy(first, Level(unit)) end
 	return RanksBy(first, Level(unit) + TAKES)
 end
 
--- Whether what `giver` would cast is worth asking for, for `unit`: the rank their level brings is close to the best
--- `unit` can take (a priest of 5 is no use to one of 60). A blessing is the kind you'd ask for (`kind`, else read),
--- which they must be high enough to have.
+-- Whether their level's rank is close to the best `unit` can take. For a blessing, `kind` (else read), which they
+-- must be high enough to know.
 function B.Worth(giver, buff, unit, kind)
 	local first
 	if buff.blessing then
@@ -1020,7 +1027,7 @@ function B.Worth(giver, buff, unit, kind)
 	return RanksBy(first, Level(giver)) >= BestFor(buff, first, unit) - Short(unit)
 end
 
--- The levels of food and drink in your bags: kind -> { level -> true }. Read once each time the bags change.
+-- kind -> { level -> true }. Read again whenever the bags change.
 local held
 function B.BagsChanged()
 	held = nil
@@ -1044,8 +1051,7 @@ local function Held()
 	return held
 end
 
--- Whether your bags hold something made of a rank good for you: the best you can use, or (while you level) one
--- short of it. For food and drink, anything you can eat of that level or above.
+-- The best rank you can use, or one short of it while leveling. For food and drink, anything of that level or above.
 function B.Has(buff)
 	local first = buff.spells[1]
 	local list = ns.Makes and ns.Makes[first]
@@ -1068,7 +1074,7 @@ function B.Has(buff)
 	return false
 end
 
--- A unit's name as chat takes it: "First Surname". nil while it is kept from us.
+-- Returns "First Surname", or nil while the game hides it.
 function B.FullName(unit)
 	local name, surname = UnitNameUnmodified(unit)
 	if Secret(name, surname) or not name then return nil end

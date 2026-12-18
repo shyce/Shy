@@ -62,7 +62,6 @@ Search.Register({ word = "junk", help = "grey items and leftovers from finished 
 	return item.quality == Enum.ItemQuality.Poor or ns.Marks.Over(item)
 end })
 
--- "rare", "unc" or "3" to a quality number.
 local function Quality(text)
 	local n = tonumber(text)
 	if n then return n end
@@ -110,7 +109,7 @@ local function Term(word)
 	end
 end
 
--- Every word must hold. "or" between words starts another set of them: an item that passes either is found.
+-- Every word must match. "or" between words starts another set. An item that passes either set is found.
 function Search.Compile(text)
 	local sets, tests = {}, {}
 	for raw in (text or ""):lower():gmatch("%S+") do

@@ -29,14 +29,16 @@ T:Settings({
 	{ key = "poisons.offHand", piece = "shyrogue-poisons", label = "Off hand poison", items = poisons, sub = true, enabled = Poisons },
 	{ key = "poisons.warnMinutes", piece = "shyrogue-poisons", label = "Remind when under", min = 1, max = 10, step = 1, sub = true, enabled = Poisons,
 		format = function(v) return v .. " min" end, desc = "Reminds you when a poison has less than this long left." },
-	{ key = "poisons.warnCharges", label = "Or fewer charges than", min = 0, max = 40, step = 5, sub = true, enabled = Poisons,
-		format = Count, desc = "Reminds you when a poison has fewer charges than this, too." },
-	{ key = "poisons.lowStock", label = "Low stock under", min = 0, max = 20, step = 1, sub = true, enabled = Poisons,
-		format = Count, desc = "The box warns you when you carry fewer of a poison than this." },
+	{ key = "poisons.warnCharges", piece = "shyrogue-poisons", label = "Or fewer charges than", min = 0, max = 40,
+		step = 5, sub = true, enabled = Poisons, format = Count,
+		desc = "Reminds you when a poison has fewer charges than this, too." },
+	{ key = "poisons.lowStock", piece = "shyrogue-poisons", label = "Low stock under", min = 0, max = 20, step = 1,
+		sub = true, enabled = Poisons, format = Count,
+		desc = "The box warns you when you carry fewer of a poison than this." },
 
 	{ section = "Combo points", shown = Mine },
 	{ key = "combo.shown", label = "Big combo points", words = "pips blades",
-		desc = "Large pips that fill from gold to red and glow when full. On the cooldown manager they're blades." },
+		desc = "Large blades that fill from gold to red and glow when full." },
 	{ key = "combo.when", piece = "shyrogue-combo", label = "When to show", sub = true, enabled = function() return T.db.combo.shown end,
 		items = {
 			{ value = "target", text = "With an enemy targeted" },
@@ -49,7 +51,7 @@ T:Settings({
 		desc = "Out of combat, a lockbox in your bags that you can pick shows as a button. Click it to pick the lock." },
 
 	{ section = "Pick Pocket", shown = Mine },
-	{ label = "Totals so far", button = "Reset", confirm = true, words = "pickpocket coin money",
+	{ id = "loot", label = "Totals so far", button = "Reset", confirm = true, words = "pickpocket coin money",
 		says = function()
 			local all = ShyRogueCharDB
 			return all and ("%s, %d items"):format(ns.Money(all.money), all.items) or ""
@@ -61,7 +63,7 @@ T:Settings({
 		desc = "Starts your pick pocket totals over. /shy rogue loot says them all in chat." },
 
 	{ section = "Keys", needs = "Keys", shown = Mine },
-	{ label = "Your keys", button = "Open", words = "hotkeys bindings macros bars layout abilities",
+	{ id = "keys", label = "Your keys", button = "Open", words = "hotkeys bindings macros bars layout abilities",
 		run = function() Shy.Hub.Open("keys") end,
 		desc = "See what each key does, set them up, or put them back." },
 })

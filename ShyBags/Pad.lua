@@ -1,26 +1,17 @@
--- Your bags on a gamepad, in the game's gamepad mode. Each window (the bags, the bank) is a window of the core's (its
--- head's): the game's own navigation goes over its slots and opens on the first item, a slot is the game's own item
--- button, B closes. The core's footer says what each key does on the slot the pad is on, in the game's own words:
---   A   Move (pick up), Place, Stack or Swap with an item held, Apply while a spell waits for an item, Repair with
---       the repair cursor; nothing said where it does nothing. The navigation's own press: the slot's left click.
---   X   what the slot's right-click does now, in the game's order: Sell at a vendor, Sell at the auction house,
---       Trade, Attach to a letter, Deposit or Withdraw at a banker, else Read, Open, Use or Equip. Pressed
---       securely (UI.PadAction's secure button), so what the game allows only from a click is yours. With an
---       item held: Put away, into the first slot that takes it. Typing a search: Clear.
---   Y   More: a menu of the rest (split, feed your pet, find it on every character, share it in chat while ShyChat
---       offers to hold a link, item compare, destroy) and
---       the bags' own (sell junk, clean up, the bag's settings, searches). On an empty slot: Manage Bag.
+-- Your bags on a gamepad, in the game's gamepad mode. Each window (bags, bank) is a core window. The game's own
+-- navigation moves over its slots, which are the game's own item buttons. The core's footer says what each key does:
+--   A   the navigation's own press: the slot's left click (Move, Place, Stack, Swap, Apply, Repair).
+--   X   the slot's right-click, pressed securely (UI.PadAction's secure button) so click-only actions work.
+--       With an item held: Put away. Typing a search: Clear.
+--   Y   More: the item's menu and the bags'. On an empty slot: Manage Bag.
 --   LB/RB  the character before and after the one shown.
---   View   Search: the search box (the game's keyboard comes with it); pressed again, it searches as Enter does.
---          The pad then goes to the first item found.
---   B   with an item held, Back puts it where it came from; typing, Back leaves the box (what you typed stays
---       searched for); else Close.
--- The bag column (BagBar.lua) has its own: Move a worn bag, Manage Bag, Place what is held. None of it binds in a
--- fight: A and B, the navigation's own, still do there what they do.
---   Pad.Init(win, opts)   a window: opts.grid() -> the grid it shows, opts.bank: the bank's
+--   View   the search box. Pressed again, it searches as Enter does.
+--   B   puts back a held item, or leaves the search box. Else Close.
+-- The bag column has its own keys. None of it binds in combat. A and B, the navigation's own keys, still work there.
+--   Pad.Init(win, opts)   a window: opts.grid() returns the grid it shows, opts.bank marks the bank's
 --   Pad.Column(band)      the bag column
---   Pad.Back()            B, which a window's close asks first; true when it put back or let the box go
---   Pad.Searched()        a search changed: the pad to the first item found
+--   Pad.Back()            B, which a window's close checks first. True when it put an item back or left the box
+--   Pad.Searched()        a search changed, so move the pad to the first item found
 --   Pad.Does(tile), Pad.Press(tile), Pad.More(tile)   X's, A's and Y's words on a slot (nil: not now)
 --   Pad.Menu(tile, win)   Y's menu, as UI.Menu's rows
 
@@ -49,20 +40,20 @@ local function Shown(f)
 	return type(f) == "table" and type(f.IsShown) == "function" and f:IsShown() == true
 end
 
--- What a slot holds, or nil (nothing, or nothing that may be read now).
+-- What a slot holds, or nil (empty, or not readable now).
 local function Info(bag, slot)
 	local info = C_Container.GetContainerItemInfo(bag, slot)
 	if issecretvalue(info) or not info or info.itemID == nil or issecretvalue(info.itemID) then return nil end
 	return info
 end
 
--- A live slot of ours: its bag and slot. Nil for a stored slot, or a button that is not ours.
+-- For a live slot of ours, returns its bag and slot. Nil for a stored slot, or a button that isn't ours.
 local function Slot(tile)
 	if not (tile and Tile.Grid(tile)) then return nil end
 	return Tile.At(tile)
 end
 
--- A spell waiting for an item to be cast on (an enchant, a lockpick): a click on a slot casts it.
+-- A spell waiting for an item target (an enchant, a lockpick). A click on a slot casts it.
 local function Targeting()
 	return SpellIsTargeting() and (SpellCanTargetItem() or SpellCanTargetItemID()) and true or false
 end
@@ -72,7 +63,6 @@ local function Worn(bag, slot)
 	return now ~= nil and most ~= nil and now < most
 end
 
--- Where the item held was picked up from.
 local function HeldFrom()
 	local at = C_Cursor.GetCursorItem()
 	if at and at:IsBagAndSlot() then return at:GetBagAndSlot() end
@@ -83,21 +73,20 @@ local function Carried(bag)
 	return bag ~= nil and bag >= Enum.BagIndex.Backpack and bag <= NUM_BAG_SLOTS
 end
 
--- The auction house takes it, as the game's slot asks (ContainerFrameItemButton_OnClick).
+-- Whether the auction house takes it, as the game's slot checks (ContainerFrameItemButton_OnClick).
 local function Auctionable(bag, slot)
 	if AuctionHouseFrame:IsListingAuctions() then return true end
 	return C_AuctionHouse.IsSellItemValid(ItemLocation:CreateFromBagAndSlot(bag, slot), false) == true
 end
 
--- A letter being written: the game's send page, or ShySkin's mailbox standing in for it (the game's page put away
--- there, its send page told up all the same, so the right-click attaches).
+-- A letter being written: the game's send page, or ShySkin's mailbox replacing it. There the game's page is
+-- hidden but still marked open, so the right-click attaches.
 local function Writing()
 	if Shown(SendMailFrame) then return true end
 	local skin = Shy.addons.Skin
 	return skin ~= nil and skin.Writing ~= nil and skin:Writing() == true
 end
 
--- X: the item's own action, what its right-click does now (the game's word for it), or nil.
 function Pad.Does(tile)
 	local bag, slot = Slot(tile)
 	if bag == nil or CursorHasItem() or InRepairMode() then return nil end
@@ -105,7 +94,7 @@ function Pad.Does(tile)
 	if not info or info.isLocked then return nil end
 	if Targeting() then return CONTEXT_ACTION_LABEL_APPLY end
 	if Shown(MerchantFrame) then
-		-- (The buyback page sells nothing; the game's slot then does nothing.)
+		-- The buyback page sells nothing, so the game's slot does nothing there.
 		return MerchantFrame.selectedTab == 1 and CONTEXT_ACTION_LABEL_SELL or nil
 	end
 	if Shown(AuctionHouseFrame) and Auctionable(bag, slot) then return CONTEXT_ACTION_LABEL_SELL end
@@ -118,8 +107,7 @@ function Pad.Does(tile)
 	if C_Item.IsEquippableItem(info.itemID) then return CONTEXT_ACTION_LABEL_EQUIP end
 end
 
--- A: what the slot's own click does with it (the navigation presses it). False where it does nothing (an empty
--- slot, a locked item, a remembered slot): no A in the footer. Nil off our slots: the footer's own Select.
+-- False where A does nothing, so no A in the footer. Nil off our slots, for the footer's own Select.
 function Pad.Press(tile)
 	if not (tile and Tile.Grid(tile)) then return nil end
 	local bag, slot = Tile.At(tile)
@@ -141,8 +129,7 @@ function Pad.Press(tile)
 	return CONTEXT_ACTION_LABEL_MOVE
 end
 
--- Y: the menu of the rest, on a slot with an item (yours or remembered); Manage Bag on an empty slot of a bag you
--- carry. Nothing while an item is held, or with the repair cursor.
+-- Nothing while an item is held, or with the repair cursor.
 function Pad.More(tile)
 	if CursorHasItem() or InRepairMode() or not (tile and Tile.Grid(tile)) then return nil end
 	local bag, slot = Tile.At(tile)
@@ -151,8 +138,8 @@ function Pad.More(tile)
 	return CONTEXT_ACTION_LABEL_MANAGE_BAG
 end
 
--- The first empty slot of a grid in the order it is laid out (from the one after `after`, round to its start) that
--- takes the item `id`: never the key ring's, and a bag for one kind of thing only for its kind.
+-- The first empty slot of a grid that takes the item `id`, in layout order, starting after `after` and wrapping
+-- round. Never the key ring's. A bag for one kind of item only takes its kind.
 local function Room(grid, after, id)
 	if not (grid and grid.live and grid:IsVisible()) then return nil end
 	local count, tiles = grid.count or 0, grid.tiles
@@ -178,15 +165,14 @@ local function Held()
 	return kind == "item" and id or nil
 end
 
--- Typing in the search box (focused with View): X clears it, View searches, B leaves it. Returns whether, and what
--- is typed.
+-- Returns whether you're typing in the search box, and what's typed.
 local function Typing()
 	if not ns.Window then return false, "" end
 	return ns.Window.Typing()
 end
 
--- X: the slot's own right-click, pressed securely; else (ours) the search box cleared while you type in it, or the
--- item held put away in the first slot that takes it.
+-- X: the slot's right-click, pressed securely. On ours it clears the search while you type, or puts the held item
+-- away.
 Pad.X = {
 	text = function(at, win)
 		local typing, typed = Typing()
@@ -207,11 +193,9 @@ Pad.X = {
 	button = "RightButton",
 }
 
--- Y's menu
-
 local split = { n = 1 }
 
--- A stack split: what is taken is held, and the pad goes to the first empty slot after it, where A puts it down.
+-- Splits a stack. The part taken is held, and the pad moves to the first empty slot after it, where A puts it down.
 local function Split(win, tile, bag, slot, id)
 	if InCombatLockdown() or C_Container.GetContainerItemID(bag, slot) ~= id then return end
 	C_Container.SplitContainerItem(bag, slot, split.n)
@@ -219,8 +203,7 @@ local function Split(win, tile, bag, slot, id)
 	if to then UI.PadAim(win, to) end
 end
 
--- Destroyed, after you say so: twice for a rare item or better, as the game asks more for one. Picked up and
--- destroyed as it lies, never in a fight.
+-- Destroys the item after you confirm: twice for rare or better, as the game does. Never in combat.
 local function Destroy(tile, bag, slot, id, link, quality)
 	local function Go()
 		if InCombatLockdown() or C_Container.GetContainerItemID(bag, slot) ~= id then return end
@@ -234,7 +217,7 @@ local function Destroy(tile, bag, slot, id, link, quality)
 	end)
 end
 
--- Fed to your pet: the game's Feed Pet cast on the item, by a macro on a secure row (an item used is the game's).
+-- Feeds it to your pet: the game's Feed Pet cast on the item, by a macro on a secure row (using an item is secure).
 local function Feed(bag, slot, id)
 	if UnitClassBase("player") ~= "HUNTER" or not C_Spell.IsSpellUsable(FEED_PET) then return nil end
 	local name = C_Spell.GetSpellName(FEED_PET)
@@ -243,7 +226,7 @@ local function Feed(bag, slot, id)
 		macrotext = "/cast " .. name .. "\n/use " .. bag .. " " .. slot } }
 end
 
--- The pad onto the first item the window shows (the first that matches a search), else its first slot.
+-- Returns the first item the window shows (the first that matches a search), else its first slot.
 local function First(grid)
 	if not (grid and grid:IsVisible()) then return nil end
 	local fallback
@@ -258,9 +241,8 @@ local function First(grid)
 end
 Pad.First = First
 
--- Shared in chat: ShyChat keeps the link and puts it in as you next open chat yourself (never opened from here: the
--- game's chat box focused by our code runs its gamepad state as ours). Only while ShyChat offers it. While the link
--- waits, the item says so and can be let go.
+-- Share in chat: ShyChat keeps the link for when you next open chat. Chat is never opened from here, because the
+-- game's chat box focused by our code runs its gamepad state as ours.
 local function Chat()
 	local chat = Shy.addons.Chat
 	return (chat and chat.Hold and chat.Held and chat.Drop) and chat or nil
@@ -287,7 +269,6 @@ function Pad.Menu(tile, win)
 	local items = {}
 	local function Add(row) items[#items + 1] = row end
 	if id then
-		-- (A remembered item says whose it is.)
 		local c = stored and Window.Looked()
 		Add({ heading = name or ("item " .. id), icon = C_Item.GetItemIconByID(id), context = c and ns.Store.Name(c) or nil })
 		local locked = info and info.isLocked
@@ -303,7 +284,6 @@ function Pad.Menu(tile, win)
 		end
 		local feed = info and not locked and Feed(bag, slot, id)
 		if feed then Add(feed) end
-		-- (Found on every character: the search box given its name, and the results beside the bags.)
 		if name then Add({ text = WORDS.find, click = function() Window.Seek(name) end }) end
 		Share(Add, live and C_Container.GetContainerItemLink(bag, slot)
 			or (stored and stored.item and select(2, C_Item.GetItemInfo(ns.Store.Link(stored.item)))) or nil)
@@ -323,7 +303,6 @@ function Pad.Menu(tile, win)
 	else
 		Add({ heading = (live and Carried(bag) and C_Container.GetBagName(bag)) or (banks[win] and WORDS.bank) or WORDS.bags })
 	end
-	-- The bags'.
 	if live and not banks[win] then
 		local vendor = ns.Vendor
 		local junk = vendor and Shown(MerchantFrame) and MerchantFrame.selectedTab == 1 and vendor.Junk() or 0
@@ -355,7 +334,7 @@ Pad.Y = {
 	end,
 }
 
--- LB and RB: the character before and after the one shown, round the list (its order, the rail's).
+-- LB and RB: the character before and after the one shown, wrapping round the list (the rail's order).
 local function Neighbour(dir)
 	if CursorHasItem() or Typing() then return nil end
 	local list = ns.Store.List()
@@ -371,7 +350,7 @@ local function Step(dir, win)
 	local entry = Neighbour(dir)
 	if not entry then return end
 	ns.Window.Look(entry.guid)
-	-- (The pad onto the first item of theirs: told again, it goes there now.)
+	-- UI.PadFirst is called again so the pad moves to their first item now.
 	if firsts[win] then UI.PadFirst(win, firsts[win]) end
 end
 local function Shoulder(dir)
@@ -389,8 +368,6 @@ Pad.LB, Pad.RB = Shoulder(-1), Shoulder(1)
 Pad.A = { text = function(at) return Pad.Press(at) end }
 Pad.B = { text = function() return (CursorHasItem() or Typing()) and FRAME_ACTION_BACK or nil end }
 
--- View: the search box, as the game's bags have it. Pressed again while you type, it searches (as Enter does: the
--- results beside the bags); B leaves the box with what you typed still searched for.
 Pad.BACK = {
 	text = function() return SEARCH end,
 	run = function()
@@ -398,8 +375,7 @@ Pad.BACK = {
 	end,
 }
 
--- B (a window's close asks first): an item held is put back where it came from, the search box let go of. True
--- when it did one. In gamepad mode only: the mouse's × closes as it always did.
+-- Gamepad mode only. The mouse's × closes as it always did.
 function Pad.Back()
 	if not UI.PadOn() then return false end
 	if CursorHasItem() then
@@ -413,7 +389,6 @@ function Pad.Back()
 	return false
 end
 
--- A search changed what the bags light: the pad goes to the first item it found (UI.PadFirst, told again).
 function Pad.Searched()
 	if not UI.PadOn() then return end
 	for win, first in pairs(firsts) do UI.PadFirst(win, first) end
@@ -430,8 +405,8 @@ function Pad.Init(win, opts)
 	end
 end
 
--- What the keys say changes as a slot locks or a bag's contents change (an item sold, used, moved): the footer
--- looks again on the next frame. (An item picked up or put down the core hears itself.)
+-- The keys' words change as a slot locks or a bag changes, so the footer checks again next frame. The core already
+-- hears an item picked up or put down.
 do
 	local events = CreateFrame("Frame")
 	for _, event in ipairs({ "ITEM_LOCK_CHANGED", "BAG_UPDATE_DELAYED" }) do events:RegisterEvent(event) end
@@ -440,8 +415,7 @@ do
 	end)
 end
 
--- The bag column: a worn bag moved (picked up, to wear elsewhere or put away), its settings, and what is held put
--- in (or the key ring's keys shown).
+-- The bag column. X moves a worn bag, Y opens its settings, A puts in what's held or shows the keys.
 local function Entry(at)
 	local BagBar = ns.BagBar
 	return BagBar and BagBar.Of(at)
@@ -463,7 +437,6 @@ local function ColumnMenu(at, e)
 	UI.Menu(at, items, { side = "right", width = 200 })
 end
 
--- A worn bag's slot, with nothing held.
 local function WornBag(at)
 	local e = Entry(at)
 	return (e and e.kind == "bag" and e.filled and not CursorHasItem()) and e or nil
@@ -476,7 +449,7 @@ function Pad.Column(band)
 		if not e then return nil end
 		if CursorHasItem() then return CONTEXT_ACTION_LABEL_PLACE end
 		if e.kind == "keys" then return ns.BagBar.KeysShown() and WORDS.hideKeys or WORDS.showKeys end
-		return false   -- (a bag's slot does nothing on a press: X moves it)
+		return false   -- a bag's slot does nothing on a press: X moves it
 	end })
 	UI.PadAction(band, "X", {
 		text = function(at) return WornBag(at) and CONTEXT_ACTION_LABEL_MOVE or nil end,

@@ -1,30 +1,22 @@
--- The bag column: a band beside the ShyBags window's items with a slot for each bag you carry and the key
--- ring, shown and hidden by the rail's bag switch. The key ring's slot shows and hides your keys' run in the
--- grid (T.db.keys), lit while it shows. Hovering a bag lights its slots in the grid; a bag is
--- changed by dragging one on or off its slot, and a click with something carried puts it in. Ordinary bags
--- stand first; bags for one kind of thing (quiver, ammo pouch, soul, herb and enchanting bags) and the key
--- ring stand past a steel rule, framed in their kind's color. The reagent slot stands there too, empty or not,
--- and lights while a reagent bag waits in your bags. A bag dropped on a worn one swaps in, even from inside the
--- bag it replaces, and a right-click on a worn bag empties it into the others, so it can be taken off (Empty.lua).
--- Bags change out of a fight only. The default bag bar stands down
--- (SetRolesets, as the unit frames do) while the setting says so, or is restyled to match, or left alone.
--- Shown under the menu while our window holds your bags, its slots work as the column's: the same hover, drops,
--- right-click and lights.
+-- The bag column: a band beside the window's items, with a slot per carried bag and the key ring. Special bags and
+-- the key ring sit past a steel rule, framed in their kind's color. Bags only change out of combat.
+-- Also hides, restyles or leaves the default bag bar. While our window holds your bags, the game's bar under the
+-- menu works like the column.
 --   BagBar.Apply()      after a setting changes
 --   BagBar.Each(fn)     fn(entry) per slot: { button, kind = "bag" | "keys", inv, bag, filled, lit,
 --                       special (past the rule), color (its kind's) }
---   BagBar.Of(button)   the column's slot (an entry, as Each's) a button is; BagBar.Pick(e) picks its bag up,
+--   BagBar.Of(button)   the column's slot for a button (an entry, as in Each). BagBar.Pick(e) picks its bag up.
 --                       BagBar.Unload(e) empties it into the others (or stops)
 --   BagBar.Frame()      the band, or nil when the window failed to build
---   BagBar.NewSlot(parent, color, template)   a slot of the column's make, for the bank's bag slots too:
---                       { button, icon, slot, light, count }; BagBar.KindColor(bag); BagBar.SIZE, BagBar.GAP
---   BagBar.Kind(bag)    a special bag's color, its name and its name for several ("Herb bag", "Herb bags");
---                       the key ring's too ("Keys")
---   BagBar.KeysShown()  whether your keys stand in the grid: you carry one, and the key ring's slot (or the
+--   BagBar.NewSlot(parent, color, template)   a slot like the column's, used for the bank's bag slots too:
+--                       { button, icon, slot, light, count }. Also BagBar.KindColor(bag), BagBar.SIZE, BagBar.GAP
+--   BagBar.Kind(bag)    a special bag's color, name and plural ("Herb bag", "Herb bags").
+--                       The key ring has them too ("Keys")
+--   BagBar.KeysShown()  whether your keys show in the grid: you carry one, and the key ring's slot (or the
 --                       game's own key ring) has them up
 --   BagBar.ToggleKeys() shows or hides them, remembered
---   BagBar.Fight()      whether a fight keeps a bag slot from changing; it says so when one does
--- The column or the default bar as one choice, for other addons: T:BagButtons(), T:SetBagButtons(where).
+--   BagBar.Fight()      whether combat stops a bag slot from changing. Prints a message when it does
+-- For other addons, the column or the default bar as one choice: T:BagButtons(), T:SetBagButtons(where).
 
 local ADDON, ns = ...
 local T = ns.T
@@ -34,11 +26,10 @@ local C, SC = UI.colors, Skin.colors
 local BagBar = {}
 ns.BagBar = BagBar
 
--- (As it ships the game's bag bar stays on screen as the game draws it: the column and the restyle are yours to ask for.)
 T.defaults.bagRow = false        -- the column of bag slots in the window
 T.defaults.bar = false           -- hide the default bag bar
 T.defaults.bagbar = false        -- with the default bar shown: restyle it
-T.defaults.keys = true           -- your keys stand in the grid, a run of their own
+T.defaults.keys = true           -- your keys show in the grid, in a run of their own
 
 local KEYS = Enum.BagIndex.Keyring
 local BLOCKED = "alwaysBlocked"
@@ -48,9 +39,8 @@ local SEAM = 13                        -- across the rule, between the ordinary 
 local CROP = 0.08                      -- trims an icon's dark rim, as on action buttons
 local KEYS_ICON = "Interface\\Icons\\INV_Misc_Key_05"
 
--- A bag's family (the bitfield the game answers with its free slots) and the color of its kind: meaning
--- colors, not the accent. Leather for arrows and shot, shadow for souls, green for herbs, arcane for
--- enchanting, ink, copper and the like for the rest. name, many: what one such bag is called, and several.
+-- A bag's family is the bitfield the game returns with its free slots. These are meaning colors, not the accent.
+-- name and many are the singular and plural.
 local FAMILY = {
 	{ bit = 1, color = { 0.78, 0.62, 0.38 }, name = "Quiver", many = "Quivers" },
 	{ bit = 2, color = { 0.78, 0.62, 0.38 }, name = "Ammo pouch", many = "Ammo pouches" },
@@ -63,30 +53,28 @@ local FAMILY = {
 	{ bit = 512, color = { 0.90, 0.48, 0.62 }, name = "Gem bag", many = "Gem bags" },
 	{ bit = 1024, color = { 0.80, 0.52, 0.30 }, name = "Mining bag", many = "Mining bags" },
 }
--- A kind not listed: steel, lighter.
 local OTHER = { color = { 0.62, 0.66, 0.72 }, name = "Special bag", many = "Special bags" }
--- The reagent bag has a slot of its own and may say no family: sea green. Its slot wears that color empty too,
--- as no other bag fits there.
+-- The reagent bag may report no family. Its slot shows its color even when empty, since no other bag fits there.
 local REAGENTS = Enum.BagIndex.ReagentBag
 local REAGENT = { color = { 0.42, 0.76, 0.70 }, name = "Reagent bag", many = "Reagent bags" }
 local KEYS_COLOR = { 0.84, 0.70, 0.40 }  -- brass
--- The game's own reagent bag lesson. It waits for the game's bags to open, which never happens while ours
--- stand in for them, so its tip would stay up. The column teaches it instead.
+-- The game's own reagent bag tutorial. It waits for the game's bags to open, which never happens while ours replace
+-- them, so its tip would stay up. The column teaches it instead.
 local REAGENT_LESSON = "TutorialReagentBag"
 local CARRIED = { first = Enum.BagIndex.Backpack, last = Enum.BagIndex.Bag_4 }   -- the bags that hold items
-local swap                 -- a bag swap halfway: { inv, bag, slot, id, at }
+local swap                 -- a bag swap in progress: { inv, bag, slot, id, at }
 local SWAP_WAIT = 5        -- seconds a bag swap waits for its first move to land
 local SWAP_SAY = {
 	hover = "Drop to swap. What's in this bag moves into the new one.",
 	empty = "Right-click: empty it into your other bags.",
 	stop = "Right-click: stop emptying it.",
-	room = "make room outside the bag you're swapping out, then drop the new one again.",
-	fight = "bag slots wait out a fight. Try again when it's over.",
+	room = "make room in your other bags, then drop the new one again.",
+	fight = "you can't swap bags in a fight. Try again when it's over.",
 }
 
 local band, rule
 local entries = {}         -- our slots
-local own, down, refused   -- the default bar's own rolesets; whether it is stood down; the engine wouldn't
+local own, down, refused   -- the default bar's own rolesets; whether it's hidden; whether the engine refused
 local later = {}           -- protected work waiting for the end of combat, by key
 local kit = Skin.NewKit()  -- the restyle of the default bar
 local hooked, painted = false, false
@@ -104,7 +92,6 @@ function BagBar.Each(fn)
 	for _, e in ipairs(entries) do fn(e) end
 end
 
--- The column's slot a button is, or nil.
 function BagBar.Of(button)
 	for _, e in ipairs(entries) do
 		if e.button == button then return e end
@@ -114,8 +101,6 @@ end
 function BagBar.Frame()
 	return band
 end
-
--- The default bar, restyled
 
 -- The backpack and key ring are always filled; a bag slot only with a bag equipped.
 local function Filled(button)
@@ -184,8 +169,6 @@ local function LightDefault()
 	end
 end
 
--- Standing the default bar down
-
 local function StandDown()
 	if down or refused then return end
 	local tags = BagsBar:GetRolesetNames()
@@ -210,9 +193,7 @@ local function Restore()
 	ns.Own("bagbar", false)
 end
 
--- The column
-
--- Never read where the game has no key ring.
+-- Returns 0 where the game has no key ring.
 local function Keys()
 	local n = 0
 	if C_ActionBar.ShouldShowKeyring() ~= true then return n end
@@ -222,7 +203,7 @@ local function Keys()
 	return n
 end
 
--- A special bag's kind, or nil for an ordinary bag: by the family it says, and the reagent bag by its slot.
+-- A special bag's kind, or nil for an ordinary bag. The reagent bag goes by its slot.
 local function Kind(bag)
 	local _, family = C_Container.GetContainerNumFreeSlots(bag)
 	if not issecretvalue(family) and type(family) == "number" and family ~= 0 then
@@ -245,7 +226,7 @@ local function KindColor(bag)
 end
 BagBar.KindColor = KindColor
 
--- The same with its name, and its name for several. The key ring is a kind of its own.
+-- The same, plus its name and plural. The key ring is a kind of its own.
 function BagBar.Kind(bag)
 	if bag == KEYS then return KEYS_COLOR, "Keys", "Keys" end
 	local def = Kind(bag)
@@ -271,7 +252,7 @@ local function CarriesReagentBag()
 	return false
 end
 
--- The bag a bag you carry lies in (and what it is), or nil for anything else you carry.
+-- For a bag on the cursor, returns the bag it came from and its item ID. Returns nil for anything else on the cursor.
 local function Inside()
 	local loc = CursorHasItem() and C_Cursor.GetCursorItem()
 	if not (loc and loc:IsBagAndSlot()) then return nil end
@@ -280,7 +261,7 @@ local function Inside()
 	if BagItem(id) then return from, id end
 end
 
--- The first free slot of a bag that holds anything, other than `skip`.
+-- The first free slot in a bag that takes any item, other than `skip`.
 local function FreeOutside(skip)
 	for bag = CARRIED.first, CARRIED.last do
 		local free, family = C_Container.GetContainerNumFreeSlots(bag)
@@ -292,17 +273,16 @@ local function FreeOutside(skip)
 	end
 end
 
--- A pickup or a drop of ours has the game show or hide its action bars' empty buttons, which it may not do for
--- an addon in a fight. So a bag slot changes out of one only.
+-- A pickup or drop of ours makes the game show or hide empty action bar buttons, which an addon can't do in combat.
+-- So bag slots only change out of combat.
 function BagBar.Fight()
 	if not InCombatLockdown() then return false end
 	T:Print(SWAP_SAY.fight)
 	return true
 end
 
--- Something carried is let go on a slot: a key goes on the ring, and anything else is the game's to put in that
--- bag, or, a bag, to wear there (what the old one held moves into it). It can't swap a bag for the one it lies
--- in, so that one is first set down in another bag, and put on once it has landed there (Settle).
+-- A key goes on the key ring. Anything else goes to the game. The game can't swap a bag for the one it sits in,
+-- so that one is set down in another bag first, then equipped once it lands (Settle).
 local function Drop(e)
 	if not CursorHasItem() or BagBar.Fight() then return end
 	if e.kind == "keys" then
@@ -323,15 +303,14 @@ local function Drop(e)
 	swap = { inv = e.inv, bag = bag, slot = slot, id = id, at = GetTime() }
 end
 
--- A worn bag dragged off its slot.
 local function Pick(e)
 	if not e.filled or BagBar.Fight() then return end
 	PickupBagFromSlot(e.inv)
 end
-BagBar.Pick = Pick   -- (and from a gamepad: Pad.Column)
+BagBar.Pick = Pick   -- also used by the gamepad: Pad.Column
 
--- A worn bag emptied into the other bags you carry, an item at a time: the game takes no bag off that still
--- holds something. Asked again while it runs, it stops.
+-- Empties a worn bag into the others, one item at a time. The game won't take off a bag that holds anything.
+-- Called again while it runs, it stops.
 local function Unload(e)
 	if ns.Empty.Bag() == e.bag then
 		ns.Empty.Stop()
@@ -345,7 +324,7 @@ local function Unload(e)
 end
 BagBar.Unload = Unload
 
--- Once the new bag has landed outside the old one, it is put on.
+-- Equips the new bag once it has landed outside the old one.
 local function Settle()
 	if not swap then return end
 	if GetTime() - swap.at > SWAP_WAIT or CursorHasItem() or InCombatLockdown() then
@@ -360,8 +339,7 @@ local function Settle()
 	PutItemInBag(s.inv)
 end
 
--- Whether the keys' run is asked for: by the key ring's slot (remembered), or by the game's own key ring while
--- that is open.
+-- Whether the keys' run is wanted: by the key ring's slot, or by the game's own key ring while it's open.
 local function KeysUp()
 	local _, keys = ns.Takeover.Visible()
 	return keys == true or T.db.keys == true
@@ -371,8 +349,7 @@ function BagBar.KeysShown()
 	return KeysUp() and Keys() > 0
 end
 
--- What a bag slot holds now: whether a bag is worn there, its kind's color, and (the reagent slot, empty) whether a
--- reagent bag waits in your bags. Returns the bag's picture.
+-- Refreshes a slot's worn bag, kind color and reagent hint. Returns the bag's icon.
 local function Read(e)
 	local icon = GetInventoryItemTexture("player", e.inv)
 	e.filled = icon ~= nil
@@ -382,11 +359,10 @@ local function Read(e)
 	return icon
 end
 
--- The game's bag bar under the menu, while our window holds your bags: its slots work as the column's (below).
 local bar = {}         -- { button, kind = "bag" | "keys" | "pack", inv, bag, filled, color, catch, light }
 local barOf = {}       -- the same, by the game's button
 
--- (Each light is made hidden and only ever shown here: set only when it turns.)
+-- Each light starts hidden and is set only when it changes.
 local function Light(e)
 	local lit = ((e.kind == "keys" and BagBar.KeysShown()) or e.waiting == true or (e.kind == "bag" and ns.Empty.Bag() == e.bag)) and true or false
 	if lit == (e.lit or false) then return end
@@ -400,14 +376,14 @@ local function Relight()
 	end
 end
 
--- Returns true when the slot changed sides of the rule, or the key ring got its first key or lost its last (the
--- keys' run in the grid comes and goes with them): the window is laid out again.
+-- Returns true when the window must lay out again: the slot moved across the rule, or the key ring got its first
+-- key or lost its last.
 local function Paint(e)
 	local slot = e.slot
 	local was = e.special
 	local turned = false
 	if e.kind == "keys" then
-		-- Until the first key is found the ring is a dim slot, as the default one.
+		-- Until the first key is found, the ring is a dim slot, like the default one.
 		local known = GetCVarBool("showKeyring") == true
 		local n = Keys()
 		turned = e.keyed ~= nil and e.keyed ~= (n > 0)
@@ -419,7 +395,7 @@ local function Paint(e)
 	else
 		local icon = Read(e)
 		local locked = e.filled and IsInventoryItemLocked(e.inv) == true
-		-- (Its icon set only when it changed: every bag is painted again after any bag changes.)
+		-- Every bag repaints after any bag changes, so the icon is set only when it changed.
 		if not e.drawn or e.drawnIcon ~= icon or e.drawnLocked ~= locked then
 			e.drawn, e.drawnIcon, e.drawnLocked = true, icon, locked
 			e.icon:SetTexture(icon)
@@ -428,13 +404,11 @@ local function Paint(e)
 		end
 		slot:Empty(not e.filled)
 		slot:Steel(e.color)
-		-- An ordinary bag shows its quality; a kind's color says enough.
 		slot:Quality((e.filled and not e.special) and GetInventoryItemQuality("player", e.inv) or nil)
 	end
 	return was ~= e.special or turned
 end
 
--- Down the band: the ordinary bags, then past the rule the bags of a kind and the key ring.
 local function Layout()
 	if not band then return end
 	local order = {}
@@ -485,7 +459,7 @@ local function Repaint()
 	end
 end
 
--- Under a worn bag's tooltip: what a drop or a right-click does.
+-- Adds a line under a worn bag's tooltip saying what a drop or a right-click does.
 local function Hint(e, tip)
 	if Inside() then
 		tip:AddLine(SWAP_SAY.hover, C.alert[1], C.alert[2], C.alert[3], true)
@@ -504,14 +478,12 @@ local function Enter(e)
 			side = "RIGHT",
 			hints = n > 0 and { { "left", KeysUp() and "Hide your keys" or "Show your keys" } } or nil,
 		})
-		-- Their slots in the grid, empty ones too, stand out in brass.
 		if BagBar.KeysShown() then ns.Window.Focus(KEYS, KEYS_COLOR) end
 	elseif e.filled then
 		GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
 		GameTooltip:SetInventoryItem("player", e.inv)
 		Hint(e, GameTooltip)
 		GameTooltip:Show()
-		-- Its slots in the grid, empty ones too, stand out in its kind's color, or the accent's light.
 		ns.Window.Focus(e.bag, e.color or C.hot)
 	elseif e.bag == REAGENTS then
 		UI.Tip(button, "Reagent bag slot", e.waiting and "Drag your reagent bag here." or "Only a reagent bag fits here.",
@@ -527,8 +499,7 @@ local function Leave(e)
 	ns.Window.Focus(nil)
 end
 
--- Your keys' run in the grid, shown or hidden: remembered. (The game's own key ring, if that is what has them
--- up, is closed with it.)
+-- If the game's own key ring is what has them up, it closes too.
 function BagBar.ToggleKeys()
 	local show = not KeysUp()
 	local _, keysUp = ns.Takeover.Visible()
@@ -539,8 +510,6 @@ function BagBar.ToggleKeys()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- A click with something carried puts it in. With nothing: the key ring's slot shows or hides your keys, and a
--- right-click on a worn bag empties it.
 local function Click(e, button)
 	if CursorHasItem() then
 		Drop(e)
@@ -551,18 +520,14 @@ local function Click(e, button)
 	end
 end
 
--- The game's bar under the menu
--- While our window holds your bags, the game's bag slots do what the column's do. Hovering one lights its bag in
--- the grid, and its tooltip says what a right-click does. A catch of ours lies over each slot. It takes no hover,
--- so the game's tooltip and highlight stay. A pickup or a drop the game's own slot makes stays clean, so every
--- click it handles as the column would goes through to it. The catch takes only a right-click on a bag, the key
--- ring's click, and a bag dropped on the bag it lies in. It is set again as the cursor changes, out of a fight.
--- Its handlers still do everything, for when a fight keeps it from changing. The backpack keeps the game's
--- clicks: it is only lit in the grid.
+-- While our window holds your bags, a catch frame sits over each of the game's bag slots. It takes no mouse
+-- motion, so the game's tooltip and highlight still work. Clicks the game handles like the column pass through,
+-- which keeps its pickups clean. The catch takes only a bag's right-click, the key ring's click and a bag dropped
+-- on its own bag. Pass-through is set as the cursor changes, out of combat, so the handlers still do everything.
 
-local keybinding = false   -- the game's quick keybind mode is up: its clicks are the game's
+local keybinding = false   -- the game's quick keybind mode is up, so clicks go to the game
 
--- A light of the column's make on someone else's slot: the slot's glow in `color`.
+-- A light like the column's on another frame's slot: the slot's glow in `color`.
 local function Glow(texture, to, color)
 	texture:SetBlendMode("BLEND")
 	Slot.Follow(texture, "glow", to)
@@ -583,7 +548,7 @@ end
 -- Which clicks a catch lets through to the game's slot: "all", "left" or "none".
 local function Through(e)
 	if CursorHasItem() then
-		-- (A bag dropped on the bag it lies in: the game can't, so ours swaps them.)
+		-- The game can't drop a bag on the bag it sits in, so ours swaps them.
 		if e.kind == "bag" and e.filled and Inside() == e.bag then return "none" end
 		return "all"
 	end
@@ -638,7 +603,7 @@ local function BarEnter(e)
 	end
 end
 
--- The tooltip the game redraws while the mouse rests: the hint goes on each time it is drawn.
+-- The game redraws this tooltip while the mouse is over the slot, so the hint is added on each draw.
 local function BarTip(tip)
 	if tip ~= GameTooltip or not Ours() then return end
 	local e = barOf[tip:GetOwner()]
@@ -701,8 +666,7 @@ local function BuildBar()
 	ShowCatches()
 end
 
--- A bag slot of the column's make on `parent`: the bag's picture in a compact slot (framed in `color`), a
--- pushed glow and a light to show while it is in use. `template`: the game's own button to make it from.
+-- A bag slot like the column's on `parent`, framed in `color`. `template` is the game's button template.
 function BagBar.NewSlot(parent, color, template)
 	local e = {}
 	local button = CreateFrame("Button", nil, parent, template)
@@ -712,7 +676,7 @@ function BagBar.NewSlot(parent, color, template)
 	e.icon = button:CreateTexture(nil, "BORDER")
 	e.icon:SetAllPoints(button)
 	e.icon:SetTexCoord(CROP, 1 - CROP, CROP, 1 - CROP)
-	-- A pushed texture is set from an asset; the slot then lays its glow over it.
+	-- The pushed texture must be set from an asset. The slot then lays its glow over it.
 	button:SetPushedTexture(Skin.BAR)
 	e.light = button:CreateTexture(nil, "OVERLAY", nil, 1)
 	e.light:Hide()
@@ -751,8 +715,6 @@ local function Rank(e)
 	return e.inv
 end
 
--- The rule across the column: a groove cut in the steel, a dark edge over a lit one, the light a
--- reflection that is brightest at the middle and fades toward the ends. No color: steel and white only.
 local function MakeRule()
 	rule = CreateFrame("Frame", nil, band)
 	rule:SetSize(SIZE, 10)
@@ -761,7 +723,6 @@ local function MakeRule()
 	rule.shade:SetSize(wide, 1)
 	rule.shade:SetPoint("CENTER", 0, 1)
 	UI.Paint(rule.shade, { 0, 0, 0 }, 0.6)
-	-- The lit edge in two halves, each fading away from the middle.
 	rule.edge = rule:CreateTexture(nil, "ARTWORK")
 	rule.edge:SetSize(wide / 2, 1)
 	rule.edge:SetPoint("LEFT", rule, "CENTER", 0, 0)
@@ -772,7 +733,6 @@ local function MakeRule()
 	rule.edgeLow:SetPoint("RIGHT", rule, "CENTER", 0, 0)
 	rule.edgeLow:SetColorTexture(1, 1, 1, 1)
 	rule.edgeLow:SetGradient("HORIZONTAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, 0.8))
-	-- A faint white bloom where the light is strongest.
 	rule.glow = rule:CreateTexture(nil, "ARTWORK", nil, 1)
 	rule.glow:SetTexture(Shy.Brand.GLOW)
 	rule.glow:SetBlendMode("ADD")
@@ -785,13 +745,11 @@ end
 local function Build()
 	band = CreateFrame("Frame", nil, UIParent)
 	band:SetSize(SIZE, SIZE)
-	-- The hairline between the items and the column, as the one before a wing.
 	band.line = band:CreateTexture(nil, "ARTWORK")
 	band.line:SetPoint("TOPLEFT", band, "TOPLEFT", -7, 0)
 	band.line:SetPoint("BOTTOMLEFT", band, "BOTTOMLEFT", -7, 0)
 	band.line:SetWidth(1)
 	UI.Paint(band.line, C.border, UI.RULE.line)
-	-- Opening the column: it comes up in a short fade.
 	band.fade = band:CreateAnimationGroup()
 	local alpha = band.fade:CreateAnimation("Alpha")
 	alpha:SetFromAlpha(0)
@@ -802,7 +760,7 @@ local function Build()
 		band.fade:Play()
 	end
 	band.OnRefresh = Relight
-	if ns.Pad then ns.Pad.Column(band) end   -- (its keys on a gamepad)
+	if ns.Pad then ns.Pad.Column(band) end
 	MakeRule()
 	for _, source in MainMenuBarBagManager:EnumerateBagButtons() do
 		if not (type(source.IsBackpack) == "function" and source:IsBackpack()) then entries[#entries + 1] = Make(source) end
@@ -811,17 +769,15 @@ local function Build()
 	for _, e in ipairs(entries) do Paint(e) end
 	Layout()
 	Relight()
-	-- Shown for your own bags while the setting is on; the title strip's switch flips it.
 	local placed = ns.Window.SetBand(band, nil,
 		function(mine) return T.db.bagRow == true and mine ~= false end,
 		function(on) T.db.bagRow = on and true or false end)
 	if not placed then error("the window is not there to hold the bag column") end
 end
 
--- The game's bag bar dressed as your other icons: when you ask for it (its setting), and whenever the game's action
--- bars are (ShySkin's bars part), so the two never stand apart in a theme.
+-- Restyled when its setting asks, and whenever ShySkin restyles the action bars, so the two match.
 local function Dressed()
-	if T.asleep then return false end   -- (off: the bag bar is the game's, or ShySkin's to dress)
+	if T.asleep then return false end   -- off: the bag bar is the game's, or ShySkin's to restyle
 	if T.db.bagbar then return true end
 	local skin = Shy.addons.Skin
 	return skin ~= nil and skin.Dressed ~= nil and skin:Dressed("bars") == true
@@ -834,7 +790,7 @@ local function Dress()
 	end
 end
 
--- A new theme on the bar as it is dressed: only what wears its colors. Its slots follow the theme by themselves.
+-- Its slots follow the theme on their own.
 local function Recolor()
 	for _, button in MainMenuBarBagManager:EnumerateBagButtons() do
 		kit:Tint(button:GetPushedTexture(), SC.lit, true)
@@ -844,11 +800,10 @@ local function Recolor()
 end
 
 function BagBar.Apply()
-	-- (The column in our window is what stands in for the game's bag buttons: with the window off they come back,
-	-- or there would be none on the screen at all.)
+	-- With the window off, the game's bag buttons come back, or there would be none on screen.
 	if T.db.bar and ns.Takeover.IsOn() then WhenFree("stand", StandDown) else WhenFree("stand", Restore) end
-	-- (In a look that keeps the game's art its bag bar stays the game's: UI.LookGameArt.) Painted over what it wears:
-	-- only what this paint leaves alone goes back (kit:Repaint).
+	-- In a look that keeps the game's art, its bag bar stays the game's. It's painted over what it has. Only the parts
+	-- this paint leaves alone are restored (kit:Repaint).
 	painted = false
 	kit:Repaint(Dress)
 	LightDefault()
@@ -857,8 +812,8 @@ function BagBar.Apply()
 	if band then ns.Window.Refresh() end
 end
 
--- Where the bag buttons are, as one choice: "window" is the column beside the items with the default bar
--- off the screen, "screen" the default bar and no column.
+-- Where the bag buttons are, as one choice. "window" is the column beside the items with the default bar hidden.
+-- "screen" is the default bar and no column.
 function T:BagButtons()
 	return T.db.bar and "window" or "screen"
 end
@@ -870,7 +825,7 @@ function T:SetBagButtons(where)
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- The key that opens the bags, as the game writes it; nil with none bound.
+-- The key that opens the bags, as the game writes it. Returns nil if none is bound.
 function T:BagsKey()
 	local key = GetBindingKey("TOGGLEBACKPACK") or GetBindingKey("OPENALLBAGS")
 	return key and GetBindingText(key) or nil
@@ -883,7 +838,7 @@ function BagBar.Init()
 		local old = ShySkinDB
 		if type(old) == "table" and type(old.modules) == "table" and old.modules.bagbar == false then T.db.bagbar = false end
 	end
-	-- (The column stands in the window: made with it, in the turns after login.)
+	-- The column is built with the window, in the turns after login.
 	ns.Window.Ahead(function()
 		local made, why = pcall(Build)
 		if not made then
@@ -903,8 +858,7 @@ function BagBar.Init()
 		Relight()
 		LightDefault()
 	end)
-	ns.Empty.OnChange(Relight)   -- (a bag being emptied is lit until it is done)
-	-- The game's reagent bag tip goes while our bags stand in for the game's.
+	ns.Empty.OnChange(Relight)   -- a bag being emptied stays lit until it's done
 	local function Unteach()
 		if ns.Takeover.IsOn() then HelpTip:HideAllSystem(REAGENT_LESSON) end
 	end
@@ -917,11 +871,8 @@ function BagBar.Init()
 	EventRegistry:RegisterCallback("ContainerFrameItemButton.ExitButton", function()
 		C_Timer.After(0, LightDefault)
 	end, BagBar)
-	-- The game's bar painted again in the theme worn, or the game's own in a look that keeps its art. (The column's
-	-- slots follow the theme by themselves, and what they hold is the same: nothing of it is read again. The window
-	-- lays itself out again for a look of its own: Window.lua.)
-	-- (Into or out of a look that keeps the game's art, or the bar not dressed: painted again whole, a job in turns.
-	-- Asked again before its turn, it runs once.)
+	-- Repaints the game's bar in the current theme, or as the game's own in a look that keeps its art. A switch of
+	-- look or restyle gets a full repaint as a job in turns. Asked again before its turn, it runs once.
 	local function Painted()
 		painted = false
 		kit:Repaint(Dress)
@@ -931,16 +882,15 @@ function BagBar.Init()
 			Recolor()
 			return
 		end
-		-- (Nothing painted and nothing to paint: no work at all.)
 		if not painted and (down or not Dressed() or Shy.UI.LookGameArt()) then return end
 		Shy.Turns.Do(Painted, kit, Shy.Turns.RANK.piece)
 	end)
-	-- (The action bars dressed or let go of from the restyle's own rows: the bag bar goes with them.)
+	-- The bag bar follows the action bars' restyle.
 	Shy:On("SHY_SETTING", function(addon, key)
 		local skin = Shy.addons.Skin
 		if addon ~= nil and addon == skin and (key == "on" or key == "modules.bars") then BagBar.Apply() end
 	end)
-	-- (ShySkin turned off or on with no reload changes none of its settings: the bars go with it all the same.)
+	-- Turning ShySkin off or on without a reload changes none of its settings. The bars follow it anyway.
 	Shy:On("SHY_SLEPT", function(addon) if addon and addon.suffix == "Skin" and not T.asleep then BagBar.Apply() end end)
 	Shy:On("SHY_JOINED", function() if not T.asleep then BagBar.Apply() end end)
 
@@ -961,7 +911,7 @@ function BagBar.Init()
 		else
 			Settle()
 			Repaint()
-			Pass()   -- (a bag put on or taken off)
+			Pass()   -- a bag put on or taken off
 		end
 	end)
 end

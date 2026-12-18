@@ -1,7 +1,5 @@
--- Buy: the game's categories (three levels deep), a search and what it is narrowed to at the left; the items in the
--- middle, each its lowest price against the market, how many are listed, ShyGear's word on gear and the last scans as a
--- line (with nothing asked for, the deals your scans found, or your saved items); the item picked at the right: its
--- build verdict, its trend, the cheapest listings, an anchored Buy dock, and where to farm it instead.
+-- Buy page: categories and search on the left, results in the middle, the picked item's card on the right.
+-- With no search the middle shows the deals your scans found, or your saved items.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -19,8 +17,7 @@ local state = {
 	rows = {}, view = {}, savedRows = {}, pick = nil, ladder = {}, count = 1,
 	sort = "price", upgradesOnly = false, savedOnly = false,
 }
--- A row in sight showing the same result as before, its price and name as they were, stands as it is: drawn moves
--- when a name comes in, gear verdicts update or the theme changes, and every row is filled again.
+-- Rows with the same result, price and name aren't refilled. Bumping `drawn` makes every row refill.
 local drawn = 0
 Shy:On("SHY_THEME", function() drawn = drawn + 1 end)
 Shy:On("SHY_GEAR", function() drawn = drawn + 1 end)
@@ -39,7 +36,7 @@ local function HasFavorites()
 	return next(Favorites()) ~= nil
 end
 
--- The game's categories (its own table, read only), up to three levels deep; never the WoW Token's.
+-- The game's own category table: read only. The WoW Token category is left out.
 local cats_
 local function Categories()
 	if not cats_ and AuctionCategories then
@@ -67,7 +64,7 @@ local function BrowseSorts()
 	return (s and s.browse) or ns.SORTS.browse
 end
 
--- The auction house answers one question at a time: one asked while it is busy waits (ns.WhenReady), the newest only.
+-- The auction house answers one query at a time. A query sent while it's busy waits (ns.WhenReady), newest only.
 local function Ask(query)
 	ns.WhenReady("browse", function()
 		ns.Note("SendBrowseQuery", query.searchString, #query.itemClassFilters)
@@ -76,8 +73,7 @@ local function Ask(query)
 	end)
 end
 
--- What a search is narrowed to (T.db.filter): what you can use, exact name, the least quality, a level range. With none
--- set the auction house is asked with none. With any, every quality from the least up goes along, as the game's window sends.
+-- With any filter set, every quality from the minimum up is sent too, as the game's window does.
 local F = Enum.AuctionHouseFilter
 local QUALITY = F and { [0] = F.PoorQuality, F.CommonQuality, F.UncommonQuality, F.RareQuality, F.EpicQuality, F.LegendaryQuality } or { [0] = 6, 7, 8, 9, 10, 11 }
 local QUALITY_WORDS = { [0] = "Any quality", "Common+", "Uncommon+", "Rare+", "Epic+", "Legendary" }
@@ -107,7 +103,7 @@ local function Filters()
 	return list
 end
 
--- A category's filters (or all its children's when a mid-level grouping like One-Handed has none of its own).
+-- A category's filters. A mid-level grouping like One-Handed has none of its own, so it uses all its children's.
 local function CatFilters(cat)
 	if not cat then return {} end
 	if cat.filters and #cat.filters > 0 then return cat.filters end
@@ -118,7 +114,7 @@ local function CatFilters(cat)
 	return out
 end
 
--- wide: the same words over every category (the one picked found nothing).
+-- `wide` searches the same words across every category, used when the picked one found nothing.
 local function Browse(wide)
 	local cat = state.cat
 	if state.find == "" and not cat then
@@ -149,7 +145,7 @@ local function Browse(wide)
 	})
 end
 
--- Which categories the results stand in: { [category] = how many }, across all three levels.
+-- True when the category, or any category under it, holds this kind of item.
 local function Holds(cat, class, subclass, inv)
 	local filters = cat.filters
 	if filters and #filters > 0 then
@@ -191,7 +187,7 @@ local function Lit(class, subclass, inv)
 	return list
 end
 
--- The rows from `from` on counted into the hits.
+-- Counts rows from `from` on under every category that holds them. Returns hits: { [category] = count }.
 local function Hits(hits, rows, from)
 	local invFn = C_Item.GetItemInventoryTypeByID
 	for i = from, #rows do
@@ -214,14 +210,14 @@ local function Gear()
 	return g and g.Judge and g or nil
 end
 
--- What gear is weighed for, by name: a build ("Frost"), or a role while one is weighed ("Tanking").
+-- The name of what gear is weighed for. Returns a build ("Frost"), or a role while one is weighed ("Tanking").
 local function BuildName()
 	local g = Gear()
 	local info = g and g.TargetInfo and g:TargetInfo() or nil
 	return info and info.name or nil
 end
 
--- "Best upgrade": each row's rank, read once before a sort (P.Gear in a comparator is asked n log n times).
+-- "Best upgrade" sort. Each row's rank is read once before sorting, since a comparator calls P.Gear n log n times.
 local ranks = {}
 local function UpgradeRank(r)
 	local v = P.Gear(r.item, r.key)
@@ -252,7 +248,7 @@ local function SavedRows()
 	return out
 end
 
--- What the middle shows: saved items, browse results, or with nothing asked for, the deals; filtered/sorted when asked.
+-- Returns the middle's rows: saved items, browse results, or the deals when nothing is searched.
 local function Rows()
 	local raw = state.savedOnly and SavedRows()
 		or (state.browsing and state.rows or ns.Book.Deals(60, (T.db.deals or 10) / 100))
@@ -299,7 +295,7 @@ local function Rows()
 	return out
 end
 
--- The results as rows. A row table is kept for the next search to write over: a browse can bring hundreds.
+-- Turns results into rows. Row tables are kept for the next search to reuse, since a browse can return hundreds.
 local spare = {}
 local function Take(results)
 	local rows = state.rows
@@ -422,8 +418,6 @@ local function Buy(rung)
 	ns.Window.Stale()
 end
 
--- Under the search: Usable, a plated Quality dropdown (UI.MenuButton + UI.Menu with quality colors and Exact match),
--- a level range, and Clear.
 local filters
 local function Again()
 	if state.browsing or state.cat then Browse() end
@@ -572,7 +566,7 @@ local function BuildFilters()
 		filters.quality = UI.MenuButton(filters, {
 			plate = true, width = qWidth, height = rowH, inset = 8,
 			font = UI.NameFont(UI.TYPE.small),
-			tip = "Quality and search filters (right-click steps quality)",
+			tip = "Quality and search filters. Right-click to cycle quality.",
 			write = WriteQualityMenu,
 			menu = { fit = true },
 		})
@@ -636,7 +630,6 @@ local function BuildFilters()
 	filters.clear:SetPoint("RIGHT", 0, 0)
 end
 
--- The left: the search and the categories (up to three levels: GroupHead -> SubCategory -> Leaf).
 local HEAD = { height = 24, rail = 12, gutter = 26, fold = 14, branch = 20, sub = 20, leaf = 19 }
 local NONE = {}
 
@@ -794,7 +787,6 @@ local function DrawSide(viewH)
 	side.scroll:Update()
 end
 
--- Lazy ShyGear verdict banner on the right card (allocated only when an equippable item has a verdict).
 local function EnsureVerdict()
 	if card.verdict then return card.verdict end
 	local v = CreateFrame("Button", nil, card)
@@ -837,7 +829,6 @@ local function EnsureVerdict()
 	return v
 end
 
--- The right: the item card, sections flowing cleanly down to the anchored Purchase Dock.
 local function DrawCard(width, cardH)
 	local item = state.pick
 	local show = item ~= nil
@@ -855,8 +846,8 @@ local function DrawCard(width, cardH)
 	UI.Tint(card.star.glyph, saved and C.hot or C.dim)
 	card.star.glyph:SetAlpha(saved and 1 or 0.45)
 
-	-- Each listing is judged by its own link: a random-suffix group holds rolls with different stats. The verdict speaks
-	-- for the cheapest one, the one Buy takes.
+	-- Each listing is judged by its own link, because a random-suffix group holds rolls with different stats.
+	-- The verdict is for the cheapest one, which is the one Buy takes.
 	state.ladder = Ladder()
 	local varies = not state.commodity and P.JudgeRungs(state.ladder) or false
 	local verdict, mark, gear = P.Gear(item, state.key)
@@ -889,7 +880,7 @@ local function DrawCard(width, cardH)
 		local words = gear.Words and gear:Words(verdict) or ""
 		local forWho = BuildName()
 		local who = forWho and ("for " .. forWho) or "for your build"
-		local over = verdict.over and verdict.over.name and ("replaces " .. verdict.over.name) or "fills empty slot"
+		local over = verdict.over and verdict.over.name and ("replaces " .. verdict.over.name) or "fills an empty slot"
 		card.verdictSlot = verdict.slot
 		if verdict.kind == "upgrade" then
 			UI.Paint(v.bar, C.good, 1)
@@ -955,7 +946,6 @@ local function DrawCard(width, cardH)
 	card.chart:SetShown(hasChart)
 	y = y + (hasChart and 118 or 24)
 
-	-- The cheapest listings.
 	card.kick2:ClearAllPoints()
 	card.kick2:SetPoint("TOPLEFT", 0, -y)
 	card.kick2:SetPoint("RIGHT")
@@ -980,7 +970,6 @@ local function DrawCard(width, cardH)
 			r.bar:SetWidth(math.max(4, (width - 4) * rung.quantity / most))
 			local tag, ink = rung.mine and "  |cff96beffyours|r" or "", C.text
 			if varies and not rung.mine then
-				-- Rolls differ: say what this one does for you.
 				local rv = rung.verdict
 				local words = rung.words ~= "" and rung.words or (rv and "no use to you" or nil)
 				if words then
@@ -995,7 +984,6 @@ local function DrawCard(width, cardH)
 		end
 	end
 
-	-- Anchored bottom Purchase Dock: works for BOTH commodities (with count stepper) and single items / equipment.
 	card.owned:SetText(P.Owned(item) or "")
 	card.stepper:SetShown(state.commodity)
 	card.buy:Show()
@@ -1185,12 +1173,11 @@ local function Build(frame)
 	scroll:SetPoint("BOTTOMRIGHT")
 	list = P.List(scroll, { height = L.row, click = function(row)
 		Pick(row.id, row.key)
-		-- (On a gamepad, an item picked: the pad goes on to Buy, its card drawn now; B there comes back here.)
+		-- On a gamepad, focus moves to Buy. B there comes back to this row.
 		if not UI.PadOn() then return end
 		ns.Window.Draw()
 		if card.buy:IsVisible() then ns.Window.Step(card.buy, row) end
 	end })
-	-- Ask the auction house for more browse results as you scroll near the foot of a partial batch.
 	scroll:HookScript("OnVerticalScroll", function()
 		if not (state.browsing and not state.more and C_AuctionHouse.RequestMoreBrowseResults) then return end
 		if C_AuctionHouse.HasFullBrowseResults and C_AuctionHouse.HasFullBrowseResults() then return end
@@ -1321,8 +1308,6 @@ local function Build(frame)
 	card:Hide()
 	cardWell:Hide()
 
-	-- The gamepad's keys on the page: X saves the item picked to your list (or takes it off), Y finds where to farm
-	-- it; on the dock, LB and RB buy one fewer or one more.
 	local function Picked() return state.pick ~= nil and card:IsVisible() end
 	UI.PadAction(page, "A", { text = function(at)
 		if at == card.buy then return at.text:GetText() end
@@ -1346,7 +1331,6 @@ local function Build(frame)
 	UI.PadAction(card, "RB", Count("more"))
 end
 
--- Where the gamepad starts: the item picked, else the first in the list, else the search.
 local function First()
 	local first
 	for _, row in ipairs(list.rows) do
@@ -1382,7 +1366,7 @@ local function Draw(_, width, height)
 	if state.savedOnly then
 		found = ("%d saved"):format(#rows)
 	elseif state.wide then
-		found = #rows > 0 and ("nothing in %s: %d found elsewhere, lit at the left"):format(state.cat and state.cat.name or "it", #rows)
+		found = #rows > 0 and ("nothing in %s, but %d elsewhere, lit on the left"):format(state.cat and state.cat.name or "it", #rows)
 			or ("nothing anywhere for \"%s\""):format(state.find)
 	elseif ns.Waiting("browse") then
 		found = "asking the auction house..."
@@ -1467,11 +1451,10 @@ local function Draw(_, width, height)
 end
 
 ns.AddPage({ key = "buy", label = "Buy", order = 1, Build = Build, Draw = Draw, First = First })
--- (Exposed for inspection.)
+-- For tests.
 ns.BuyPage = { state = state, Parts = function() return list, card, search, filters, sortBtn, gearChip, savedChip end,
 	Browse = function() Browse() end, Pick = function(item, key) Pick(item, key) end }
 
--- What the auction house says.
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED",
 	"ITEM_SEARCH_RESULTS_UPDATED", "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED",

@@ -1,9 +1,9 @@
--- Buying a commodity by the count: the game quotes the price, then a second press pays it. One purchase at a time, for
--- the Buy page and for other addons alike (T:Quote, T:Pay). Each from a click of its own: nothing is paid unasked.
---   ns.Purchase.Quote(item, count)   asks the price: true, or false while a payment is under way
---   ns.Purchase.Pay()                pays the quote that stands: true, or false with none
---   ns.Purchase.Quoted()             item, count, total, paying: the quote that stands (total nil while it is asked,
---                                    paying true once paid and not yet bought), or nil
+-- Buying a commodity by count: the game quotes the price, then a second press pays it. One purchase runs at a time,
+-- shared by the Buy page and other addons (T:Quote, T:Pay). Each step needs its own click, so nothing is paid unasked.
+--   ns.Purchase.Quote(item, count)   asks the price. Returns true, or false while a payment is under way.
+--   ns.Purchase.Pay()                pays the current quote. Returns true, or false with no quote.
+--   ns.Purchase.Quoted()             returns item, count, total, paying for the current quote, or nil. total is nil
+--                                    while the price is asked. paying is true once paid and not yet bought.
 --   ns.Purchase.Drop()               forgets the quote (never one being paid)
 -- Bus SHY_AUCTION: "quote" (item, count, total), "bought" (item, count), "failed" (item).
 

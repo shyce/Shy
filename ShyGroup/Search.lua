@@ -17,7 +17,9 @@ local FINDER_TIMEOUT = 8  -- no Group Finder answer by then: re-enable the butto
 local LOOK_WAIT = 5       -- seconds between Group Finder searches
 local LOOK_FRESH = 60     -- a search of the same category within this many seconds is skipped unless asked for
 
-S.who = { state = "idle", list = {}, found = 0, total = 0 }   -- state: idle | searching | done | silent
+-- state: idle | searching | done | silent. zone: the zone the search under way or done was narrowed to, else nil.
+-- wide: the next search on a zone's run looks everywhere (the one before looked in the zone).
+S.who = { state = "idle", list = {}, found = 0, total = 0, zone = nil, wide = false }
 -- state: idle | searching | done | failed; kind: the category searched; when: time() the results came
 S.finder = { state = "idle", all = {}, kind = nil, when = nil }
 
@@ -164,8 +166,26 @@ function S.WhoWait()
 	return math.ceil(S.WhoLeft())
 end
 
+-- The zone a run is out in (a Quests & Zones run: a quest or a zone's group), with its world map; nil for a dungeon,
+-- a raid or a run of your own.
+function S.RunZone(run)
+	local d = run and D.byKey[run.key]
+	if not (d and d.kind == "zone") then return nil end
+	local map = Shy.Zone and Shy.Zone.Named(d.name)
+	if map then return d, map end
+end
+
+-- Whether a place is the run's zone: one of the people there is who the run wants first.
+-- (A zone goes by its map's name and its area's: Shy.Zone knows both.)
+function S.InRunZone(run, area)
+	local d, map = S.RunZone(run)
+	if not d or area == nil or issecretvalue(area) then return false end
+	return area == d.name or Shy.Zone.Named(area) == map
+end
+
 -- role: search only classes that can fill it; and with classes picked on the run, only those.
-local function SendWho(run, role)
+-- zone: the run's zone ({ d, map }) to search only there; nil for everywhere.
+local function SendWho(run, role, zone)
 	if whoPending or S.WhoWait() > 0 then return end
 	local skip = {}
 	local picked = run.classes and next(run.classes) and run.classes
@@ -175,13 +195,14 @@ local function SendWho(run, role)
 	local theirs = BlizzardWhoList()
 	if theirs then theirs:UnregisterEvent("WHO_LIST_UPDATE") end
 	C_FriendList.SetWhoToUi(true)
-	-- classIDs are classes to exclude; empty uiMapIDs means every zone.
+	-- classIDs are classes to exclude; empty uiMapIDs means every zone. (Who answers for the whole realm: a zone's
+	-- search finds the people there you can't see too.)
 	who.sending = true
 	C_FriendList.SendWho(run.min .. "-" .. run.max, Enum.SocialWhoOrigin.Social,
-		{ classIDs = skip, raceIDs = {}, uiMapIDs = {} })
+		{ classIDs = skip, raceIDs = {}, uiMapIDs = zone and { zone.map } or {} })
 	who.sending = false
 	whoSent, whoPending = GetTime(), true
-	S.who.state, S.who.role = "searching", role
+	S.who.state, S.who.role, S.who.zone = "searching", role, zone and zone.d.name or nil
 	C_Timer.After(WHO_TIMEOUT, function()
 		if whoPending and GetTime() - whoSent >= WHO_TIMEOUT - 0.1 then
 			S.who.state = "silent"
@@ -455,9 +476,21 @@ function S.Find(role)
 		T:Print("searching needs a mouse click: the game doesn't count a gamepad press for it.")
 		return
 	end
-	SendWho(run, role)
+	-- A run out in a zone looks there first, then everywhere, then there again: who is near comes first.
+	local d, map = S.RunZone(run)
+	local zone = d and not S.who.wide and { d = d, map = map } or nil
+	if S.WhoWait() == 0 and not whoPending then
+		SendWho(run, role, zone)
+		S.who.wide = d ~= nil and zone ~= nil
+	end
 	if ns.Listing.Available() then SendFinder(run) end
 	ns.Changed()
+end
+
+-- Where the next Find people looks: the run's zone's name, or nil for everywhere.
+function S.NextZone()
+	local d = S.RunZone(ns.Run.Get())
+	return d and not S.who.wide and d.name or nil
 end
 
 -- From a Refresh button: the category in view, again.
@@ -468,7 +501,7 @@ end
 -- Clears Who results on a run change. Group Finder results are kept.
 function S.Clear()
 	wipe(S.who.list)
-	S.who.state, S.who.found, S.who.total = "idle", 0, 0
+	S.who.state, S.who.found, S.who.total, S.who.zone, S.who.wide = "idle", 0, 0, nil, false
 end
 
 function S.Init()

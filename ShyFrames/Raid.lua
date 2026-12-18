@@ -1,25 +1,23 @@
--- The raid: every member a cell, forty at most, and their pets if you ask. Off until picked (T.db.raid.on): the
--- game's own raid frames stay as they are until then, and come back when it is switched off (Blizzard.lua).
+-- The raid: a cell per member, forty at most, plus pets if asked. Off until picked (T.db.raid.on). The game's raid
+-- frames stay until then and come back when it's off (Blizzard.lua).
 --
--- The cells are the game's to hand out. Each is a button made by one of the game's group headers, which gives it
--- a member, moves it and shows it in a fight, where nothing of ours may. By group there is a header a group, so
--- each group keeps a line of its own; by role or class one header holds everyone and lays the lines itself. All a
--- header's buttons are made at once, out of a fight, so none is ever made in one. We follow who a button holds
--- (its `unit`) and draw them with the plate every frame wears (Plate.lua, the "raid" layout).
+-- The game hands out the cells. Each is a button made by one of the game's group headers. The header gives it a
+-- member, moves it and shows it in combat, where we can't. By group there's one header per group, so each keeps its
+-- own line. By role or class one header holds everyone and lays out the lines. A header makes all its buttons at once
+-- out of combat, so none is ever made in combat. We follow each button's `unit` and draw it with the plate every
+-- frame uses (Plate.lua, the "raid" layout).
 --
--- The headers hang in one holder, and the holder alone is shown and hidden by the game's rule: a header told
--- anything reads the whole raid again, and a rule on the header itself would tell it five times a second.
+-- The headers hang in one holder, and only the holder takes the game's show rule. Any attribute set on a header
+-- makes it read the whole raid again, and a rule on the header would set one five times a second.
 --
--- It stands where the game's raid frames stood and at their size, read from the game's layout in use. In a console
--- layout it has a room (Dock:GroupRoom) and never leaves it: as the raid grows its cells get smaller, down to the
--- least that reads. Its box hangs from its top (Shy.HUD's `hang`), or stands on its foot where its room is a roof:
--- a group that joins makes it longer, and one that joins in a fight stands on past its end until the fight is over.
--- Every corner and side makes the cells wider or taller, taken as the handle is let go; the size is kept with the
--- box's place (`w`, `h`, `cell`), as the party's is.
+-- It sits where the game's raid frames sat, at their size, read from the game's layout in use. In a console layout it
+-- has a room (Dock:GroupRoom) and never leaves it. As the raid grows its cells shrink, down to the least that reads.
+-- Its box hangs from its top (Shy.HUD's `hang`), or sits on its foot where its room is a roof. A group that joins in
+-- combat sits past its end until combat ends. Handles resize the cells on release. The size is kept with the box's
+-- place (`w`, `h`, `cell`), as the party's is.
 --
--- The test raid: sample members in the cells, at any size a raid comes in, with what a fight brings on some of
--- them. On while the screen is being arranged and while asked for, never kept, and put away by the game itself in a
--- fight. It stands only while you are in no raid.
+-- The test raid fills the cells with sample members, some with combat effects. It shows while the screen is arranged
+-- or when asked, only while you're in no raid. It's never saved, and the game hides it in combat.
 
 local ADDON, ns = ...
 local T, L, F, P, Plate = ns.T, ns.Layout, ns.Frames, ns.Place, ns.Plate
@@ -36,13 +34,13 @@ R.SIZES = { 5, 10, 20, 25, 40 }   -- the sizes a raid comes in here, and a party
 
 local BOX = "shyframes-raid"
 local TEMPLATE = "SecureUnitButtonTemplate, PingableUnitFrameTemplate"
-local GAME = { w = 72, h = 36 }   -- the game's raid frame at its sliders' least: its layout's settings count from it
+local GAME = { w = 72, h = 36 }   -- the game's raid frame at its sliders' least. Its layout's settings count from it
 local HOME = { "TOPLEFT", "TOPLEFT", 30, -150 }   -- where it hangs while the game's layout can't be read
 local ALL = RAID.group * RAID.groups
 local PETS = 20                   -- the most pets shown
 local ROLES = "TANK,HEALER,DAMAGER,NONE"
 local CLASSES = "WARRIOR,ROGUE,HUNTER,MAGE,WARLOCK,DRUID,SHAMAN,PALADIN,PRIEST"
--- When the game shows the holder: while you're in a raid; with the test raid, out of a fight.
+-- The game's show rule for the holder: in a raid, or with the test raid out of combat.
 local RULE = { raid = "[group:raid] show; hide", sample = "[combat] hide; show" }
 local NO_HANDLES, NONE = {}, {}
 
@@ -51,10 +49,10 @@ local box, holder                 -- the HUD box, and what the headers hang in
 local groups, flow, pets = {}, nil, nil
 local cellOf = {}                 -- a button -> its cell
 local testing = 0                 -- the test raid's size asked for; 0: none
-local sampling = 0                -- the size it stands at now, as the frames were last laid
+local sampling = 0                -- the size it shows at now, as last laid
 local worn                        -- the cells' own size the box was last laid with ("w h"), or false
 local held                        -- a handle's drag (Reshape)
-local housed = false              -- the raid stands in its box (House)
+local housed = false              -- the raid sits in its box (House)
 local gone = false                -- away by its "when it shows" rule: hidden outright
 local driven = false              -- the holder follows the game's rule (the raid is ours and laid)
 local fitting, scaled = false, 1  -- we are placing the box ourselves; its scale when last laid
@@ -65,17 +63,13 @@ function R.On()
 	return T.db.raid.on == "ours"
 end
 
----------------------------------------------------------------------------
--- The test raid's members
----------------------------------------------------------------------------
-
--- Forty, group by group, so any size's first groups read as a raid: a tank and a healer early, most hurt a little,
--- and on some what a fight brings. { name, class ("H": your side's own healing class), role, health, the rest }:
+-- Forty, group by group, so any size's first groups read as a raid: a tank and a healer early, most a little hurt,
+-- some with combat effects. { name, class ("H": your faction's healing class), role, health, extras }:
 --   threat, far, dead, ghost, offline, away, rez, leads, mark    as a member's
---   shield, heal (on its way from others), mine (from you), hots    shares of their health
+--   shield, heal (incoming from others), mine (from you), hots    shares of their health
 --   mana    the share of their mana left
---   seats, harm, cure    ShyBuffs' marks: your heals' seats lit (the share of each one's time left), a debuff's
---                        kind, whether you could remove it
+--   seats, harm, cure    ShyBuffs' marks: your heal seats lit (share of each one's time left), a debuff's kind,
+--                        whether you can remove it
 local ROSTER = {
 	{ "Borin", "WARRIOR", "TANK", 0.62, { threat = true, leads = true, shield = 0.15, mine = 0.12, seats = { 0.8, 0.35 } } },
 	{ "Clara", "PRIEST", "HEALER", 1, { mana = 0.7 } },
@@ -134,7 +128,7 @@ local SAMPLE = {
 	names = { "Fang", "Grub", "Talon", "Mist", "Jhuk", "Rip", "Zhar", "Dusk", "Kreel", "Snap" },
 }
 
-local members = {}   -- made once each: whoever shows one may keep what it made for it
+local members = {}   -- built once each, so whoever shows one can keep what it built for it
 local function Member(i)
 	if members[i] then return members[i] end
 	local def = ROSTER[i]
@@ -157,8 +151,8 @@ local function Member(i)
 	return s
 end
 
--- The first `size` of them, in the order the raid stands in: as they come by group, else by role or class as the
--- game's header sorts a raid (ties as they come). `pets`: their pets. Made once a size and order.
+-- The first `size` members in the raid's order: by group as listed, else by role or class as the game's header sorts
+-- (ties as listed). `pets` holds their pets. Built once per size and order.
 local rosters = {}
 function R.Roster(size, order)
 	local key = size .. order
@@ -189,18 +183,18 @@ function R.Roster(size, order)
 	return list
 end
 
--- The size the test raid should stand at now: the one asked for, or while the screen is being arranged the one
--- picked there (R.SampleSize; twenty until one is). 0: none (the raid isn't ours, or you're in a raid).
+-- The size the test raid should show at now: the one asked for, or while the screen is arranged the one picked there
+-- (R.SampleSize, twenty by default). 0 when the raid isn't ours or you're in a raid.
 local arranged
-local SAMPLE = 20                 -- a raid as most are: four groups, enough to see how the groups are laid
+local SAMPLE = 20                 -- four groups, enough to see how groups lay out
 function R.SampleWanted()
 	if not R.On() or IsInRaid() then return 0 end
 	if testing > 0 then return testing end
 	return HUD.Sampling(box) and (arranged or SAMPLE) or 0
 end
 
--- The size the sample raid stands at while the screen is arranged (one of R.SIZES; nil: twenty). Kept for the
--- session only. Returns the size it stands at there.
+-- Sets the sample raid's size for arranging the screen (one of R.SIZES, else twenty). nil only reads. Session only.
+-- Returns the size in use.
 function R.SampleSize(size)
 	if size ~= nil then
 		arranged = nil
@@ -235,18 +229,13 @@ local function Samples()
 			end
 		end
 		cell.sample = s
-		local plate = rawget(cell, "plate")   -- (one still to be built takes its sample as it is)
+		local plate = rawget(cell, "plate")   -- an unbuilt plate reads cell.sample when built
 		if plate then plate:Sample(s) end
 	end
 end
 
----------------------------------------------------------------------------
--- Where it stands and how big its cells are
----------------------------------------------------------------------------
-
--- The game's raid frames as its layout in use has them: a frame's size, whether each group is a row, and where
--- they hang from (`anchor`: nil where the layout can't be read).
--- (One table, filled again at every asking: read it before the next.)
+-- The game's raid frames as its layout in use has them: frame size, whether each group is a row, and `anchor` (nil
+-- where the layout can't be read). One reused table, so read it before the next call.
 local gamePlan = {}
 local function GamePlan()
 	local plan = gamePlan
@@ -273,11 +262,10 @@ local function GamePlan()
 	return plan
 end
 
--- Where the box hangs from: the top of the game's raid frames, all eight groups of them. Planned in the screen's
--- middle (a healer's layout stands the raid under your character), it keeps to the middle however many groups
--- there are; anywhere else it starts at the plan's left, as the game's own fills up.
+-- Where the box hangs from: the top of the game's raid frames, all eight groups. Centered on the screen (a healer's
+-- layout puts the raid under your character), it stays centered whatever the group count. Elsewhere it starts at the
+-- plan's left, as the game's fills up.
 local function Home(plan, room)
-	-- (In a room of the console's: from its top, or on its foot; by the side it is on, or in the middle.)
 	if room then
 		local V, y = room.foot and "BOTTOM" or "TOP", room.foot and room[2] or room[4]
 		local middle = (room[1] + room[3]) / 2
@@ -306,12 +294,11 @@ local function Kept()
 	return hud and hud[BOX]
 end
 
--- A cell's width and height within what one may be, in whole units.
 local function Within(width, height)
 	return floor(max(RAID.least[1], min(RAID.most[1], width)) + 0.5), floor(max(RAID.least[2], min(RAID.most[2], height)) + 0.5)
 end
 
--- A cell as the game's layout plans it: its raid frame, less the seam ours keep, so five stand in the room of five.
+-- A cell as the game's layout plans it: its raid frame less our seam, so five fit in the room of five.
 local function Planned(plan)
 	return Within(plan.w - RAID.seam, plan.h - RAID.seam)
 end
@@ -320,8 +307,8 @@ function R.Planned()
 	return Planned(GamePlan())
 end
 
--- A cell's size now: the one you gave them, else the one they were last laid at (the plan's, or smaller where
--- the raid outgrew its room). Third: whether it is your own.
+-- A cell's size now: yours, else the last laid one (the plan's, or smaller where the raid outgrew its room). The
+-- third return says whether it's yours.
 local laid = {}
 function R.Cell()
 	local kept = Kept()
@@ -331,9 +318,9 @@ function R.Cell()
 	return width, height, false
 end
 
--- The raid's room in the console's layout in use (Dock:GroupRoom): { left, bottom, right, top } from the screen's
--- middle and its foot, `rows` (each group a row there), `foot` (it stands on its foot). nil with no console, or
--- once you moved the box: the game's layout has its place then, and its frames' size.
+-- The raid's room in the console layout in use (Dock:GroupRoom): { left, bottom, right, top } from the screen's
+-- bottom middle, `rows` (each group a row) and `foot` (it sits on its foot). nil with no console, or once you moved
+-- the box. Then the game's layout gives its place and its frames' size.
 local function Room()
 	if box and HUD.IsPlaced(box) then return nil end
 	local room = Shy.Console.GroupRoom()
@@ -341,8 +328,8 @@ local function Room()
 	return nil
 end
 
--- How many of the raid stand in each group, and in all: the test raid's `size`, else the raid's own. A raid the
--- game won't tell of counts as full.
+-- How many are in each group and in all: the test raid's `size`, else the raid's own. A raid the game won't report
+-- counts as full.
 local counts = {}
 local function Count(size)
 	local all = 0
@@ -369,9 +356,9 @@ local function Count(size)
 	return counts, all
 end
 
--- What the frames were laid by that a roster can change: whether you're in a raid, the test raid's size, and how
--- many stand in each group and in all. -> whether they stand as Fit last laid them (`seats`); `keep`: kept now as it
--- lays them. (The roster asks at every change: compared in place, nothing made.)
+-- What a roster change can alter: whether you're in a raid, the test raid's size, and the counts per group and in
+-- all. Returns whether they match what Fit last laid (`seats`). With `keep`, stores the current state. The roster
+-- asks on every change, so it compares in place and builds nothing.
 local seats = {}
 local function Seating(keep)
 	local size = R.SampleWanted()
@@ -386,8 +373,8 @@ local function Seating(keep)
 	return same
 end
 
--- How many cells stand across and down: by group each one that holds someone is a line of its own; by role or
--- class everyone stands in lines of T.db.raid.line.
+-- How many cells across and down. By group, each group with someone in it is a line. By role or class everyone sits
+-- in lines of T.db.raid.line.
 local function Span(rows, each, all)
 	if T.db.raid.order == "group" then
 		local filled = 0
@@ -405,21 +392,21 @@ local function Span(rows, each, all)
 	return lines, long
 end
 
--- The biggest cell that lets so many across and down (and `lines` of pets) stand in a room `wide` by `tall`.
+-- The biggest cell that fits so many across and down (plus `lines` of pets) in a room `wide` by `tall`.
 local function Roomed(wide, tall, across, down, lines)
 	local seam = RAID.seam
 	return floor((wide + seam) / across - seam), floor((tall + seam) / (down + (lines or 0) * RAID.pet) - seam)
 end
 
--- Whether forty stand in `room` that way in cells that read.
+-- Whether forty fit `room` that way in cells that still read.
 local function Fits(room, rows)
 	local across, down = Span(rows, Count(ALL))
 	local width, height = Roomed(room[3] - room[1], room[4] - room[2], across, down)
 	return width >= RAID.least[1] and height >= RAID.least[2]
 end
 
--- Whether each group is a row (T.db.raid.shape). "auto": as the layout has its group; in a room forty can't stand
--- in that way and can the other, the other.
+-- Whether each group is a row (T.db.raid.shape). "auto" follows the layout, unless in a room forty fit only the
+-- other way.
 local function Rows(plan, room)
 	local shape = T.db.raid.shape
 	if shape == "rows" then return true end
@@ -430,21 +417,20 @@ local function Rows(plan, room)
 	return rows
 end
 
--- How a raid of `size` stands (the test raid's; 0: the raid as it is) with `petCount` pets under it: what Fit lays.
+-- How a raid of `size` sits (the test raid's; 0: the real raid) with `petCount` pets under it. Fit lays out by it.
 --   plan, room     the game's layout, the console's room
 --   rows           each group a row
---   each, all      how many in each group, and in all (Count's own table: read it before the next Count)
+--   each, all      count per group and in all (Count's own table: read it before the next Count)
 --   across, down   cells across and down;  lines: lines of pets
 --   width, height  a cell;  own: the size is yours
 --   home           where the box hangs from
 local reckoned = {}
--- Where a raid reckoned so stands at its home: left, bottom, right, top from the screen's middle and its foot.
+-- Where a reckoned raid sits at its home: left, bottom, right, top from the screen's bottom middle.
 local function Extent(r)
 	local s, seam = box and box:GetScale() or 1, RAID.seam
 	local W, H = (r.across * (r.width + seam) - seam) * s, (r.down * (r.height + seam) - seam) * s
 	local point, x, y = r.home[1], r.home[3], r.home[4]
-	-- (Hung from another point of the screen than its foot's middle, as the home it keeps while the game's layout
-	-- can't be read: from the middle and the foot all the same.)
+	-- HOME hangs from another screen point when the game's layout can't be read. Convert to bottom middle anyway.
 	if r.home[2] ~= "BOTTOM" then
 		local UW, UH = UIParent:GetWidth(), UIParent:GetHeight()
 		local ax, ay = P.Spot(0, 0, UW, UH, r.home[2])
@@ -455,8 +441,8 @@ local function Extent(r)
 	return left, bottom, left + W, bottom + H
 end
 
--- Out of a console's room (where the game's layout has it, or our own corner), a raid that would reach into your
--- character's room (ShyDock's Dock:Character) is made narrower, its cells never under their least.
+-- Outside a console room (the game layout's place or our corner), a raid that would reach into your character's room
+-- (Dock:Character) is narrowed. Its cells never go under their least.
 local function OutOfYou(r)
 	local zl, zb, zr, zt = Shy.Console.Character()
 	if not zl then return end
@@ -465,7 +451,6 @@ local function OutOfYou(r)
 	local l, b, rr, t = Extent(r)
 	if rr <= zl or l >= zr or b >= zt or t <= zb then return end
 	local s, seam = box and box:GetScale() or 1, RAID.seam
-	-- (From its left end to the room's, a seam short; or from the room's right end to its right, the mirror.)
 	local span = (l < zl) and (zl - seam - l) or (rr - zr - seam)
 	local w = (span / s + seam) / r.across - seam
 	r.width = Within(min(r.width, w), r.height)
@@ -498,18 +483,14 @@ local function Reckon(size, petCount)
 	return r
 end
 
--- Where a raid of `size` stands at its home, its pets aside: left, bottom, right, top from the screen's middle and
--- its foot, then a cell's width and height. For whoever plans the screen round it.
+-- Where a raid of `size` sits at its home, pets aside: left, bottom, right, top from the screen's bottom middle, then
+-- a cell's width and height. For whoever plans the screen round it.
 function R.Stand(size)
 	local r = Reckon(size or 0)
 	local s = box and box:GetScale() or 1
 	local l, b, rr, t = Extent(r)
 	return l, b, rr, t, r.width * s, r.height * s
 end
-
----------------------------------------------------------------------------
--- The cells
----------------------------------------------------------------------------
 
 local OnShow = Shy.Clocked("frames: a raid cell comes or goes", function(button)
 	local cell = cellOf[button]
@@ -526,8 +507,8 @@ local function OnHide(button)
 	if plate then plate:Sleep() end
 end
 
--- The game gave the cell someone else, or nobody. It tells every cell at every change of the raid: one that keeps
--- who it had does nothing. (A cell still to be built takes who it holds as it is.)
+-- The game gave the cell someone else, or nobody. It fires on every cell at every raid change, so a cell that keeps
+-- its unit does nothing. An unbuilt plate reads cell.unit when built.
 local OnAttribute = Shy.Clocked("frames: who a raid cell holds", function(button, name, unit)
 	if name ~= "unit" then return end
 	local cell = cellOf[button]
@@ -541,15 +522,15 @@ local OnAttribute = Shy.Clocked("frames: who a raid cell holds", function(button
 	Shy:Fire("SHY_FRAMES_CELL", cell.key, unit)
 end)
 
--- A cell's plate is built as the frames' are (Frames.lua): when first asked for (it shows: someone is in it), else
--- in its turn after it is made. A fight's start builds what is left.
+-- A cell's plate is built as the frames' are (Frames.lua): when first needed (someone shows in it), else in turn
+-- after the cell is made. Combat's start builds the rest.
 local function Grow(cell)
 	local plate = rawget(cell, "plate")
 	if plate then return plate end
 	plate = Plate.Create(cell.button, cell.pet and "raidpet" or "raid")
 	rawset(cell, "plate", plate)
 	if cell.unit then plate:SetUnit(cell.unit) end
-	if cell.fw and plate:ArrangeSeen() then plate:Update() end   -- (sized before it was built)
+	if cell.fw and plate:ArrangeSeen() then plate:Update() end   -- sized before it was built
 	if cell.sample then plate:Sample(cell.sample) end
 	return plate
 end
@@ -575,8 +556,8 @@ local function Dress(header, button, key, index, pet)
 	button:HookScript("OnShow", OnShow)
 	button:HookScript("OnHide", OnHide)
 	button:HookScript("OnAttributeChanged", OnAttribute)
-	if housed then button:EnableMouse(false) end   -- (made while the screen is arranged: House)
-	-- (The game gave it someone as it made it.)
+	if housed then button:EnableMouse(false) end   -- made while the screen is arranged (House)
+	-- The header may have set a unit before our hook.
 	local unit = button:GetAttribute("unit")
 	if unit then OnAttribute(button, "unit", unit) end
 end
@@ -590,8 +571,8 @@ local function Header(name, pet)
 	return header
 end
 
--- A header's cells, all it will ever hold: in sight once with that many seats and nobody to seat, it makes a button
--- for each. (It reads nothing out of sight, so the holder shows for it.) Out of a fight only.
+-- Makes all of a header's cells up front. Shown once with that many seats and nobody to seat, it makes a button for
+-- each. It reads nothing while hidden, so the holder shows for it. Out of combat only.
 local made = false
 local function Make(header, count, prefix, pet)
 	if #header.cells >= count then return end
@@ -611,21 +592,20 @@ local function Make(header, count, prefix, pet)
 	end
 end
 
--- A header's cells that size, drawn again for it.
 local function Size(header, width, height, stamp)
 	if header.w == width and header.h == height and header.stamp == stamp and header.sized == #header.cells then return end
 	header.w, header.h, header.stamp, header.sized = width, height, stamp, #header.cells
 	for _, cell in ipairs(header.cells) do
 		cell.fw, cell.fh = width, height
 		cell.button:SetSize(width, height)
-		-- (A cell out of sight is laid as it shows; one still to be built, as it is.)
+		-- A hidden cell lays out when it shows, an unbuilt one when it's built.
 		local plate = rawget(cell, "plate")
 		if plate and plate:ArrangeSeen() then plate:Update() end
 	end
 end
 
--- A header laid as told and standing in the holder. Told while hidden: it reads the raid once, as it shows.
--- (It places its buttons again but never lets go of how one hung before: we do, for another shape.)
+-- Sets a header's attributes and anchors it in the holder. Set while hidden, it reads the raid once on show. It
+-- re-places its buttons but keeps their old anchors, so we clear them for a new shape.
 local function Lay(header, attributes, corner, x, y)
 	header:Hide()
 	for name, value in pairs(attributes) do header:SetAttribute(name, value) end
@@ -641,15 +621,15 @@ end
 
 local Reshape, Panel   -- (below)
 
--- The game's rule for the holder, as things stand: away by its "when it shows" rule, it is hidden outright, so a
--- click where the raid stood reaches the world.
+-- The game's show rule for the holder. When its "when it shows" rule hides it, it's hidden outright, so a click where
+-- the raid was reaches the world.
 local function Drive()
 	RegisterStateDriver(holder, "visibility", gone and "hide" or (sampling > 0 and RULE.sample or RULE.raid))
 end
 
--- The holder in its box while the screen is arranged, so the raid is one frame and a picked piece is lifted whole;
--- on the screen itself in play, for a box of secure buttons is hidden in a fight. A new parent gives it its layer
--- and level. Out of a fight only (a fight closes Edit Mode before it locks anything).
+-- The holder sits in its box while the screen is arranged, so the raid moves as one frame. In play it's on UIParent,
+-- since a box of secure buttons is hidden in combat. A new parent sets its strata and level. Out of combat only.
+-- Combat closes Edit Mode before it locks anything.
 local function House(on)
 	if on == nil then on = HUD.IsUnlocked() and true or false end
 	if not holder or housed == on then return end
@@ -658,22 +638,21 @@ local function House(on)
 	holder:SetParent(parent)
 	if not on then holder:SetFrameStrata(F.STRATA) end
 	holder:SetFrameLevel(parent:GetFrameLevel() + 1)
-	holder:SetScale(on and 1 or scaled)   -- (in its box it wears the box's scale already)
-	-- (In its box a cell is a picture of itself: a press there is Edit Mode's, to pick the raid and move it.)
+	holder:SetScale(on and 1 or scaled)   -- in its box it inherits the box's scale
+	-- In its box a cell is only a picture. Clicks go to Edit Mode to pick and move the raid.
 	for i = 1, #R.cells do R.cells[i].button:EnableMouse(not on) end
 end
 
--- The raid out of its box, whatever Edit Mode says: a fight is beginning (ShyFrames.lua). Out of combat only.
+-- Takes the raid out of its box as combat starts (ShyFrames.lua), whatever Edit Mode says. Out of combat only.
 function R.Out()
 	if housed then House(false) end
 end
 
--- In or out as Edit Mode says: a fight is over (ShyFrames.lua).
+-- In or out as Edit Mode says, after combat (ShyFrames.lua).
 function R.House()
 	House()
 end
 
--- The box and the holder, the first time the raid is ours.
 local function Build()
 	holder = CreateFrame("Frame", "ShyFramesRaid", UIParent, "SecureFrameTemplate")
 	holder:SetFrameStrata(F.STRATA)   -- like the default unit frames: under windows
@@ -686,21 +665,18 @@ local function Build()
 	box = HUD.Create({
 		id = BOX, title = "Raid frames", secure = true, hang = true,
 		group = "raid",
-		-- (A click on a cell is a target taken: the raid rises only when carried.)
+		-- A click targets the unit, so the raid rises only when dragged.
 		layer = { raiseOnPress = false },
 		width = RAID.group * width, height = height,
 		point = home,
 		shown = function() return R.On() and (IsInRaid() or sampling > 0) end,
 		away = function() return not R.On() end,
-		-- (Its own setting, under Raid: the game's raid frames, or these.)
 		switch = {
 			get = R.On,
 			set = function(on) Shy.Settings.Change("Frames", "raid.on", on and "ours" or "game") end,
 		},
-		-- The test raid stands while the screen is being arranged.
 		sample = function() R.Reseat() end,
-		-- When it shows (Shy.Visible): the holder is faded, and hidden while it is all the way gone. Never asked
-		-- in a fight.
+		-- When it shows (Shy.Visible): faded, and hidden outright when fully faded. Never asked in combat.
 		shows = {
 			frames = function() return faded end,
 			shown = R.On,
@@ -711,8 +687,8 @@ local function Build()
 				end)
 			end,
 		},
-		-- Held by every corner and side while the screen is being arranged, and only then: in play its cells are
-		-- clicked right to their edges.
+		-- Handles on every corner and side only while the screen is arranged. In play the cells are clickable to their
+		-- edges.
 		grip = {
 			shape = function(...) return Reshape(...) end, corners = "slim",
 			points = function() return not HUD.IsUnlocked() and NO_HANDLES or nil end,
@@ -722,11 +698,11 @@ local function Build()
 	box.panel = function(...) return Panel(...) end
 	local immersion = Shy.Immersion
 	if immersion and immersion.Watch then immersion.Watch("group", box) end
-	-- Layout mode sizes a box by its scale: the cells follow. (Not our own placing of it.)
+	-- Layout mode sizes a box by its scale, and the cells follow. Our own placing doesn't count.
 	hooksecurefunc(box, "SetScale", function()
 		if not fitting and box:GetScale() ~= scaled then R.Apply() end
 	end)
-	-- The UI was hidden when the cells were to be made: made as it comes back.
+	-- The UI was hidden when the cells were due. They're made when it comes back.
 	local eye = CreateFrame("Frame", nil, UIParent)
 	eye:SetScript("OnShow", function()
 		if not owed then return end
@@ -735,12 +711,11 @@ local function Build()
 	end)
 end
 
--- The block's cells across and down, as the frames were last laid.
 local block = { across = RAID.group, down = 1 }
--- The headers that hold someone, as Fit laid them: a step that only sizes the cells goes by them (Flow).
+-- The headers holding someone, as Fit laid them. Flow, which only resizes cells, goes by them.
 local standing = {}
 
--- How many pets stand under the raid as it is now (`size`: the test raid's), or nil with no pets shown.
+-- How many pets show under the raid (`size`: the test raid's), or nil with pets off.
 local function Pets(size)
 	if not T.db.raid.pets then return nil end
 	local petCount = 0
@@ -754,8 +729,8 @@ local function Pets(size)
 	return petCount
 end
 
--- What Fit last laid the raid by, of what the console can change (Reckon): the cells' size, how they stand, the
--- box's home and scale. A raid reckoned the same as that stands as it is (R.Replan).
+-- What Fit last laid out by, among what the console can change (Reckon): cell size, shape, the box's home and scale.
+-- A raid that reckons the same is left as it is (R.Replan).
 local fitted = {}
 local function Fitted(r)
 	local f, home = fitted, r.home
@@ -769,12 +744,12 @@ local function StandsAsFitted(r)
 		and f[4] == home[4] and f.scale == box:GetScale()
 end
 
--- (Fit's own tables, filled again each time: how a header lays its cells, where each group stands, the pets' line.)
+-- Fit's own tables, refilled each time: a header's layout attributes, each group's spot, the pets' line.
 local along, slot, petsAlong = {}, {}, {}
 local PREFIX = {}
 for g = 1, RAID.groups do PREFIX[g] = "g" .. g .. "-" end
 
--- Everything laid out: which headers stand, where, their cells' size, the box round them. Out of a fight only.
+-- Lays out everything: which headers show, where, their cell size and the box round them. Out of combat only.
 local function Fit()
 	if not holder then
 		if not R.On() then return end
@@ -799,7 +774,7 @@ local function Fit()
 		Shy:Fire("SHY_FRAMES_FIT")
 		return
 	end
-	-- (A header makes and seats its buttons only in sight: with the UI hidden, all of it waits.)
+	-- A header makes and seats buttons only while visible. With the UI hidden, everything waits.
 	if not UIParent:IsVisible() then
 		owed = true
 		return
@@ -814,7 +789,7 @@ local function Fit()
 	L.RaidCell(width, height)
 	local stamp = L.LAYOUTS.raid.stamp
 	local seam, order = RAID.seam, T.db.raid.order
-	-- Its home first: standing by its foot, it fills from its foot.
+	-- Set the home first. HUD.OpensUp reads it, and a box on its foot fills up from its foot.
 	fitting = true
 	local home = r.home
 	if home[1] ~= homed[1] or home[2] ~= homed[2] or home[3] ~= homed[3] or home[4] ~= homed[4] then
@@ -832,7 +807,6 @@ local function Fit()
 	along.point, along.xOffset, along.yOffset = rows and "LEFT" or V, rows and seam or 0, rows and 0 or sign * seam
 	if order == "group" then
 		if flow then flow:Hide() end
-		-- The groups with someone in them first, in their order; the empty ones on past the end.
 		local filled = 0
 		for g = 1, RAID.groups do
 			if each[g] > 0 then
@@ -893,7 +867,7 @@ local function Fit()
 		local tall = L.LAYOUTS.raidpet.height
 		Size(pets, width, tall, stamp)
 		local count = petCount
-		-- (In lines as wide as the raid, under it: over it where it stands by its foot.)
+		-- Pets in lines as wide as the raid, under it, or over it when it sits on its foot.
 		local a = petsAlong
 		a.point, a.xOffset, a.yOffset, a.unitsPerColumn, a.maxColumns = "LEFT", seam, 0, across, max(1, floor(PETS / across))
 		a.columnAnchorPoint, a.columnSpacing, a.startingIndex = V, seam, sampling > 0 and 1 - count or 1
@@ -922,20 +896,19 @@ local function Fit()
 		if ns.Clicks then ns.Clicks.Apply() end   -- the new cells wear your clicks
 	end
 	Fitted(r)
-	-- ShyBuffs marks the cells that stand now.
+	-- ShyBuffs marks the cells that show now.
 	Shy:Fire("SHY_FRAMES_FIT", "raid")
 end
 
--- Every setting taken. After the fight, in one.
--- (Ours or the game's, wherever that was picked: the piece is told, so Edit Mode has it up or down.)
+-- Applies every setting, after combat, once. HUD.Switched tells Edit Mode when ours or the game's was picked.
 local switched, later
 function R.Apply()
 	if not started then return end
 	local on = R.On()
 	if box and switched ~= nil and switched ~= on then HUD.Switched(box) end
 	switched = on
-	-- (Ours with no raid to show: made in its turn after the first screen's frames, not with them. A raid formed or
-	-- Edit Mode opened before that makes it at once.)
+	-- Ours with no raid to show is built in turn after the first screen's frames, not with them. A raid forming or Edit
+	-- Mode opening first builds it at once.
 	if not holder and on and (F.first or later) and F.Holding() and not IsInRaid() and testing == 0 and not HUD.IsUnlocked() then
 		later = true
 		F.Later("raid", function()
@@ -948,14 +921,14 @@ function R.Apply()
 	ns.AfterCombat("raid", Fit)
 end
 
--- Someone came or went, or the test raid was asked for: laid out again if who stands where changed.
+-- Someone came or went, or the test raid was asked for. Lays out again if who sits where changed.
 function R.Reseat()
 	if not started or not R.On() then return end
 	if not holder or not Seating() then R.Apply() end
 end
 
--- Every cell that stands drawn again: now where it is in sight, else as it shows (forty cells laid for nobody to see
--- is most of a look's change). Only our own regions are told anything: safe at any time.
+-- Redraws every live cell, now if visible, else when it shows. Forty unseen cells would be most of a look change's
+-- cost. Only our own regions change, so it's safe at any time.
 function R.Redraw()
 	for i = 1, #R.cells do
 		local cell = R.cells[i]
@@ -969,11 +942,7 @@ function R.Redraw()
 	end
 end
 
----------------------------------------------------------------------------
--- The test raid
----------------------------------------------------------------------------
-
--- The test raid at `size` (one of R.SIZES; 0 or nil: off). Returns the size it is asked for at now.
+-- Sets the test raid to `size` (one of R.SIZES; 0 or nil: off). Returns the size now asked for.
 function R.Test(size)
 	size = tonumber(size) or 0
 	local fits = false
@@ -990,12 +959,8 @@ function R.Testing()
 	return testing
 end
 
----------------------------------------------------------------------------
--- The cells' size, yours to give
----------------------------------------------------------------------------
-
--- A size for the raid's cells kept. The size the plan gives is kept as no size of your own, so another layout's plan
--- is followed again.
+-- Keeps a size for the raid's cells. The plan's own size is kept as no size, so another layout's plan is followed
+-- again.
 local function Keep(width, height)
 	local kept = HUD.Act.Keep(box)
 	local pw, ph = Planned(GamePlan())
@@ -1006,7 +971,7 @@ local function Keep(width, height)
 	end
 end
 
--- The raid's cells are that wide and tall from now on: the raid is laid again by them (after the fight, in one).
+-- Sets the raid cell size from now on. The raid is laid out again by it, after combat.
 function R.SetCell(width, height)
 	width, height = Within(width, height)
 	if not box then Build() end
@@ -1021,8 +986,8 @@ local function Block(width, height)
 	return block.across * width + (block.across - 1) * seam, block.down * height + (block.down - 1) * seam
 end
 
--- Before a handle sizes the cells: which cells are in sight, and how many cells across and down the game made each
--- header for (from the size it gave it), so a step can size it as the game would. Read once, as the handle is taken.
+-- Read once when a handle is grabbed: which cells are visible, and how many cells across and down the game made each
+-- header for. So a step can size headers as the game would.
 local function Measure(width, height)
 	local seam, tall = RAID.seam, L.LAYOUTS.raidpet.height
 	for i = 1, #standing do
@@ -1040,10 +1005,9 @@ local function Measure(width, height)
 	end
 end
 
--- The cells that wide and tall and nothing else another: each cell in sight sized and its plate told its frame's
--- new size (Plate:Flow), each header as large as the game would make it and where Fit would stand it, the holder
--- and the box round them. The game's headers hang each cell from the one before it, so the cells keep their places
--- untold. A cell and a header are told only what is another. Out of combat only.
+-- Resizes the cells and nothing else. Each visible cell gets its size and its plate's (Plate:Flow). Each header gets
+-- the size the game would give it, where Fit would put it. Then the holder and the box. The game's headers hang each
+-- cell from the one before, so cells keep their places without anchoring. Only what changed is set. Out of combat only.
 local function Flow(width, height)
 	L.RaidCell(width, height)
 	local seam, tall = RAID.seam, L.LAYOUTS.raidpet.height
@@ -1080,10 +1044,9 @@ local function Flow(width, height)
 	box:SetSize(W, H)
 end
 
--- A handle of the box dragged (Shy.HUD.Grip's shape): the box so much wider and taller, shared out among the cells
--- across it and down it. The cells follow the mouse, a whole unit at a time: a step sizes them and what holds them
--- and nothing more (Flow). As the handle is let go the size is kept and the raid laid whole, once. No drag begins
--- in a fight, and a fight ends one with nothing kept.
+-- A box handle is dragged (Shy.HUD.Grip's shape). The growth is shared among the cells across and down. Cells follow
+-- the mouse a whole unit at a time. A step resizes only them and what holds them (Flow). On release the size is kept
+-- and the raid is laid out whole, once. No drag starts in combat, and combat ends one with nothing kept.
 function Reshape(wider, taller, phase, point)
 	if phase == "start" then
 		held = nil
@@ -1097,22 +1060,22 @@ function Reshape(wider, taller, phase, point)
 	local width, height = Within(s.w + (wider or 0) / block.across, s.h + (taller or 0) / block.down)
 	local free = not InCombatLockdown()
 	if free and ((s.width or s.w) ~= width or (s.height or s.h) ~= height) then
-		s.width, s.height = width, height   -- (the panel's Width and Height read them as the handle goes)
+		s.width, s.height = width, height   -- the panel's Width and Height read these during the drag
 		Flow(width, height)
 		s.hold()
 	end
 	if phase ~= "stop" then return end
 	held = nil
-	if not (free and s.width) then return end   -- (it never moved, or a fight took it)
+	if not (free and s.width) then return end   -- it never moved, or combat ended it
 	if width ~= s.w or height ~= s.h then Keep(width, height) end
 	R.Apply()
 	if ns.RefreshOptions then ns.RefreshOptions() end
-	-- A box you placed keeps the edges the handle never moved; one at its home stands there at its new size.
+	-- A placed box keeps the edges the handle didn't move. One at its home stays there at its new size.
 	if s.placed then s.hold(true) else HUD.Apply(box) end
 end
 
--- The box's own controls on the layout editor's panel: its cells' width and height, each taken as its knob is let
--- go, and the ready-made arrangements.
+-- The box's own controls on the layout editor's panel: cell width and height, each applied on slider release, and
+-- the arrangements.
 function Panel(panel, Put, group, width)
 	local own = panel.raidCells
 	if not own then
@@ -1150,12 +1113,8 @@ function Panel(panel, Put, group, width)
 	Put(own.pick, 28)
 end
 
----------------------------------------------------------------------------
--- Ready-made arrangements
----------------------------------------------------------------------------
-
--- Each is settings of ours picked to go together, by what you do in a raid: the order, what a cell's health says,
--- whose power shows, the health's color, and a cell's size (nil: as the game's layout plans it).
+-- Settings of ours that go together, by your raid job: order, health text, whose power shows, health color, and cell
+-- size (nil: as the game's layout plans it).
 R.ARRANGEMENTS = {
 	{ key = "healer", under = "Healing", title = "Healer's", line = "Groups stay together. Roomy cells say what each one is missing.",
 		order = "group", text = "missing", power = "auto", fill = "class", size = { 92, 46 } },
@@ -1172,11 +1131,11 @@ local function ArrangedSize(a)
 	return Planned(GamePlan())
 end
 
--- The arrangement in use (its key), or nil while what you have is your own.
+-- The arrangement in use (its key), or nil when your settings are your own.
 function R.Arranged()
 	local db = T.db
 	local width, height, own = R.Cell()
-	-- (Not your own: the plan's, however small its room made them.)
+	-- Not your own size: compare the plan's, however small its room made the cells.
 	if not own then width, height = Planned(GamePlan()) end
 	for _, a in ipairs(R.ARRANGEMENTS) do
 		local w, h = ArrangedSize(a)
@@ -1188,7 +1147,7 @@ function R.Arranged()
 	return nil
 end
 
--- Puts one on: each part through the settings' own list, so the Settings room holds what it picked.
+-- Applies one. Each part goes through Shy.Settings.Change so the Settings room shows what it picked.
 function R.Arrange(key)
 	for _, a in ipairs(R.ARRANGEMENTS) do
 		if a.key == key then
@@ -1209,8 +1168,8 @@ function R.Arrange(key)
 	return false
 end
 
--- The arrangements as cards, under what you do in a raid: each a small raid drawn as it would stand, its name and
--- a line. A click puts it on; the one in use wears your color round it and says so. Drawn once, as blocks.
+-- The arrangements as cards, grouped by raid job. Each draws a small raid as it would look, with its name and a line.
+-- A click applies it. The one in use gets your color round it and says so. Drawn once, as blocks.
 local CARD = { width = 176, pad = 8, gap = 10, picture = 74, title = 14, line = 26, caption = 20, members = 20, seam = 1,
 	dark = Plate.DARK, missing = 0.28, power = Theme.POWER[0] }
 
@@ -1249,7 +1208,6 @@ local function Picture(card, a)
 			power:SetSize(cw * s.power / s.powerMax, line)
 			UI.Paint(power, CARD.power, 1)
 		end
-		-- (A number where one would stand: a hurt member's, at the cell's right.)
 		if a.text ~= "none" and share > 0 and share < 1 and cw >= 12 then
 			local number = card:CreateTexture(nil, "ARTWORK", nil, 2)
 			number:SetPoint("TOPRIGHT", card, "TOPLEFT", x + cw - 2, -(y + 2))
@@ -1312,12 +1270,12 @@ function R.Picker(parent)
 	return f
 end
 
--- The cards in a window of their own, with the test raid up behind it while you're in no raid: what you pick
--- shows on the real frames.
+-- The cards in their own window. While you're in no raid the test raid shows behind it, so your pick shows on the
+-- real frames.
 local win, picking, testedBefore = nil, false, 0
 function R.Pick()
 	if not R.On() then
-		T:Print("the raid frames are the game's own. Pick Ours under Raid in the settings first.")
+		T:Print("you're using the game's raid frames. Pick Ours under Raid in the settings first.")
 		return
 	end
 	if not win then
@@ -1351,27 +1309,24 @@ function R.Pick()
 	win.picker:Refresh()
 end
 
----------------------------------------------------------------------------
-
 function R.Start()
 	started = true
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("GROUP_ROSTER_UPDATE")
-	-- The screen is being arranged, or no longer: the test raid comes and goes with it, and the box's handles.
+	-- The screen is arranged, or no longer. The test raid and the box's handles come and go with it.
 	Shy:On("SHY_HUD_LAYOUT", function()
 		ns.AfterCombat("raid-house", House)
 		R.Reseat()
 		local grip = box and HUD.Grip and HUD.Grip(box)
 		if grip then grip:Follow() end
 	end)
-	-- Edit Mode is closing: the raid leaves its box while that still stands, before anything is put away.
+	-- Edit Mode is closing. The raid leaves its box while the box still exists, before anything is put away.
 	Shy:On("SHY_HUD_CLOSING", function() ns.AfterCombat("raid-house", House) end)
-	-- The console moved, another layout of the game's came into use, the screen changed size: the plan may be another.
 	local function Replan()
 		if holder and R.On() then R.Apply() end
 	end
-	-- (The console says so at every change of its own: a raid it would stand the same is left as it is. In a fight
-	-- the change waits for its end, as before.)
+	-- The console fires this on every change it makes. A raid that would sit the same is left alone. In combat the
+	-- change waits for combat to end.
 	Shy:On("SHY_CONSOLE", function()
 		if not (holder and R.On()) then return end
 		if not InCombatLockdown() and not owed and fitted.kept then
@@ -1387,11 +1342,11 @@ function R.Start()
 	local reseat = Shy.Clocked("frames: who is in your raid", R.Reseat)
 	events:SetScript("OnEvent", function(_, event)
 		if event == "GROUP_ROSTER_UPDATE" then return reseat() end
-		-- (Next frame, once the game has laid its own frames out.)
+		-- Wait a frame for the game to lay out its frames.
 		if holder and R.On() then C_Timer.After(0, again) end
 	end)
-	-- The box let go of somewhere else (by its foot, low on the screen), or placed again with its size forgotten:
-	-- its cells as they are kept for it now, filled from the edge it stands by.
+	-- The box was dropped somewhere else (by its foot, low on the screen), or placed again with its size forgotten. Its
+	-- cells take their kept size, filled from the edge it sits by.
 	Shy:On("SHY_HUD_MOVED", function(moved)
 		if moved == box and box then R.Apply() end
 	end)
@@ -1404,7 +1359,7 @@ end
 
 T:Command("raid", "show a sample raid of 5, 10, 20, 25 or 40, to set the raid frames up without one", function(rest)
 	if not R.On() then
-		T:Print("the raid frames are the game's own. Pick Ours under Raid in the settings first.")
+		T:Print("you're using the game's raid frames. Pick Ours under Raid in the settings first.")
 		return
 	end
 	local size = tonumber((rest or ""):match("%d+"))

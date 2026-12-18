@@ -1,9 +1,6 @@
--- A bag emptied into others, so it can be taken off: what it holds is moved an item at a time into the free
--- slots of ordinary bags. The game takes one move at a time (the two slots are locked until it has landed), so
--- the next waits for the last. It stops when the bag is empty, when the others are full, when you pick
--- something up yourself, and when a fight begins: a move is a pickup of ours, which the game's action bars
--- can't follow for an addon in one.
---   Empty.Start(bag, into)   into: the bags to fill, in order. False when it didn't start (it says why)
+-- Empties a bag into the other bags so it can be taken off. The game takes one move at a time (both slots lock
+-- until it lands), so each move waits for the last. Combat stops it: the action bars can't take an addon pickup then.
+--   Empty.Start(bag, into)   into: the bags to fill, in order. Returns false if it didn't start (and says why)
 --   Empty.Stop()
 --   Empty.Bag()              the bag being emptied, or nil
 --   Empty.Holds(bag)         how many of its slots hold something
@@ -38,8 +35,7 @@ function Empty.Holds(bag)
 	return n
 end
 
--- The first free slot of an ordinary bag among those to fill. (A bag for one kind of thing is passed by: what
--- comes out of this one may not fit it.)
+-- Returns the first free slot of an ordinary bag to fill. Special bags are skipped: what comes out may not fit them.
 local function Room(into)
 	for _, bag in ipairs(into) do
 		local free, family = C_Container.GetContainerNumFreeSlots(bag)
@@ -59,7 +55,7 @@ local function Done(say)
 	for _, fn in ipairs(listeners) do ns.Guard(fn, nil) end
 end
 
--- A move that never lands (the game said no, or no answer came) ends the run: checked WAIT after each began.
+-- A move that never lands ends the run. Checked WAIT seconds after each move.
 local function Watch()
 	local run, beat = job, job.beat
 	C_Timer.After(WAIT, function()
@@ -68,23 +64,22 @@ local function Watch()
 end
 
 local function Step()
-	-- (job.busy: a move of ours is being made. The game tells of the lock inside the pickup call itself, so this
-	-- is called again from within it: that call is left alone.)
+	-- The game fires the lock event inside our pickup call, so this runs nested. job.busy makes that call do nothing.
 	if not job or job.busy then return end
 	if ns.BagBar.Fight() then return Done() end
-	-- The move before this one: landed once its slot is empty and the one it went to holds it, unlocked.
+	-- Landed means the source slot is empty and the target holds it, unlocked.
 	if job.from then
 		local there = C_Container.GetContainerItemInfo(job.to[1], job.to[2])
 		if C_Container.GetContainerItemInfo(job.bag, job.from) or not there or there.isLocked then return end
 		job.from, job.to = nil, nil
 	end
-	-- (Something on the cursor is yours: you took over.)
+	-- An item on the cursor means you took over.
 	if CursorHasItem() then return Done() end
 	local slot
 	for at = 1, C_Container.GetContainerNumSlots(job.bag) or 0 do
 		local info = C_Container.GetContainerItemInfo(job.bag, at)
 		if info then
-			if info.isLocked then return end   -- (on its way somewhere: the next lock change looks again)
+			if info.isLocked then return end   -- still moving; the next ITEM_LOCK_CHANGED checks again
 			slot = at
 			break
 		end
@@ -105,7 +100,7 @@ local function Step()
 		if not placed then ClearCursor() end
 	end
 	run.busy = nil
-	if job ~= run then return end   -- (stopped meanwhile)
+	if job ~= run then return end   -- stopped in the meantime
 	if not placed then return Done(SAY.slow) end
 	run.from, run.to, run.beat = slot, { bag, to }, run.beat + 1
 	Watch()
@@ -125,7 +120,7 @@ function Empty.Start(bag, into)
 	if Empty.Holds(bag) == 0 then return false end
 	if not events then
 		events = CreateFrame("Frame")
-		-- (PLAYER_REGEN_DISABLED comes just before the fight locks things: nothing more is moved from there on.)
+		-- PLAYER_REGEN_DISABLED fires just before combat locks things. Nothing is moved after it.
 		events:SetScript("OnEvent", function(_, event)
 			if event == "PLAYER_REGEN_DISABLED" then Done(SAY.fight) else Step() end
 		end)

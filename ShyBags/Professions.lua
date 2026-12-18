@@ -1,9 +1,8 @@
--- Every character's professions and how far each has come, kept with the bags so you can see them from any
--- character: the Professions wing beside the bags, and the hover over a character's seat.
+-- Every character's professions and ranks, stored so any character can see them in the Professions wing and hovers.
 --   character.professions = { at = time, { line, name, icon, rank, max, primary }, ... }   primary ones first
 --   Professions.Of(c)     its list, or nil before it was first read
 --   Professions.Rows()    the wing's lines: a character, then each of its professions (Store.List's order)
---   Professions.Capped(p) true while a profession is at the most its rank allows and a trainer can raise that
+--   Professions.Capped(p) true while a profession is at its rank's cap and a trainer can raise it
 
 local ADDON, ns = ...
 local T = ns.T
@@ -12,11 +11,11 @@ local Store = ns.Store
 local Professions = {}
 ns.Professions = Professions
 
--- The highest rank any profession reaches here: a profession at its rank's most below this wants its trainer.
+-- The highest rank any profession reaches here. A profession capped below this needs its trainer.
 local TOP = 300
 local PRIMARY = 2   -- GetProfessions gives the two primary first, then the secondary ones
 
--- Read now: { { line, name, icon, rank, max, primary } }, or nil while the game can't say.
+-- Reads them now. Returns { { line, name, icon, rank, max, primary } }, or nil while the game can't say.
 local function Read()
 	local slots = { GetProfessions() }
 	local out = {}
@@ -41,7 +40,7 @@ local function Same(a, b)
 	return true
 end
 
--- This character's professions read again; the window told only when one changed.
+-- Reads this character's professions again. SHY_BAGS_SCANNED fires only when one changed.
 function Professions.Scan()
 	local me = Store.Me()
 	if not me or Store.IsNewer() then return end
@@ -61,7 +60,6 @@ function Professions.Capped(p)
 	return p.max > 0 and p.rank >= p.max and p.max < TOP
 end
 
--- What the wing lists: each character of your realm, then its professions, or a word on why there are none.
 function Professions.Rows()
 	local out, people = {}, 0
 	for _, entry in ipairs(Store.List()) do
@@ -71,7 +69,7 @@ function Professions.Rows()
 			out[#out + 1] = { guid = entry.guid, char = c }
 			local list = c.professions
 			if not list then
-				out[#out + 1] = { note = "Not seen yet. Log in on this character once." }
+				out[#out + 1] = { note = "Not seen yet. Log in on this character to see them." }
 			elseif #list == 0 then
 				out[#out + 1] = { note = "No professions" }
 			else
@@ -82,7 +80,7 @@ function Professions.Rows()
 	return out, people
 end
 
--- Rows for a hover: each profession, its icon and rank, gold while a trainer can raise it.
+-- Hover lines: each profession's icon and rank, in gold while a trainer can raise it.
 function Professions.TipRows(c)
 	local rows = {}
 	for _, p in ipairs(Professions.Of(c) or {}) do
@@ -92,8 +90,6 @@ function Professions.TipRows(c)
 	end
 	return rows
 end
-
--- The wing
 
 local UI = Shy.UI
 local C = UI.colors
@@ -110,14 +106,12 @@ local function Make(row)
 	row.fill:SetAllPoints()
 	UI.Paint(row.fill, C.row)
 	row.fill:Hide()
-	-- A character: its name in its class color, its level and when it was last seen at the right.
 	row.name = UI.Words(row, UI.NameFont(UI.TYPE.body), nil, { wrap = false })
 	row.name:SetPoint("LEFT", 2, 0)
 	row.seen = UI.Words(row, 9.5, C.dim, { justify = "RIGHT" })
 	row.seen:SetPoint("RIGHT", row, "RIGHT", -2, 0)
 	row.name:SetPoint("RIGHT", row.seen, "LEFT", -6, 0)
 	row.name:SetJustifyH("LEFT")
-	-- A profession: its icon and name, its rank and the most it can reach for now.
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(13, 13)
 	row.icon:SetPoint("LEFT", 12, 0)
@@ -163,7 +157,6 @@ local function Fill(row, thing)
 		row.prof:ClearAllPoints()
 		row.prof:SetPoint("LEFT", row.icon, "RIGHT", 5, 0)
 		row.prof:SetPoint("RIGHT", row.rank, "LEFT", -6, 0)
-		-- Gold while a trainer can raise what the rank allows; mint once it is as high as it goes.
 		local capped = Professions.Capped(p)
 		local done = p.max >= TOP and p.rank >= p.max
 		row.rank:SetText(p.rank .. " / " .. p.max)
@@ -207,8 +200,7 @@ T:Command("professions", "every character's professions, beside your bags", func
 	ns.Window.Open("professions")
 end)
 
--- Read as you log in, and again as a skill moves (a skill-up, a profession learnt or dropped). The game says so in
--- bursts: read once after them.
+-- Read at login and on SKILL_LINES_CHANGED. The game sends that in bursts, so read once after each burst.
 local soon = false
 local function Later()
 	soon = false

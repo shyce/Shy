@@ -1,17 +1,15 @@
--- A mage's keys (Shy.Keys lays them out): one job a key, each a macro that chooses the spell by what you
--- have learned, so a spell arrives on its key as you train it.
+-- A mage's keys, laid out by Shy.Keys. One job a key. Each key is a macro that picks the spell by what you've
+-- learned, so a spell lands on its key as you train it.
 --
---   ns.Keys.Run()     lays them out and says what was done (/shy mage keys)
+--   ns.Keys.Run()         lays them out and says what was done (/shy mage keys)
 --   ns.Keys.Run("force")  every key, even ones you kept or moved (/shy mage keys force)
---   ns.Keys.List()    every key and what it does, as text
---
--- The mana gem's key uses the gem you carry and conjures one when you carry none.
+--   ns.Keys.List()        every key and what it does, as text
 
 local ADDON, ns = ...
 local T = ns.T
 
--- Without ShyKeys there is nothing to lay keys out: this class's keys, macros and buttons are left as they are. The
--- rest of this file runs once ShyKeys is here, as this addon loads or when Key layout is turned on later (T:With).
+-- Without ShyKeys this class's keys, macros and buttons are left alone. Build runs once ShyKeys is here, as this
+-- addon loads or when Key layout is turned on later (T:With).
 local function Build()
 
 local K = {}
@@ -20,19 +18,11 @@ ns.Keys = K
 local SHOW = "#showtooltip"
 local FRIEND, Either = Shy.Keys.FRIEND, Shy.Keys.Either
 
--- Frost is the layout as it stands. Every build has its main bolt on R and Fire Blast on E. Q holds the build's own
--- spell (Ice Lance, Pyroblast, Arcane Wrath, or Cone of Cold for a mage who fights packs; Arcane Missiles until
--- then), T its area attack (Cone of Cold for Frost, which presses it every fight; Arcane Explosion for the rest),
--- Shift + R its rarer bolt (Scorch, or Arcane's free Missiles), 4 and Shift + Mouse 4 its cooldowns. Nothing of
--- another school stands on a key a build never presses: a Frost mage has no Fireball, a Fire mage no Cone of Cold.
--- The wand is on Z and your armor on Shift + 5, where every caster has them. Polymorph is the stop's rarer kin, on
--- Shift + F. Both ways of moving keep the same keys, but for the keys you move with. With ASDF the ring finger
--- holds S to run, so what you press on the run (Fire Blast, Ice Lance, Frost Nova, Blink, Cone of Cold) sits under
--- the middle and index fingers, the thumb and the little finger, and W over the running finger holds the wand,
--- which you shoot standing. Counterspell, the stop, is on F (G with ASDF), beside the index finger: Mouse 5 is too
--- far to reach in a hurry.
+-- Every build has its main bolt on R, Fire Blast on E, its own spell on Q and its area attack on T. No build gets a
+-- key for a school it never casts, so a Frost mage has no Fireball.
+-- With ASDF the ring finger holds S to run. What you press on the run sits under your other fingers and thumb.
 
--- The three Frost builds have nothing for a key (by = Frost{ ... }: the rest as given).
+-- Frost builds get nothing on this key unless by names a job for them. Returns by.
 local function Frost(by)
 	for _, build in ipairs({ "frost", "frostaoe", "frostpvp" }) do
 		if by[build] == nil then by[build] = false end
@@ -41,7 +31,7 @@ local function Frost(by)
 end
 
 local JOBS = {
-	-- The fight, under the fingers that are free while you move. (Every mage levels 4 to 19 on Frostbolt: it slows.)
+	-- Every mage levels 4 to 19 on Frostbolt because it slows.
 	{ name = "Bolt", role = "bolt", key = "R", asdf = "R", what = "Frostbolt. Fireball until 4",
 		SHOW, "/cast [known:{116}] {116}; {133}",
 		by = { fire = { name = "Bolt", role = "bolt", what = "Fireball", SHOW, "/cast {133}" },
@@ -53,13 +43,13 @@ local JOBS = {
 		by = { fire = { name = "Filler", role = "filler", what = "Pyroblast. Arcane Missiles until you have it", SHOW, "/cast [known:{11366}] {11366}; {5143}" },
 			arcane = { name = "Filler", role = "filler", what = "Arcane Wrath. Arcane Missiles until you have it", SHOW, "/cast [known:{1326079}] {1326079}; {5143}" },
 			frostaoe = { name = "Filler", role = "filler", what = "Cone of Cold. Arcane Missiles until you have it", SHOW, "/cast [known:{120}] {120}; {5143}" } } },
-	-- (Frost's Arcane Explosion steps down to G, Z with ASDF, when Cone of Cold takes T)
+	-- Frost's Arcane Explosion moves to G (Z with ASDF) once Cone of Cold takes T.
 	{ name = "Area", role = "area", key = "T", asdf = "T", what = "Cone of Cold. Arcane Explosion until you have it",
 		SHOW, "/cast [known:{120}] {120}; {1449}",
 		by = { arcane = { name = "Area", role = "area", what = "Arcane Explosion", SHOW, "/cast {1449}" },
 			fire = { name = "Area", role = "area", what = "Arcane Explosion", SHOW, "/cast {1449}" },
 			frostaoe = { name = "Area", role = "area", what = "Arcane Explosion", SHOW, "/cast {1449}" } } },
-	-- The wand on Z (W with ASDF), as every caster has it. It stands on F (G with ASDF) until you learn the stop.
+	-- Z is every caster's wand key, W with ASDF since you shoot standing. It sits on F until you learn Counterspell.
 	{ name = "Wand", role = "wand", key = "Z", asdf = "W", early = "F", asdfEarly = "G", stay = true, what = "Shoot your wand",
 		SHOW, "/cast !{5019}" },
 	{ name = "Polymorph", key = "SHIFT-F", asdf = "SHIFT-G", stay = true, what = "Polymorph",
@@ -72,26 +62,21 @@ local JOBS = {
 		SHOW, "/cast {1953}" },
 	{ name = "Intellect", key = "SHIFT-4", asdf = "SHIFT-4", stay = true, what = "Arcane Intellect",
 		SHOW, "/cast " .. FRIEND .. " {1459}" },
-	-- Your armor, kept up on Shift + 5 like every caster's: Ice Armor, or Mage Armor for Arcane, which lives on mana.
+	-- Shift + 5 is every caster's armor key. Arcane takes Mage Armor because it lives on mana.
 	{ name = "Armor", role = "armor", key = "SHIFT-5", asdf = "SHIFT-5", stay = true, what = "Ice Armor. Frost Armor until 30",
 		SHOW, "/cast [known:{7302}] {7302}; {168}",
 		by = { arcane = { name = "Armor", role = "armor", what = "Mage Armor. Ice or Frost Armor until 34",
 			SHOW, "/cast [known:{6117}] {6117}; [known:{7302}] {7302}; {168}" } } },
-	-- What you answer with when they reach you, pressed on the run: Frost Nova on the thumb.
+	-- Frost Nova goes on the thumb because you press it on the run.
 	{ name = "Frost Nova", key = "BUTTON4", asdf = "BUTTON4", what = "Frost Nova",
 		SHOW, "/cast {122}" },
-	-- G (Z with ASDF, where G is the stop): what is left over of the area attacks (Frost's Arcane Explosion, once Cone
-	-- of Cold has T; Arcane's Cone of Cold), a Frost AoE mage's Ice Lance, for the last one standing, and Fire's
-	-- Frostfire Bolt from 40, the one spell that slows for Fire.
+	-- G (Z with ASDF) holds each build's leftover spell. Frostfire Bolt from 40 is Fire's only slow.
 	{ name = "Explosion", key = "G", asdf = "Z", what = "Arcane Explosion",
 		SHOW, "/cast {1449}",
 		by = { arcane = { name = "Cone", what = "Cone of Cold", SHOW, "/cast {120}" },
 			frostaoe = { name = "Ice Lance", what = "Ice Lance", SHOW, "/cast {1312002}" },
 			fire = { name = "Frostfire", what = "Frostfire Bolt, the bolt that slows", SHOW, "/cast {401502}" } } },
-	-- With Shift: each key's rarer kin. Shift + R: the build's rarer bolt, Fire's Scorch and Arcane's free Missiles
-	-- (Frost PvP's too, once Missile Barrage frees them).
-	-- (The rarer bolt, Evocation and Blizzard stay on their own keys: a spell shouldn't stand on an easy key for a
-	-- few levels and then move again.)
+	-- These stay on their own keys. A spell shouldn't sit on an easy key for a few levels and then move again.
 	{ name = "Scorch", key = "SHIFT-R", asdf = "SHIFT-R", stay = true, what = "Scorch",
 		SHOW, "/cast {2948}",
 		by = Frost({ arcane = { name = "Missiles", what = "Arcane Missiles", SHOW, "/cast {5143}" },
@@ -104,16 +89,14 @@ local JOBS = {
 		SHOW, "/cast {2120}", by = { frost = false, frostpvp = false } },
 	{ name = "Uncurse", role = "uncurse", key = "SHIFT-G", asdf = "SHIFT-W", stay = true, what = "Remove Lesser Curse",
 		SHOW, "/cast " .. FRIEND .. " {475}" },
-	-- Shift + the thumb: what goes with Frost Nova (Cold Snap brings it back, Blast Wave throws them off you). Then
-	-- Counterspell, the stop, on F (the wand stands there until you learn it, then goes home to Z).
+	-- Counterspell sits beside the index finger on F (G with ASDF). Mouse 5 is too far to reach in a hurry.
 	{ name = "Cold Snap", key = "SHIFT-BUTTON4", asdf = "SHIFT-BUTTON4", stay = true, what = "Cold Snap",
 		SHOW, "/cast {12472}",
 		by = { arcane = { name = "Presence of Mind", what = "Presence of Mind", SHOW, "/cast {12043}" },
 			fire = { name = "Blast Wave", what = "Blast Wave", SHOW, "/cast {11113}" } } },
 	{ name = "Stop", role = "stop", key = "F", asdf = "G", what = "Counterspell",
 		SHOW, "/cast {2139}" },
-	-- The number row: your wall (Frost's Ice Block; Arcane and Fire have none, so their big cooldown), and what you
-	-- conjure between fights, water first. (What you press when it goes wrong is where it always is.)
+	-- Arcane and Fire have no Ice Block, so their big cooldown takes the wall's key.
 	{ name = "Wall", role = "wall", key = "4", asdf = "4", spare = "MULTIACTIONBAR4BUTTON4", stay = true, what = "Ice Block",
 		SHOW, "/cast {11958}",
 		by = { arcane = { name = "Arcane Power", what = "Arcane Power", SHOW, "/cast {12042}" },
@@ -123,13 +106,10 @@ local JOBS = {
 	{ name = "Food", key = "SHIFT-D", asdf = "SHIFT-D", stay = true, what = "Conjure Food",
 		SHOW, "/cast {587}" },
 }
--- With Shift on the bottom row: what your bags hold, the best of it you can use.
-Shy.Keys.People(JOBS)   -- (Shift + 1 and 2: what your people alone can do)
+Shy.Keys.People(JOBS)   -- racials, on Shift + 1 and 2
 Shy.Keys.Carried(JOBS, { drink = true, stone = true, potion = Shy.Keys.MANA })
 
--- What you press now and then, on Shift + 6 to = (the first free, kept from then on), the most used first: your
--- side's capitals (each named for the city), Slow Fall, the wards against a caster's school (Frost Warding makes
--- Frost Ward reflect too), and the Alliance's Dalaran at 50. A key only one side has stands for that side alone.
+-- Shift + 6 to =, most used first. Sided jobs pick the spell by race, so each side gets its own cities.
 local SIDES = { alliance = { 1, 3, 4, 7, 95 }, horde = { 2, 5, 6, 8, 96 } }
 local function Sided(what, alliance, horde)
 	local race = {}
@@ -156,7 +136,7 @@ for _, job in ipairs({
 	Both({ name = "Frost Ward", spells = { 28609, 10177, 8462, 8461, 6143 } }),
 	Both({ name = "Fire Ward", spells = { 10225, 10223, 8458, 8457, 543 } }),
 	Sided("Teleport: Dalaran", { name = "Dalaran", what = "Teleport: Dalaran", spells = { 1297659 } }),
-	-- Last, as there is room: the portals you open for others, your side's three (6 to = once Shift's are full).
+	-- Portals come last. They spill onto 6 to = once the Shift keys are full.
 	Sided("A portal to your side's first capital", { name = "Stormwind Portal", what = "Portal: Stormwind", spells = { 10059 } },
 		{ name = "Orgrimmar Portal", what = "Portal: Orgrimmar", spells = { 11417 } }),
 	Sided("A portal to your side's second capital", { name = "Ironforge Portal", what = "Portal: Ironforge", spells = { 11416 } },
@@ -168,10 +148,9 @@ for _, job in ipairs({
 end
 K.JOBS = JOBS
 
--- How to play, by level and build: each step a job (the key it is on and what it casts then), in the order you
--- press them when they're ready; single is one enemy, cleave two to four close together. Up to 20 every mage
--- fights alike; from 20 the plain brackets are Frost's, and Arcane, Fire and Frost AoE have their own (Frost PvP
--- from 50). Blizzard breaks Frost Nova, so it waits for the freeze to end.
+-- How to play by level and build. Each step names a job above, in the order you press them. single is one enemy,
+-- cleave two to four close together. From 20 the plain brackets are Frost's.
+-- Blizzard breaks Frost Nova, so it waits for the freeze to end.
 local PLAY = {
 	{ from = 1, tip = "Open with your bolt from as far off as you can, finish with Fire Blast, and shoot your wand to save mana.",
 		single = { { "Bolt", "to open" }, { "Fire Blast", "to finish it" }, { "Filler", "mana to spare" },
@@ -184,8 +163,8 @@ local PLAY = {
 		cleave = { { "Polymorph", "on the extra one" }, { "Frost Nova", "when they reach you" }, { "Area", "while they're frozen" },
 			{ "Bolt", "once you step back" }, { "Fire Blast", "to finish one" } } },
 
-	-- Frost (and any mage with no build picked): freeze them, lance them, step back and bolt. Ice Lance and Fire
-	-- Blast share a cooldown: Ice Lance for the frozen one, Fire Blast for one that isn't.
+	-- Frost, and any mage with no build. Ice Lance and Fire Blast share a cooldown.
+	-- Lance the frozen one, Blast the rest.
 	{ from = 20, tip = "Bolt from range, Frost Nova when they close, Ice Lance the frozen one, and Blink away if it gets close again.",
 		single = { { "Bolt", "to open" }, { "Frost Nova", "when it reaches you" }, { "Filler", "while it's frozen" },
 			{ "Fire Blast", "if it isn't frozen" }, { "Stop", "when it casts" }, { "Blink", "to get away" },
@@ -224,8 +203,7 @@ local PLAY = {
 			{ "Blizzard", "as the freeze ends" }, { "Area", "as they break free" }, { "Cold Snap", "for a second Nova" },
 			{ "Explosion", "if they're on you" }, { "Blink", "to get away" }, { "Wall", "if it goes badly" } } },
 
-	-- Arcane: Arcane Blast builds up, Arcane Wrath and free Missiles spend it; mana is the whole game.
-	{ from = 20, build = "arcane", tip = "Arcane Blast two or three times, then spend it. Stop before your mana runs dry, and Polymorph the extra one.",
+	{ from = 20, build = "arcane", tip = "Arcane Blast two or three times, then spend the build-up. Polymorph the extra one and don't run out of mana.",
 		single = { { "Bolt", "two or three times" }, { "Filler", "to spend the build-up" },
 			{ "Fire Blast", "to finish it" }, { "Frost Nova", "when it reaches you" }, { "Shield", "if it's hitting you" },
 			{ "Blink", "to get away" }, { "Stop", "when it casts" }, { "Evocation", "out of mana" }, { "Wand", "to save mana" } },
@@ -261,14 +239,13 @@ local PLAY = {
 			{ "Cone", "as they break free" }, { "Arcane Power", "for a big pull" }, { "Flamestrike", "as they come in" },
 			{ "Blink", "to get away" } } },
 
-	-- Fire: Pyroblast from range, Fire Blast to speed up the next one, and from 40 Frostfire Bolt, its one slow.
 	{ from = 20, build = "fire", tip = "Open with Pyroblast from far off, then Fireball. Each Fire Blast that hits makes your next Pyroblast quicker.",
 		single = { { "Filler", "to open" }, { "Fire Blast", "when it's ready" }, { "Bolt" },
 			{ "Scorch", "to finish it" }, { "Frost Nova", "when it reaches you" }, { "Shield", "if it's hitting you" },
 			{ "Blink", "to get away" }, { "Stop", "when it casts" }, { "Evocation", "out of mana" }, { "Wand", "to save mana" } },
 		cleave = { { "Polymorph", "on the extra one" }, { "Flamestrike", "as they come in" }, { "Frost Nova", "when they reach you" },
 			{ "Area", "while they're frozen" }, { "Blink", "to get away" } } },
-	{ from = 30, build = "fire", tip = "Blast Wave throws back and slows everything around you. Your answer when two of them reach you.",
+	{ from = 30, build = "fire", tip = "Blast Wave throws back and slows everything around you. Use it when two of them reach you.",
 		single = { { "Filler", "to open" }, { "Fire Blast", "when it's ready" }, { "Bolt" },
 			{ "Scorch", "to finish it" }, { "Frost Nova", "when it reaches you" }, { "Blast Wave", "if it's on you" },
 			{ "Shield", "if it's hitting you" }, { "Blink", "to get away" }, { "Stop", "when it casts" },
@@ -294,14 +271,13 @@ local PLAY = {
 			{ "Area", "while they're held" }, { "Combustion", "for a big pull" }, { "Polymorph", "on the extra one" },
 			{ "Blink", "to get away" } } },
 
-	-- Frost AoE: gather a pack, freeze it and bring Blizzard down on it as the freeze ends.
 	{ from = 20, build = "frostaoe", tip = "Gather a few and Frost Nova them. Step back and start Blizzard as the freeze ends, or it breaks them out.",
 		single = { { "Bolt", "to open" }, { "Frost Nova", "when it reaches you" }, { "Fire Blast", "to finish it" },
 			{ "Filler", "mana to spare" }, { "Shield", "if it's hitting you" }, { "Blink", "to get away" },
 			{ "Stop", "when it casts" }, { "Evocation", "out of mana" }, { "Wand", "to save mana" } },
 		cleave = { { "Bolt", "to pull them" }, { "Frost Nova", "when they reach you" }, { "Blizzard", "as the freeze ends" },
 			{ "Area", "if they're on you" }, { "Blink", "to get away" }, { "Polymorph", "on one that stays back" } } },
-	-- (Cone of Cold is on Q from here: the build's second sweep, every pull)
+	-- Filler is Cone of Cold for this build from here.
 	{ from = 26, build = "frostaoe", tip = "Cone of Cold is your second sweep. Nova them, Blizzard, then Cone as they break free.",
 		single = { { "Bolt", "to open" }, { "Frost Nova", "when it reaches you" }, { "Filler", "as it breaks free" },
 			{ "Fire Blast", "to finish it" }, { "Shield", "if it's hitting you" }, { "Blink", "to get away" },
@@ -325,7 +301,7 @@ local PLAY = {
 			{ "Blizzard", "as the freeze ends" }, { "Filler", "as they break free" }, { "Area", "if they're on you" },
 			{ "Flamestrike", "as they bunch up" }, { "Cold Snap", "for a second Nova" }, { "Blink", "to get away" },
 			{ "Wall", "if it goes badly" }, { "Polymorph", "on one that stays back" } } },
-	{ from = 50, build = "frostaoe", tip = "Big pulls are your way now. Barrier, gather, Nova, Blizzard, and Flamestrike as they bunch up.",
+	{ from = 50, build = "frostaoe", tip = "Go for big pulls now. Barrier, gather, Nova, Blizzard, and Flamestrike as they bunch up.",
 		single = { { "Shield", "before the pull" }, { "Bolt", "to open" }, { "Frost Nova", "when it reaches you" },
 			{ "Ice Lance", "while it's frozen" }, { "Filler", "as it breaks free" }, { "Fire Blast", "if it isn't frozen" },
 			{ "Blink", "to get away" }, { "Stop", "when it casts" }, { "Mana Gem", "low on mana" }, { "Evocation", "gem spent, still low" } },
@@ -334,7 +310,6 @@ local PLAY = {
 			{ "Area", "if they're on you" }, { "Cold Snap", "for a second Nova" }, { "Blink", "to get away" },
 			{ "Wall", "if it goes badly" }, { "Polymorph", "on one that stays back" } } },
 
-	-- Frost PvP: Frost's way, and from Missile Barrage your bolts free up Arcane Missiles.
 	{ from = 50, build = "frostpvp", tip = "Keep them slowed and frozen. When Arcane Missiles come free, cast them at once.",
 		single = { { "Shield", "before the pull" }, { "Bolt", "to open" }, { "Frost Nova", "when it reaches you" },
 			{ "Filler", "while it's frozen" }, { "Missiles", "when they come free" }, { "Area", "to finish it" },
@@ -348,7 +323,7 @@ local PLAY = {
 K.PLAY = PLAY
 
 local OPTS = {
-	knows = 133,                             -- Fireball: a mage's from level 1
+	knows = 133,                             -- Fireball, which every mage has from level 1
 	build = Shy.Keys.Build,
 	play = PLAY,
 }
@@ -368,10 +343,9 @@ function K.Run(typed)
 end
 
 function K.List()
-	return Shy.Keys.List(JOBS, OPTS, T) .. "\n\nThe mana gem's key uses the gem you carry and conjures one when you carry none."
+	return Shy.Keys.List(JOBS, OPTS, T) .. "\n\nYour mana gem key uses the gem you carry. It conjures one when you have none."
 end
 
--- From login on, a job comes to its key when you learn it, the bags' keys follow the bags and the layout your build.
 function ns.SetupKeys()
 	Shy.Keys.Watch(T, JOBS, OPTS)
 end

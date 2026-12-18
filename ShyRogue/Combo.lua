@@ -1,7 +1,6 @@
--- Combo points: angled blades in their slot, as the unit frames and the nameplates show them, with a pulsing halo at
--- full while it stands alone. Lit blades use Shy.Theme.Combo (gold to crimson), not the accent: a rogue's class color
--- is the energy bar's yellow.
--- Docked by ShyDock (Shy.HUD's `docked` callback), the box becomes a slot of five leaning blades instead.
+-- Combo points: angled blades in a slot, with a pulsing halo at full while it isn't docked. Lit blades use
+-- Shy.Theme.Combo, not the accent, because a rogue's class color is the energy bar's yellow.
+-- ShyDock docks it through Shy.HUD's `docked` callback.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -10,9 +9,9 @@ local Steel = Shy.Skin.colors
 
 local MEDIA = "Interface\\AddOns\\ShyRogue\\Media\\"
 local HALO = { wide = 40, tall = 34 }   -- how far the halo at full reaches past the slot
--- Docked geometry; the numbers must match the Dock* art. The slot is w x h with its texture `slot` past it;
--- `count` blades, each `body` x `tall`, leaning `lean` of their height, `gap` apart, the first at (x, y);
--- blade textures reach `margin` past the blade, the glow `glow`.
+-- Docked geometry. The numbers must match the Dock* art. The slot is w x h, and its texture reaches `slot` past it.
+-- There are `count` blades, each `body` x `tall`, leaning `lean` of their height, `gap` apart, the first at (x, y).
+-- Blade textures reach `margin` past the blade, and the glow reaches `glow`.
 local DOCK = {
 	w = 112, h = 14, slot = 4,
 	count = 5, body = 16, tall = 8, lean = 5 / 7, gap = 3,
@@ -45,8 +44,6 @@ local function Size()
 	halo:SetSize(box:GetWidth() + HALO.wide, box:GetHeight() + HALO.tall)
 end
 
--- (The blades are the box's only make, docked or standing alone: the same angled blades as the frames' and the
--- nameplates', never round pips. Built by BuildBlades; this sizes the box for them.)
 local function Build()
 	Size()
 end
@@ -60,8 +57,7 @@ local function Art(layer, sublevel, file)
 	return t
 end
 
--- Each blade is a well, shadow, glow, fill and flash. The slot art fits DOCK.count blades;
--- any other maximum stretches the blades to fill the same width, keeping the gap.
+-- The slot art fits DOCK.count blades. Any other maximum stretches the blades to the same width and keeps the gap.
 local function BuildBlades()
 	local D = DOCK
 	if not row then
@@ -129,8 +125,7 @@ local function Paint()
 	end
 end
 
--- The light: a breath at full, a flash on each point that arrives, a pip that pops. It runs only while one of
--- them does (Wake starts it); with nothing to light the box costs nothing a frame.
+-- Runs only while something animates. Wake starts it, so an idle box costs nothing a frame.
 local function Animate(self, dt)
 	local full = points >= maxPoints and maxPoints > 0
 	local t = GetTime()
@@ -144,7 +139,7 @@ local function Animate(self, dt)
 				b.flash:SetAlpha(b.flashing and b.flashing / GAIN or 0)
 				busy = true
 			end
-			-- Short of full the glow stands as Paint left it; only a full row breathes.
+			-- Short of full the glow stays as Paint left it. Only a full row breathes.
 			if full and i <= points then b.glow:SetAlpha(breath) end
 		end
 		return busy
@@ -190,7 +185,7 @@ local function Update()
 			if blades[i] then blades[i].flashing = GAIN end
 		end
 	end
-	-- Your energy moving is a power event too, many a second: the blades are painted only when they change.
+	-- Energy changes fire this event many times a second. Only repaint when the count changes.
 	local changed = rebuilt or count ~= points
 	points = count
 	if changed then
@@ -200,9 +195,8 @@ local function Update()
 	Shy.HUD.Update(box)
 end
 
--- Its home while no layout of ours docks it: over the game's bottom bars, in their middle, `seam` over the highest of
--- them, as the game or your layout stands them (any look, the game's own too). A place you gave it wins (Shy.HUD).
--- (settle: seconds for the game to have laid its bars out after what moved them; least: a move any smaller isn't made)
+-- Its home while it isn't docked: centered `seam` above the highest of the game's bottom bars. A place you gave it
+-- wins (Shy.HUD). settle is seconds for the game to lay its bars out. least is the smallest move worth making.
 local HOME = { seam = 6, bars = { "bar1", "bar2", "bar3" }, least = 0.5, settle = 0.3 }
 local function BarsTop()
 	local top
@@ -231,10 +225,8 @@ local function Rehome()
 	if point then Shy.HUD.SetHome(box, point) end
 end
 ns.ComboRehome = Rehome
-function ns.ComboBlades() return blades end   -- (for whoever looks at the box: its tests)
+function ns.ComboBlades() return blades end   -- for tests
 
--- Docked in the cockpit or standing alone, the slot and its blades, no panel: one make wherever it stands. Alone it
--- keeps its halo at full.
 local function SetDocked(on)
 	docked = on and true or false
 	halo:SetShown(not docked)
@@ -269,7 +261,7 @@ function ns.SetupCombo()
 	halo:SetAlpha(0)
 
 	Build()
-	SetDocked(false)   -- (the blades in their slot from the start; ShyDock docks it when a layout of ours is in use)
+	SetDocked(false)
 	Paint()   -- Update() skips painting when the first count is secret
 
 	Wake()
@@ -289,7 +281,7 @@ function ns.SetupCombo()
 	table.insert(ns.refreshers, Update)
 	Update()
 
-	-- The bars laid out again (a layout put on, Edit Mode, the screen's size, the console's): its home with them.
+	-- These events lay the bars out again, so the home moves with them.
 	local homes = CreateFrame("Frame")
 	for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
 		homes:RegisterEvent(event)

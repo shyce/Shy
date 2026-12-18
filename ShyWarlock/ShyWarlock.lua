@@ -1,4 +1,4 @@
--- ShyWarlock: a warlock's keys laid out once for every level (Keys.lua). Loaded for your class alone.
+-- ShyWarlock: a warlock's keys laid out for every level (Keys.lua). Loads only for warlocks.
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyWarlock\\Media\\"
@@ -9,11 +9,9 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyWarlock",
 	smallIcon = MEDIA .. "ShyWarlockSmall",
 	savedVariables = "ShyWarlockDB",
-	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- the macros made for your keys are no setting: a reset keeps them yours
+	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- not settings, so a reset keeps your key macros
 	defaults = {},
 })
 ns.T = T
 
 ns.isWarlock = select(2, UnitClass("player")) == "WARLOCK"
-
--- (Your keys come with ShyKeys, whenever it's on: Keys.lua.)

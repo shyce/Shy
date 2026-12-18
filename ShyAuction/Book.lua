@@ -1,15 +1,11 @@
--- The price book, by market. Each sighting of an item (a whole scan, or a search) gives its lowest buyout each, how
--- many are listed, in how many listings, and its going price: the price at which the cheapest K.GOING of what is
--- listed is gone, so one cheap or bait listing doesn't make it. Each day's price is the middle of that day's going
--- prices (entry.d, the last K.DAYS days), and the market is those days together: the recent ones count most (a day
--- K.HALF days old counts half), a day with more sightings more, and with three days or more, a day far off the rest
--- (K.FAR) is left out. So a scan the same day steadies today's price, and a scan on another day steadies the market.
--- Forever has no realms: one auction house serves a region, a ruleset and a side (Alliance, Horde, or a goblin house's
--- Neutral), so that is the key ("US-PvP-Alliance"); the realm's name is only a shard's, and only its ruleset counts.
--- Your own sightings are kept (T.db.markets) and packed as you log out for the companion app to send in (T.db.share).
--- Other players' come in Data/Shared.lua (ns.shared[key] = { at, items = "item:unit:quantity:listings:at:market,..." }),
--- read the first time a price is asked: newer than yours, their listing stands for now, and their market counts as one
--- more sighting on its day.
+-- The price book, by market. A sighting (a scan or a search) gives the lowest buyout per unit, the quantity, the
+-- listings and the going price: the price at which the cheapest K.GOING of the quantity is gone, so a bait listing
+-- can't set it. A day's price is the median of its going prices. The market price weighs the last K.DAYS days, recent
+-- and busy days most, and leaves out days far off the rest (K.FAR).
+-- A market is a region, a ruleset and a side ("US-PvP-Alliance"), since Forever has no realms. Only a shard's ruleset
+-- counts. Your sightings are saved (T.db.markets) and packed at logout for upload (T.db.share). Other players' come in
+-- Data/Shared.lua (ns.shared[key] = { at, items = "item:unit:quantity:listings:at:market,..." }), read on first ask.
+-- When theirs is newer, their listing is used and their market price counts as one more sighting on its day.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -19,35 +15,35 @@ local B = {}
 ns.Book = B
 
 local K = {
-	GOING = 0.15,        -- share of what is listed, cheapest first, whose last price is a sighting's going price
-	DAYS = 14,           -- days of going prices kept an item
-	SIGHTINGS = 9,       -- the newest day's last sightings kept, whose middle is its price
+	GOING = 0.15,        -- share of the listed quantity, cheapest first, whose last price is a sighting's going price
+	DAYS = 14,           -- days of going prices kept per item
+	SIGHTINGS = 9,       -- sightings kept for the newest day. Their median is its price
 	HALF = 3,            -- days: a day this old counts half as much as today
-	FAR = 2,             -- a day's price this many times over or under the middle of the days is left out (3 days on)
-	DAY = 86400,         -- seconds in a day
-	FORGET = 60 * 86400, -- seconds: your own sightings older than this are let go at login
-	SEND = 14 * 86400,   -- ... and only those newer than this are packed to send in
-	VIEWS = 2000,        -- items whose price answer is kept
-	PACKED = "2",        -- the packing's version, first in what is sent
+	FAR = 2,             -- a day priced this many times over or under the median of the days is left out (from 3 days)
+	DAY = 86400,
+	FORGET = 60 * 86400, -- seconds: your own sightings older than this are dropped at login
+	SEND = 14 * 86400,   -- ... and only those newer than this are packed to upload
+	VIEWS = 2000,        -- items whose price answer is cached
+	PACKED = "2",        -- the packing format's version, first in what is uploaded
 }
 B.K = K
 
-local side                   -- the side of the auction house open now (nil: your own faction's)
+local side                   -- the side of the auction house open now (nil means your own faction's)
 local shared, sharedKey      -- other players' prices on that market: [item] = { u, q, n, at, m }
--- T:Price's answers, kept until their item is seen again, or the book changes as a whole (whole). stamp goes up with
--- any change; touched: the items seen since the deals were last read.
+-- T:Price's answers, cached until their item is seen again or the whole book changes (whole). stamp goes up with any
+-- change. touched holds the items seen since the deals were last read.
 local views, stamp, whole, touched = {}, 0, 0, {}
-local made = 0   -- answers made since views were last let go
--- Each item's own stamp (B.ItemStamp): the book's when it was last seen (at), past `epoch`, which moves when the book
--- changes as a whole, the market changes, or so many items were seen that all are let go.
+local made = 0   -- answers cached since views was last cleared
+-- Each item's own stamp (B.ItemStamp): the book's stamp when the item was last seen (at), plus `epoch`. The epoch moves
+-- when the whole book changes, the market changes, or so many items were seen that all are cleared.
 local moved = { at = {}, n = 0, epoch = 0 }
 
--- Your ruleset (Shy.Ruleset): Hardcore by the game's rules, else as your shard's name says it ("... Realm 4 PvP").
+-- Your ruleset (Shy.Ruleset). Hardcore by the game's rules, otherwise what your shard's name says ("... Realm 4 PvP").
 function B.Ruleset()
 	return Shy.Ruleset() or "Normal"
 end
 
--- The market you trade in now: region, ruleset and the side of the auction house open (your faction's while none is).
+-- The market you trade in now: region, ruleset and the side of the open auction house (your faction's when none is).
 function B.Key()
 	local region = GetCurrentRegionName()
 	local s = side or UnitFactionGroup("player")
@@ -55,13 +51,13 @@ function B.Key()
 	return region .. "-" .. B.Ruleset() .. "-" .. s
 end
 
--- The share of a sale the auction house keeps on this market: a goblin's house 15%, a faction's 5%.
 function B.Cut()
 	local key = B.Key() or ""
 	return key:match("%-Neutral$") and 0.15 or 0.05
 end
 
--- The auction house opened is this auctioneer's side: a faction's, or a goblin's (Neutral). nil: none open.
+-- Sets the side from the auctioneer of the auction house just opened: a faction's, or Neutral for a goblin's.
+-- nil means none is open.
 function B.House(open, faction)
 	local was = B.Key()
 	if not open then side = nil
@@ -70,7 +66,7 @@ function B.House(open, faction)
 	if B.Key() ~= was then moved.epoch = moved.epoch + 1 end
 end
 
--- Your market's own record ({ at, asked, items }); made when asked to.
+-- Your market's own record ({ at, asked, items }). Created when make is set.
 local function Market(make)
 	local k = B.Key()
 	if not k then return nil end
@@ -83,7 +79,6 @@ local function Market(make)
 end
 B.Market = Market
 
--- Other players' prices on your market, read once.
 local function Shared()
 	local k = B.Key()
 	if sharedKey == k and shared then return shared end
@@ -95,7 +90,7 @@ local function Shared()
 	return shared
 end
 
--- (Lists only worked over here and let go, kept between uses: the deals read every item in the book.)
+-- Scratch lists, reused since the deals read every item in the book.
 local sorting, sighted = {}, {}
 local scratch = { days = {}, prices = {}, counts = {} }
 
@@ -110,7 +105,7 @@ local function Middle(list)
 	return math.floor((sorted[n / 2] + sorted[n / 2 + 1]) / 2 + 0.5)
 end
 
--- item: the one item seen; nil: the book as a whole.
+-- item: the one item seen. nil means the whole book changed.
 local function Changed(item)
 	stamp = stamp + 1
 	if item then
@@ -135,21 +130,20 @@ local function Changed(item)
 	end
 end
 
--- How many times prices have changed: what others keep is good while this holds still.
+-- How many times prices have changed. Anything cached elsewhere is good while this stays the same.
 function B.Stamp() return stamp end
 
--- The same of one item's price: it moves only when that item is seen, or the book or the market changes as a whole.
+-- The same for one item's price. It moves only when that item is seen, or when the whole book or the market changes.
 function B.ItemStamp(item)
 	return moved.epoch * 4294967296 + (moved.at[item] or 0)
 end
 
 local function Today(at) return math.floor((at or time()) / K.DAY) end
 
--- A sighting's going price, from its listings (each a B.Listing, sorted here, cheapest first): the price at
--- which the cheapest K.GOING of what is listed is gone. nil: no listings.
--- A listing as one number, its price and how many packed together (B.Listing): a whole scan reads tens of thousands,
--- and a table each was most of its memory. Packed so, they sort by price as they are.
-B.PACK = 1048576   -- 2^20: the most a listing may hold, kept under it
+-- A sighting's going price from its listings (each a B.Listing, sorted here cheapest first), or nil with none.
+-- A listing packs its price and count into one number. A whole scan reads tens of thousands, and a table each took
+-- most of the memory. Packed this way they sort by price as they are.
+B.PACK = 1048576   -- 2^20: a listing's count is kept under this
 function B.Listing(unit, count)
 	return unit * B.PACK + math.min(count, B.PACK - 1)
 end
@@ -167,9 +161,9 @@ function B.Going(listings)
 	return math.floor(listings[n] / pack)
 end
 
--- An item's days, oldest first, only the last K.DAYS: four lists (the day, its price, how many sightings it had, the
--- sightings kept). Written "day:sightings:price,...": the newest day keeps its last few sightings ("p/p/p") and its
--- price is their middle; an older day keeps only that middle.
+-- An item's days, oldest first, only the last K.DAYS. Returns four lists: the day, its price, its sighting count, and
+-- the sightings kept. Stored as "day:sightings:price,...". The newest day keeps its last few sightings ("p/p/p") and
+-- its price is their median. An older day keeps only that median.
 local function Days(d, today)
 	local days, prices, counts, kept = {}, {}, {}, {}
 	for written, count, list in (d or ""):gmatch("(%d+):(%d+):([%d/]+)") do
@@ -184,7 +178,6 @@ local function Days(d, today)
 	return days, prices, counts, kept
 end
 
--- One more sighting at `price` on `day`: among that day's, or a day of its own in its place.
 local function Add(days, prices, counts, kept, day, price)
 	for i = #days, 1, -1 do
 		if days[i] == day then
@@ -207,7 +200,7 @@ local function Add(days, prices, counts, kept, day, price)
 	table.insert(kept, 1, { price })
 end
 
--- (Written with %.0f: copper past what %d holds stays whole.)
+-- Written with %.0f so copper beyond what %d holds stays whole.
 local function Join(days, prices, counts, kept)
 	local parts, n = {}, #days
 	for i = 1, n do
@@ -224,22 +217,18 @@ local function Join(days, prices, counts, kept)
 	return table.concat(parts, ",")
 end
 
--- The days with one more sighting, written as Days, Add and Join would write them, by changing only their end: a
--- sighting on the newest day joins it, one on a later day closes it to its middle and opens its own, and days that
--- fell out of the window go from the front. nil: anything else (an earlier day, writing not of this shape), for the
--- whole way. (A scan notes every item: read and written whole, a book of thousands holds the game a moment.)
+-- Adds one sighting by changing only the end of the stored days, since reading and writing every item whole during a
+-- scan stalls the game. The result matches Days, Add and Join. Returns nil for an earlier day or another shape.
 local function Appended(d, today, price)
 	if not d then return nil end
-	-- The newest day (after the last comma) and the days before it (from `from` to the comma, kept as written).
 	local cut = d:find(",[^,]*$")
 	local written, count, list = d:match("^(%d+):(%d+):([%d/]+)$", cut and cut + 1 or 1)
 	local day = tonumber(written)
 	if not day or day > today or day <= today - K.DAYS then return nil end
-	-- Written as Join writes: the days before the newest one price each (nothing but digits, colons and commas in
-	-- them), and no number led by a nought.
+	-- Must be in Join's format: the days before the newest have one price each (only digits, colons and commas), and no
+	-- number has a leading zero.
 	local odd = d:find("[^%d:,]")
 	if (cut and odd and odd < cut) or d:find("%f[%d]0%d") then return nil end
-	-- Days out of the window, oldest first.
 	local from = 1
 	while cut and from < cut do
 		local first = tonumber(d:match("^(%d+):%d+:%d+,", from))
@@ -263,10 +252,9 @@ local function Appended(d, today, price)
 	return head ~= "" and (head .. "," .. tail) or tail
 end
 
--- Days' days, prices and sightings, without the sightings kept: an older day's one price is its middle as it is.
--- Written into the lists given (wiped first), else new ones.
--- (Read straight from the digits as Join writes them: the deals read every item in the book, and a piece of text cut
--- out of each is what they made most of. nil: written some other way, for the patterns below.)
+-- The days, prices and sighting counts, without the kept sightings, into the lists given (wiped first) or new ones.
+-- Parsed straight from the digits, since cutting a string per item made most of the deals' garbage. Returns nil for
+-- any format other than Join's, which the patterns below handle.
 local byte = string.byte
 local function Digits(d, i)
 	local b = byte(d, i)
@@ -347,7 +335,6 @@ local function Prices(d, today, days, prices, counts)
 	return days, prices, counts
 end
 
--- The market from the days: recent days and days seen more often count most; a day far off the rest is left out.
 local function Worth(days, prices, counts, today)
 	local n = #days
 	if n == 0 then return nil end
@@ -367,8 +354,8 @@ local function Worth(days, prices, counts, today)
 	return math.floor(sum / weight + 0.5)
 end
 
--- One sighting of an item: its lowest unit price (nil: nobody lists one), how many, in how many listings, its going
--- price (the lowest unless told), when.
+-- Records one sighting of an item: its lowest unit price (nil if nobody lists one), the quantity, the number of
+-- listings, its going price (the lowest unless given), and when.
 local function Note(items, item, unit, quantity, listings, going, at)
 	local entry = items[item]
 	if not entry then
@@ -391,7 +378,7 @@ local function Note(items, item, unit, quantity, listings, going, at)
 	entry.at = at
 end
 
-local gained = 0   -- items that came to have a price since the book was last changed as a whole
+local gained = 0   -- items that got a price since the whole book last changed
 function B.Seen(item, unit, quantity, listings, going)
 	local market = Market(true)
 	if not market then return end
@@ -402,7 +389,7 @@ function B.Seen(item, unit, quantity, listings, going)
 	ns.Fire("price", item)
 end
 
--- When the whole auction house was last scanned on your market, by you or anyone whose prices came.
+-- When the whole auction house was last scanned on your market, by you or by anyone whose prices came in.
 function B.ScannedAt()
 	local market = Market()
 	local own = market and market.at
@@ -412,15 +399,15 @@ function B.ScannedAt()
 	return own or theirs
 end
 
--- An entry's market and how many of your own days it is from, worked out again only when its days, the day or the
--- other player's sighting folded in change (prices change a search at a time; the rest stand).
+-- An entry's market price and how many of your own days it comes from. Worked out again only when its days, the date,
+-- or the other player's sighting folded in change.
 local worked = setmetatable({}, { __mode = "k" })
--- keep false: worked out and not kept (the deals weigh every item; only those asked for are kept).
+-- keep false: worked out but not cached (the deals weigh every item, and only the ones asked for are cached).
 local function Worked(own, newer, today, keep)
 	local w = worked[own]
 	local at = newer and newer.at or 0
 	if w and w.d == own.d and w.today == today and w.at == at then return w.market, w.days end
-	-- (After a scan every item is read again here, for the deals: the sightings kept only when another's is added.)
+	-- After a scan the deals read every item here. The sightings are kept only when another's is added.
 	local days, prices, counts, kept
 	if newer and newer.m then
 		days, prices, counts, kept = Days(own.d, today)
@@ -439,11 +426,10 @@ local function Worked(own, newer, today, keep)
 	return market, mine
 end
 
--- A whole scan: results[item] = { u, q, n, p (going) }. Whatever the book had that the scan didn't find is listed by
--- nobody now. Noted a few hundred items a frame (Scan.lua): B.Scanning(results, at) begins it on the market open now
--- (nil: none), and B.Noting(job, started, budget) notes on until `budget` ms past `started` (none: to the end),
--- giving the count of items once every one is in. Each item's market is worked out as it is noted, so the deals,
--- which read every item after a scan, find them ready.
+-- A whole scan: results[item] = { u, q, n, p (going) }. Items the scan didn't find have no listings now.
+-- B.Scanning(results, at) starts it on the open market (nil if none). B.Noting(job, started, budget) carries on until
+-- `budget` ms past `started` (no budget: to the end) and returns the item count once all are in. Market prices are
+-- worked out as items are noted, so the deals find them ready.
 function B.Scanning(results, at)
 	local market = Market(true)
 	if not market then return nil end
@@ -469,7 +455,7 @@ function B.Noting(job, started, budget)
 	return job.count
 end
 
--- A whole scan into the book at once.
+-- Puts a whole scan into the book at once.
 function B.Scanned(results, at)
 	local job = B.Scanning(results, at)
 	return job and B.Noting(job) or 0
@@ -484,7 +470,6 @@ function B.Price(item)
 	local their = Shared()[item]
 	local price
 	if own and own.u then
-		-- Theirs newer: their listing for now, their market one more sighting on its day.
 		local newer = their and their.at > (own.at or 0) and their or nil
 		local worth, days = Worked(own, newer, today)
 		local now = newer or own
@@ -496,7 +481,7 @@ function B.Price(item)
 	if view then
 		view.key, view.today, view.price = key, today, price
 	else
-		-- (Answers kept for so many items at most: past that all are let go, and asked again as they are wanted.)
+		-- At most K.VIEWS answers are cached. Past that all are cleared.
 		made = made + 1
 		if made > K.VIEWS then
 			wipe(views)
@@ -507,7 +492,7 @@ function B.Price(item)
 	return price
 end
 
--- What a price is from, in a few words: "6 days of scans", "one day of scans", "other players' scans".
+-- What a price comes from, in a few words: "6 days of scans", "one day of scans", "other players' scans".
 function B.Basis(price)
 	if not price then return nil end
 	local days = price.days or 0
@@ -516,8 +501,8 @@ function B.Basis(price)
 	return ("%d days of scans"):format(days)
 end
 
--- An item's going price day by day on your market (each day's middle), oldest first, or nil. Read again only when its
--- days or the day change: a list draws one a row. Read it, don't change it.
+-- An item's going price day by day on your market (each day's median), oldest first, or nil. Read again only when its
+-- days or the date change, since a list draws one per row. Read it, don't change it.
 local histories = setmetatable({}, { __mode = "k" })   -- entry -> { d, u, q, today, prices, trend }
 function B.History(item)
 	local market = Market()
@@ -539,7 +524,7 @@ local function NearPrice(a, b)
 	return math.abs(a - b) <= math.max(1, math.max(a, b) * 0.012)
 end
 
--- Zero-allocation reader of every past day's middle plus balanced intra-day turning points on the newest day.
+-- Reads each past day's median and the newest day's turns into `out`, making no tables. Returns the count, or nil.
 local function ReadTrend(d, today, out)
 	wipe(out)
 	if not d or d == "" then return 0 end
@@ -563,7 +548,7 @@ local function ReadTrend(d, today, out)
 			local sn = #seen
 			if isLast then
 				if n == 0 then
-					-- Single-day history: keep distinct consecutive intra-day sightings (or 2 flat endpoints).
+					-- One day only: keeps each change in price, or both ends when it stayed flat.
 					for j = 1, sn do
 						if n == 0 or seen[j] ~= out[n] then
 							n = n + 1
@@ -575,7 +560,7 @@ local function ReadTrend(d, today, out)
 						out[2] = seen[sn]
 					end
 				elseif n == 1 and sn >= 2 then
-					-- Two-day history: include today's opening/extremum only when distinct so today doesn't squash day 1.
+					-- Two days: today's first and extreme prices count only when they differ, so day one stays clear.
 					local firstP, lastP = seen[1], seen[sn]
 					local minP, maxP, minJ, maxJ = firstP, firstP, 1, 1
 					for j = 2, sn do
@@ -596,7 +581,7 @@ local function ReadTrend(d, today, out)
 					n = n + 1
 					out[n] = lastP
 				else
-					-- 3+ days: daily middle, plus latest intra-day move only if meaningfully different.
+					-- Three days or more: the day's median, plus the latest price when it moved.
 					local midP = sn > 1 and Middle(seen) or seen[1]
 					n = n + 1
 					out[n] = midP
@@ -616,8 +601,8 @@ local function ReadTrend(d, today, out)
 	end
 end
 
--- Balanced trend points for row sparklines: every past day's going price, deduplicated intra-day turns on the newest
--- day, and the live lowest buyout when active and distinct. Zero per-frame table allocations.
+-- Points for a row's sparkline: each past day's going price, the newest day's turns, and the live lowest buyout when
+-- it differs. Makes no tables per frame.
 local trendView = {}
 function B.Trend(item, liveUnit)
 	local market = Market()
@@ -680,8 +665,7 @@ local function DayLabel(day, today, compact)
 	return compact and (ago .. "d") or (ago .. " days ago")
 end
 
--- Pooled dated price series for the picked item's inspector chart: cached across redraws so tab switches and refreshes
--- allocate zero tables when the picked item's data has not changed.
+-- The picked item's chart series, pooled and cached so redraws make no tables while its data stays the same.
 local seriesCache = { points = {}, pool = {}, result = {}, dedupP = {}, dedupJ = {}, cum = {} }
 local function SeriesPoint(idx)
 	local pt = seriesCache.pool[idx]
@@ -730,7 +714,7 @@ function B.Series(item, liveUnit)
 		wipe(dp)
 		wipe(dj)
 		if n == 1 then
-			-- Single-day chart: keep every price change today, or 2 endpoints if steady across multiple scans.
+			-- One day: keeps each change in price, or both ends when it stayed flat.
 			for j = 1, m do
 				local v = lastSeen[j]
 				if #dp == 0 or v ~= dp[#dp] then
@@ -744,8 +728,7 @@ function B.Series(item, liveUnit)
 				dp[2], dj[2] = lastSeen[m], m
 			end
 		else
-			-- Multi-day chart: collapse redundant/near-identical intra-day scans to at most 3 key turning points
-			-- (today's open, today's peak/trough if distinct, and today's latest) so dots never clump.
+			-- Several days: today's scans become at most three points (first, peak or trough, latest).
 			local firstP, lastP = lastSeen[1], lastSeen[m]
 			local minP, maxP, minJ, maxJ = firstP, firstP, 1, 1
 			for j = 2, m do
@@ -808,8 +791,8 @@ function B.Series(item, liveUnit)
 		points[used] = pt
 	end
 
-	-- Sub-linear gap compression: consecutive daily scans space evenly, multi-day gaps read wider without ever
-	-- squashing intra-day or recent observations into a cramped corner.
+	-- Gaps are compressed: daily scans space evenly, and longer gaps read only a little wider, so recent points don't
+	-- get squashed into a corner.
 	local cum = seriesCache.cum
 	cum[1] = 0
 	for idx = 2, used do
@@ -837,17 +820,15 @@ function B.Series(item, liveUnit)
 	return res
 end
 
--- What is listed under its market now on your market, the best first: { { item, unit, market, quantity, off } }
--- (off: the share under the market), at most `most`, none less than `least` under (0.1 unless told). Kept item by
--- item: a search weighs again only what it saw. The list and its deals are kept and written over: read them, don't
--- keep them.
-local deals = { set = {}, list = {} }   -- set: item -> its deal, of every item under its market by `least`
+-- What's listed under its market price on your market now, best first: { { item, unit, market, quantity, off } }
+-- (off: the share under market). At most `most`, none less than `least` under (0.1 by default). Kept per item, so a
+-- search only weighs again what it saw. The list and its deals are reused and overwritten. Read them, don't keep them.
+local deals = { set = {}, list = {} }   -- set: item -> its deal, for every item at least `least` under its market
 local function Better(a, b)
 	if a.off ~= b.off then return a.off > b.off end
 	return a.item < b.item
 end
--- (As B.Price says it, without keeping an answer for every item in the book: an item another's newer sighting
--- stands for is never a deal.)
+-- Like B.Price, without caching an answer for every item. An item with another player's newer sighting is never a deal.
 local function Weigh(market, item, least, today, theirs)
 	local set = deals.set
 	local entry = market.items[item]
@@ -899,7 +880,6 @@ function B.Deals(most, least)
 	return list
 end
 
--- How many items the book has a price for on your market.
 local counted = {}
 function B.Count()
 	local k = B.Key()
@@ -916,7 +896,7 @@ function B.Count()
 	return n
 end
 
--- Your own prices to send in: "2|item:unit:quantity:listings:at:going,..." (only numbers), newest of each.
+-- Your own prices to upload: "2|item:unit:quantity:listings:at:going,..." (numbers only), the newest of each.
 function B.Pack(k)
 	local market = T.db.markets[k]
 	if not market then return nil end
@@ -939,8 +919,8 @@ end
 
 B.Age = UI.Ago
 
--- At login: what is old is let go, and a book from before days were kept takes its last few prices' middle as the
--- day it was last seen. As you log out: your prices packed for the companion app.
+-- At login, old sightings are dropped. A book from before days were kept takes the median of its last prices as the
+-- day it was last seen. At logout, your prices are packed for the companion app.
 function B.Start()
 	local since = time() - K.FORGET
 	for _, market in pairs(T.db.markets) do

@@ -1,4 +1,4 @@
--- ShyMage: a mage's keys laid out once for every level (Keys.lua). Loaded for your class alone.
+-- ShyMage: a mage's keys laid out for every level (Keys.lua). Loads only for mages.
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyMage\\Media\\"
@@ -9,11 +9,9 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyMage",
 	smallIcon = MEDIA .. "ShyMageSmall",
 	savedVariables = "ShyMageDB",
-	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- the macros made for your keys are no setting: a reset keeps them yours
+	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- not settings, so a reset keeps your key macros
 	defaults = {},
 })
 ns.T = T
 
 ns.isMage = select(2, UnitClass("player")) == "MAGE"
-
--- (Your keys come with ShyKeys, whenever it's on: Keys.lua.)

@@ -1,5 +1,4 @@
--- Your build on the game's talent window (PlayerSpellsFrame.TalentsFrame) when you keep that window ("Game's talent
--- window" in the spells module): its paintings and its animations as made. Nothing of the game's is moved, sized or
+-- Your build on the talent window (PlayerSpellsFrame.TalentsFrame). Nothing of the game's is moved, sized or
 -- written on; our frames stand on its talent buttons.
 --   On the talents: your build's next talents numbered on pins at their corners (UI.NumberMark), the next one ringed,
 --     the ring breathing while you have a point to put in it.
@@ -9,7 +8,7 @@
 -- The build is ShyCore's (Shy.Build: the one you picked, else the one your talents fit), read against the tree the
 -- window shows, staged ranks and all. With more of your points outside it than it allows, nothing is numbered.
 -- ShyQuest's own pins stand aside while this is on (T.owns.talentMarks).
---   ns.TalentBuild.On(on)    from the spells module: on while the game's window is its own
+--   ns.TalentBuild.On(on)    from the spells module: on while the module is on
 
 local ADDON, ns = ...
 local UI, Skin, Theme = Shy.UI, Shy.Skin, Shy.Theme
@@ -143,6 +142,7 @@ local function Lay()
 	for _, ring in pairs(overs) do ring:Hide() end
 	local window = on and Window() or nil
 	plan = window and Planned(window) or nil
+	if ns.Talents and ns.Talents.RefreshGuide then ns.Talents.RefreshGuide() end
 	if not (plan and not plan.strayed) then return end
 	local n = 0
 	for node in pairs(plan.over) do

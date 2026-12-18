@@ -4,11 +4,10 @@
 --   1  junk: grey items with a price, and leftovers of finished or abandoned quests (value 0, listed first)
 --   2  plain materials: white, unbound trade goods, reagents and miscellaneous items
 --   3  outgrown gear: bound weapons and armor ShyGear rates worse or unusable (only with ShyGear)
--- Never listed: active quest items, anything without a vendor price, consumables, green or better that is not
+-- Never listed: active quest items, anything without a vendor price, consumables, green or better that isn't
 -- outgrown bound gear, unbound gear, ShyGear upgrades, containers with loot, T:Keep items, and anything in a
 -- special bag (dropping it frees no ordinary slot).
--- No slot carries a price, in any sort order: the game's tooltip has the sell price. While making room, the wing
--- beside the bags lists what can go with its price, and only the lit slots are shown.
+-- No slot shows a price. The game's tooltip has the sell price.
 --   Room.Free()               free, total ordinary slots
 --   Room.List()               everything that can go, cheapest first
 --   Room.Lit(bag, slot)       the entry while making room lights that slot; nil otherwise
@@ -50,7 +49,7 @@ local plain = {}           -- bag -> holds any item
 local sized = false        -- bag sizes are current
 local state                -- { need, why } while making room
 local keepers = {}         -- other addons' keep tests
-local told                 -- what held for every slot at the last refresh (making room, the order)
+local told                 -- the mode every slot was last drawn for ("room" while making room)
 local due = false
 local unread = 0           -- items whose price the client had not loaded at the last read
 
@@ -176,7 +175,7 @@ function Room.Free()
 	return free, total
 end
 
--- What can go is in this order: the tier, then the cheapest, then by bag and slot (a total order).
+-- Tier, then cheapest, then bag and slot, so the order is total.
 local function Before(a, b)
 	if a.tier ~= b.tier then return a.tier < b.tier end
 	if a.value ~= b.value then return a.value < b.value end
@@ -188,7 +187,7 @@ local sizes = {}           -- bag -> its slots at the last read
 local laters = {}          -- key -> true: a filled slot whose price was not loaded yet
 local dirty = {}           -- bag -> changed since the last read (BAG_UPDATE)
 
--- One slot as it stands: its price into `worth`, and its entry when it can go.
+-- Reads one slot as it is now. Puts its price into `worth`, and returns its entry if it can go.
 local function ReadSlot(bag, slot, worth)
 	local info = C_Container.GetContainerItemInfo(bag, slot)
 	if not (info and info.itemID) then return nil end
@@ -216,7 +215,6 @@ local function Ranked(found)
 	return where
 end
 
--- Every slot read again.
 local function Read()
 	local found, worth = {}, {}
 	local open = Count()
@@ -224,7 +222,7 @@ local function Read()
 	wipe(laters)
 	wipe(dirty)
 	unread = 0
-	-- Special bags are read for their prices only: nothing in them can go, and they are not room.
+	-- Special bags are read for their prices only. Nothing in them can go, and they don't count as room.
 	for bag = FIRST, EVERY do
 		local size = C_Container.GetContainerNumSlots(bag)
 		sizes[bag] = size
@@ -240,7 +238,7 @@ local function Read()
 	Tell(open, slots)
 end
 
--- Only the bags that changed (a loot, a sale) read again: their old entries go and their new ones are
+-- Only the bags that changed (a loot, a sale) are read again. Their old entries go and their new ones are
 -- merged into the kept order. Anything else (a bag of another kind or size) reads every slot.
 local function Partial()
 	local open = Count()
@@ -325,8 +323,8 @@ function Room.Lit(bag, slot)
 	return entry and entry.rank <= Shown() and entry or nil
 end
 
--- The price as last read, with no reading of the bags: nil before the first read.
--- 0 for a quest leftover, which no vendor buys but which can go.
+-- The price as last read, without reading the bags. Returns nil before the first read.
+-- Returns 0 for a quest leftover, which no vendor buys but which can go.
 local function Known(bag, slot)
 	if not at then return nil end
 	local key = Key(bag, slot)
@@ -345,14 +343,12 @@ function Room.Unread()
 	return unread
 end
 
--- Making room
-
 local function Visible()
 	return ns.Takeover ~= nil and (ns.Takeover.Visible()) == true
 end
 
 -- The slots lit while making room (bag * 1000 + slot -> its value), so only the slots that changed are drawn
--- again. `told` says whether room is being made; nil draws every slot.
+-- again. `told` says whether room is being made. nil draws every slot.
 local marked = {}
 
 local function Marked()
@@ -370,7 +366,7 @@ local function Follow()
 		return
 	end
 	local now = Marked()
-	-- A layout made before every price was loaded is made again once they are.
+	-- A layout made before every price loaded is made again once they have.
 	if ns.Order and unread == 0 then ns.Order.Priced() end
 	local head = state and "room" or ""
 	if head ~= told then
@@ -504,8 +500,6 @@ function T:Keep(test)
 	Soon()
 end
 
--- Events
-
 -- For /shy bags check: the free-slot count against a manual count, and hasNoValue against the sell price.
 function Room.Check()
 	local byHand, special = 0, 0
@@ -554,7 +548,7 @@ function Room.Init()
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:SetScript("OnEvent", function(_, event, bag)
 		if event == "BAG_UPDATE" then
-			-- That bag alone is read again when next asked (BAG_UPDATE_DELAYED does the rest).
+			-- Only that bag is read again when next asked (BAG_UPDATE_DELAYED does the rest).
 			if type(bag) == "number" then dirty[bag] = true else stale = true end
 			counted = false
 		elseif event == "BAG_UPDATE_DELAYED" then
@@ -568,7 +562,7 @@ function Room.Init()
 			sized, stale = false, true
 			Recount()
 		elseif event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" or event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
-			-- The wing's how-to line differs at a vendor, and its Drop key waits out a fight.
+			-- The wing's how-to line differs at a vendor, and its Drop key is off during combat.
 			if state and ns.Window and Visible() then ns.Window.Refresh() end
 		elseif event ~= "GET_ITEM_INFO_RECEIVED" or unread > 0 then
 			-- GET_ITEM_INFO_RECEIVED fires for any item, so it only counts while a price is missing.
@@ -579,6 +573,6 @@ function Room.Init()
 	Recount()
 end
 
-T:Command("room", "light the cheapest things you could drop or sell, or stop", function()
+T:Command("room", "highlight the cheapest things you could drop or sell, or stop", function()
 	Room.Toggle()
 end)

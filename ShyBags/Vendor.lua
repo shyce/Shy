@@ -34,7 +34,7 @@ local function SellJunk()
 	if T.db.sellReport then T:Print("sold junk for " .. UI.Money(value)) end
 	Shy:Fire("SHY_BAGS_SOLD", value)   -- copper
 end
--- (Asked for at a vendor too: a gamepad's menu, Pad.lua.)
+-- A gamepad's menu at a vendor calls these too, in Pad.lua.
 Vendor.Junk, Vendor.SellJunk = JunkValue, SellJunk
 
 local function Repair()
@@ -54,7 +54,7 @@ local function Repair()
 	end
 end
 
--- Once per profile: carry over the ShyTweaks settings these features came from.
+-- Runs once per profile. Carries over the ShyTweaks settings these features came from.
 local function Adopt()
 	if T.db.adoptedVendor then return end
 	T.db.adoptedVendor = true

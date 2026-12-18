@@ -1,14 +1,13 @@
 -- One slot: Shy.Slot art plus the marks from Marks.lua.
--- A live slot is a ContainerFrameItemButtonTemplate, so every click is Blizzard's secure handler. The bag it
--- reads is SetBagID's attribute, and its place is its ID. Both are set once, when the button is made for its
--- slot (Grid.lua seats a button per slot for good), and only out of a fight: setting either in one taints the
--- click, and the slot then refuses to pick up or use anything. A holder per bag is only where
--- the button is drawn. Blizzard's painters (Initialize, SetItemButtonCount, SetItemButtonQuality) write other
--- fields the click reads, so they are never called: icon, count, cooldown and marks are set on the regions
--- directly. A stored slot (another character, or a bank away from a banker) is a plain frame, drawn flat.
+-- A live slot is a ContainerFrameItemButtonTemplate, so every click goes through Blizzard's secure handler. Its
+-- bag (SetBagID) and slot (its ID) are set once, out of combat (Grid.lua seats a button per slot for good). Setting
+-- either in combat taints the click, and the slot then refuses to pick up or use anything. A holder per bag only
+-- sets where the button is drawn. Blizzard's painters (Initialize, SetItemButtonCount, SetItemButtonQuality) write
+-- other fields the click reads, so they're never called. Everything is set on the regions directly.
+-- A stored slot (another character, or a bank away from a banker) is a plain frame, drawn flat.
 --   Tile.Paint(tile)                             a live slot from the game; true when filled
 --   Tile.Show(tile, slotString, guid, source)    a stored slot
---   Tile.Grid(tile)                              the grid it was made for; nil for a button that is not ours
+--   Tile.Grid(tile)                              the grid it was made for; nil for a button that isn't ours
 --   Tile.Item(tile), Tile.Dimmed(tile)           what it shows; whether a search dims it
 
 local ADDON, ns = ...
@@ -25,13 +24,11 @@ Tile.GAP = Slot.GAP
 local tiles = setmetatable({}, { __mode = "k" })     -- tile -> its state
 local holders = setmetatable({}, { __mode = "k" })   -- grid -> { [bag] = its holder }
 
--- The bank's slots are gold: a polished bezel of it over a deep gold well, whatever the look (Tile.Gild).
+-- The bank's slots are gold in every look (Tile.Gild).
 local GOLD = { frame = Shy.UI.colors.alert, well = { 0.20, 0.14, 0.05 }, finish = "band" }
 Tile.GOLD = GOLD
 
--- The slot as it is worn: its wells as clear as the Background setting makes the window; a stored slot a print of
--- the hardware, but a gold one is the hardware itself. A special bag's slot has its kind's well (Tile.Well).
--- (One table for every slot: Set reads it and keeps nothing of it.)
+-- One table for every slot. Set reads it and keeps nothing.
 local dress = { glazed = true, bag = true }
 local function Dress(s)
 	dress.icon, dress.flat, dress.hover = s.icon, not s.live and not s.gold, s.live
@@ -41,9 +38,8 @@ local function Dress(s)
 	s.slot:Set(dress)
 end
 
--- A count given its text in the frame its slot is made in is laid out before the slot has a place, and the game
--- draws it only once that text changes (the same text again lays nothing out). The bank's slots are made as it
--- opens and filled at once, so a slot made now has its count set again on the next frame, once it stands.
+-- A count set while its slot is being made is laid out before the slot has a position. The game redraws it only
+-- when its text changes. So a slot made now gets its count set again on the next frame.
 local unlaid = {}   -- the slots made this frame
 local function LayCounts()
 	local list = unlaid
@@ -62,14 +58,14 @@ local function Make(tile, grid, live, icon, count)
 	tiles[tile] = s
 	if #unlaid == 0 then C_Timer.After(0, LayCounts) end
 	unlaid[#unlaid + 1] = s
-	-- (A slot of your bags: Forever's well and frame are the game's bags' own.)
+	-- Forever's well and frame are the game's bags' own.
 	s.slot = Slot.New(tile, { icon = icon, flat = not live and not s.gold, hover = live, glazed = true, bag = true })
 	Dress(s)
 	s.slot:Count(count)
 	return s
 end
 
--- A frame over the grid for one bag, so its slots share a parent. The click does not read this frame's ID.
+-- A frame over the grid for one bag, so its slots share a parent. The click doesn't read this frame's ID.
 local function Holder(grid, bag)
 	local set = holders[grid]
 	if not set then
@@ -90,11 +86,11 @@ function Tile.Live(parent)
 	local tile = CreateFrame("ItemButton", nil, parent, "ContainerFrameItemButtonTemplate")
 	tile:GetNormalTexture():SetAlpha(0)
 	tile:GetHighlightTexture():SetAlpha(0)
-	-- The template shows this glow by default and only UpdateNewItem, which is never called here, hides it.
+	-- The template shows this glow by default, and only UpdateNewItem hides it. That's never called here.
 	tile.BattlepayItemTexture:Hide()
-	-- Shown again whenever the button is shown, from the game's item-context check. A mismatch paints a
-	-- black cover over the whole slot, and that check runs as a fight starts. Nothing here is choosing
-	-- an item for a trade, so the slot never takes part.
+	-- Shown again whenever the button is shown, by the game's item context check. A mismatch paints a black cover over
+	-- the whole slot, and that check runs as combat starts. Nothing here picks an item for a trade, so the slot never
+	-- takes part.
 	local cover = rawget(tile, "ItemContextOverlay")
 	if cover then cover:Hide() end
 	tile.GetItemContextMatchResult = function()
@@ -124,8 +120,8 @@ function Tile.Plain(parent)
 		GameTooltip:Show()
 	end)
 	tile:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	-- A click of its own: shift puts its link in the chat you are typing, as a live slot's does. With it the slot is a
-	-- stop for the game's gamepad navigation too, so a remembered bag can be looked over on a pad.
+	-- Its own click handler: shift puts its link in the chat you're typing, as a live slot's does. It also makes the
+	-- slot a stop for the game's gamepad navigation, so you can look over a remembered bag on a pad.
 	tile:SetScript("OnMouseUp", function(self)
 		local item = tiles[self].item
 		if not (item and IsModifiedClick("CHATLINK")) then return end
@@ -135,8 +131,7 @@ function Tile.Plain(parent)
 	return tile
 end
 
--- Seats a button: this bag and slot, for good. True when it already was or was just made so; false in a
--- fight when it is not (the grid never asks then: it seats out of a fight and tries again after one).
+-- Seats a button on this bag and slot, for good. Returns true when it's seated, false in combat when it isn't.
 function Tile.Assign(tile, bag, slot)
 	local s = tiles[tile]
 	local held = tile:GetAttribute("bagid") == bag and tile:GetID() == slot
@@ -145,18 +140,18 @@ function Tile.Assign(tile, bag, slot)
 	local holder = Holder(s.grid, bag)
 	if tile:GetParent() ~= holder then
 		tile:SetParent(holder)
-		-- A new parent can move the slot's level: back to where the template drew it above the grid.
+		-- A new parent can change the slot's frame level. Put it back where the template drew it above the grid.
 		tile:SetFrameLevel(math.max(0, s.grid:GetFrameLevel() + s.lift))
 	end
 	if tile:GetAttribute("bagid") ~= bag then tile:SetBagID(bag) end
 	if tile:GetID() ~= slot then tile:SetID(slot) end
 	s.bag, s.index = bag, slot
-	if not held then s.paintedEmpty = nil end   -- another slot: painted afresh
+	if not held then s.paintedEmpty = nil end   -- another slot, so paint it again
 	return true
 end
 
--- The bag and slot this button was given. Kept here so a fight reads a plain number, not the button's
--- own bag field (that one is for the click). Nothing for a stored slot: a plain frame has no bag.
+-- The bag and slot this button was given. Kept here so combat reads a plain number, not the button's own bag field
+-- (that one is for the click). Returns nothing for a stored slot, since a plain frame has no bag.
 function Tile.At(tile)
 	local s = tiles[tile]
 	if s and s.bag ~= nil then return s.bag, s.index end
@@ -169,12 +164,12 @@ function Tile.Grid(tile)
 	return s and s.grid
 end
 
--- Corner marks are the slot's pins (Shy.Slot.PINS): a mark's id is its pin's kind, its channel the corner.
+-- Corner marks are the slot's pins (Shy.Slot.PINS). A mark's id is its pin's kind, and its channel is the corner.
 local CORNER = { tr = "TOPRIGHT", bl = "BOTTOMLEFT" }
-local DIMMED = 0.22   -- a pin on a slot that is not what is looked for
+local DIMMED = 0.22   -- a pin on a slot that doesn't match the search
 
--- The quality mark says nothing of a white item (its test passes it by), but the slot's frame does: with the mark
--- on, a white item's quality is told to the slot too, so its border is a white item's in every look.
+-- The quality mark skips white items (its test passes them by), but the slot's frame doesn't. With the mark on, a
+-- white item's quality goes to the slot too, so its border is a white item's in every look.
 local qualityMark
 local function Quality(item, found)
 	if found.border then return found.border.kind end
@@ -187,8 +182,8 @@ local function Quality(item, found)
 	return qualityMark and Marks.IsOn(qualityMark) and item.quality or nil
 end
 
--- A bag's icon, as the game's bags show it in an empty slot (ContainerFrameItemButtonMixin:GetBagIcon): the backpack's
--- and the key ring's their own, a bag's its item's. Your own bags only: another character's aren't worn here.
+-- A bag's icon in an empty slot, as the game's bags show it (ContainerFrameItemButtonMixin:GetBagIcon). Your own
+-- bags only, since another character's aren't worn here.
 local BAG_ICONS = { [Enum.BagIndex.Backpack] = "Interface\\Icons\\ui-hud-actionbar-bag",
 	[Enum.BagIndex.Keyring] = "Interface\\ICONS\\ui-hud-actionbar-keyring" }
 local function BagIcon(s)
@@ -249,7 +244,7 @@ local function Fill(tile, s, item, texture)
 	Settle(s)
 end
 
--- What a live slot was painted from, so a bag's update paints again only the slots that changed in it.
+-- What a live slot was painted from, so a bag update repaints only the slots in it that changed.
 local function Same(s, info, new)
 	if not info then return s.paintedEmpty == true end
 	return s.paintedEmpty == false and s.pID == info.itemID and s.pCount == info.stackCount and s.pLocked == info.isLocked
@@ -265,7 +260,7 @@ local function Painted(s, info, new)
 	end
 end
 
--- The slot's cooldown swipe, set on its own region: the game's UpdateCooldown writes fields on the button.
+-- The slot's cooldown swipe, set on its own region. The game's UpdateCooldown would write fields on the button.
 local function Swipe(tile, s, filled)
 	local cooldown = tile.Cooldown
 	if not filled then
@@ -287,7 +282,7 @@ local function Swipe(tile, s, filled)
 	end
 end
 
--- A live slot painted again only if what it holds changed (a bag's update names the bag, not the slot).
+-- Repaints a live slot only if what it holds changed (a bag update names the bag, not the slot).
 -- Returns whether it holds something.
 function Tile.Repaint(tile)
 	local s = tiles[tile]
@@ -345,12 +340,11 @@ function Tile.Item(tile)
 	return tiles[tile].item
 end
 
--- Dimmed: not what a search looks for.
 function Tile.Dimmed(tile)
 	return tiles[tile].dim == true
 end
 
--- The frame in a color of its own (a focused bag's), or back to steel (gold on a bank's slot).
+-- Sets the frame to a color (a focused bag's), or back to steel (gold on a bank slot).
 function Tile.Steel(tile, color)
 	local s = tiles[tile]
 	if s.steel == color then return end
@@ -358,7 +352,7 @@ function Tile.Steel(tile, color)
 	s.slot:Steel(color or (s.gold and GOLD.frame or nil))
 end
 
--- The well in a color of its own (a special bag's kind, deep), or back to the look's (gold on a bank's slot).
+-- Sets the well to a color (a special bag's kind, deep), or back to the look's (gold on a bank slot).
 function Tile.Well(tile, color)
 	local s = tiles[tile]
 	if s.well == color then return end
@@ -371,7 +365,7 @@ function Tile.Welled(tile)
 	return tiles[tile].well
 end
 
--- A bank's slot in gold (Tile.GOLD), or the bags' again.
+-- Turns a bank slot gold (Tile.GOLD), or back to the bags' look.
 function Tile.Gild(tile, on)
 	local s = tiles[tile]
 	on = on and true or false

@@ -1,16 +1,8 @@
--- The bank, in a window of its own beside the bags window: docked to its side and moving with it, or wherever
--- it is dragged (dragged back near either side, it docks there again; Shy.HUD's `dock`).
--- It shows the bank of the character the bags window shows: live at a banker (the game's own item buttons, as
--- your bags are), remembered anywhere else. At a banker it is up for the visit and its × ends the visit; away
--- from one the bags' bank door and menu open and close it, and closing the bags closes it.
--- Beside its slots stand the bank's bag slots, of the bag column's make (BagBar.NewSlot): a bag shows what it
--- is, and hovered its slots light in the grid; an empty slot takes a bag dragged to it; the next slot to buy is
--- a plus that buys it through the game's own prompt (BankPanelPurchaseButtonScriptTemplate, Bank.Arm);
--- the ones after it are locked until it is bought. A bank never opened has no tab yet: the window offers the
--- first, which is free.
--- Under the foot at a banker stand the bank's jobs: what another addon offers to do with the bank in one go
--- (T:RegisterBankJob; ShyQuest's take out, put away and clear out), a line each while it has something to
--- do, its pin before its words, a click doing it and its hover saying what it would move.
+-- The bank, in its own window that docks beside the bags window (Shy.HUD's `dock`). It shows the bank of the
+-- character the bags window shows: live at a banker (the game's own item buttons), remembered elsewhere.
+-- The bank's bag slots are made like the bag column's (BagBar.NewSlot). The next slot to buy is the game's own
+-- purchase button (BankPanelPurchaseButtonScriptTemplate, Bank.Arm). A bank never opened offers its free first tab.
+-- At a banker, jobs other addons register (T:RegisterBankJob) sit under the footer.
 --   BankWindow.Toggle()        open or close the remembered bank (away from a banker)
 --   BankWindow.IsShown()       BankWindow.Owns(button)   BankWindow.BuyButtons()   BankWindow.Refresh()
 --   BankWindow.Grid()          the grid it shows
@@ -25,22 +17,22 @@ local Store, Tile, Grid, Takeover, Bank, Window, BagBar = ns.Store, ns.Tile, ns.
 local BankWindow = {}
 ns.BankWindow = BankWindow
 
-T.defaults.bankColumns = 0   -- slots across, as dragged by the bank window's corner; 0: the bank fits itself
+T.defaults.bankColumns = 0   -- slots across, set by dragging the bank window's corner; 0 lets the bank size itself
 
 local STEP = Tile.SIZE + Tile.GAP
-local TOP, EDGE = 35, 8          -- the slots' top, and the margin round them: the bags window's
-local FOOT, SEAM = 17, 13        -- the foot's height; the room between the slots and the bag slots
+local TOP, EDGE = 35, 8          -- the slots' top, and the margin around them (the bags window's values)
+local FOOT, SEAM = 17, 13        -- the footer's height; the gap between the slots and the bag slots
 local SIZE, GAP = BagBar.SIZE, BagBar.GAP
 local FRESH_W = 5 * STEP - Tile.GAP
 local SOCKETS = Enum.BagIndex.Characterbanktab   -- the container holding the bank's bag slots
 local EMPTY_SAY = { empty = "Right-click: empty it into the rest of your bank.", stop = "Right-click: stop emptying it." }
 local FIRST = Enum.BagIndex.CharacterBankTab_1   -- the bank's first tab; bag slot n holds tab n
-local GOLD = C.alert                             -- the vault's gold: the slot that buys the next one
-local JOB = { tall = 17, gap = 3, pad = 5, pin = 14, seat = 12, between = 2 }   -- a job's line; its pin, and the room it sits in
+local GOLD = C.alert                             -- the vault's gold, for the slot that buys the next one
+local JOB = { tall = 17, gap = 3, pad = 5, pin = 14, seat = 12, between = 2 }   -- a job's line; its pin and its box
 
 local box, win
 local P = {}
-local jobs = {}        -- T:RegisterBankJob's, in their order
+local jobs = {}        -- from T:RegisterBankJob, in order
 local wanted = false   -- opened from the bags window (away from a banker)
 local building = false
 
@@ -59,8 +51,8 @@ local function Lists(c)
 	return lists
 end
 
--- What the window shows now, and for whom: "live" (your bank at a banker), "fresh" (yours, never opened), or
--- "stored" (remembered); nil while it is down.
+-- What the window shows now: "live" (your bank at a banker), "fresh" (yours, never opened), or "stored"
+-- (remembered). Also returns whose. Returns nil while it's hidden.
 local function Mode()
 	if not (Takeover.IsOn() and (Takeover.Visible())) then return nil end
 	local c, guid, isMe = Window.Looked()
@@ -78,7 +70,6 @@ function BankWindow.Owns(button)
 	return P.live ~= nil and type(button) == "table" and Tile.Grid(button) == P.live
 end
 
--- The grid it shows: the bank at a banker (live), or remembered.
 function BankWindow.Grid()
 	return P.shown and P.shown.grid or nil
 end
@@ -100,15 +91,13 @@ function BankWindow.Paint(only)
 	end
 end
 
--- The column count the player chose, or nil while the bank fits itself.
+-- The column count the player chose, or nil while the bank sizes itself.
 local function Prefer()
 	local columns = T.db.bankColumns
 	return (columns and columns > 0) and columns or nil
 end
 
--- The bag slots
-
--- A plain bag slot: a bag bought (with or without a bag in it), or one locked behind the next to buy.
+-- A plain bag slot: one that's bought (with or without a bag in it), or one locked behind the next to buy.
 local function Socket(index)
 	local e = P.sockets[index]
 	if e then return e end
@@ -117,13 +106,12 @@ local function Socket(index)
 	e.mark:SetSize(12, 12)
 	e.mark:SetPoint("CENTER")
 	local button = e.button
-	-- A click, a drag off it or a bag let go on it: the bag is picked up, put in or swapped. Out of a fight only.
+	-- Picks up, puts in or swaps the bag. Out of combat only.
 	button:RegisterForDrag("LeftButton")
 	local function Take()
 		if e.bought and not BagBar.Fight() then Bank.Take(e.index) end
 	end
-	-- A right-click with nothing held empties its bag into the rest of the bank, so it can be taken out
-	-- (Empty.lua). Asked again while it runs, it stops.
+	-- Empties its bag into the rest of the bank (Empty.lua). Called again while it runs, it stops.
 	local function Unload()
 		if ns.Empty.Bag() == e.bag then
 			ns.Empty.Stop()
@@ -157,12 +145,11 @@ local function Socket(index)
 			else
 				GameTooltip:Hide()
 			end
-			-- Its slots in the grid, empty ones too, stand out in its kind's color, or the accent's light.
 			if P.live:IsShown() then P.live:Focus(e.bag, e.color or C.hot) end
 		elseif e.bought then
 			UI.Tip(self, "Bag slot", "Drag a bag here to keep it in your bank.", { side = "RIGHT" })
 		else
-			UI.Tip(self, "Bag slot", "Buy the one before it first.", { side = "RIGHT" })
+			UI.Tip(self, "Bag slot", "Buy the slot before this one first.", { side = "RIGHT" })
 		end
 	end)
 	button:SetScript("OnLeave", function(self)
@@ -175,7 +162,7 @@ local function Socket(index)
 end
 
 local function PaintSocket(e, socket)
-	-- index: its place among the bag slots, which is the bank tab it holds.
+	-- index is its position among the bag slots, which is the bank tab it holds.
 	e.index, e.bought, e.bag = socket.slot, socket.bought, FIRST + socket.slot - 1
 	local filled = socket.icon ~= nil
 	e.icon:SetTexture(socket.icon)
@@ -184,9 +171,8 @@ local function PaintSocket(e, socket)
 	e.slot:Empty(not filled)
 	e.color = filled and BagBar.KindColor(e.bag) or nil
 	e.slot:Steel(e.color)
-	-- An ordinary bag shows its quality; a kind's color says enough.
 	e.slot:Quality((filled and not e.color) and socket.quality or nil)
-	e.light:SetShown(ns.Empty.Bag() == e.bag)   -- (lit while it is being emptied)
+	e.light:SetShown(ns.Empty.Bag() == e.bag)   -- lit while it's being emptied
 	-- Locked until the one before it is bought.
 	e.mark:SetShown(not socket.bought)
 	UI.Mipped(e.mark, Skin.GLYPH.lock)
@@ -195,7 +181,7 @@ local function PaintSocket(e, socket)
 	e.button:SetAlpha(socket.bought and 1 or 0.7)
 end
 
--- The slot that buys the next one: the game's purchase button, which opens its own prompt with the price.
+-- The game's purchase button. It opens its own prompt with the price.
 local function PaintBuy(at)
 	local cost, can = Bank.Next()
 	local b = P.buy
@@ -219,7 +205,7 @@ local function BuyTip(self)
 	})
 end
 
--- Down the column at x: the bag slots bought, the one to buy, the locked ones. Returns how tall it is (0: none).
+-- Lays out the column at x: the bag slots bought, the one to buy, then the locked ones. Returns its height (0: none).
 local function Sockets(x)
 	local list = Bank.Sockets()
 	local buyAt
@@ -252,10 +238,8 @@ local function HideSockets()
 	P.rule:Hide()
 end
 
--- Layout
-
 local function Size(W, H)
-	-- Its content on its body (UI.Body), the window that much bigger than it.
+	-- Its content goes on its body (UI.Body), and the window grows by the body's margin.
 	UI.BodyFit(win, W, H)
 	Shy.HUD.Resize(box, win:GetWidth(), win:GetHeight())
 end
@@ -269,9 +253,6 @@ local function Foot(width, tall, free, right)
 	P.right:SetText(right or "")
 end
 
--- The jobs
-
--- A job's button: its pin (a kind of Shy.Slot's) and its words, lit under the mouse.
 local function JobButton(index)
 	local b = P.jobs[index]
 	if b then return b end
@@ -281,7 +262,7 @@ local function JobButton(index)
 	b.fill:SetAllPoints()
 	UI.Paint(b.fill, C.row, 0.95)
 	b.fill:Hide()
-	-- (A pin sits in from a corner: the corner of a seat its own size.)
+	-- A pin sits in from a corner, so it gets a box its own size to sit in.
 	b.seat = b:CreateTexture(nil, "ARTWORK")
 	b.seat:SetSize(JOB.seat, JOB.seat)
 	b.seat:SetPoint("LEFT", b, "LEFT", JOB.pad, 0)
@@ -303,8 +284,8 @@ local function JobButton(index)
 	return b
 end
 
--- Lays the jobs that have something to do across `width` under `top`, on as many lines as they take.
--- Returns the room they take under the foot (0: none).
+-- Lays the jobs that have something to do across `width` under `top`, on as many lines as they need.
+-- Returns the height they take under the footer (0: none).
 local function Work(live, width, top)
 	local shown, x, line = 0, 0, 0
 	for _, job in ipairs(live and jobs or {}) do
@@ -378,12 +359,12 @@ local function Lay()
 	P.live:SetShown(live)
 	P.mem:SetShown(not live)
 	grid.prefer = Prefer()
-	grid.apart = T.db.apart == true   -- special bags' slots apart or in with the rest, as in your bags
+	grid.apart = T.db.apart == true   -- special bags' slots separate or mixed in, as in your bags
 	if live then grid:SetBags(Bank.Tabs()) else grid:SetLists(Lists(c), guid, "bank") end
 	grid:Filter(ns.Views.test)
 	local columns, rows = grid:Shape()
 	if columns == 0 then columns, rows = 4, 4 end
-	local gridH = rows * STEP + grid.gap   -- with the room the names over the runs apart take
+	local gridH = rows * STEP + grid.gap   -- plus the height of the names over the separate runs
 	local gridW = columns * STEP - Tile.GAP
 	local colW, colH = 0, 0
 	if live then
@@ -406,7 +387,7 @@ local function Lay()
 	P.shown = { mode = mode, guid = guid, grid = grid, columns = columns, rows = rows }
 end
 
--- The look keeps another clearance round the body (UI.Body): laid out again, the window that much bigger.
+-- The look changed the margin around the body (UI.Body). Lay out again so the window grows by it.
 Shy:On("SHY_BODY", function(f)
 	if f == win then BankWindow.Refresh() end
 end)
@@ -421,8 +402,7 @@ function BankWindow.Refresh()
 	if not ok then geterrorhandler()(err) end
 end
 
--- Open or close the remembered bank of the character the bags window shows (at a banker the bank is up
--- for the whole visit).
+-- Opens or closes the remembered bank. At a banker the bank stays up for the whole visit.
 function BankWindow.Toggle()
 	if Bank.IsLive() then return end
 	wanted = not BankWindow.IsShown()
@@ -430,9 +410,9 @@ function BankWindow.Toggle()
 	Window.Refresh()
 end
 
--- The ×: at a banker it ends the visit, as walking away does; elsewhere it puts the remembered bank away.
+-- The ×. At a banker it ends the visit, as walking away does. Elsewhere it puts the remembered bank away.
 local function Close()
-	-- (On a gamepad, B with an item held puts it back first, and typing a search leaves the box.)
+	-- On a gamepad, B first puts back a held item, or leaves the search box while typing.
 	if ns.Pad and ns.Pad.Back() then return end
 	if Bank.IsLive() then
 		Bank.Close()
@@ -443,7 +423,7 @@ local function Close()
 	Window.Refresh()
 end
 
--- The window's corner lays the slots wider or taller, a column at a time; what is kept is the column count.
+-- Dragging a corner resizes the slots a column at a time.
 local shaping
 local function Reshape(wider, taller, phase, point)
 	if phase == "start" then
@@ -458,7 +438,7 @@ local function Reshape(wider, taller, phase, point)
 	local m = shaping
 	if not m then return end
 	local columns = m.columns
-	-- A corner goes the way it was moved most; a side, its one way.
+	-- A corner goes the way it moved most. A side has only one way.
 	if wider and (not taller or math.abs(wider) >= math.abs(taller)) then
 		columns = m.columns + math.floor(wider / STEP + 0.5)
 	elseif taller then
@@ -474,15 +454,13 @@ local function Reshape(wider, taller, phase, point)
 	if phase == "stop" then shaping = nil end
 end
 
--- Building
-
 local function Build()
 	box = Shy.HUD.Create({
 		id = "shybags.bank",
 		title = "ShyBags bank",
 		width = EDGE + FRESH_W + EDGE,
 		height = TOP + 4 * STEP + 24,
-		-- Where it stands once dragged away from the bags with no place kept: the screen's middle.
+		-- Where it sits once dragged away from the bags with no saved position: the screen's middle.
 		point = { "TOP", "CENTER", 0, 200 },
 		shown = function() return Mode() ~= nil end,
 		window = true,
@@ -510,7 +488,6 @@ local function Build()
 		})
 	end
 
-	-- The slots on the vault's gold: live at a banker, remembered elsewhere.
 	P.vault = Window.Vault(win)
 	P.live = Grid.New(win, true)
 	P.mem = Grid.New(win, false)
@@ -522,7 +499,6 @@ local function Build()
 		end
 	end
 
-	-- The bag slots, past a hairline, as the bag column stands past the bags.
 	P.sockets = {}
 	P.rule = win:CreateTexture(nil, "ARTWORK")
 	P.rule:SetWidth(1)
@@ -540,7 +516,6 @@ local function Build()
 	P.buy.button:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	P.buy.button:Hide()
 
-	-- A bank never opened: what it is, and the game's button to open it.
 	P.fresh = CreateFrame("Frame", nil, win)
 	P.fresh:Hide()
 	P.freshText = UI.Text(P.fresh, "", UI.TYPE.note, false, C.dim)
@@ -555,7 +530,6 @@ local function Build()
 	UI.ButtonFace(P.open, "Open your bank")
 	if P.open.SetPrimary then P.open:SetPrimary(true) end
 
-	-- The foot: room, and the sort (live) or when the bank was seen (remembered).
 	P.foot = Window.Plate(win)
 	P.free = Window.Rounded(P.foot, 11)
 	P.free:SetPoint("LEFT", P.foot, "LEFT", 6, 0)
@@ -581,7 +555,6 @@ local function Build()
 	P.sort:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	P.sort:Hide()
 
-	-- The jobs, under the foot: a plate of its make, a button a job (made as a job first has something to do).
 	P.work = Window.Plate(win)
 	P.work:Hide()
 	P.jobs = {}
@@ -590,9 +563,9 @@ end
 -- For other addons: a job the bank window offers at a banker.
 --   def = { id, order, pin = a Shy.Slot pin's kind (or none), look = function() return words, says end,
 --           run = function() end }
---   look: the job's words now ("Take out 3"), nil while it has nothing to do; says: its hover's content
---   (Shy.Hover's), or nil. It is asked whenever the bank or the bags change during a visit, on T:RefreshMarks,
---   and on T:RefreshBank. run: a click on it.
+--   look returns the job's words now ("Take out 3"), or nil while it has nothing to do. says is its hover's
+--   content (Shy.Hover's), or nil. It's called whenever the bank or the bags change during a visit, on
+--   T:RefreshMarks, and on T:RefreshBank. run is called on a click.
 function T:RegisterBankJob(def)
 	assert(type(def) == "table" and def.id and def.look and def.run, "a bank job needs an id, a look and a run")
 	for index, other in ipairs(jobs) do
@@ -614,7 +587,7 @@ function T:RefreshBank()
 end
 
 local function Made()
-	-- (Made at a banker, it may be told to lay out while it is still being made: it lays out once, at the end.)
+	-- Made at a banker, it may be asked to lay out while still being built. It lays out once, at the end.
 	building = true
 	local ok, err = pcall(Build)
 	building = false
@@ -625,23 +598,22 @@ local function Made()
 		return
 	end
 	Takeover.OnChange(function(visible)
-		-- Closing the bags puts the remembered bank away with them.
 		if not visible then wanted = false end
 		BankWindow.Refresh()
 	end)
 	Bank.OnChange(BankWindow.Refresh)
 	Bank.OnSlots(BankWindow.Refresh)
 	ns.Empty.OnChange(BankWindow.Refresh)
-	-- (What the marks say changed: so may what the jobs have to do.)
+	-- The marks changed, so the jobs' work may have too.
 	ns.Marks.OnRefresh(function()
 		if Bank.IsLive() then BankWindow.Refresh() end
 	end)
 	BankWindow.Refresh()
 end
 
--- Made in the turns after login (Window.Ahead): it stands only at a banker, with the bags open.
+-- Made in the turns after login (Window.Ahead). It only shows at a banker, with the bags open.
 function BankWindow.Init()
-	-- (Made after the bags window: not at all if it failed to build.)
+	-- Made after the bags window, and not at all if that failed to build.
 	Window.Ahead(function()
 		if Window.Looked and Shy.HUD.Find("shybags") then Made() end
 	end)

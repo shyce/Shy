@@ -1,17 +1,18 @@
--- The pieces the pages share: an item row, a trend line, a section's kicker, the market's word on a price.
---   P.Row(parent, opts)        an item row: slot, name in its quality's color, a second line, money at the right with a
---                              word under it, a trend line; row:Item(id, count), row:Say(name, sub), row:Price(copper,
---                              word, color), row:Trend(prices, color), row:Pick(on); opts.height, opts.click(row)
---   P.Versus(unit, market)     the word for a price against the market and its color: "16% under market" (good)
+-- The parts the pages share: an item row, a trend line, a price chart, wells, and how a price compares with market.
+--   P.Row(parent, opts)        an item row: slot, name in its quality color, a second line, money at the right with a
+--                              word under it, and a trend line. row:Item(id, count), row:Say(name, sub),
+--                              row:Price(copper, word, color), row:Trend(prices, color), row:Pick(on).
+--                              opts.height, opts.click(row)
+--   P.Versus(unit, market)     text for a price against the market, and its color: "16% under market" (good)
 --   P.Spark(parent)            a trend line: spark:Set(prices, width, height, color)
---   P.Name(item, key)          the item's name, quality, icon (the game's, asked for when it hasn't them yet), and
---                              whether the game knew them (row.known after row:Item)
+--   P.Name(item, key)          the item's name, quality and icon (asked from the game when missing), and whether the
+--                              game knew them (row.known after row:Item)
 --   P.Gear(item, key, target)  ShyGear's verdict, mark ("upgrade" | "later") and addon, or nil
 --   P.GearLink(link, target)   ShyGear's verdict on one listing's own link (random-suffix rolls differ)
---   P.JudgeRungs(ladder, target)  each listing's verdict and words; true when the listings differ
---   P.Well(parent, opts)       a sunken dark content well with a crisp border, breaking up busy theme grounds
---   P.Owned(item)              how many you already hold across bags and bank ("14 in bags", "6 in bags · 20 in bank")
---   P.Divider(parent)          a vertical seam divider in the look's own make (UI.Divider)
+--   P.JudgeRungs(ladder, target)  each listing's verdict and text. Returns true when the listings differ
+--   P.Well(parent, opts)       a dark sunken well, so lists stay readable on busy looks
+--   P.Owned(item)              how many you already have in bags and bank ("14 in bags", "6 in bags · 20 in bank")
+--   P.Divider(parent)          a vertical divider in the current look's style (UI.Divider)
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -22,7 +23,7 @@ local Shop = Shy.Shop
 local P = {}
 ns.Parts = P
 
--- With the auction house's item key, as the auction house names it (its own name and quality; gear with its item level).
+-- With the auction house's item key, uses the auction house's name and quality (gear gets its item level).
 function P.Name(item, key)
 	if key then
 		local info = C_AuctionHouse.GetItemKeyInfo(key)
@@ -39,7 +40,6 @@ function P.Name(item, key)
 	return name, quality or 1, icon, true
 end
 
--- What ShyGear says of an equippable item (by its auction house key or its ID), or nil.
 function P.Gear(item, key, target)
 	local gear = Shy.addons.Gear
 	if not (gear and item) then return nil end
@@ -61,8 +61,7 @@ function P.Gear(item, key, target)
 	return verdict, mark, gear
 end
 
--- ShyGear's verdict on one listing, read from its own link. A random-suffix group ("of the Boar") holds rolls with
--- different stats; the group's key tells only one of them.
+-- A random-suffix group ("of the Boar") holds rolls with different stats, and its key describes only one of them.
 function P.GearLink(link, target)
 	local gear = Shy.addons.Gear
 	if not (gear and gear.Judge) or type(link) ~= "string" or issecretvalue(link) then return nil end
@@ -70,8 +69,6 @@ function P.GearLink(link, target)
 	return ok and v or nil
 end
 
--- Judges each listing with a link (rung.verdict, rung.words). Returns true when the listings differ in what they do
--- for you, so the card can say which one it means.
 function P.JudgeRungs(ladder, target)
 	local gear = Shy.addons.Gear
 	local firstWords, firstScore, varies
@@ -91,7 +88,6 @@ function P.JudgeRungs(ladder, target)
 	return varies or false
 end
 
--- How many of an item you already hold in your bags and bank, so a card can say so before you buy more.
 function P.Owned(item)
 	if not (item and C_Item.GetItemCount) then return nil end
 	local bags = C_Item.GetItemCount(item, false) or 0
@@ -108,8 +104,6 @@ function P.Owned(item)
 	return nil
 end
 
--- A sunken dark content well: a calm, deep dark ground with an inner top shadow and a crisp beveled border, so lists
--- and inspector cards stand in sharp focus even on heavily textured looks (Charred wood, Salvage, Stitched, Grove).
 local wells = setmetatable({}, { __mode = "k" })
 local function DressWell(w)
 	local look = Theme.Look and Theme.Look() or nil
@@ -145,7 +139,6 @@ function P.Well(parent, opts)
 	w.fill = w:CreateTexture(nil, "BACKGROUND", nil, -2)
 	w.fill:SetPoint("TOPLEFT", 1, -1)
 	w.fill:SetPoint("BOTTOMRIGHT", -1, 1)
-	-- Soft recessed inner shadow along the top edge and a faint bottom catch-light.
 	w.shadow = w:CreateTexture(nil, "BACKGROUND", nil, -1)
 	w.shadow:SetPoint("TOPLEFT", 1, -1)
 	w.shadow:SetPoint("TOPRIGHT", -1, -1)
@@ -164,7 +157,6 @@ function P.Well(parent, opts)
 	return w
 end
 
--- A vertical seam between panes, in the look's own make.
 local dividers = setmetatable({}, { __mode = "k" })
 Shy:On("SHY_THEME", function()
 	for d in pairs(dividers) do d:Dress() end
@@ -199,8 +191,7 @@ function P.Versus(unit, market)
 	return ("%d%% over"):format(math.floor(off * 100 + 0.5)), C.bad
 end
 
--- Monotonic cubic Hermite interpolation (Fritsch-Carlson): smooth C1 curve through (xs, ys) that never overshoots
--- above max(ys) or below min(ys).
+-- Monotonic cubic Hermite interpolation (Fritsch-Carlson): a smooth curve through (xs, ys) that stays in range.
 local splineD, splineM = {}, {}
 local function PrepareSpline(xs, ys, n)
 	for i = 1, n - 1 do
@@ -239,7 +230,6 @@ local function SampleSpline(xs, ys, n, x)
 	return h00 * ys[k] + h10 * h * splineM[k] + h01 * ys[k + 1] + h11 * h * splineM[k + 1]
 end
 
--- True when a FontString's words were cut short to fit its box.
 function P.Truncated(fs)
 	if not (fs and fs.IsShown and fs:IsShown()) then return false end
 	if fs.IsTruncated and fs:IsTruncated() then return true end
@@ -283,7 +273,7 @@ local function GlowTex(parent, layer, sub, size)
 	return tex
 end
 
--- Hardware-antialiased 1px-feathered line using ShyCore's multi-band Stroke cross-section texture.
+-- An antialiased line with a 1px feathered edge, using ShyCore's multi-band Stroke cross-section texture.
 local function CrispLine(parent, layer, sub, corePx)
 	local line = Unsnap(parent:CreateLine(nil, layer or "ARTWORK", nil, sub or 2))
 	local span = corePx + 2
@@ -295,7 +285,7 @@ local function CrispLine(parent, layer, sub, corePx)
 	return line
 end
 
--- Soft gaussian halo under-stroke using ShyCore's Area ribbon cross-section.
+-- A soft gaussian glow drawn under a stroke, using ShyCore's Area ribbon cross-section.
 local function GlowLine(parent, layer, sub, widePx)
 	local line = Unsnap(parent:CreateLine(nil, layer or "ARTWORK", nil, sub or 1))
 	line:SetTexture(AREA_ART)
@@ -335,7 +325,6 @@ local function Reanchor(reg)
 	end
 end
 
--- A smooth anti-aliased multi-point trend sparkline with circular origin pip and bright circular endpoint beacon.
 local sparkX, sparkY = {}, {}
 function P.Spark(parent)
 	local spark = CreateFrame("Frame", nil, parent)
@@ -432,12 +421,7 @@ function P.Spark(parent)
 	return spark
 end
 
--- Interactive details-pane price history chart:
---   • Dedicated top telemetry strip (Low · — Mkt · High) completely outside the plot so text never touches the curve
---   • Recessed dark plot frame with inner shadow, subtle architectural grid, and dashed gold market benchmark
---   • Seamless polygon area fill using SetVertexOffset trapezoids (zero stair-steps)
---   • Dual-layer anti-aliased gaussian glow + crisp 1px-feathered spline curve
---   • Circular mipped observation nodes + luminous live beacon + dual-axis hover crosshair scrubbing
+-- The price history chart. The area fill is SetVertexOffset trapezoids, so it has no stair steps.
 local chartX, chartY, chosenIdxScratch, showNodeScratch = {}, {}, {}, {}
 local function UpdateChartStats(chart, pt)
 	local s = chart.series
@@ -503,7 +487,6 @@ local function EnsureChartChrome(chart)
 	chart.ready = true
 	chart:EnableMouse(true)
 
-	-- Top telemetry strip (above the plot box: zero overlap with data).
 	chart.statLeft = Shop.Text(chart, UI.NameFont(UI.TYPE.tiny), C.good)
 	chart.statLeft:SetPoint("TOPLEFT", 1, -1)
 	chart.statLeft:SetJustifyH("LEFT")
@@ -523,7 +506,6 @@ local function EnsureChartChrome(chart)
 	chart.mktSwatch:SetColorTexture(C.alert[1], C.alert[2], C.alert[3], 0.8)
 	chart.mktSwatch:SetPoint("RIGHT", chart.statMid, "LEFT", -3, 0)
 
-	-- Recessed dark plot box & inner top shadow (rules anchored statically to bg).
 	chart.bg = chart:CreateTexture(nil, "BACKGROUND", nil, -3)
 	chart.bg:SetColorTexture(0.010, 0.012, 0.016, 0.72)
 	chart.topShade = chart:CreateTexture(nil, "BACKGROUND", nil, -2)
@@ -701,7 +683,6 @@ function P.PriceChart(parent)
 		local plotH = math.max(28, height - statH - axisH)
 		self.statH, self.axisH, self.plotH = statH, axisH, plotH
 
-		-- Frame the sunken plot box strictly between statH (top) and axisH (bottom).
 		if sizeChanged then
 			Reanchor(self.bg)
 			self.bg:SetPoint("TOPLEFT", 0, -statH)
@@ -750,7 +731,6 @@ function P.PriceChart(parent)
 		end
 		if n >= 3 then PrepareSpline(chartX, chartY, n) end
 
-		-- Dashed gold market benchmark line across the plot.
 		local dashes = 6
 		if series.market and series.market > 0 then
 			local my = axisH + padY + (series.market - minY) * up
@@ -774,7 +754,6 @@ function P.PriceChart(parent)
 			for i = 1, #self.mktDashes do HideReg(self.mktDashes[i]) end
 		end
 
-		-- Seamless polygon area fill + dual-layer anti-aliased glow & crisp spline curve.
 		local r, g, b = color[1], color[2], color[3]
 		local lr, lg, lb = Lift(r, g, b, 0.22)
 		local x0All, x1All = chartX[1], chartX[n]
@@ -852,7 +831,7 @@ function P.PriceChart(parent)
 			end
 		end
 
-		-- Circular anti-aliased observation nodes: always show first, extrema, and live beacon, plus spaced points.
+		-- The first, low, high and live dots always show. Others show when spaced apart.
 		wipe(showNodeScratch)
 		showNodeScratch[1], showNodeScratch[n] = true, true
 		if series.lowIdx then showNodeScratch[series.lowIdx] = true end
@@ -901,7 +880,6 @@ function P.PriceChart(parent)
 			end
 		end
 
-		-- X-axis ticks, vertical grid hairlines, & clean day/date labels.
 		wipe(chosenIdxScratch)
 		chosenIdxScratch[1] = 1
 		if n >= 3 then
@@ -975,7 +953,7 @@ function P.PriceChart(parent)
 	return chart
 end
 
--- Subtle even-row zebra stripe on sunken dark wells; allocated lazily only on even rows.
+-- The stripe is created only when an even row first needs it.
 function P.Zebra(frame, even)
 	if even and not frame.zebra then
 		local z = frame:CreateTexture(nil, "BACKGROUND", nil, -2)
@@ -988,7 +966,6 @@ function P.Zebra(frame, even)
 	end
 end
 
--- A picked row: your color washed in from the left, a fine line of it at the edge, and optional even-row zebra tint.
 local function Wash(row)
 	row.wash = row:CreateTexture(nil, "BACKGROUND")
 	row.wash:SetAllPoints()
@@ -1020,8 +997,8 @@ local function Wash(row)
 end
 P.Wash = Wash
 
--- The row lit and the game's tooltip placed by it are ours, on our clock. The game's building of the item's tooltip
--- is the game's: what the family adds to it is on each addition's own clock ("tip lines: ...", "tip sections: ...").
+-- Lighting the row and placing the game's tooltip next to it count on our clock. Building the item's tooltip is the
+-- game's work. Whatever the family adds counts on that addition's own clock ("tip lines: ...", "tip sections: ...").
 local Placed = Shy.Clocked("auction: a row's tooltip placed", function(self)
 	self.hot:Show()
 	if not self.id then return nil end
@@ -1041,7 +1018,7 @@ end
 P.ShowItemTip = ShowItemTip
 
 local function Enter(self)
-	if self.follow then self.follow(self) end   -- (a list's: the gamepad brings the next row into sight)
+	if self.follow then self.follow(self) end   -- in a list, the gamepad scrolls the next row into view
 	local tip = Placed(self)
 	if not tip then
 		if UI.Tip and (P.Truncated(self.name) or P.Truncated(self.sub)) then
@@ -1135,17 +1112,17 @@ function P.Row(parent, opts)
 	return row
 end
 
--- A list down a scroll area that holds only the rows in sight: list:Lay(n, fill(row, i)) says there are n and how each
--- is filled; as the area scrolls or is sized, the few rows in sight are filled again for the entries under them.
---   P.List(scroll, opts)   scroll: a UI.ScrollArea; opts as P.Row's (height)
+-- A list in a scroll area that only holds the rows in view. list:Lay(n, fill(row, i)) says there are n entries and how
+-- to fill each. When the area scrolls or resizes, the few visible rows are filled again for the entries under them.
+--   P.List(scroll, opts)   scroll: a UI.ScrollArea. opts as for P.Row (height)
 function P.List(scroll, opts)
 	opts = opts or {}
 	local tall = opts.height or 34
 	local holder = scroll.content
 	local list = { rows = {}, n = 0 }
 	local Fill
-	-- On a gamepad the pad moves from row to row, and only the rows in sight are there: a row it lands on at the
-	-- edge of what shows brings the next one into sight, and the pad stays on its entry (now a row further in).
+	-- On a gamepad the pad moves from row to row, but only the visible rows exist. Landing on a row at the edge of the
+	-- view scrolls the next one into view, and the pad stays on its entry (now one row further in).
 	local function Follow(row)
 		if not (UI.PadOn() and UI.PadAt() == row and AuctionHouseFrame) then return end
 		local i = row.index
@@ -1202,7 +1179,7 @@ function P.List(scroll, opts)
 		end
 	end
 	list.Fill = Fill
-	-- view: how tall the list's area is (the page knows; read from the area while it is being laid it may not be yet)
+	-- view: the list area's height. The page knows it. The area's own height may not be set yet while it's laid out.
 	function list:Lay(n, fill, view)
 		self.n, self.fill, self.view = n, fill, view
 		holder:SetHeight(math.max(1, n * tall))

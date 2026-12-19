@@ -873,7 +873,7 @@ local function PaintLists(kit)
 		for _, child in ipairs({ page.ScrollBox:GetChildren() }) do HideAtlas(kit, child, "UI-Character-Info-ScrollLine-Long") end
 		ns.ScrollBar(kit, page.ScrollBar)
 	end
-	ns.Dropdown(kit, ReputationFrame.filterDropdown, { ours = true })
+	ns.Dropdown(kit, ReputationFrame.filterDropdown)
 end
 
 -- The PvP page

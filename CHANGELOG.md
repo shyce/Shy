@@ -1,5 +1,10 @@
 # Changelog
 
+## 6.1.4 (19 Dec 2026)
+
+### Fixed
+- **Taint:** Remove our dropdowns from blizzard frames
+
 ## 6.1.3 (19 Dec 2026)
 
 ### Fixed

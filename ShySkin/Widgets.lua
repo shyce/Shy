@@ -17,8 +17,7 @@
 --                                   -- look's button make (kit:Key), its own art where it has one, as UI.Button;
 --                                   -- size: text (12); primary: the accent's
 --   ns.Dropdown(kit, dropdown, opts)   -- any game dropdown, every one through here (look: field, key, chooser);
---                                   -- opts.ours: it opens our menu with the game's rows (UI.GameMenu), else the
---                                   -- game's menu, which Dropdowns.lua dresses (see the function for all opts)
+--                                   -- always keeps the game's own menu, which Dropdowns.lua dresses (see below)
 --   ns.SearchBox(kit, box, pad)     -- a SearchBoxTemplate edit box; pad = { x, y } outset
 --   ns.Check(kit, check, opts)      -- a check button; opts: size (14), color (Shy.Skin.colors.on)
 --   ns.Hairline(kit, owner, key, layer)   -- a 1-unit line for the caller to anchor
@@ -462,11 +461,8 @@ end
 --                           a font string it shows) and our caret after them; lit and its caret turned while its
 --                           menu is open. Returns the chooser: :SetGlyph(file), :Fit(most), .width (the caller
 --                           sizes the game's button: a painter here never does)
---   ours = true             it opens the family's own menu with the game's rows (UI.GameMenu). Only for a menu whose
---                           picks nothing reads back in a fight: a pick runs in our code. Otherwise it opens the
---                           game's menu, which Dropdowns.lua dresses as ours.
---   icons                   its rows' glyphs on the rail, in either menu: { [row's words] = a UI.MenuGlyph name } or
---                           function(words, description) -> a name (UI.MenuIcon)
+--   icons                   its rows' glyphs on the rail, drawn by Dropdowns.lua:
+--                           { [row's words] = a UI.MenuGlyph name } or function(words, description) -> a name (UI.MenuIcon)
 --   inset                   the plate in the button (field: { 0, 1, 0, 2 }; key: none)
 -- Returns the kit's set (field, key) or the chooser.
 function ns.Dropdown(kit, dropdown, opts)
@@ -474,10 +470,6 @@ function ns.Dropdown(kit, dropdown, opts)
 	local look = opts.look or "field"
 	if look ~= "chooser" and ns.GameArt() then return end
 	icons[dropdown] = opts.icons
-	if opts.ours then
-		UI.GameMenu(dropdown, { when = function() return dropdowns[dropdown] and true or false end, icons = opts.icons,
-			menu = look == "field" and { fit = true } or nil })
-	end
 	-- The game's art, as far as the dropdown's template has any (an arrow-only one has no background). The arrow's
 	-- atlas is set again on every state change: faded, never swapped. A chooser shows its own glyph or words, so
 	-- the dropdown's own words (its choice's name, which the game writes in again) are faded too.
@@ -655,7 +647,7 @@ function ns.IconPicker(kit, frame)
 
 	ns.Button(kit, box.OkayButton)
 	ns.Button(kit, box.CancelButton)
-	ns.Dropdown(kit, box.IconTypeDropdown, { ours = true })
+	ns.Dropdown(kit, box.IconTypeDropdown)
 
 	local selector = frame.IconSelector
 	ns.ScrollBar(kit, selector.ScrollBar)

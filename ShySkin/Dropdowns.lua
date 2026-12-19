@@ -1,9 +1,8 @@
 -- The game's own dropdown menus (Blizzard_Menu) in the family's make, laid out as ours are (UI.Menu): the housing
 -- every menu wears (UI.MenuHousing) round the rows, its dark rail down the left holding each row's check, the
 -- words past the rail, the row under the mouse lit across the whole menu, the family's font, check and caret.
--- One system with ns.Dropdown (Widgets.lua): a dropdown whose picks nothing reads back in a fight opens our
--- own menu (`ours`, UI.GameMenu); every other one opens the game's, and this is how it looks (the damage
--- meter's, Edit Mode's, the unit menus, any dropdown no module dresses).
+-- One system with ns.Dropdown (Widgets.lua): every game dropdown keeps the game's own menu, and this is how
+-- it looks (the damage meter's, Edit Mode's, the spellbook's, the unit menus, any dropdown no module dresses).
 -- A menu is put together as it opens, from pooled pieces, inside the game's secure calls, and a row is put
 -- together again when it is picked. So each piece is dressed and placed as it is made, by a post-hook on the
 -- function that makes it (MenuVariants: a row's words, its highlight, a check or radio, a divider, a submenu

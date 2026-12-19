@@ -402,7 +402,9 @@ local function PaintBook(kit, native)
 	if options and not native then
 		HideButtonArt(kit, options)
 		kit:HideRegions(options)
-		ns.Dropdown(kit, options, { look = "key", inset = { 0, 0, 0, 0 }, ours = true })
+		-- Keep the game's own menu (Dropdowns.lua dresses it): its toggles rebuild the book's
+		-- pages, which taints every spell slot and flyout if run from our menu.
+		ns.Dropdown(kit, options, { look = "key", inset = { 0, 0, 0, 0 } })
 	end
 	local box = spells.SearchBox
 	if box then

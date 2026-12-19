@@ -705,12 +705,11 @@ local function DressChrome(kit, window)
 	end
 	local options = window.SearchOptionsDropdown
 	if options then
-		-- Square, as tall as the search box's plate, its middle on the box's (the game stands it 2 lower). Its
-		-- picks are the search's settings, nothing a fight reads: it opens our menu, the game's rows with our
-		-- glyphs on the rail.
+		-- Square, as tall as the search box's plate, its middle on the box's (the game stands it 2 lower).
+		-- Keeps the game's own menu (Dropdowns.lua dresses it with our rail glyphs).
 		local w, h = options:GetSize()
 		local x, y = math.max(0, (w - CONTROL) / 2), math.max(0, (h - CONTROL) / 2)
-		ns.Dropdown(kit, options, { look = "key", inset = { x, y - 2, x, y + 2 }, ours = true, icons = SearchIcons() })
+		ns.Dropdown(kit, options, { look = "key", inset = { x, y - 2, x, y + 2 }, icons = SearchIcons() })
 	end
 	local preview = window.SearchPreviewContainer
 	if preview then

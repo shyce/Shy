@@ -69,6 +69,7 @@ local Meet = {
 	FITS = 8,       -- pieces laid again for their run in one frame at most; the rest in the next
 	SEEN = 0.05,    -- a piece fainter than this isn't there
 	REST = 6,       -- while a piece is in hand, one standing still is read every this many frames
+	PACE = 0.03,    -- minimum interval between corner scans while actively sweeping a piece in hand
 	SAME = 0.05,    -- a side that moved less than this hasn't moved
 	GREW = 0.02,    -- a shape's run that changed less than this share hasn't changed
 	-- A cut's mask: art clear all over, laid on the stretch cut and REACH units out and in across the side, past what
@@ -106,6 +107,7 @@ local list = {}
 local W = { row = {}, col = {}, left = {}, right = {}, foot = {}, top = {}, refit = {}, owed = {}, spans = {},
 	shape = {}, shapeSide = {}, sl = {}, sb = {}, sr = {}, st = {}, keep = {}, screen = {}, again = false, moved = {}, near = {}, hit = {}, want = {}, laid = {},
 	asked = false, more = false, settle = 0, waiting = false, fitting = false, pass = 0, hx = 0, hy = 0, going = false,
+	pace = 0, dirty = false, deferRefit = false,
 	clipAt = setmetatable({}, { __mode = "k" }), unclipped = {} }
 for _, key in ipairs(Meet.SIDES) do W.spans[Meet.SIDE[key]] = {} end
 local Look, Refit, Watch
@@ -116,29 +118,66 @@ end
 -- A look next frame, once however often it is asked for.
 local Asked = Shy.Clocked("look: joined corners", function()
 	W.asked = false
+	W.deferRefit = Held() and W.going
 	Look()
+	W.deferRefit = false
 end)
--- A piece in hand is followed every frame. W.hx, W.hy: where the mouse was at the last look; W.going: it had moved
--- since the one before. What hangs from the piece in hand stood still while the hand did: as the hand sets off again,
--- every piece is read, so none of them is skipped as still.
-local driver = Shy.Driver(CreateFrame("Frame"), "look: joined corners", function()
+-- Follows a piece in hand: skips Look while the cursor rests still, runs immediately on the first step
+-- after a rest so riders update at once, and paces continuous sweeps (deferring heavy LookFit corner
+-- resizes until the hand pauses or releases).
+local driver = Shy.Driver(CreateFrame("Frame"), "look: joined corners", function(elapsed)
+	local held = Held()
 	local x, y = GetCursorPosition()
 	local going = x ~= W.hx or y ~= W.hy
 	local off = going and not W.going
-	W.hx, W.hy, W.going = x, y, going
-	Look(not off)
-	local held = Held()
-	if not held then W.going = false end
-	return held
+	if not held then
+		W.hx, W.hy, W.going, W.pace, W.dirty, W.deferRefit = x, y, false, 0, false, false
+		Look(false)
+		return false
+	end
+	if not going then
+		if W.going then
+			W.going, W.pace, W.dirty, W.deferRefit = false, 0, false, false
+			Look(true)
+		elseif W.again or W.asked or W.dirty or #W.refit > 0 then
+			W.dirty, W.deferRefit = false, false
+			Look(true)
+		end
+		return true
+	end
+	if off then
+		W.hx, W.hy, W.going, W.pace, W.dirty, W.deferRefit = x, y, true, 0, false, true
+		Look(false)
+		W.deferRefit = false
+		return true
+	end
+	W.hx, W.hy, W.going = x, y, true
+	if not W.again then
+		W.pace = W.pace + (elapsed or 0)
+		if W.pace < Meet.PACE then return true end
+	end
+	W.pace, W.dirty, W.deferRefit = 0, false, true
+	Look(true)
+	W.deferRefit = false
+	return true
 end)
 driver:Rest()
 
 function Meet.Soon()
+	if Held() then
+		W.dirty = true
+		driver:Wake()
+		W.settle = GetTime() + Meet.SETTLE
+		if not W.waiting then
+			W.waiting = true
+			C_Timer.After(Meet.WATCH, Watch)
+		end
+		return
+	end
 	if not W.asked then
 		W.asked = true
 		C_Timer.After(0, Asked)
 	end
-	if Held() then driver:Wake() end
 	W.settle = GetTime() + Meet.SETTLE
 	if not W.waiting then
 		W.waiting = true
@@ -154,7 +193,7 @@ end
 -- (A frame of the game's that is protected is never hooked: the watch finds it.)
 local function Hooked(owner)
 	if hooked[owner] or not (owner.HookScript and owner.HasScript and owner:HasScript("OnShow")) then return end
-	if owner.IsProtected and owner:IsProtected() then return end
+	if (owner.IsProtected and owner:IsProtected()) or (Shy.IsScriptless and Shy.IsScriptless(owner)) then return end
 	hooked[owner] = true
 	owner:HookScript("OnShow", Meet.Soon)
 	owner:HookScript("OnHide", Meet.Soon)
@@ -245,12 +284,16 @@ local function CutMask(s, frame, key, n)
 		on = {}
 		s.masks[frame] = on
 	end
-	local id = key .. n
-	local m = on[id]
+	local byKey = on[key]
+	if not byKey then
+		byKey = {}
+		on[key] = byKey
+	end
+	local m = byKey[n]
 	if not m then
 		m = frame:CreateMaskTexture()
 		m:SetTexture(Meet.CUT.FILE, Meet.CUT.WRAP, Meet.CUT.WRAP)
-		on[id] = m
+		byKey[n] = m
 	end
 	return m
 end
@@ -306,14 +349,32 @@ local function Cut(s, sides)
 					end
 				end
 				-- (A texture takes MOST masks at most, its look's own counted: a stretch past that stays uncut.)
+				local pool = W.cutPool
+				if not pool then
+					pool = {}
+					W.cutPool = pool
+				end
 				for m in pairs(want) do
 					if not (worn and worn[m]) and (region:GetNumMaskTextures() or 0) < Meet.CUT.MOST then
 						region:AddMaskTexture(m)
-						worn = worn or {}
+						if not worn then
+							local n = #pool
+							if n > 0 then
+								worn = pool[n]
+								pool[n] = nil
+							else
+								worn = {}
+							end
+						end
 						worn[m] = true
 					end
 				end
-				region.shyCuts = worn and next(worn) and worn or nil
+				if worn and next(worn) then
+					region.shyCuts = worn
+				else
+					if worn then pool[#pool + 1] = worn end
+					region.shyCuts = nil
+				end
 			end
 		end
 	end
@@ -706,27 +767,34 @@ local function Near(n, m, all)
 	end
 end
 
--- Housings owed a fit for the run they have now, FITS at most each frame (a look that sizes its corners by the piece
--- lays them again). Our own fits tell Meet nothing.
+-- Housings owed a fit for the run they have now, FITS at most and within BUDGET ms each frame (a look that
+-- sizes its corners by the piece lays them again). Our own fits tell Meet nothing.
+Meet.BUDGET = 3
 local More = Shy.Clocked("look: joined corners", function()
 	W.more = false
 	Refit()
 end)
-function Refit()
+function Refit(began)
 	local refit, owed = W.refit, W.owed
 	local count = #refit
 	if count == 0 then return end
-	local served = min(count, Meet.FITS)
+	local start = began or debugprofilestop()
+	local limit = min(count, Meet.FITS)
+	local served = 0
 	W.fitting = true
-	for i = 1, served do
+	for i = 1, limit do
+		if (began or served > 0) and debugprofilestop() - start >= Meet.BUDGET then break end
 		local h = refit[i]
 		owed[h] = nil
+		served = i
 		local ok, err = pcall(UI.LookFit, h, true)
 		if not ok then geterrorhandler()(err) end
 	end
 	W.fitting = false
-	for i = served + 1, count do refit[i - served] = refit[i] end
-	for i = count - served + 1, count do refit[i] = nil end
+	if served > 0 then
+		for i = served + 1, count do refit[i - served] = refit[i] end
+		for i = count - served + 1, count do refit[i] = nil end
+	end
 	if #refit > 0 and not W.more then
 		W.more = true
 		C_Timer.After(0, More)
@@ -736,13 +804,17 @@ end
 function Look(follows)
 	local n = #list
 	if n == 0 then return end
+	local began = debugprofilestop()
 	local same = Meet.SAME
 	-- (A setting changed, or the screen's edge moved with its size: every piece is worked out again.)
 	local all = W.again or (W.edge ~= nil) == Meet.Edge()
 		or (W.edge ~= nil and (abs(UIParent:GetWidth() - W.screen[1]) > same or abs(UIParent:GetHeight() - W.screen[2]) > same))
 	W.again = false
 	local m = Moved(n, all, follows)
-	if m == 0 then return end
+	if m == 0 then
+		if not W.deferRefit then Refit(began) end
+		return
+	end
 	Near(n, m, all)
 	local near = W.near
 	local tol, close = Meet.TOL, Meet.NEAR
@@ -756,7 +828,7 @@ function Look(follows)
 		list[i].rank = nil
 		if near[i] then
 			W.row[i], W.col[i], W.shape[i] = i, i, i
-			W.left[i], W.right[i], W.foot[i], W.top[i], side[i] = nil, nil, nil, nil, nil
+			W.left[i], W.right[i], W.foot[i], W.top[i], side[i] = false, false, false, false, false
 		end
 	end
 	for i = 1, n do
@@ -786,7 +858,7 @@ function Look(follows)
 	-- whole shape: its corner accents stand at that box's corners alone (Outer).
 	local sl, sb, sr, st = W.sl, W.sb, W.sr, W.st
 	for i = 1, n do
-		if near[i] then sl[i], sb[i], sr[i], st[i] = nil, nil, nil, nil end
+		if near[i] then sl[i], sb[i], sr[i], st[i] = false, false, false, false end
 	end
 	for i = 1, n do
 		local a = list[i]
@@ -812,7 +884,7 @@ function Look(follows)
 				-- (Every piece of a shape wears corners as big as its biggest piece's: one shape, one make. A mini in it
 				-- wears that piece's kind of corner too.)
 				local full = side[a.shape]
-				grand = a.h.mini == true and full ~= nil
+				grand = a.h.mini == true and full ~= false and full ~= nil
 				if full then grow = max(grow, full / max(1, min(a.r - a.l, a.t - a.b))) end
 				Outer(a, tol)
 			end
@@ -844,12 +916,12 @@ function Look(follows)
 			end
 		end
 	end
-	Refit()
+	if not W.deferRefit then Refit(began) end
 end
 
 Watch = Shy.Clocked("look: joined corners watched", function()
 	W.waiting = false
-	Look()
+	if not Held() then Look() end
 	if GetTime() < W.settle then
 		W.waiting = true
 		C_Timer.After(Meet.WATCH, Watch)

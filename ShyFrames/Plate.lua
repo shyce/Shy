@@ -273,7 +273,7 @@ end)
 
 local playerClass
 
-function P.Create(owner, kind)
+function P.Create(owner, kind, defer)
 	local self = setmetatable({ owner = owner, kind = kind, memory = {}, present = {}, marks = {} }, Plate)
 	owner.shyPlate = self
 	local layout = L.Of(kind)
@@ -423,7 +423,11 @@ function P.Create(owner, kind)
 	self.events.plate = self
 	self.events:SetScript("OnEvent", Heard)
 	plates[#plates + 1] = self
-	self:Arrange()
+	if defer then
+		self.stale = true
+	else
+		self:Arrange()
+	end
 	return self
 end
 
@@ -460,7 +464,7 @@ function Plate:BuildMarks()
 		f.noise:SetAlpha(alpha > 1 and 2 - alpha or alpha)
 	end)
 	m.voice = voice
-	self.combo = self:BuildCombo(layer)
+	if self.kind == "target" then self.combo = self:BuildCombo(layer) end
 end
 
 -- A riser sits a level under the plate and reaches under its edge by the look's border, so its foot is hidden.
@@ -1343,11 +1347,14 @@ function Plate:ArrangeMarks()
 end
 
 -- UNIT_AURA is registered only where the class line can show a form (Plate:WatchAuras).
+-- Power events are registered only on plates that have a power bar (POWER_EVENTS), using UNIT_POWER_UPDATE like
+-- Blizzard's own unit frames; UNIT_POWER_FREQUENT is registered only on the target for player combo points.
 local UNIT_EVENTS = {
-	"UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_UPDATE", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
+	"UNIT_HEALTH", "UNIT_MAXHEALTH",
 	"UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_CLASSIFICATION_CHANGED", "UNIT_FACTION", "UNIT_CONNECTION",
 	"UNIT_HEAL_PREDICTION", "UNIT_ABSORB_AMOUNT_CHANGED", "UNIT_FLAGS", "INCOMING_RESURRECT_CHANGED",
 }
+local POWER_EVENTS = { "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" }
 local SIGNAL_EVENTS = { "UNIT_THREAT_SITUATION_UPDATE", "UNIT_IN_RANGE_UPDATE" }
 -- A raid cell's health text shows who is away.
 local CELL_EVENTS = { "PLAYER_FLAGS_CHANGED" }
@@ -1398,7 +1405,7 @@ local function Poll(self)
 end
 
 -- `unit` nil means nobody, as for a raid cell the game hasn't assigned. It listens to nothing until set.
-function Plate:SetUnit(unit)
+function Plate:SetUnit(unit, defer)
 	self:Sleep()
 	self.unit = unit
 	self.guid, self.me = nil, nil
@@ -1417,7 +1424,7 @@ function Plate:SetUnit(unit)
 	end
 	local shown = self.owner:IsVisible()
 	if Secret(shown) or shown then self:Wake() end
-	self:Update(true)
+	if not defer then self:Update(true) end
 end
 
 function Plate:Wake()
@@ -1426,15 +1433,18 @@ function Plate:Wake()
 	self.awake = true
 	local events = self.events
 	for _, event in ipairs(UNIT_EVENTS) do events:RegisterUnitEvent(event, unit) end
+	if self.bars.power or self.bars.druid then
+		for _, event in ipairs(POWER_EVENTS) do events:RegisterUnitEvent(event, unit) end
+	end
 	if self.layout.signals then
 		for _, event in ipairs(SIGNAL_EVENTS) do events:RegisterUnitEvent(event, unit) end
 	end
 	if self.layout.cell then
 		for _, event in ipairs(CELL_EVENTS) do events:RegisterUnitEvent(event, unit) end
 	end
-	if unit == "target" then
+	if unit == "target" and self.combo then
 		-- Combo points are the player's power, shown on the target.
-		events:RegisterUnitEvent("UNIT_POWER_FREQUENT", "target", "player")
+		events:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player")
 		events:RegisterUnitEvent("UNIT_DISPLAYPOWER", "target", "player")   -- a druid entering or leaving cat form
 	end
 	-- UNIT_TARGET on your target reports a new target's target at once.

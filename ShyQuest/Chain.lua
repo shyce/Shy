@@ -75,9 +75,16 @@ end
 -- Whether quest b waits on quest a.
 local function Leads(a, b)
 	if a.next == b.id then return true end
-	for _, list in ipairs({ b.preSingle or NONE, b.preGroup or NONE }) do
-		for _, before in ipairs(list) do
-			if before == a.id then return true end
+	local pre = b.preSingle
+	if pre then
+		for i = 1, #pre do
+			if pre[i] == a.id then return true end
+		end
+	end
+	pre = b.preGroup
+	if pre then
+		for i = 1, #pre do
+			if pre[i] == a.id then return true end
 		end
 	end
 	return false

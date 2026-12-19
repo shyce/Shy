@@ -40,8 +40,16 @@ local specs, list = {}, {}   -- unit frame -> its spec
 local powers = {}            -- power bar -> its frame's spec
 local clipped = {}           -- power bar fill -> our mask on it
 local moved = {}             -- font string -> Blizzard's anchors
+local movedPool = {}         -- font string -> reusable saved anchor list across Clear/Paint
 local classColors, powerColors = {}, {}
 local hatch                  -- the bar fill the fills were last given
+local PT1, PT2 = {}, {}      -- scratch point tables for Place/Move
+local GLOW_OPTS = { slice = Skin.GLOW_SLICE, blend = "ADD" }
+
+local function Pt(t, a, b, c, d, e)
+	t[1], t[2], t[3], t[4], t[5] = a, b, c, d, e
+	return t
+end
 
 local function Add(s)
 	specs[s.frame] = s
@@ -68,7 +76,7 @@ local function ClassColor(unit)
 	if not class or issecretvalue(class) then return end
 	local color = classColors[class]
 	if color == nil then
-		local c = C_ClassColor.GetClassColor(class)
+		local c = Shy.ClassColor(class)
 		color = c and { c:GetRGB() } or false
 		classColors[class] = color
 	end
@@ -104,11 +112,23 @@ end
 -- For a font string that sizes to its text (a level): the kit would restore a fixed size, so only anchors are kept.
 local function Move(fontString, ...)
 	if not moved[fontString] then
-		local points = {}
-		for i = 1, fontString:GetNumPoints() do
-			if not canaccessvalue(fontString:GetPoint(i)) then return end
-			points[i] = { fontString:GetPoint(i) }
+		local n = fontString:GetNumPoints()
+		local points = movedPool[fontString]
+		if not points then
+			points = {}
+			movedPool[fontString] = points
 		end
+		for i = 1, n do
+			local a, b, c, d, e = fontString:GetPoint(i)
+			if not canaccessvalue(a, b, c, d, e) then return end
+			local pt = points[i]
+			if not pt then
+				pt = {}
+				points[i] = pt
+			end
+			pt[1], pt[2], pt[3], pt[4], pt[5] = a, b, c, d, e
+		end
+		for i = n + 1, #points do points[i] = nil end
 		moved[fontString] = points
 	end
 	fontString:ClearAllPoints()
@@ -120,13 +140,15 @@ end
 
 -- The panel
 
+local function MakeBounds(owner)
+	local t = owner:CreateTexture(nil, "BACKGROUND")
+	t:SetColorTexture(0, 0, 0, 0)
+	return t
+end
+
 -- An invisible region the panel, glows and badges anchor to; it can move after they are made.
 local function Bound(m, kit, s)
-	local bounds = ns.Own(kit, s.owner, "bounds", function(owner)
-		local t = owner:CreateTexture(nil, "BACKGROUND")
-		t:SetColorTexture(0, 0, 0, 0)
-		return t
-	end)
+	local bounds = ns.Own(kit, s.owner, "bounds", MakeBounds)
 	local inset = m.opt.portraits and s.wide or s.slim
 	local foot = inset[4]
 	if s.frame.activeAlternatePowerBar then foot = foot - TALL end   -- player frame only
@@ -134,6 +156,16 @@ local function Bound(m, kit, s)
 	bounds:SetPoint("TOPLEFT", s.owner, "TOPLEFT", inset[1], -inset[2])
 	bounds:SetPoint("BOTTOMRIGHT", s.owner, "BOTTOMRIGHT", -inset[3], foot)
 	s.bounds = bounds
+end
+
+local tileSpec
+local function MakeTile(owner)
+	local t = owner:CreateTexture(nil, "OVERLAY")
+	t:SetTexture(Skin.FRAME)
+	t:SetTextureSliceMargins(Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE)
+	t:SetPoint("TOPLEFT", tileSpec.portrait, "TOPLEFT", -tileSpec.tile, tileSpec.tile)
+	t:SetPoint("BOTTOMRIGHT", tileSpec.portrait, "BOTTOMRIGHT", tileSpec.tile, -tileSpec.tile)
+	return t
 end
 
 -- The panel and the portrait's frame, in steel or a rank's color. Each frame keeps its panel's options (the kit
@@ -148,14 +180,12 @@ local function Edge(m, kit, s, color, looked)
 	if not s.flat then opts.border = color end
 	if not (looked and not s.flat) then kit:Plate(s.owner, opts) end
 	if not (s.tile and m.opt.portraits) then return end
-	local tile = ns.Own(kit, s.owner, "tile", function(owner)
-		local t = owner:CreateTexture(nil, "OVERLAY")
-		t:SetTexture(Skin.FRAME)
-		t:SetTextureSliceMargins(Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE)
-		t:SetPoint("TOPLEFT", s.portrait, "TOPLEFT", -s.tile, s.tile)
-		t:SetPoint("BOTTOMRIGHT", s.portrait, "BOTTOMRIGHT", s.tile, -s.tile)
-		return t
-	end)
+	local tile = looked and s.tileTex
+	if not tile then
+		tileSpec = s
+		tile = ns.Own(kit, s.owner, "tile", MakeTile)
+		s.tileTex = tile
+	end
 	local c = color or C.metal
 	tile:SetVertexColor(c[1], c[2], c[3])
 end
@@ -196,7 +226,7 @@ local function Face(m, kit, s)
 		-- Blizzard sets a portrait's alpha itself, so it is shrunk instead of faded. The pet's
 		-- bars are anchored to its portrait, so that one is only faded.
 		if s.gone then
-			Place(kit, portrait, TINY, TINY, { "CENTER", s.owner, "TOPLEFT", s.gone[1], -s.gone[2] })
+			Place(kit, portrait, TINY, TINY, Pt(PT1, "CENTER", s.owner, "TOPLEFT", s.gone[1], -s.gone[2]))
 		else
 			kit:Hide(portrait)
 		end
@@ -204,7 +234,7 @@ local function Face(m, kit, s)
 	end
 	kit:Unmask(portrait, s.mask)
 	if s.face then
-		Place(kit, portrait, s.face[1], s.face[1], { "CENTER", s.owner, "TOPLEFT", s.face[2], -s.face[3] })
+		Place(kit, portrait, s.face[1], s.face[1], Pt(PT1, "CENTER", s.owner, "TOPLEFT", s.face[2], -s.face[3]))
 	end
 	Square(s)
 end
@@ -322,9 +352,14 @@ local function Name(kit, s)
 		s.plain = nil
 		return
 	end
-	s.plain = { r, g, b }
+	local plain = s.plain
+	if not plain then
+		plain = {}
+		s.plain = plain
+	end
+	plain[1], plain[2], plain[3] = r, g, b
 	-- Color first, so the kit records Blizzard's: a font object brings its own.
-	kit:Text(name, s.plain)
+	kit:Text(name, plain)
 	kit:FontObject(name, UI.NameFont(s.nameSize, "OUTLINE"))
 	ColorName(kit, s)
 end
@@ -333,17 +368,21 @@ end
 local function Row(kit, s)
 	local level, band = s.level, s.band
 	if not band then
-		if level then Move(level, { "BOTTOMRIGHT", s.box, "TOPRIGHT", -2, 3 }) end
+		if level then Move(level, Pt(PT1, "BOTTOMRIGHT", s.box, "TOPRIGHT", -2, 3)) end
 		-- A target's target: its name was anchored to the portrait, which has moved.
-		if s.nameAt then Place(kit, s.name, nil, nil, { "TOPLEFT", s.owner, "TOPLEFT", s.nameAt[1], -s.nameAt[2] }) end
+		if s.nameAt then Place(kit, s.name, nil, nil, Pt(PT1, "TOPLEFT", s.owner, "TOPLEFT", s.nameAt[1], -s.nameAt[2])) end
 		return
 	end
 	kit:Art(band, BAND, PLAIN)
 	-- The name is anchored to the band, so both move or neither.
 	s.rowed = CanPlace(s.name) and Place(kit, band, nil, 14,
-		{ "BOTTOMLEFT", s.box, "TOPLEFT", 0, 1 }, { "BOTTOMRIGHT", s.box, "TOPRIGHT", 0, 1 })
-	Move(level, { "RIGHT", band, "RIGHT", -4, 0 })
-	Place(kit, s.skull, nil, nil, { "RIGHT", band, "RIGHT", -4, 0 })
+		Pt(PT1, "BOTTOMLEFT", s.box, "TOPLEFT", 0, 1), Pt(PT2, "BOTTOMRIGHT", s.box, "TOPRIGHT", 0, 1))
+	Move(level, Pt(PT1, "RIGHT", band, "RIGHT", -4, 0))
+	Place(kit, s.skull, nil, nil, Pt(PT1, "RIGHT", band, "RIGHT", -4, 0))
+end
+
+local function MakeRank(owner)
+	return UI.Words(owner, LabelFont())
 end
 
 local function Mark(m, kit, s)
@@ -356,9 +395,7 @@ local function Mark(m, kit, s)
 	local numbered = right:IsShown()
 	if not issecretvalue(numbered) and not numbered then right = s.skull end
 	if rank then
-		local label = ns.Own(kit, s.labelOn, "rank", function(owner)
-			return UI.Words(owner, LabelFont())
-		end)
+		local label = ns.Own(kit, s.labelOn, "rank", MakeRank)
 		label:ClearAllPoints()
 		label:SetPoint("RIGHT", right, "LEFT", -4, 0)
 		label:SetText(rank[1])
@@ -368,7 +405,7 @@ local function Mark(m, kit, s)
 		s.label:Hide()
 	end
 	if s.rowed then
-		Place(kit, s.name, nil, 12, { "LEFT", s.band, "LEFT", 4, 0 }, { "RIGHT", right, "LEFT", -4, 0 })
+		Place(kit, s.name, nil, 12, Pt(PT1, "LEFT", s.band, "LEFT", 4, 0), Pt(PT2, "RIGHT", right, "LEFT", -4, 0))
 	end
 end
 
@@ -377,7 +414,8 @@ end
 -- Blizzard keeps showing, coloring and pulsing the texture; only its art and anchors change.
 local function Glow(kit, texture, around, out)
 	if not texture then return end
-	kit:Art(texture, Skin.GLOW, { fit = around, x = -out, y = -out, slice = Skin.GLOW_SLICE, blend = "ADD" })
+	GLOW_OPTS.fit, GLOW_OPTS.x, GLOW_OPTS.y = around, -out, -out
+	kit:Art(texture, Skin.GLOW, GLOW_OPTS)
 end
 
 local function Glows(m, kit, s)
@@ -406,8 +444,8 @@ local function Dress(m, kit, s)
 	Row(kit, s)
 	Glows(m, kit, s)
 	-- The PvP badge and attack icon move from Blizzard's rim to the panel's.
-	Place(kit, s.pvp, nil, nil, { "CENTER", s.bounds, s.pvpSide, 0, 0 })
-	Place(kit, s.attack, nil, nil, { "CENTER", s.bounds, "BOTTOMLEFT", 3, 3 })
+	Place(kit, s.pvp, nil, nil, Pt(PT1, "CENTER", s.bounds, s.pvpSide, 0, 0))
+	Place(kit, s.attack, nil, nil, Pt(PT1, "CENTER", s.bounds, "BOTTOMLEFT", 3, 3))
 	if s.dragon then Mark(m, kit, s) else Edge(m, kit, s) end
 end
 
@@ -604,21 +642,23 @@ ns.Module({
 				Fill(kit, s.health)
 				if s.power then Power(kit, s.power) end
 			end
-			ColorHealth(m, kit, s)
+			if s.frame == PlayerFrame then ColorHealth(m, kit, s) end
 			Well(kit, s)
-			ColorName(kit, s)
+			if s.mine then ColorName(kit, s) end
 		end
 	end,
 
 	-- Not tracked by the kit: our masks, the levels we moved and the portraits we redrew.
 	Clear = function(m)
-		for fill, mask in pairs(clipped) do fill:RemoveMaskTexture(mask) end
-		wipe(clipped)
+		for fill, mask in pairs(clipped) do
+			fill:RemoveMaskTexture(mask)
+			clipped[fill] = nil
+		end
 		for fontString, points in pairs(moved) do
 			fontString:ClearAllPoints()
 			for _, p in ipairs(points) do fontString:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
+			moved[fontString] = nil
 		end
-		wipe(moved)
 		for _, s in ipairs(list) do
 			if s.emblem then
 				s.portrait:SetAtlas(s.emblem)

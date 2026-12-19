@@ -387,9 +387,9 @@ local function MemberMenu(m)
 end
 
 -- The guild's rows in that menu while ours stands: notes, the rank, removing, each as the guild lets you, through
--- the game's own dialogs and calls.
+-- the game's own dialogs and calls. Skipped in gamepad mode so MenuFooter's binding stack stays taint-free.
 local function Extend(_, root, context)
-	if not (M and M.on and S.open) then return end
+	if not (M and M.on and S.open) or UI.PadOn() then return end
 	local info = type(context) == "table" and context.clubMemberInfo
 	if type(info) ~= "table" or not context.isGuildMember then return end
 	local guid, name = Plain(info.guid), Plain(info.name)

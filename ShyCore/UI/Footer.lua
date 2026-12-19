@@ -46,6 +46,9 @@ local PAD = P.PAD
 --       opts.panel       the game's frame it stands in that the navigation focuses (its chat window): while that is
 --                        the focused one the footer is the host's wherever the pad stands in it, or before it stands
 --                        anywhere, and the pad is put on the host once as it comes
+--       opts.anchor      a frame, or function(host) -> frame, that the footer stands under or over instead of `host`
+--                        itself (the whole chat window or its housing around an edit box); defaults to opts.panel
+--                        when set, else `host`
 --       opts.game, opts.quiet   a game window whose legend ours stands in place of (faded), its words not read: what
 --                        is said is ours alone (a page of ours in it: the spellbook). opts.back: B's words.
 --                        UI.PadHost(frame, false) lets go.
@@ -107,8 +110,44 @@ local FOOT = {
 	CATCH = { "PAD1", "PAD2", "PAD3", "PAD4", "PAD5", "PAD6", "PADDUP", "PADDDOWN", "PADDLEFT", "PADDRIGHT",
 		"PADLSHOULDER", "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER", "PADLSTICK", "PADRSTICK" },
 	caught = {},   -- pad key -> the button its catch binding clicks
-	wait = 0, check = 0,
+	up = {}, gameSaid = {}, armStr = {}, cmdStr = {},
+	NAME = { A = "ShyPadFootA", B = "ShyPadFootB", X = "ShyPadFootX", Y = "ShyPadFootY",
+		LB = "ShyPadFootLB", RB = "ShyPadFootRB", BACK = "ShyPadFootBACK" },
+	SEC_NAME = { A = "ShyPadFootAPress", B = "ShyPadFootB", X = "ShyPadFootX", Y = "ShyPadFootY",
+		LB = "ShyPadFootLB", RB = "ShyPadFootRB", BACK = "ShyPadFootBACK" },
+	CLICK_A = "ShyPadFootA:LeftButton", CLICK_B = "ShyPadFootB:LeftButton",
+	ANCHOR_TOP = { [false] = "TOP", [true] = "TOPLEFT" },
+	ANCHOR_BOT = { [false] = "BOTTOM", [true] = "BOTTOMLEFT" },
 }
+
+local function CmdStr(command)
+	local s = FOOT.cmdStr[command]
+	if not s then
+		s = "cmd:" .. command
+		FOOT.cmdStr[command] = s
+	end
+	return s
+end
+
+local function ArmStr(key, button)
+	local byKey = FOOT.armStr[key]
+	if not byKey then
+		byKey = {}
+		FOOT.armStr[key] = byKey
+	end
+	local s = byKey[button]
+	if not s then
+		s = FOOT.SecureName(key) .. ":" .. button
+		byKey[button] = s
+	end
+	return s
+end
+
+-- A and B say their own words unless told; told false, nothing (a press there does nothing worth saying).
+local function OwnWord(words, key, own)
+	if words[key] == nil then words[key] = own end
+	if words[key] == false then words[key] = nil end
+end
 
 function UI.PadAction(frame, key, action)
 	if not FOOT.KEY[key] or FOOT.SAID[key] then error("UI.PadAction: no such key " .. tostring(key), 2) end
@@ -189,7 +228,7 @@ end
 local NONE = {}
 local function Plain(text)
 	if type(text) ~= "string" or issecretvalue(text) then return nil end
-	text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+	if text:find("|", 1, true) then text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
 	return text ~= "" and text or nil
 end
 function FOOT.ReadGame(legend, now, from)
@@ -209,7 +248,12 @@ function FOOT.ReadGame(legend, now, from)
 				local dim = not issecretvalue(alpha) and alpha < 0.75
 				local other = FOOT.GAME[second]
 				local pair = other ~= nil and FOOT.PAIRS[key] == other and now[other] == nil
-				local said = { text = words, shows = true, pair = pair and words or nil }
+				local said = FOOT.gameSaid[key]
+				if not said then
+					said = { shows = true }
+					FOOT.gameSaid[key] = said
+				end
+				said.text, said.pair = words, pair and words or nil
 				now[key], from[key] = said, legend
 				FOOT.glyphs[key], FOOT.dim[key] = FOOT.GAMEGLYPH[first] or first, dim
 				if pair then
@@ -228,7 +272,7 @@ function UI.PadPress(control, command)
 end
 function UI.PadPressing(control)
 	local command = control ~= nil and FOOT.presses[control]
-	return command ~= nil and command ~= false and FOOT.pressAt == control and FOOT.has.A == "cmd:" .. command
+	return command ~= nil and command ~= false and FOOT.pressAt == control and FOOT.has.A == CmdStr(command)
 end
 -- The host whose panel the navigation has focused, where the pad stands in that panel or nowhere yet. (The game opens
 -- a chat window's navigation before it shows its line to type in, the line its own aim is at: the pad then stands
@@ -260,6 +304,9 @@ end
 -- nothing of ours (the game came back to it as a window over it closed: the bags at a vendor). Its own B would
 -- press its own close, put away under ours: so ours is the closer (B its secure ×), and the pad is put on ours (its
 -- first, PAD.First), once each time the game's window comes back to the focus.
+local function FirstBack()
+	return FOOT.backBox and PAD.First(FOOT.backBox) or nil
+end
 function FOOT.Inside(manager, at)
 	local panel = manager.isUIFocused and rawget(manager, "focusedFrame") or nil
 	if FOOT.backIn ~= panel then FOOT.backIn = nil end
@@ -269,8 +316,8 @@ function FOOT.Inside(manager, at)
 	while up and up ~= box do up = up:GetParent() end
 	if up then return nil end   -- (on ours: the footer's own way)
 	if not FOOT.backIn then
-		FOOT.backIn = panel
-		UI.PadAim(panel, function() return PAD.First(box) end)
+		FOOT.backIn, FOOT.backBox = panel, box
+		UI.PadAim(panel, FirstBack)
 	end
 	return box
 end
@@ -282,7 +329,7 @@ function UI.PadStep(panel, to, back)
 	if not UI.PadOn() then return end
 	FOOT.steps[to] = { panel = panel, back = back }
 	UI.PadAim(panel, to)
-	FOOT.dirty = true
+	FOOT.dirty = UI.PadAt() == to
 	FOOT.Wake()
 end
 -- What B is bound to: on a step's end, the pad back where the step began; in a window of ours whose × is a secure
@@ -338,9 +385,11 @@ end
 -- The tab strip nearest the control, in its window: the one whose frames meet the control's soonest going up.
 function FOOT.StripFor(window, at)
 	local best, steps
+	local up = FOOT.up
 	for strip in pairs(FOOT.strips) do
 		if strip:IsVisible() and strip.tabs then
-			local up, inWindow = {}, false
+			wipe(up)
+			local inWindow = false
 			local f = strip
 			while f do
 				up[f] = true
@@ -435,17 +484,23 @@ local GLYPH = {
 	WHITE = { 1, 1, 1, 1 },
 }
 function UI.PadStyle()
-	local id = C_GamePad and C_GamePad.GetActiveDeviceID and C_GamePad.GetActiveDeviceID()
-	local state = id and C_GamePad.GetDeviceMappedState(id)
-	return GLYPH.STYLE[state and state.labelStyle] or "Letters"
+	local pad = C_GamePad
+	local id = pad and pad.GetActiveDeviceID and pad.GetActiveDeviceID() or nil
+	if GLYPH.style and GLYPH.padApi == pad and GLYPH.device == id then return GLYPH.style end
+	local state = id and pad.GetDeviceMappedState and pad.GetDeviceMappedState(id)
+	local style = GLYPH.STYLE[state and state.labelStyle] or "Letters"
+	GLYPH.style, GLYPH.device, GLYPH.padApi = style, id, pad
+	return style
 end
 -- (Returns its width as seen, and how far its art stands in from each side of its frame.)
 local function SetGlyph(self, padKey)
-	local style, size = UI.PadStyle(), self.size
+	local style, size, per, painted = UI.PadStyle(), self.size, UI.Per(self), Theme.painted
+	if self.shyKey == padKey and self.shyStyle == style and self.shyPer == per and self.shyPainted == painted then
+		return self.shyW, self.shyInset
+	end
 	local shape = GLYPH.SHAPE[padKey] or "PadFace"
 	local wide = shape == "PadBumper" or shape == "PadTrigger"
 	-- (In whole pixels where it stands, its art drawn on the pixel grid: the face, its rim and its letter round alike.)
-	local per = UI.Per(self)
 	local w, h = UI.Px(wide and size * 2 or size, per, 1), UI.Px(size, per, 1)
 	self:SetSize(w, h)
 	if self.shape ~= shape then
@@ -456,7 +511,8 @@ local function SetGlyph(self, padKey)
 		if shape ~= "PadDpad" then UI.Mipped(self.shine, Shy.MEDIA .. shape .. "Shine") end
 	end
 	-- A face button wears its own color on that pad, rim and letter; the rest the theme's metal and the head's ink.
-	local color = (GLYPH.INK[style] or {})[padKey]
+	local inks = GLYPH.INK[style]
+	local color = inks and inks[padKey]
 	UI.Tint(self.rim, color or Theme.skin.metal)
 	local over = GLYPH.OVER[padKey]
 	self.over:SetShown(over ~= nil)
@@ -490,7 +546,9 @@ local function SetGlyph(self, padKey)
 		self.word:SetPoint("TOPLEFT", self, "TOPLEFT", UI.Px((w - wide_) / 2, per), -UI.Px(h / 2 - capsMiddle, per))
 	end
 	local inset = wide and UI.Px(w * (1 - (GLYPH.FILLS[shape] or 1)) / 2, per) or 0
-	return w - 2 * inset, inset
+	local shownW = w - 2 * inset
+	self.shyKey, self.shyStyle, self.shyPer, self.shyPainted, self.shyW, self.shyInset = padKey, style, per, painted, shownW, inset
+	return shownW, inset
 end
 function UI.PadGlyph(parent, size)
 	local g = CreateFrame("Frame", nil, parent)
@@ -518,8 +576,8 @@ end
 
 -- The secure button that stands for a key, one each, made the first time it is bound. (A's is its own name: the
 -- plain button A clicks ours with keeps "A", FOOT.ProxyA.)
-function FOOT.Name(key) return "ShyPadFoot" .. key end
-function FOOT.SecureName(key) return FOOT.Name(key == "A" and "APress" or key) end
+function FOOT.Name(key) return FOOT.NAME[key] or ("ShyPadFoot" .. key) end
+function FOOT.SecureName(key) return FOOT.SEC_NAME[key] or FOOT.Name(key == "A" and "APress" or key) end
 function FOOT.Proxy(key)
 	local name = FOOT.SecureName(key)
 	local b = _G[name]
@@ -552,7 +610,7 @@ function FOOT.ProxyA()
 	b:RegisterForClicks("AnyUp")
 	b:SetScript("OnClick", function()
 		local at = UI.PadAt()   -- (where the pad is now, not where it was at the last look)
-		if at and FOOT.Ours(at) and at:IsVisible() then at:Click("LeftButton") end
+		if at and FOOT.Ours(at) and at:IsVisible() and not at.dimmed then at:Click("LeftButton") end
 		FOOT.dirty = true
 		FOOT.Wake()
 	end)
@@ -571,7 +629,6 @@ function FOOT.Disarm(key)
 end
 -- ... and given those for what it does now. Returns the binding: the button's name and the mouse button.
 function FOOT.Arm(key, action, at, frame)
-	FOOT.Disarm(key)
 	local proxy = FOOT.Proxy(key)
 	local set = FOOT.set[key]
 	if not set then
@@ -580,16 +637,27 @@ function FOOT.Arm(key, action, at, frame)
 	end
 	local attrs = action.secure and Asked(action.secure, at, frame)
 	if type(attrs) == "table" then
-		for attr, value in pairs(attrs) do
-			proxy:SetAttribute(attr, value)
-			set[attr] = true
+		for attr in pairs(set) do
+			if attrs[attr] == nil then
+				proxy:SetAttribute(attr, nil)
+				set[attr] = nil
+			end
 		end
+		for attr, value in pairs(attrs) do
+			if set[attr] ~= value then
+				proxy:SetAttribute(attr, value)
+				set[attr] = value
+			end
+		end
+	else
+		FOOT.Disarm(key)
 	end
-	return FOOT.SecureName(key) .. ":" .. (action.button or "LeftButton")
+	return ArmStr(key, action.button or "LeftButton")
 end
 
 FOOT.owner = CreateFrame("Frame")
 FOOT.catcher = CreateFrame("Frame")   -- (a catch's bindings: UI.PadCatch)
+FOOT.bindCmd, FOOT.bindName, FOOT.bindBtn = {}, {}, {}
 -- The keys bound to what they do now. Bound again whenever anything differs from what they were, or the game's
 -- binding of one of them has become the newer since (what the key does is then no longer what it was after ours).
 function FOOT.Bind()
@@ -600,18 +668,26 @@ function FOOT.Bind()
 	end
 	if not again then return end
 	ClearOverrideBindings(FOOT.owner)
+	local bindCmd, bindName, bindBtn = FOOT.bindCmd, FOOT.bindName, FOOT.bindBtn
 	for _, key in ipairs(FOOT.HELD) do
 		local want = FOOT.want[key]
 		FOOT.has[key], FOOT.saw[key] = want, nil
 		if want then
 			local padKey = FOOT.KEY[key]
 			local before = GetBindingAction(padKey, true)
-			local command = want:match("^cmd:(.*)$")
+			local command = bindCmd[want]
+			if command == nil then
+				command = want:match("^cmd:(.*)$") or false
+				bindCmd[want] = command
+				if not command then
+					local name, button = want:match("^(.-):(.*)$")
+					bindName[want], bindBtn[want] = name, button
+				end
+			end
 			if command then
 				SetOverrideBinding(FOOT.owner, true, padKey, command)
 			else
-				local name, button = want:match("^(.-):(.*)$")
-				SetOverrideBindingClick(FOOT.owner, true, padKey, name, button)
+				SetOverrideBindingClick(FOOT.owner, true, padKey, bindName[want], bindBtn[want])
 			end
 			FOOT.saw[key] = GetBindingAction(padKey, true)
 			if FOOT.saw[key] == before and before ~= "" then
@@ -627,6 +703,7 @@ end
 function FOOT.Off()
 	if FOOT.catch then UI.PadCatch(nil) end
 	FOOT.at, FOOT.window, FOOT.closer, FOOT.pressAt, FOOT.legend = nil, nil, nil, nil, nil
+	FOOT.wasFocused, FOOT.wasPanel = nil, nil
 	for _, key in ipairs(FOOT.ORDER) do FOOT.now[key], FOOT.from[key], FOOT.want[key] = nil, nil, nil end
 	if FOOT.frame then FOOT.frame:Hide() end
 	FOOT.Host(nil)
@@ -642,12 +719,15 @@ end
 
 -- What each key does where the pad is now, the keys bound to it and the footer laid.
 function FOOT.Refresh()
-	FOOT.dirty, FOOT.check = false, FOOT.CHECK
+	FOOT.dirty = false
 	if InCombatLockdown() or not UI.PadOn() then return FOOT.Off() end
 	if FOOT.catch then return FOOT.Catching() end
 	local manager = GamepadMode.FrameControlsManager
+	local nav = SmartNavigation
 	local at = UI.PadAt()
 	FOOT.looked = at
+	FOOT.wasFocused = manager.isUIFocused and true or false
+	FOOT.wasPanel = manager.isUIFocused and (rawget(manager, "focusedFrame") or (nav and nav.GetActiveFrame and nav:GetActiveFrame())) or nil
 	PAD.SweepSoon()   -- (the manager's frames looked over a moment after: PAD.Sweep)
 	-- (A window closed: the navigation may still name the control it was on, out of sight. Nothing of the footer's
 	-- stays bound to it: A held so would keep A from the world, the NPC you'd talk to again.)
@@ -655,6 +735,14 @@ function FOOT.Refresh()
 	at = FOOT.PanelHost(manager, at) or at
 	local focused = at and manager.isUIFocused
 	local window = focused and FOOT.WindowOf(at) or nil
+	if not window and not at and manager.isUIFocused then
+		local panel = FOOT.wasPanel
+		if panel then
+			local dressed = PAD.dressed[panel]
+			if dressed and dressed:IsVisible() then window = dressed
+			elseif PAD.shown[panel] and panel:IsVisible() then window = panel end
+		end
+	end
 	local ours = focused and FOOT.Ours(at) or false
 	local step = focused and FOOT.steps[at] or nil
 	local press = focused and FOOT.presses[at] or nil
@@ -663,7 +751,7 @@ function FOOT.Refresh()
 	-- What the control and the frames round it say, up to the frame of ours it stands in, or (in a window of the
 	-- game's: a chat window's line to type in) as far up as they go.
 	local acted, host = false, nil
-	local f = focused and at or nil
+	local f = focused and at or window
 	while f do
 		local list = FOOT.actions[f]
 		if list then
@@ -686,10 +774,12 @@ function FOOT.Refresh()
 			acted = true
 		end
 	end
-	-- A window of ours standing in one of the game's (a desk: the flight master's) while the navigation's panel is the
-	-- game's window (handed over after ours, as it opens round it): the navigation's B would press that window's own
-	-- close, put away out of sight with the rest of it, and do nothing. So B is ours there, and closes ours as its ×
-	-- does (PAD.Back: a menu or question over it first). On our own panel B is the navigation's, ours already.
+	-- A window of ours standing in one of the game's (Mail, Auction House, Merchant, Flights, Professions): while the
+	-- game's window has its own CloseButton (Blizzard itself hides it in gamepad mode, and SmartNavigation:AttemptClose
+	-- still clicks it via MouseDown/MouseUp), B stays the navigation's own so the game closes its window cleanly.
+	-- Clicking the game's close through our secure button's clickbutton attribute taints the hide and leaves
+	-- InputBindingManager's bindings tainted. Only a step back, UI.PadInstead, or a window without a CloseButton takes
+	-- B through ShyPadFootB.
 	local closer
 	if not step then
 		local up = focused and at or nil
@@ -700,21 +790,29 @@ function FOOT.Refresh()
 			end
 			up = up:GetParent()
 		end
-		local nav = SmartNavigation
 		-- (One in place of a game window, UI.PadInstead: B stays the secure press of the game's close.)
 		if closer and nav and nav.GetActiveFrame and nav:GetActiveFrame() == closer and not PAD.instead[closer] then closer = nil end
 		if not closer then closer = FOOT.Inside(manager, at) end
+		if closer and PAD.within[closer] then
+			local active = (nav and nav.GetActiveFrame and nav:GetActiveFrame()) or (manager.isUIFocused and rawget(manager, "focusedFrame") or nil)
+			local panel = active or closer:GetParent()
+			if panel and PAD.dressed[panel] == closer and rawget(panel, "CloseButton") then closer = nil end
+		end
 	end
 	FOOT.closer = closer
 	if not (window or ours or step or acted or closer or host or press) then return FOOT.Off() end
 	FOOT.at, FOOT.window, FOOT.pressAt = at, window, press and at or nil
 	if ours then FOOT.ProxyA() end
-	if step or closer then FOOT.ArmB(step, closer) end
-	FOOT.want.A = (press and ("cmd:" .. press)) or (ours and (FOOT.Name("A") .. ":LeftButton")) or nil
-	FOOT.want.B = (step or closer) and (FOOT.Name("B") .. ":LeftButton") or nil
+	if step or closer then
+		FOOT.ArmB(step, closer)
+	elseif FOOT.pressesClose then
+		FOOT.ArmB(nil, nil)
+	end
+	FOOT.want.A = (press and CmdStr(press)) or (ours and FOOT.CLICK_A) or nil
+	FOOT.want.B = (step or closer) and FOOT.CLICK_B or nil
 	FOOT.strip = nil
 	if window and now.LB == nil and now.RB == nil then
-		FOOT.strip = FOOT.StripFor(window, at)
+		FOOT.strip = FOOT.StripFor(window, at or window)
 		if FOOT.strip then
 			now.LB, from.LB = FOOT.TAB.LB, FOOT.strip
 			now.RB, from.RB = FOOT.TAB.RB, FOOT.strip
@@ -751,22 +849,20 @@ function FOOT.Refresh()
 	else
 		FOOT.Disarm("A")
 	end
-	-- (A and B say their own words unless told; told false, nothing: a press there does nothing worth saying.)
-	local function Own(key, own)
-		if words[key] == nil then words[key] = own end
-		if words[key] == false then words[key] = nil end
-	end
 	-- (In a window of the game's: the keys alone, no footer of ours, unless it is a host: a chat window's line to
 	-- type in, where ours stands in place of the game's own.)
 	if not window then
 		FOOT.Bind()
 		FOOT.Host((host and any) and host or nil)
 		if host and any then
-			Own("A", nil)
+			OwnWord(words, "A", nil)
 			-- (A game window's: only what its own says, unless ours speaks for it whole: quiet.)
 			local opts = FOOT.hosts[host]
-			Own("B", (not opts.game or opts.quiet) and (opts.back or "Back") or false)
-			FOOT.Lay(host, FOOT.hosts[host].align)
+			OwnWord(words, "B", (not opts.game or opts.quiet) and (opts.back or "Back") or false)
+			local anchor = opts.anchor
+			if type(anchor) == "function" then anchor = anchor(host) end
+			anchor = (anchor and anchor:IsVisible()) and anchor or (opts.panel and opts.panel:IsVisible() and opts.panel) or host
+			FOOT.Lay(anchor, opts.align)
 		elseif FOOT.frame then
 			FOOT.frame:Hide()
 		end
@@ -780,8 +876,8 @@ function FOOT.Refresh()
 		if FOOT.frame then FOOT.frame:Hide() end
 		return
 	end
-	Own("A", "Select")
-	Own("B", (PAD.windows[window] and not step) and "Close" or "Back")
+	OwnWord(words, "A", "Select")
+	OwnWord(words, "B", (PAD.windows[window] and not step) and "Close" or "Back")
 	FOOT.Bind()
 	FOOT.Lay(window)
 end
@@ -984,10 +1080,10 @@ function FOOT.LegendSay(legend, prompts)
 		return
 	end
 	legend.said, legend.per = prompts, per
-	local function Px(units) return UI.Px(units, per) end
-	local tall = UI.Px(FOOT.H, per, 1)
+	local Px = UI.Px
+	local tall = Px(FOOT.H, per, 1)
 	legend:SetHeight(tall)
-	local x, used, words = Px(FOOT.SIDE), 0, 0
+	local x, used, words = Px(FOOT.SIDE, per), 0, 0
 	for i, prompt in ipairs(prompts) do
 		for k, key in ipairs(prompt.keys) do
 			used = used + 1
@@ -998,11 +1094,11 @@ function FOOT.LegendSay(legend, prompts)
 			end
 			cap.text:SetText(key)
 			local wide = math.max(FOOT.CAP.LEAST, math.ceil(cap.text:GetStringWidth() or 0) + 2 * FOOT.CAP.PAD)
-			local high = UI.Px(FOOT.CAP.H, per, 1)
-			cap:Lay(legend, x, Px((tall - high) / 2), Px(wide), high)
+			local high = Px(FOOT.CAP.H, per, 1)
+			cap:Lay(legend, x, Px((tall - high) / 2, per), Px(wide, per), high)
 			cap:Show()
 			-- (Caps of one chord stand closer than the last cap and its words.)
-			x = x + Px(wide) + Px(k < #prompt.keys and FOOT.APART / 2 or FOOT.APART)
+			x = x + Px(wide, per) + Px(k < #prompt.keys and FOOT.APART / 2 or FOOT.APART, per)
 		end
 		words = words + 1
 		local text = legend.words[words]
@@ -1013,13 +1109,13 @@ function FOOT.LegendSay(legend, prompts)
 		text:SetText(prompt.text)
 		local wide, high = text:GetStringWidth() or 0, text:GetStringHeight() or 0
 		text:ClearAllPoints()
-		text:SetPoint("TOPLEFT", legend, "TOPLEFT", x, -Px((tall - high) / 2))
+		text:SetPoint("TOPLEFT", legend, "TOPLEFT", x, -Px((tall - high) / 2, per))
 		text:Show()
-		x = x + Px(math.ceil(wide)) + (i < #prompts and Px(FOOT.GAP) or 0)
+		x = x + Px(math.ceil(wide), per) + (i < #prompts and Px(FOOT.GAP, per) or 0)
 	end
 	for i = used + 1, #legend.caps do legend.caps[i]:Hide() end
 	for i = words + 1, #legend.words do legend.words[i]:Hide() end
-	local width = x + Px(FOOT.SIDE)
+	local width = x + Px(FOOT.SIDE, per)
 	if per then
 		local pixels = UI.Pixels(width, per)
 		width = (pixels + pixels % 2) / per
@@ -1050,19 +1146,7 @@ function FOOT.GlyphOf(key) return FOOT.glyphs[key] or FOOT.KEY[key] end
 function FOOT.Lay(window, align)
 	local foot = UI.PadFooter()
 	local per = UI.Per(foot)
-	local function Px(units) return UI.Px(units, per) end
-	local tall = UI.Px(FOOT.H, per, 1)
-	foot:SetHeight(tall)
-	local x = Px(FOOT.SIDE)
-	local lead = foot.lead
-	lead:SetShown(FOOT.lead ~= nil)
-	if FOOT.lead then
-		lead:SetText(FOOT.lead)
-		local wide, high = lead:GetStringWidth() or 0, lead:GetStringHeight() or 0
-		lead:ClearAllPoints()
-		lead:SetPoint("TOPLEFT", foot, "TOPLEFT", x, -Px((tall - high) / 2))
-		x = x + Px(wide) + Px(FOOT.GAP)
-	end
+	local style, painted = UI.PadStyle(), Theme.painted
 	-- LB and RB that say the same (action.pair: "Tabs") stand as one: both glyphs, then the words once. So do LT and RT.
 	local now, words = FOOT.now, FOOT.words
 	local paired, second = FOOT.paired, FOOT.second
@@ -1074,68 +1158,114 @@ function FOOT.Lay(window, align)
 			paired[first], second[other] = true, true
 		end
 	end
+	local side = align == "LEFT"
+	local bottom, top = window:GetBottom(), window:GetTop()
+	local scale = window:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	local room = FOOT.H + FOOT.OFF * 2
+	local place = (not bottom or bottom * scale > room) and 1
+		or (top and UIParent:GetHeight() - top * scale > room) and 2 or 3
+	local level = place == 3 and ((window.GetFrameLevel and window:GetFrameLevel() or (window:GetParent() and window:GetParent():GetFrameLevel() or 0)) + 50) or 0
+	-- Skip layout when every shown prompt, glyph, style, scale, and placement matches what is already drawn.
+	local same = foot:IsShown() and foot.layWindow == window and foot.laySide == side
+		and foot.layPlace == place and foot.layLevel == level and foot.layPer == per
+		and foot.layStyle == style and foot.layLead == FOOT.lead and foot.layPainted == painted
+	if same then
+		for i = 1, #FOOT.ORDER do
+			local key = FOOT.ORDER[i]
+			local slot = foot.slots[key]
+			local pairs_ = paired[key] == true
+			local sec_ = second[key] == true
+			local text = pairs_ and now[key].pair or words[key]
+			local dim = FOOT.dim[key] == true
+			local gKey = text ~= nil and (FOOT.glyphs[key] or FOOT.KEY[key]) or nil
+			if slot.layText ~= text or slot.layDim ~= dim or slot.layPair ~= pairs_
+				or slot.laySec ~= sec_ or slot.layGlyph ~= gKey then
+				same = false
+				break
+			end
+		end
+	end
+	if same then return end
+	local Px = UI.Px
+	local tall = Px(FOOT.H, per, 1)
+	foot:SetHeight(tall)
+	local x = Px(FOOT.SIDE, per)
+	local lead = foot.lead
+	lead:SetShown(FOOT.lead ~= nil)
+	if FOOT.lead then
+		lead:SetText(FOOT.lead)
+		local wide, high = lead:GetStringWidth() or 0, lead:GetStringHeight() or 0
+		lead:ClearAllPoints()
+		lead:SetPoint("TOPLEFT", foot, "TOPLEFT", x, -Px((tall - high) / 2, per))
+		x = x + Px(wide, per) + Px(FOOT.GAP, per)
+	end
 	local Glyph = FOOT.GlyphOf
-	for _, key in ipairs(FOOT.ORDER) do
-		local slot, text = foot.slots[key], words[key]
-		local pairs_ = paired[key]
-		if pairs_ then text = now[key].pair end
+	local apart, gap = Px(FOOT.APART, per), Px(FOOT.GAP, per)
+	for i = 1, #FOOT.ORDER do
+		local key = FOOT.ORDER[i]
+		local slot = foot.slots[key]
+		local pairs_ = paired[key] == true
+		local sec_ = second[key] == true
+		local text = pairs_ and now[key].pair or words[key]
 		local shown = text ~= nil
-		local alone = not second[key]   -- (paired: the second's glyph only, beside the first's)
-		local alpha = FOOT.dim[key] and FOOT.DIM or 1
+		local alone = not sec_   -- (paired: the second's glyph only, beside the first's)
+		local dim = FOOT.dim[key] == true
+		local gKey = shown and Glyph(key) or nil
+		slot.layText, slot.layDim, slot.layPair, slot.laySec, slot.layGlyph = text, dim, pairs_, sec_, gKey
+		local alpha = dim and FOOT.DIM or 1
 		slot.glyph:SetShown(shown)
 		slot.glyph:SetAlpha(alpha)
 		slot.text:SetShown(shown and alone)
 		slot.text:SetAlpha(alpha)
 		if shown and pairs_ then
 			-- (The first's glyph, then the second's, then the words: the second's own slot lays nothing more.)
-			local w, inset = slot.glyph:Set(Glyph(key))
+			local w, inset = slot.glyph:Set(gKey)
 			slot.glyph:ClearAllPoints()
-			slot.glyph:SetPoint("TOPLEFT", foot, "TOPLEFT", x - inset, -Px((tall - slot.glyph:GetHeight()) / 2))
-			x = x + w + Px(FOOT.APART)
+			slot.glyph:SetPoint("TOPLEFT", foot, "TOPLEFT", x - inset, -Px((tall - slot.glyph:GetHeight()) / 2, per))
+			x = x + w + apart
 			local otherKey = FOOT.PAIRS[key]
 			local other = foot.slots[otherKey].glyph
 			local w2, inset2 = other:Set(Glyph(otherKey))
 			other:ClearAllPoints()
-			other:SetPoint("TOPLEFT", foot, "TOPLEFT", x - inset2, -Px((tall - other:GetHeight()) / 2))
+			other:SetPoint("TOPLEFT", foot, "TOPLEFT", x - inset2, -Px((tall - other:GetHeight()) / 2, per))
 			other:Show()
 			other:SetAlpha(alpha)
-			x = x + w2 + Px(FOOT.APART)
+			x = x + w2 + apart
 		elseif shown and alone then
-			local w, inset = slot.glyph:Set(Glyph(key))
+			local w, inset = slot.glyph:Set(gKey)
 			slot.glyph:ClearAllPoints()
-			slot.glyph:SetPoint("TOPLEFT", foot, "TOPLEFT", x - inset, -Px((tall - slot.glyph:GetHeight()) / 2))
-			x = x + w + Px(FOOT.APART)
+			slot.glyph:SetPoint("TOPLEFT", foot, "TOPLEFT", x - inset, -Px((tall - slot.glyph:GetHeight()) / 2, per))
+			x = x + w + apart
 		end
 		if shown and alone then
 			slot.text:SetText(text)
 			local wide, high = slot.text:GetStringWidth() or 0, slot.text:GetStringHeight() or 0
 			slot.text:ClearAllPoints()
-			slot.text:SetPoint("TOPLEFT", foot, "TOPLEFT", x, -Px((tall - high) / 2))
-			x = x + Px(wide) + Px(FOOT.GAP)
+			slot.text:SetPoint("TOPLEFT", foot, "TOPLEFT", x, -Px((tall - high) / 2, per))
+			x = x + Px(wide, per) + gap
 		end
 	end
-	local width = x - Px(FOOT.GAP) + Px(FOOT.SIDE)
+	local width = x - gap + Px(FOOT.SIDE, per)
 	if per then
 		local pixels = UI.Pixels(width, per)
 		width = (pixels + pixels % 2) / per
 	end
 	foot:SetWidth(width)
 	foot:ClearAllPoints()
-	local bottom = window:GetBottom()
-	local scale = window:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	-- Under the window where the screen has room for it, else over its top: never over the window itself, which would
 	-- hide it (a window stood at the screen's foot, as the bags often are).
-	local side = align == "LEFT" and "LEFT" or ""
-	local top = window:GetTop()
-	local room = FOOT.H + FOOT.OFF * 2
-	if not bottom or bottom * scale > room then
-		foot:SetPoint("TOP" .. side, window, "BOTTOM" .. side, 0, -Px(FOOT.OFF))
-	elseif top and UIParent:GetHeight() - top * scale > room then
-		foot:SetPoint("BOTTOM" .. side, window, "TOP" .. side, 0, Px(FOOT.OFF))
+	local topAnchor, botAnchor = FOOT.ANCHOR_TOP[side], FOOT.ANCHOR_BOT[side]
+	local off = Px(FOOT.OFF, per)
+	if place == 1 then
+		foot:SetPoint(topAnchor, window, botAnchor, 0, -off)
+	elseif place == 2 then
+		foot:SetPoint(botAnchor, window, topAnchor, 0, off)
 	else
-		foot:SetPoint("BOTTOM" .. side, window, "BOTTOM" .. side, 0, Px(FOOT.OFF))
-		foot:SetFrameLevel(window:GetFrameLevel() + 50)
+		foot:SetPoint(botAnchor, window, botAnchor, 0, off)
+		foot:SetFrameLevel(level)
 	end
+	foot.layWindow, foot.laySide, foot.layPlace, foot.layLevel = window, side, place, level
+	foot.layPer, foot.layStyle, foot.layLead, foot.layPainted = per, style, FOOT.lead, painted
 	foot:Show()
 end
 
@@ -1147,29 +1277,47 @@ function UI.PadFootSoon()
 	FOOT.Wake()
 end
 
--- Looked at while a frame of ours is handed to the navigation, or the pad is on a button of ours: what the pad is on
--- every EVERY seconds, the keys' bindings every CHECK. It rests otherwise, and the navigation moving wakes it.
+-- Looked at while a frame of ours is handed to the navigation, or the pad is on a button of ours: interactive changes
+-- flush on the next frame, and a paced check every CHECK seconds watches for focus moves, hidden controls, or game
+-- overrides without polling every frame.
 FOOT.clock = CreateFrame("Frame", nil, UIParent)
 FOOT.clock:SetSize(1, 1)
-FOOT.driver = Shy.Driver(FOOT.clock, "ui: the gamepad footer", function(elapsed)
+FOOT.driver = Shy.Driver(FOOT.clock, "ui: the gamepad footer", function()
 	if not UI.PadOn() then
 		FOOT.Off()
 		return false
 	end
-	FOOT.wait, FOOT.check = FOOT.wait - elapsed, FOOT.check - elapsed
-	if FOOT.wait <= 0 or FOOT.dirty then
-		FOOT.wait = FOOT.EVERY
-		-- (Against what the navigation named at the last look, not what the footer kept of it: on a control of no
-		-- footer's, nothing is looked at again until the pad moves.)
-		local at = FOOT.at
-		if FOOT.dirty or FOOT.check <= 0 or UI.PadAt() ~= FOOT.looked or (at and not at:IsVisible()) then FOOT.Refresh() end
+	local manager = GamepadMode.FrameControlsManager
+	local nav = SmartNavigation
+	local focused = manager and manager.isUIFocused and true or false
+	local panel = focused and (rawget(manager, "focusedFrame") or (nav and nav.GetActiveFrame and nav:GetActiveFrame())) or nil
+	local at, win = FOOT.at, FOOT.window
+	if FOOT.dirty or FOOT.catch or FOOT.hosted or UI.PadAt() ~= FOOT.looked
+		or (at and not at:IsVisible()) or (win and not win:IsVisible())
+		or focused ~= FOOT.wasFocused or panel ~= FOOT.wasPanel then
+		FOOT.Refresh()
+	elseif InCombatLockdown() then
+		FOOT.Off()
+	else
+		FOOT.Bind()
 	end
 	-- (Also while it stands under a window of the game's: it goes as that window closes.)
 	return next(PAD.shown) ~= nil or next(FOOT.has) ~= nil or FOOT.want.A ~= nil or FOOT.want.B ~= nil or FOOT.hosted ~= nil
 		or FOOT.catch ~= nil
+end, false, FOOT.CHECK)
+FOOT.flushRun = Shy.Clocked("ui: the gamepad footer", function()
+	FOOT.Refresh()
 end)
+function FOOT.flush()
+	FOOT.flushing = false
+	if FOOT.dirty then FOOT.flushRun() end
+end
 function FOOT.Wake()
 	FOOT.Hear()
+	if FOOT.dirty and not FOOT.flushing then
+		FOOT.flushing = true
+		C_Timer.After(0, FOOT.flush)
+	end
 	FOOT.driver:Wake()
 end
 PAD.FootWake = FOOT.Wake
@@ -1179,7 +1327,7 @@ function FOOT.Hear()
 	FOOT.heard = true
 	SmartNavigation:RegisterCallback("SelectedButtonUpdated", function()
 		FOOT.dirty = true   -- (the next frame: A must never stay bound to where the pad was)
-		FOOT.driver:Wake()
+		FOOT.Wake()
 	end, FOOT)
 end
 Shy:On("SHY_LOGIN", FOOT.Wake)
@@ -1188,9 +1336,19 @@ FOOT.fight = CreateFrame("Frame")
 FOOT.fight:RegisterEvent("PLAYER_REGEN_DISABLED")   -- (just before the fight's lockdown: the keys let go)
 FOOT.fight:RegisterEvent("PLAYER_REGEN_ENABLED")
 FOOT.fight:RegisterEvent("CURSOR_CHANGED")   -- (an item taken or put down: what X does, and A says, changes)
+FOOT.fight:RegisterEvent("GAME_PAD_ACTIVE_CHANGED")
+FOOT.fight:RegisterEvent("GAME_PAD_CONNECTED")
+FOOT.fight:RegisterEvent("GAME_PAD_DISCONNECTED")
 FOOT.fight:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_REGEN_DISABLED" then
 		FOOT.Off()
+	elseif event == "GAME_PAD_ACTIVE_CHANGED" or event == "GAME_PAD_CONNECTED"
+		or event == "GAME_PAD_DISCONNECTED" then
+		GLYPH.style = nil
+		if UI.PadOn() then
+			FOOT.dirty = true
+			FOOT.Wake()
+		end
 	elseif event ~= "CURSOR_CHANGED" or UI.PadOn() then
 		FOOT.dirty = true
 		FOOT.Wake()

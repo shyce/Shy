@@ -450,10 +450,16 @@ function ns.OnMap(map, continent, north, west)
 end
 
 -- The character's key for what it left the map showing: its whole name (a first name and a surname).
+local meName, meSur, meRealm, meKey
 function ns.Me()
 	local name, surname = UnitNameUnmodified("player")
-	if surname and surname ~= "" then name = (name or "?") .. " " .. surname end
-	return (name or "?") .. "@" .. (Shy.Realm(true) or "")
+	local realm = Shy.Realm(true) or ""
+	if meKey and name == meName and surname == meSur and realm == meRealm then return meKey end
+	meName, meSur, meRealm = name, surname, realm
+	local full = name or "?"
+	if surname and surname ~= "" then full = full .. " " .. surname end
+	meKey = full .. "@" .. realm
+	return meKey
 end
 
 function T:OnLoad()

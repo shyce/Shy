@@ -435,7 +435,7 @@ end
 Shy:On("SHY_LOGIN", function()
 	ns.OnRoute(function(rebuilt)
 		if rebuilt then S.Sync() end
-	end)
+	end, true)
 	if ns.OnApply then
 		ns.OnApply(function() CheckScannerState() end)
 	end

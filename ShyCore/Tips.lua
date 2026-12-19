@@ -47,6 +47,7 @@ local kept, count = {}, 0   -- provider id -> the thing (its id or link) -> per 
 local made = 0              -- what was built anew, counted: each new build's sig is its own
 local drawn                 -- ShyTip's: whether its card stands in for a tooltip
 local NONE = false          -- the key for a thing or a per that is nil
+local EMPTY = {}            -- shared empty list for providers that emit nothing
 
 local function Ordered(a, b)
 	if (a.order or 50) ~= (b.order or 50) then return (a.order or 50) < (b.order or 50) end
@@ -84,12 +85,31 @@ local function Color(r, g, b)
 	return { r, g, b }
 end
 
+local function Blocks(out)
+	local blocks = out.blocks
+	if not blocks then
+		blocks = {}
+		out.blocks = blocks
+	end
+	return blocks
+end
+
+local function LinesOf(out)
+	local lines = out.lines
+	if not lines then
+		lines = {}
+		out.lines = lines
+	end
+	return lines
+end
+
 local function Rows(out)
 	local rows = out.rows
 	if not rows then
 		rows = {}
 		out.rows = rows
-		out.blocks[#out.blocks + 1] = { rows = rows }
+		local blocks = Blocks(out)
+		blocks[#blocks + 1] = { rows = rows }
 	end
 	return rows
 end
@@ -104,7 +124,8 @@ local function Read(out, left, right, color, rightColor)
 		out.rows = nil
 	elseif not right and Hover and Hover.Headed(left) then
 		out.rows = {}
-		out.blocks[#out.blocks + 1] = { title = left, rows = out.rows }
+		local blocks = Blocks(out)
+		blocks[#blocks + 1] = { title = left, rows = out.rows }
 	else
 		local blanks = #left:match("^ *")
 		local words = left:sub(blanks + 1)
@@ -121,36 +142,53 @@ end
 
 function Out:AddLine(text, r, g, b)
 	local color = Color(r, g, b)
-	self.lines[#self.lines + 1] = { text, nil, color }
+	if self.wantLines then
+		local lines = LinesOf(self)
+		lines[#lines + 1] = { text, nil, color }
+	end
 	Read(self, text, nil, color)
 end
 
 function Out:AddDoubleLine(left, right, lr, lg, lb, rr, rg, rb)
 	local color, rightColor = Color(lr, lg, lb), Color(rr, rg, rb)
-	self.lines[#self.lines + 1] = { left, right, color, rightColor }
+	if self.wantLines then
+		local lines = LinesOf(self)
+		lines[#lines + 1] = { left, right, color, rightColor }
+	end
 	Read(self, left, right, color, rightColor)
 end
 
 function Out:Section(title)
 	self.rows = {}
-	self.blocks[#self.blocks + 1] = { title = title, rows = self.rows }
-	local dim = Shy.UI.colors.dim
-	self.lines[#self.lines + 1] = { " " }
-	self.lines[#self.lines + 1] = { Shy.Hover.Heading(title), nil, dim }
+	local blocks = Blocks(self)
+	blocks[#blocks + 1] = { title = title, rows = self.rows }
+	if self.wantLines then
+		local lines = LinesOf(self)
+		local dim = Shy.UI.colors.dim
+		lines[#lines + 1] = { " " }
+		lines[#lines + 1] = { Shy.Hover.Heading(title), nil, dim }
+	end
 end
 
 function Out:Row(row)
 	local rows = Rows(self)
 	rows[#rows + 1] = row
-	local lead = row.icon and ("|T" .. tostring(row.icon) .. ":0|t ") or ""
-	self.lines[#self.lines + 1] = { (" "):rep((row.indent or 0) * 3) .. lead .. (row.text or ""), row.right, row.color, row.rightColor }
+	if self.wantLines then
+		local lines = LinesOf(self)
+		local lead = row.icon and ("|T" .. tostring(row.icon) .. ":0|t ") or ""
+		lines[#lines + 1] = { (" "):rep((row.indent or 0) * 3) .. lead .. (row.text or ""), row.right, row.color, row.rightColor }
+	end
 end
 
 function Out:Text(words, color)
 	self.rows = nil
-	self.blocks[#self.blocks + 1] = { text = words, color = color }
-	self.lines[#self.lines + 1] = { " " }
-	self.lines[#self.lines + 1] = { words, nil, color }
+	local blocks = Blocks(self)
+	blocks[#blocks + 1] = { text = words, color = color }
+	if self.wantLines then
+		local lines = LinesOf(self)
+		lines[#lines + 1] = { " " }
+		lines[#lines + 1] = { words, nil, color }
+	end
 end
 
 -- The thing a tooltip shows: { tip, data, id, link, owner, kind }, or nil for one we don't add to. Asked at every
@@ -177,10 +215,16 @@ local function About(tip, data)
 end
 
 -- What a provider's build is given: the thing, an item's link found by its GUID where the data has none.
-local function Given(about)
+-- Reuses a single scratch table for non-nested builds so providers that emit nothing allocate zero tables.
+local givenScratch = {}
+local scratchOut = setmetatable({}, Out)
+local building = false
+
+local function Given(about, target)
 	local link = about.link
 	if not link and about.kind == "item" and type(about.guid) == "string" then link = C_Item.GetItemLinkByGUID(about.guid) end
-	return { tip = about.tip, data = about.data, id = about.id, link = link, owner = about.owner, kind = about.kind }
+	target.tip, target.data, target.id, target.link, target.owner, target.kind = about.tip, about.data, about.id, link, about.owner, about.kind
+	return target
 end
 
 -- Whether two builds say the same: their tables alike all through, functions taken as alike, a block's sig left out.
@@ -208,9 +252,13 @@ local function Same(a, b, depth)
 end
 
 -- One provider's sections for a thing, from what was kept or built now.
-local function Built(def, about)
-	local per = def.per and def.per(about)
-	if per == nil then per = NONE end
+local function Built(def, about, wantLines)
+	local hasPer = def.per ~= nil
+	local per
+	if hasPer then
+		per = def.per(about)
+		if per == nil then per = NONE end
+	end
 	local thing = about.id or about.link
 	if thing == nil then thing = NONE end
 	local stamp = def.stamp and def.stamp(about)
@@ -219,25 +267,38 @@ local function Built(def, about)
 		mine = {}
 		kept[def.id] = mine
 	end
-	local pers = mine[thing]
-	if not pers then
-		pers = {}
-		mine[thing] = pers
+	local pers, entry
+	if hasPer then
+		pers = mine[thing]
+		if pers then entry = pers[per] end
+	else
+		entry = mine[thing]
 	end
-	local entry = pers[per]
 	local now = GetTime()
-	if entry then
+	if entry and (not wantLines or entry.lines ~= nil) then
 		if def.stamp then
 			if entry.stamp == stamp then return entry end
 		elseif now - entry.at < (def.fresh or FRESH) then
 			return entry
 		end
 	end
-	local out = setmetatable({ blocks = {}, lines = {} }, Out)
-	local ok, err = pcall(def.build, Given(about), out)
+	local nested = building
+	local out = nested and setmetatable({}, Out) or scratchOut
+	local arg = nested and {} or givenScratch
+	out.blocks, out.lines, out.rows, out.wantLines = nil, nil, nil, wantLines == true
+	building = true
+	local ok, err = pcall(def.build, Given(about, arg), out)
+	building = nested
+	local builtBlocks = out.blocks or EMPTY
+	local builtLines = wantLines and (out.lines or EMPTY) or nil
+	if not nested then
+		out.blocks, out.lines, out.rows = nil, nil, nil
+		arg.tip, arg.data, arg.id, arg.link, arg.owner, arg.kind = nil, nil, nil, nil, nil, nil
+	end
 	if not ok then geterrorhandler()(err) end
 	-- (The same as before: what was kept stands, its sig and all.)
-	if entry and Same(out.lines, entry.lines, 1) and Same(out.blocks, entry.blocks, 1) then
+	if entry and (not wantLines or (entry.lines ~= nil and Same(builtLines, entry.lines, 1)))
+		and Same(builtBlocks, entry.blocks, 1) then
 		entry.at, entry.stamp = now, stamp
 		return entry
 	end
@@ -246,16 +307,27 @@ local function Built(def, about)
 		if count > MOST then
 			wipe(kept)
 			count = 1
-			mine, pers = {}, {}
-			kept[def.id], mine[thing] = mine, pers
+			mine = {}
+			kept[def.id] = mine
+			pers = nil
 		end
 	end
 	-- (A block says what it is by its provider and build: a card that holds it signs it so, not by its rows.)
-	made = made + 1
-	local sig = def.id .. "\031" .. made
-	for i, block in ipairs(out.blocks) do block.sig = sig .. "\031" .. i end
-	entry = { at = now, stamp = stamp, blocks = out.blocks, lines = out.lines }
-	pers[per] = entry
+	if #builtBlocks > 0 then
+		made = made + 1
+		local sig = def.id .. "\031" .. made
+		for i = 1, #builtBlocks do builtBlocks[i].sig = sig .. "\031" .. i end
+	end
+	entry = { at = now, stamp = stamp, blocks = builtBlocks, lines = builtLines }
+	if hasPer then
+		if not pers then
+			pers = {}
+			mine[thing] = pers
+		end
+		pers[per] = entry
+	else
+		mine[thing] = entry
+	end
 	return entry
 end
 
@@ -277,9 +349,9 @@ local function Wanted(def)
 	return not (a and Shy.Asleep(a)) and (def.on == nil or def.on())
 end
 
-local function Each(about, fn)
+local function Each(about, fn, wantLines)
 	for _, def in ipairs(providers[about.kind]) do
-		if Wanted(def) then fn(Built(def, about)) end
+		if Wanted(def) then fn(Built(def, about, wantLines)) end
 	end
 end
 
@@ -296,9 +368,10 @@ function Tips.For(tip, data)
 	local n = 0
 	for _, def in ipairs(providers[about.kind]) do
 		if Wanted(def) then
-			for _, block in ipairs(Built(def, about).blocks) do
+			local list = Built(def, about, false).blocks
+			for i = 1, #list do
 				n = n + 1
-				blocks[n] = block
+				blocks[n] = list[i]
 			end
 		end
 	end
@@ -312,7 +385,7 @@ function Tips.Lines(tip, data)
 	local lines = {}
 	Each(about, function(entry)
 		for _, line in ipairs(entry.lines) do lines[#lines + 1] = line end
-	end)
+	end, true)
 	return lines
 end
 
@@ -332,7 +405,7 @@ local function Write(tip, data)
 				tip:AddLine(text, color[1], color[2], color[3], true)
 			end
 		end
-	end)
+	end, true)
 end
 
 Shy:On("SHY_LOGIN", function()

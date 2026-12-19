@@ -676,7 +676,7 @@ end
 ---------------------------------------------------------------------------
 
 -- epoch: goes up when what a row says may have changed. A row reads again the first time it is drawn after.
-local room = { query = "", epoch = 0, items = {}, order = {}, ranges = {}, parts = {} }
+local room = { query = "", epoch = 0, items = {}, order = {}, ranges = {}, parts = {}, pool = {} }
 
 -- How many settings the list holds now: the ones left out are not counted. Counted again only when what was
 -- told changed, or a setting did (one may bring others in).
@@ -881,7 +881,8 @@ local function Tell(row)
 	local query = finding and drawing.query or false
 	local told = row.told
 	if told and told.label == label and told.desc == desc and told.wide == wide and told.where == text
-		and told.query == query and told.index == model.index and told.lines == m.lines then
+		and told.query == query and told.index == model.index and told.lines == m.lines
+		and (not finding or told.m == m) then
 		return
 	end
 	if not told then
@@ -889,7 +890,7 @@ local function Tell(row)
 		row.told = told
 	end
 	told.label, told.desc, told.wide, told.where, told.query, told.index = label, desc, wide, text, query, model.index
-	told.lines = m.lines
+	told.lines, told.m = m.lines, m
 	local held = 0
 	if row.where then
 		row.where:SetText(text)
@@ -953,6 +954,7 @@ local function Holds(m)
 	return false
 end
 
+local EnsureBack
 -- Its control, its marks and how bright it stands, as they are now: each asked at every showing, and written
 -- only where it differs from what the row last showed.
 local function Fresh(row)
@@ -961,25 +963,36 @@ local function Fresh(row)
 	row.off, row.why = not on, why
 	local v1, v2, v3 = Holds(m)
 	local changed = row.dot ~= nil and Settings.Changed(m) or false
-	local back = row.back ~= nil and on and changed or false
+	local back = row.marked and on and changed or false
 	if row.shows and v1 ~= ALWAYS and row.v1 == v1 and row.v2 == v2 and row.v3 == v3 and row.on == on
 		and row.changed == changed and row.lit == back and row.inked == room.inked then return end
 	row.shows, row.v1, row.v2, row.v3, row.on, row.changed, row.lit, row.inked = true, v1, v2, v3, on, changed, back, room.inked
 	if row.control and row.control.Refresh then row.control:Refresh() end
-	if row.piece and row.piece.Refresh then row.piece:Refresh() end
+	if row.piece and row.piece.Refresh then
+		if row.freshBuilt then
+			row.freshBuilt = nil
+		else
+			row.piece:Refresh()
+		end
+	end
 	row.label:SetAlpha(on and 1 or 0.45)
 	if row.dot then row.dot:SetShown(changed) end
-	if row.back then row.back:SetShown(back) end
+	if back then
+		EnsureBack(row):Show()
+	elseif row.back then
+		row.back:Hide()
+	end
 end
 
 local function Base(m)
 	local row = CreateFrame("Button", nil, drawing.list.view)
 	row:SetSize(drawing.listW, m.h)
 	row:Hide()
-	row.m = m
+	row.m, row.item = m, m
+	row.sub = m.e.sub and true or false
 	row.light = UI.RowLight(row, { right = S.BAR - S.BACK })
 	row.label = UI.Text(row, "", UI.TYPE.label)
-	row.label:SetPoint("TOPLEFT", S.PAD + (m.e.sub and S.SUB or 0), -6)
+	row.label:SetPoint("TOPLEFT", S.PAD + (row.sub and S.SUB or 0), -6)
 	row.label:SetWordWrap(false)
 	row.marks = UI.Marks(row.label)
 	row.Tell, row.Fresh = Tell, Fresh
@@ -997,15 +1010,25 @@ local function Says(row)
 end
 
 -- A kept setting's own marks: a dot while it isn't as it shipped, and a way back at the row's right, past its
--- control, while it can be put back.
-local function Marks(row)
-	local m = row.m
-	row.dot = row:CreateTexture(nil, "ARTWORK")
-	UI.Mipped(row.dot, Shy.Skin.GLYPH.dot)
-	row.dot:SetSize(6, 6)
-	row.dot:SetPoint("CENTER", row, "TOPLEFT", 6, -13)
-	Theme.Tint(row.dot, Theme.Accent)
-	row.dot:Hide()
+-- control, while it can be put back. The reset button is created lazily the first time a row is changed from default.
+local function BackEnter(self)
+	Theme.Tint(self.glyph, C.head)
+	UI.Tip(self, "Back to default")
+end
+local function BackLeave(self)
+	Theme.Tint(self.glyph, C.dim)
+	UI.TipHide(self)
+end
+local function BackClick(self)
+	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+	Settings.Reset(self:GetParent().m)
+end
+local function ToggleRowClick(self)
+	if not self.off then self.control:Click() end
+end
+
+function EnsureBack(row)
+	if row.back then return row.back end
 	local back = CreateFrame("Button", nil, row)
 	back:SetSize(16, 16)
 	back:SetPoint("CENTER", row, "RIGHT", (S.BAR - S.BACK - S.PAD) / 2, 0)
@@ -1014,20 +1037,22 @@ local function Marks(row)
 	UI.GlyphArt(back.glyph, "reset")
 	back.glyph:SetSize(12, 12)
 	Theme.Tint(back.glyph, C.dim)
-	back:SetScript("OnEnter", function(self)
-		Theme.Tint(self.glyph, C.head)
-		UI.Tip(self, "Back to default")
-	end)
-	back:SetScript("OnLeave", function(self)
-		Theme.Tint(self.glyph, C.dim)
-		UI.TipHide(self)
-	end)
-	back:SetScript("OnClick", function()
-		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-		Settings.Reset(m)
-	end)
+	back:SetScript("OnEnter", BackEnter)
+	back:SetScript("OnLeave", BackLeave)
+	back:SetScript("OnClick", BackClick)
 	back:Hide()
 	row.back = back
+	return back
+end
+
+local function Marks(row)
+	row.dot = row:CreateTexture(nil, "ARTWORK")
+	UI.Mipped(row.dot, Shy.Skin.GLYPH.dot)
+	row.dot:SetSize(6, 6)
+	row.dot:SetPoint("CENTER", row, "TOPLEFT", 6, -13)
+	Theme.Tint(row.dot, Theme.Accent)
+	row.dot:Hide()
+	row.marked = true
 end
 
 local Make = {}
@@ -1036,14 +1061,11 @@ function Make.toggle(m)
 	local row = Base(m)
 	Says(row)
 	Marks(row)
-	local enabled = function() return Enabled(m) end
-	row.control = UI.Switch(row, m.label, function() return Settings.Get(m) and true or false end,
-		function(value) Settings.Set(m, value) end, { enabled = enabled })
+	local enabled = function() return Enabled(row.m) end
+	row.control = UI.Switch(row, m.label, function() return Settings.Get(row.m) and true or false end,
+		function(value) Settings.Set(row.m, value) end, { enabled = enabled })
 	row.control:SetPoint("RIGHT", -S.PAD, 0)
-	-- (The whole row is the switch.)
-	row:SetScript("OnClick", function()
-		if not row.off then row.control:Click() end
-	end)
+	row:SetScript("OnClick", ToggleRowClick)
 	return row
 end
 
@@ -1052,21 +1074,29 @@ function Make.slider(m)
 	Says(row)
 	Marks(row)
 	local e = m.e
-	local held
-	local opts = { width = ControlWidth(m), says = Column(m), bare = true, wheel = false, format = e.format,
-		enabled = function() return Enabled(m) end }
-	local get, set = function() return Settings.Get(m) or e.min end, function(value) Settings.Set(m, value) end
+	local opts = {
+		width = ControlWidth(m),
+		says = Column(m),
+		bare = true,
+		wheel = false,
+		format = function(v)
+			local fmt = row.m.e.format
+			return fmt and fmt(v) or tostring(v)
+		end,
+		enabled = function() return Enabled(row.m) end,
+	}
+	local get, set = function() return Settings.Get(row.m) or row.m.e.min end, function(value) Settings.Set(row.m, value) end
 	if e.settle then
-		-- Taken when the knob is let go: until then the knob shows where it is held, and nothing changes.
-		get = function() return held or Settings.Get(m) or e.min end
-		set = function(value) held = value end
+		get = function() return row.held or Settings.Get(row.m) or row.m.e.min end
+		set = function(value) row.held = value end
 		opts.settle = function(value)
-			held = nil
-			Settings.Set(m, value)
+			row.held = nil
+			Settings.Set(row.m, value)
 		end
 	end
 	row.control = UI.Slider(row, "", e.min, e.max, e.step or 1, get, set, opts)
 	row.control:SetPoint("RIGHT", -S.PAD, 0)
+	if room.sliderRange == nil then room.sliderRange = row.control.SetRange ~= nil end
 	return row
 end
 
@@ -1089,37 +1119,41 @@ function Make.choice(m)
 	Marks(row)
 	local e = m.e
 	local items = Items(e)
-	local enabled = function() return Enabled(m) end
+	local enabled = function() return Enabled(row.m) end
 	local side = Side(e)
 	if side then
-		-- A few short choices: all in sight, the lit one gliding to the pick.
+		row.seg, row.segItems = true, items
 		local labels = {}
 		for i, item in ipairs(items) do labels[i] = item.text end
+		local wide = ControlWidth(m)
+		row.segWide = wide
 		row.control = UI.Segmented(row, labels, function()
-			local now = Showing(m)
-			for i, item in ipairs(items) do
+			local now = Showing(row.m)
+			for i, item in ipairs(row.segItems) do
 				if item.value == now then return i end
 			end
 			return false
 		end, function(i)
-			if Enabled(m) then Settings.Set(m, items[i].value) end
-		end, { width = ControlWidth(m), height = 22 })
+			if Enabled(row.m) then Settings.Set(row.m, row.segItems[i].value) end
+		end, { width = wide, height = 22 })
 		local read = row.control.Refresh
 		function row.control:Refresh()
 			read(self)
-			self:SetAlpha(Enabled(m) and 1 or 0.4)
+			self:SetAlpha(Enabled(row.m) and 1 or 0.4)
 		end
 	else
-		row.control = UI.Dropdown(row, nil, items, function() return Showing(m) end, function(value) Settings.Set(m, value) end,
+		row.control = UI.Dropdown(row, nil, items, function() return Showing(row.m) end, function(value) Settings.Set(row.m, value) end,
 			{ width = S.PICK, enabled = enabled })
-		if type(e.items) == "function" then
-			-- A list that changes is read again with the row. (SetItems reads the dropdown itself: once.)
-			local read, listing = row.control.Refresh, false
-			function row.control:Refresh()
+		local read, listing = row.control.Refresh, false
+		function row.control:Refresh()
+			local cur = row.m.e
+			if type(cur.items) == "function" then
 				if listing or UI.MenuOwner() == self.button then return read(self) end
 				listing = true
-				self:SetItems(Items(e))
+				self:SetItems(Items(cur))
 				listing = false
+			else
+				read(self)
 			end
 		end
 	end
@@ -1132,9 +1166,9 @@ function Make.color(m)
 	Says(row)
 	Marks(row)
 	row.control = UI.ColorSwatch(row, "", function()
-		local r, g, b = Settings.Get(m)
+		local r, g, b = Settings.Get(row.m)
 		return r or 1, g or 1, b or 1
-	end, function(r, g, b) Settings.Set(m, r, g, b) end, { enabled = function() return Enabled(m) end })
+	end, function(r, g, b) Settings.Set(row.m, r, g, b) end, { enabled = function() return Enabled(row.m) end })
 	row.control:SetPoint("RIGHT", -S.PAD, 0)
 	return row
 end
@@ -1144,9 +1178,9 @@ function Make.text(m)
 	Says(row)
 	Marks(row)
 	local e = m.e
-	row.control = UI.Input(row, nil, function() return Settings.Get(m) or "" end, function(value) Settings.Set(m, value) end,
-		{ width = S.PICK, maxLetters = e.maxLetters, enabled = function() return Enabled(m) end,
-			placeholder = e.placeholder and function() return e.placeholder end })
+	row.control = UI.Input(row, nil, function() return Settings.Get(row.m) or "" end, function(value) Settings.Set(row.m, value) end,
+		{ width = S.PICK, maxLetters = e.maxLetters, enabled = function() return Enabled(row.m) end,
+			placeholder = function() return row.m.e.placeholder or "" end })
 	row.control:SetPoint("RIGHT", -S.PAD, 0)
 	return row
 end
@@ -1156,26 +1190,26 @@ function Make.action(m)
 	Says(row)
 	local e = m.e
 	local function Run()
-		e.run(row.control)
+		row.m.e.run(row.control)
 		Settings.Refresh()
 	end
 	local word = e.button or "Go"
 	local says = type(word) == "function" and word or nil
 	row.control = UI.Button(row, says and (says() or "") or word, S.BUTTON, e.confirm and function() end or Run)
 	if e.confirm then UI.Twice(row.control, Run) end
-	-- A button that opens a game window presses the game's own button for it (Shy.GameClick); run follows.
 	if e.secure and Shy.GameClick then
 		Shy.GameClick.Dress(row.control, function()
-			local what = e.secure
+			local what = row.m.e.secure
 			if type(what) == "function" then what = what() end
-			return Enabled(m) and what or nil
+			return Enabled(row.m) and what or nil
 		end, { open = e.open })
 	end
 	row.control:SetPoint("RIGHT", -S.PAD, 0)
-	-- (A word that changes with how things stand: "Show" while it is hidden, "Hide" while it shows.)
 	function row.control:Refresh()
-		self:SetUsable(Enabled(m))
-		if says then self:SetLabel(says() or "") end
+		local cur = row.m
+		local label = cur.e.button or "Go"
+		self:SetUsable(Enabled(cur))
+		self:SetLabel(type(label) == "function" and (label() or "") or label)
 	end
 	return row
 end
@@ -1183,8 +1217,8 @@ end
 function Make.door(m)
 	local row = Base(m)
 	Says(row)
-	local door = m.e.door
 	row.control = UI.Button(row, "Open", S.BUTTON, function()
+		local door = row.m.e.door
 		if door.head then Hub.OpenAt(door.room, door.head) else Hub.Open(door.room) end
 	end)
 	row.control:SetPoint("RIGHT", -S.PAD, 0)
@@ -1205,7 +1239,8 @@ function Make.note(m)
 	row.desc:SetPoint("TOPLEFT", S.PAD, -S.NOTE)
 	row.desc:SetWordWrap(true)
 	row.says = UI.Marks(row.desc)
-	if m.e.alert then UI.Ink(row.desc, C.alert) end
+	row.alert = m.e.alert and true or false
+	if row.alert then UI.Ink(row.desc, C.alert) end
 	row.light = nil
 	return row
 end
@@ -1223,6 +1258,7 @@ function Make.custom(m)
 	row.piece = e.build(row, wide, Step)
 	row.piece:SetPoint("TOPLEFT", S.PAD, -(e.label and 26 or 4))
 	row.light = nil
+	row.freshBuilt = true
 	function row:Wide(to)
 		if self.piece.Fit then self.piece:Fit(to - S.PAD * 2) end
 	end
@@ -1245,17 +1281,15 @@ end
 -- An addon's heading: its mark and name, what it is in a few words, a stub of your color and a rule. At its
 -- right its window and its defaults; while looking for something, how many were found.
 local function Head(item)
-	local group = item.group
 	local row = CreateFrame("Frame", nil, room.list.view)
 	row:SetSize(room.listW, S.HEAD)
 	row:Hide()
+	row.item, row.group = item, item.group
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(22, 22)
 	row.icon:SetPoint("TOPLEFT", S.PAD - 2, -13)
-	Theme.Icon(row.icon, group.mark)
-	row.title = UI.TitleText(row, group.title, UI.TYPE.lead)
+	row.title = UI.TitleText(row, "", UI.TYPE.lead)
 	row.title:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
-	-- (A still stub of your color: a heading is one of thirty, and a line that glimmers is a dozen pieces each.)
 	local stub = row:CreateTexture(nil, "ARTWORK")
 	stub:SetSize(36, 2)
 	stub:SetPoint("BOTTOMLEFT", S.PAD - 2, 7)
@@ -1269,65 +1303,72 @@ local function Head(item)
 	rule:SetPoint("TOP", stub, "TOP", 0, 0)
 	row.found = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.found:SetPoint("RIGHT", row, "TOPRIGHT", -S.PAD, -24)
-	row.line = UI.Text(row, group.tagline or "", UI.TYPE.note, false, C.dim)
+	row.line = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.line:SetPoint("LEFT", row.title, "RIGHT", 10, -1)
 	row.line:SetPoint("RIGHT", row.found, "LEFT", -10, 0)
 	row.line:SetWordWrap(false)
-	-- Its buttons, made the first time they are wanted: a heading among what was found has none.
-	local function Buttons()
-		if row.made then return end
-		row.made = true
-		local last
-		if group.plain then
-			-- (The game's own settings: no Defaults. All of them back as the game ships them would surprise.)
-		elseif group.door then
-			row.go = UI.Button(row, "Open", 64, function() Hub.Open(group.room) end)
-			row.go:SetHeight(22)
-			row.go:SetPoint("RIGHT", row, "TOPRIGHT", -S.PAD, -24)
-			last = row.go
-		else
-			row.defaults = UI.Button(row, "Defaults", 78, function() end)
-			row.defaults:SetHeight(22)
-			row.defaults:SetPoint("RIGHT", row, "TOPRIGHT", -S.PAD, -24)
-			UI.Twice(row.defaults, function() Settings.Defaults(group) end)
-			UI.Help(row.defaults, "Defaults", "Puts every " .. group.title .. " setting back to its default.")
-			last = row.defaults
-			if group.addon.OpenWindow then
-				row.open = UI.Button(row, "Open", 64, function()
-					Hub.Close()
-					group.addon:OpenWindow()
-				end)
-				row.open:SetHeight(22)
-				row.open:SetPoint("RIGHT", row.defaults, "LEFT", -6, 0)
-				last = row.open
+	local function EnsureButtons(self, group)
+		if group.plain then return nil end
+		if group.door then
+			if not self.go then
+				self.go = UI.Button(self, "Open", 64, function() Hub.Open(self.group.room) end)
+				self.go:SetHeight(22)
+				self.go:SetPoint("RIGHT", self, "TOPRIGHT", -S.PAD, -24)
 			end
+			return self.go
 		end
-		row.last = last
+		if not self.defaults then
+			self.defaults = UI.Button(self, "Defaults", 78, function() end)
+			self.defaults:SetHeight(22)
+			self.defaults:SetPoint("RIGHT", self, "TOPRIGHT", -S.PAD, -24)
+			UI.Twice(self.defaults, function() Settings.Defaults(self.group) end)
+			UI.Help(self.defaults, "Defaults", function()
+				return "Puts every " .. self.group.title .. " setting back to its default."
+			end)
+		end
+		if group.addon and group.addon.OpenWindow then
+			if not self.open then
+				self.open = UI.Button(self, "Open", 64, function()
+					Hub.Close()
+					self.group.addon:OpenWindow()
+				end)
+				self.open:SetHeight(22)
+				self.open:SetPoint("RIGHT", self.defaults, "LEFT", -6, 0)
+			end
+			return self.open
+		end
+		return self.defaults
 	end
 	function row:Tell()
+		local group = self.group
 		local finding = Searching()
 		local buttons = group.door or not finding
-		if buttons then Buttons() end
-		-- (One Open for a page: a row under it that opens it has the button, so the heading has none.)
-		local go = self.go ~= nil and (group.doors or 0) == 0
+		local last = buttons and EnsureButtons(self, group) or nil
+		local go = self.go ~= nil and group.door and (group.doors or 0) == 0 or false
+		local showDefaults = self.defaults ~= nil and not group.plain and not group.door and not finding or false
+		local showOpen = self.open ~= nil and showDefaults and group.addon ~= nil and group.addon.OpenWindow ~= nil or false
 		local found = finding and not group.door and group.found or false
 		local off = group.addon ~= nil and not group.door and not group.plain and Shy.Asleep(group.addon)
-		-- (Written again only when what it shows changed: every heading in sight is asked as the list is read.)
-		if self.finding == finding and self.going == go and self.counted == found and self.off == off then return end
-		self.finding, self.going, self.counted = finding, go, found
-		if self.defaults then self.defaults:SetShown(not finding) end
-		if self.open then self.open:SetShown(not finding) end
+		local switched = self.toldGroup ~= group
+		if not switched and self.finding == finding and self.going == go and self.counted == found and self.off == off
+			and self.showDefaults == showDefaults and self.showOpen == showOpen then return end
+		self.toldGroup, self.finding, self.going, self.counted = group, finding, go, found
+		self.showDefaults, self.showOpen = showDefaults, showOpen
+		if switched then
+			Theme.Icon(self.icon, group.mark)
+			self.title:SetText(group.title)
+		end
+		if self.defaults then self.defaults:SetShown(showDefaults) end
+		if self.open then self.open:SetShown(showOpen) end
 		if self.go then self.go:SetShown(go) end
-		-- (A part turned off with no reload: its rows stay to read, and its few words say it's off.)
-		if self.off ~= off then
+		if switched or self.off ~= off then
 			self.off = off
 			self.line:SetText(off and "Off now. Turn it on under Features." or (group.tagline or ""))
 			UI.Ink(self.line, off and C.alert or C.dim)
 		end
 		self.found:SetShown(found ~= false)
 		self.found:SetText(found and (found == 1 and "1 found" or (found .. " found")) or "")
-		-- (Its few words end before whatever stands at its right now.)
-		local ends = (buttons and (not self.go or go) and self.last) or self.found
+		local ends = (buttons and (not group.door or go) and last) or self.found
 		if self.ends ~= ends then
 			self.ends = ends
 			self.line:SetPoint("RIGHT", ends, "LEFT", -10, 0)
@@ -1339,16 +1380,17 @@ end
 
 -- A piece of your own is made in a coroutine of its own, so one of many parts (Step) can take a few frames: its
 -- row shows once whole. One that fails is told, and stands as its label alone.
-local function Piece(item)
+local function Piece(item, deadline)
 	local job = item.making
 	if not job then
 		job = { co = coroutine.create(Make.custom), wide = room.listW }
 		item.making = job
 	end
-	-- (one share a frame, however often the list is placed in it)
+	-- (one share a frame, however often the list is placed in it, capped by the list's own turn deadline)
 	local now = GetTime()
 	if job.at ~= now then
-		job.at, job.due = now, debugprofilestop() + S.STEP
+		local cap = debugprofilestop() + S.STEP
+		job.at, job.due = now, deadline and min(deadline, cap) or cap
 	elseif debugprofilestop() > job.due then
 		return nil
 	end
@@ -1366,22 +1408,120 @@ local function Piece(item)
 	return row, job.wide
 end
 
-local function Draw(item, may)
+-- Pool rows by control kind so scrolling and switching addons reuses existing frames instead of building new ones.
+local Pool = {}
+
+function Pool.Key(item)
+	if item.isHead then return "head" end
+	local kind, e = item.kind, item.e
+	if kind == "custom" then return nil end
+	if kind == "action" then
+		if e.secure then return nil end
+		return e.confirm and "action:confirm" or "action"
+	end
+	if kind == "choice" then return Side(e) and ("seg:" .. #e.items) or "drop" end
+	if kind == "slider" then
+		if room.sliderRange then return e.settle and "slider:s" or "slider" end
+		return "slider:" .. e.min .. ":" .. e.max .. ":" .. (e.step or 1) .. (e.settle and ":s" or "")
+	end
+	return kind
+end
+
+function Pool.Release(row)
+	if room.lit == row then
+		if row.light then row.light:Set(false, false) end
+		UI.TipHide(row)
+		room.lit = nil
+	end
+	local key = row.poolKey
+	if not key then return end
+	if key == "drop" and UI.MenuOwner() == row.control.button then return end
+	if key == "action:confirm" and row.control.text:GetText() == "Sure?" then return end
+	if key == "head" and row.defaults and row.defaults.text:GetText() == "Sure?" then return end
+	if row.item and row.item.row == row then row.item.row = nil end
+	row.item, row.m, row.group, row.held = nil, nil, nil, nil
+	local bucket = room.pool[key]
+	if not bucket then
+		bucket = {}
+		room.pool[key] = bucket
+	end
+	bucket[#bucket + 1] = row
+end
+
+function Pool.Rebind(row, item)
+	row.item, row.epoch, row.shows = item, nil, nil
+	if item.isHead then
+		row.group = item.group
+		return
+	end
+	row.m = item
+	local kind = item.kind
+	if kind == "section" then
+		row.caption.words:SetText(item.label:upper())
+		return
+	end
+	local sub = item.e.sub and true or false
+	if row.sub ~= sub then
+		row.sub = sub
+		row.label:SetPoint("TOPLEFT", S.PAD + (sub and S.SUB or 0), -6)
+	end
+	if kind == "slider" then
+		row.held = nil
+		if row.control.SetRange then row.control:SetRange(item.e.min, item.e.max, item.e.step or 1) end
+		row.control:SetSays(Column(item))
+		row.face = face
+	elseif kind == "choice" then
+		if row.seg then
+			local items = Items(item.e)
+			row.segItems = items
+			for i = 1, #items do row.control.buttons[i].text:SetText(items[i].text) end
+			local wide = ControlWidth(item)
+			if row.segWide == wide then row.control:SetLeast(wide + 1) end
+			row.control:SetLeast(wide)
+			row.segWide = wide
+			row.face = face
+		elseif type(item.e.items) ~= "function" then
+			row.control:SetItems(Items(item.e))
+		end
+	elseif kind == "text" then
+		row.control.box:SetMaxLetters(item.e.maxLetters or 200)
+	elseif kind == "note" then
+		local alert = item.e.alert and true or false
+		if row.alert ~= alert then
+			row.alert = alert
+			UI.Ink(row.desc, alert and C.alert or C.dim)
+		end
+	end
+end
+
+local function Draw(item, may, deadline)
 	local row, made = item.row, false
 	if not row then
-		if not may then return nil end
-		local wide = room.listW
-		if item.isHead then
-			row = Head(item)
-		elseif item.kind == "custom" then
-			row, wide = Piece(item)
-			if not row then return nil end
+		local key = Pool.Key(item)
+		local bucket = key and room.pool[key]
+		if bucket and #bucket > 0 then
+			row = bucket[#bucket]
+			bucket[#bucket] = nil
+			Pool.Rebind(row, item)
+			item.row = row
 		else
-			row = Make[item.kind](item)
+			if not may then return nil end
+			local wide = room.listW
+			if item.isHead then
+				row = Head(item)
+			elseif item.kind == "custom" then
+				row, wide = Piece(item, deadline)
+				if not row then return nil end
+			else
+				row = Make[item.kind](item)
+				if item.kind == "slider" then key = Pool.Key(item) end
+			end
+			row.poolKey = key
+			row.item = item
+			item.row = row
+			row.wide = wide
+			made = true
 		end
-		item.row = row
-		row.wide = wide
-		made = true
 	end
 	if row.wide ~= room.listW then
 		row.wide = room.listW
@@ -1558,36 +1698,41 @@ local function NavLine(parent)
 end
 
 -- The column as the model stands: a caption a category, a line an addon.
-local function Nav()
+local function Nav(cut)
 	-- (Laid for the list as it was told: shown again, it stands as it was.)
 	Model()
 	if room.navOf == model.groups then return end
-	room.navOf = model.groups
+	local groups = model.groups
 	local nav = room.nav
 	local content = nav.content
 	local lines, captions, y, l, c = room.lines, room.captions, 0, 0, 0
 	local category = false
-	for _, group in ipairs(model.groups) do
+	for _, group in ipairs(groups) do
 		if not group.door then
 			if group.category ~= category and group.category then
 				c = c + 1
 				local caption = captions[c]
+				local madeCaption = false
 				if not caption then
 					caption = UI.Text(content, "", UI.TYPE.small, true, C.dim)
 					captions[c] = caption
+					madeCaption = true
 				end
 				caption:SetText(group.category:upper())
 				caption:ClearAllPoints()
 				caption:SetPoint("BOTTOMLEFT", content, "TOPLEFT", 10, -(y + S.CAP) + 5)
 				caption:Show()
 				y = y + S.CAP
+				if cut and madeCaption then Shy.HubTurn() end
 			end
 			category = group.category
 			l = l + 1
 			local line = lines[l]
+			local madeLine = false
 			if not line then
 				line = NavLine(content)
 				lines[l] = line
+				madeLine = true
 			end
 			line.group, group.line, group.lineY = group, line, y
 			Theme.Icon(line.icon, group.mark)
@@ -1597,8 +1742,10 @@ local function Nav()
 			line:SetPoint("RIGHT", content, "RIGHT", 0, 0)
 			line:Show()
 			y = y + S.LINE
+			if cut and madeLine then Shy.HubTurn() end
 		end
 	end
+	room.navOf = groups
 	room.navN = l
 	for i = l + 1, #lines do lines[i]:Hide() end
 	for i = c + 1, #captions do captions[i]:Hide() end
@@ -1680,9 +1827,10 @@ end
 -- Every row's answers are asked again; the list is laid again only if what it holds moved, and a row in sight is
 -- written only where it shows something else now (Tell, Fresh).
 -- cut: the room's first reading, in its build (Browse).
-local function Fill(fresh, cut)
+local function Fill(fresh, cut, asked)
 	Model()
-	room.epoch = room.epoch + 1
+	local epoch = room.epoch + 1
+	room.epoch = epoch
 	local items, total
 	local searching = Searching()
 	if searching then
@@ -1692,6 +1840,9 @@ local function Fill(fresh, cut)
 	else
 		items = Browse(cut)
 		if not items then return false end   -- (read again whole while this one waited its turn)
+		if room.asked then
+			asked, room.asked = room.asked, nil
+		end
 		Write(room.count, Settings.Count() .. " settings")   -- (counted again if the list was told anew)
 	end
 	Said()
@@ -1706,15 +1857,43 @@ local function Fill(fresh, cut)
 		room.undone = undo
 		room.undo:SetShown(undo)
 	end
+	local targetY
+	if asked then
+		local group = model.byKey[asked.suffix]
+		if group and group.shown then
+			local y = 0
+			for i = 1, #items do
+				local it = items[i]
+				if it == group.head then
+					targetY = y
+					break
+				end
+				y = y + (it.h or 0)
+			end
+		end
+	end
+	if cut then
+		Shy.HubTurn()
+		if room.epoch ~= epoch then return false end
+	end
 	if fresh or not Unmoved(items) then
 		Flowed(items)
 		room.at = nil
 		room.mark:Hide()
-		if fresh then
+		if targetY then
+			room.list.at = targetY
+			room.list.scroll:SetVerticalScroll(targetY)
+		elseif fresh then
 			room.list.at = 0
 			room.list.scroll:SetVerticalScroll(0)
 		end
 		room.list:SetItems(items, fresh)
+		if targetY and room.list.scroll:At() ~= room.list.at then
+			room.list.scroll:SetVerticalScroll(room.list.at)
+			room.list.scroll:Update()
+		end
+	elseif targetY then
+		room.list:Go(targetY, true)
 	else
 		room.list:Place()
 	end
@@ -1765,7 +1944,11 @@ local function Lay(wide, tall)
 	room.nav.content:SetWidth(S.NAV - S.BAR)
 	room.nav:Update()
 	room.list:Resize(listW + S.BAR, under)
-	if widened and room.filled then Fill() end
+	if widened and room.filled then
+		local asked = room.asked
+		room.asked = nil
+		Fill(nil, nil, asked)
+	end
 end
 
 -- A game setting changed (the game's own options, a macro, another addon): a row that shows one reads again.
@@ -1819,7 +2002,7 @@ local function Create()
 	room.jump:Hide()
 
 	room.listW = 400
-	room.list = UI.List(host, 400, 300, { draw = Draw, over = Over, onPlace = Spy, bar = S.BACK })
+	room.list = UI.List(host, 400, 300, { draw = Draw, over = Over, onPlace = Spy, release = Pool.Release, bar = S.BACK })
 	room.list.scroll:SetPoint("TOPLEFT", S.NAV + S.GAP / 2 + 2, -S.TOP)
 	-- (On a gamepad the pad starts on the list's first row, not on the addon column.)
 	UI.PadFirst(host, function() return UI.PadStart(room.list.scroll) end)
@@ -1875,7 +2058,7 @@ Shy.HubSection("settings", function(page)
 	seat:SetPoint("TOPLEFT")
 	seat:SetSize(page.width, 1)
 	if not room.host then Create() end
-	function page:Fit(tall)
+	local function Seat()
 		local host = room.host
 		if host:GetParent() ~= seat then
 			host:SetParent(seat)
@@ -1883,18 +2066,25 @@ Shy.HubSection("settings", function(page)
 			host:SetPoint("TOPLEFT")
 		end
 		room.window = ShyHubWindow
+	end
+	if page:IsShown() or not room.host:GetParent() then Seat() end
+	function page:Fit(tall)
+		Seat()
 		Lay(page.width, tall)
 	end
 	return seat, function()
-		local first = not room.filled
 		room.filled = true
 		room.search = ShyHubWindow and ShyHubWindow.find or nil
-		Nav()
-		-- (The first reading may be cut into the window's turns. An addon asked for meanwhile is gone to after it.)
-		Fill(nil, first)
+		Nav(true)
+		Shy.HubTurn()
 		local asked = room.asked
 		room.asked = nil
-		if asked then Settings.Show(asked) end
+		if asked and Searching() then
+			room.query = ""
+			if Hub.Unseek then Hub.Unseek() end
+		end
+		-- Slice Browse across hub build turns so opening Settings does not stall a frame.
+		Fill(nil, true, asked)
 	end
 end)
 
@@ -1913,15 +2103,28 @@ end
 
 Shy:On("SHY_SETUP_SAVED", Redraw)
 
+-- Queue a target addon before Settings opens so the first layout jumps straight there.
+function Settings.Ask(addon)
+	room.asked = addon
+end
+
 -- The room at an addon's settings: where they stand in the whole list, nothing looked for.
 function Settings.Show(addon)
-	if not (room.host and room.host:IsVisible()) then Hub.Open("settings") end
-	-- (Not read yet: the room still being made goes there once it is.)
-	if not (room.host and room.filled and room.list.n > 0) then
+	if not (room.host and room.host:IsVisible()) then
+		room.asked = addon
+		Hub.Open("settings")
+		return
+	end
+	if not (room.host and room.filled) or (not Searching() and room.list.n == 0) then
 		room.asked = addon
 		return
 	end
-	Hub.Unseek()
+	if Searching() then
+		room.asked = addon
+		Hub.Unseek()
+		if not room.asked then return end
+		room.asked = nil
+	end
 	local group = Model().byKey[addon.suffix]
 	if group and group.head.y then room.list:Go(group.head.y, true) end
 end
@@ -1934,7 +2137,11 @@ function Settings.Query(text)
 	room.search = ShyHubWindow and ShyHubWindow.find or room.search
 	if query == room.query then return end
 	room.query = query
-	if room.host and room.filled then Fill(true) end
+	if room.host and room.filled then
+		local asked
+		if query == "" and room.asked then asked, room.asked = room.asked, nil end
+		Fill(true, nil, asked)
+	end
 end
 
 -- The window looking for some words, its field ready for more.

@@ -44,11 +44,17 @@ function B.Ruleset()
 end
 
 -- The market you trade in now: region, ruleset and the side of the open auction house (your faction's when none is).
+local keyCache = {}
 function B.Key()
 	local region = GetCurrentRegionName()
 	local s = side or UnitFactionGroup("player")
 	if not region or region == "" or not s then return nil end
-	return region .. "-" .. B.Ruleset() .. "-" .. s
+	local ruleset = B.Ruleset()
+	if keyCache.region ~= region or keyCache.ruleset ~= ruleset or keyCache.side ~= s then
+		keyCache.region, keyCache.ruleset, keyCache.side = region, ruleset, s
+		keyCache.key = region .. "-" .. ruleset .. "-" .. s
+	end
+	return keyCache.key
 end
 
 function B.Cut()
@@ -237,7 +243,8 @@ local function Appended(d, today, price)
 		from = d:find(",", from, true) + 1
 	end
 	local head = (cut and from < cut) and d:sub(from, cut - 1) or ""
-	local seen = {}
+	local seen = sighted
+	wipe(seen)
 	for p in list:gmatch("%d+") do seen[#seen + 1] = tonumber(p) end
 	local tail
 	if day == today then
@@ -490,6 +497,28 @@ function B.Price(item)
 		views[item] = { key = key, today = today, price = price }
 	end
 	return price
+end
+
+-- Returns the item's market price (copper) and timestamp without allocating a Price table or filling `views`.
+function B.MarketPrice(item)
+	local key = B.Key()
+	local view, today = views[item], Today()
+	if view and view.key == key and view.today == today then
+		local p = view.price
+		if p then return p.market, p.at end
+		return nil
+	end
+	local market = Market()
+	local own = market and market.items[item]
+	local their = Shared()[item]
+	if own and own.u then
+		local newer = their and their.at > (own.at or 0) and their or nil
+		local worth = Worked(own, newer, today, false)
+		return worth, newer and newer.at or own.at
+	elseif their then
+		return their.m, their.at
+	end
+	return nil
 end
 
 -- What a price comes from, in a few words: "6 days of scans", "one day of scans", "other players' scans".
@@ -820,11 +849,47 @@ function B.Series(item, liveUnit)
 	return res
 end
 
--- What's listed under its market price on your market now, best first: { { item, unit, market, quantity, off } }
--- (off: the share under market). At most `most`, none less than `least` under (0.1 by default). Kept per item, so a
--- search only weighs again what it saw. The list and its deals are reused and overwritten. Read them, don't keep them.
-local deals = { set = {}, list = {} }   -- set: item -> its deal, for every item at least `least` under its market
+-- What's listed under its market price on your market now, most valuable first:
+--   { { item, unit, market, quantity, off, save, score, class } }
+-- Ranked by gold saved times discount so high-value items lead and penny clutter stays out. Poor (gray) junk, quest
+-- items, misc junk, and white weapons/armor are excluded. Optional `kind` filters by category ("mats" | "consumables"
+-- | "recipes" | "gear"). Kept per item, so a search only weighs again what it saw. The list and its deals are reused.
+local deals = { set = {}, list = {} }   -- set: item -> its deal, for every qualifying item at least `least` under
+local IC = Enum and Enum.ItemClass
+local CLS_CONSUMABLE = IC and IC.Consumable or 0
+local CLS_WEAPON = IC and IC.Weapon or 2
+local CLS_ARMOR = IC and IC.Armor or 4
+local CLS_TRADE = IC and IC.Tradegoods or 7
+local CLS_RECIPE = IC and IC.Recipe or 9
+local CLS_QUEST = IC and IC.Questitem or 12
+local CLS_MISC = IC and IC.Miscellaneous or 15
+
+local function DealClass(item)
+	local classID, subClassID
+	if C_Item and C_Item.GetItemInfoInstant then
+		local _, _, _, _, _, c, s = C_Item.GetItemInfoInstant(item)
+		classID, subClassID = c, s
+	end
+	if classID == CLS_QUEST or (classID == CLS_MISC and (subClassID == 0 or subClassID == nil)) then return nil, false end
+	local q = C_Item and C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(item) or nil
+	if type(q) == "number" and not issecretvalue(q) then
+		if q == 0 then return nil, false end
+		if (classID == CLS_WEAPON or classID == CLS_ARMOR) and q < 2 then return nil, false end
+	end
+	return classID, true
+end
+
+local function MatchesKind(classID, kind)
+	if not kind or kind == "all" then return true end
+	if kind == "mats" then return classID == CLS_TRADE end
+	if kind == "consumables" then return classID == CLS_CONSUMABLE end
+	if kind == "recipes" then return classID == CLS_RECIPE end
+	if kind == "gear" then return classID == CLS_WEAPON or classID == CLS_ARMOR end
+	return true
+end
+
 local function Better(a, b)
+	if a.score ~= b.score then return a.score > b.score end
 	if a.off ~= b.off then return a.off > b.off end
 	return a.item < b.item
 end
@@ -844,15 +909,27 @@ local function Weigh(market, item, least, today, theirs)
 		set[item] = nil
 		return
 	end
+	local classID, keep = DealClass(item)
+	if not keep then
+		set[item] = nil
+		return
+	end
+	local save = worth - entry.u
 	local deal = set[item]
 	if not deal then
 		deal = { item = item }
 		set[item] = deal
 	end
 	deal.unit, deal.market, deal.quantity, deal.off = entry.u, worth, entry.q or 0, off
+	deal.save, deal.score, deal.class = save, save * off, classID
 end
-function B.Deals(most, least)
-	least, most = least or 0.1, most or 50
+-- When an uncached item finishes loading, re-check it if it's in the deals set (drops newly-known gray/white gear).
+function B.RecheckDeal(item)
+	if deals.set[item] then touched[item] = true end
+end
+function B.ScanStamp() return whole end
+function B.Deals(most, least, kind)
+	least, most, kind = least or 0.1, most or 50, kind or "all"
 	local k = B.Key()
 	local market = Market()
 	local set, list = deals.set, deals.list
@@ -869,12 +946,14 @@ function B.Deals(most, least)
 			if market then Weigh(market, item, least, today, theirs) else set[item] = nil end
 		end
 		wipe(touched)
-	elseif deals.most == most then
+	elseif deals.most == most and deals.kind == kind then
 		return list
 	end
-	deals.most = most
+	deals.most, deals.kind = most, kind
 	wipe(list)
-	for _, deal in pairs(set) do list[#list + 1] = deal end
+	for _, deal in pairs(set) do
+		if MatchesKind(deal.class, kind) then list[#list + 1] = deal end
+	end
 	table.sort(list, Better)
 	for i = #list, most + 1, -1 do list[i] = nil end
 	return list

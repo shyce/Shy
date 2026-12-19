@@ -424,6 +424,7 @@ function ns.PadBoard(parent, width)
 			head.pad = ns.MiniPad(f, held)
 			head.pad:SetPoint("TOP", f, "TOPLEFT", middle, y)
 			head.words:SetPoint("TOP", f, "TOPLEFT", middle, y - PADVIEW.mini.tall - 3)
+			if Shy.HubTurn then Shy.HubTurn() end
 		else
 			head.y = y - V.head / 2 + 2
 			for i, key in ipairs(held) do
@@ -451,6 +452,7 @@ function ns.PadBoard(parent, width)
 				name:SetJustifyH("LEFT")
 			end
 			f.cells[#f.cells + 1] = cell
+			if Shy.HubTurn then Shy.HubTurn() end
 		end
 	end
 	f.lines = {}
@@ -526,7 +528,7 @@ function ns.PadBoard(parent, width)
 		self.at, self.view = at, view
 		local page = self.page
 		local marks = view and view.marks or EMPTY
-		for _, cell in ipairs(self.cells) do
+		for i, cell in ipairs(self.cells) do
 			local layer, button = cell.layer, cell.button
 			local spot = PAD.Spot(page, layer, button)
 			local glyphKey = Keys.PAD_GLYPH.BUTTON[PAD.BUTTONS[button]]
@@ -573,6 +575,7 @@ function ns.PadBoard(parent, width)
 				end
 			end
 			Put(cell, s)
+			if i % 4 == 0 and Shy.HubTurn then Shy.HubTurn() end
 		end
 		-- (what each row holds, once: its art follows the pad in your hands)
 		local style = UI.PadStyle()
@@ -730,6 +733,7 @@ function ns.PadChanges(parent, width, plan)
 			if not row then
 				row = ListRow(self)
 				self.rows[i] = row
+				if Shy.HubTurn then Shy.HubTurn() end
 			end
 			row:ClearAllPoints()
 			row:SetPoint("TOPLEFT", 0, -y)

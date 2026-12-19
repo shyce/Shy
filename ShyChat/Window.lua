@@ -28,6 +28,11 @@ function W.Wake()
 	rest.stirred = 3
 	if watch.driver then watch.driver:Wake() end
 end
+-- Scroll changes only need a single check.
+function watch.scroll()
+	if rest.stirred < 1 then rest.stirred = 1 end
+	if watch.driver then watch.driver:Wake() end
+end
 
 local OUTLINES = { OUTLINE = "OUTLINE", THICKOUTLINE = "OUTLINE, THICK" }
 
@@ -351,8 +356,11 @@ local function StripGap()
 	return stripGap
 end
 Shy:On("SHY_THEME", function()
-	stripGap = nil
-	W.Wake()
+	local gap = UI.HeadToolGap()
+	if gap ~= stripGap then
+		stripGap = gap
+		W.Wake()
+	end
 end)
 local TOOL_OFFSET = { RIGHT = 4, LEFT = -6 }     -- beside the window, from Blizzard's background
 local STRIP_END = 3                              -- last button ends this far inside Blizzard's background
@@ -380,7 +388,7 @@ local function Back(bar, on)
 	if not on then return end
 	local c = Shy.Skin.colors.strip
 	local a = c[4] or 1
-	bar.lead:SetGradient("HORIZONTAL", CreateColor(c[1], c[2], c[3], 0), CreateColor(c[1], c[2], c[3], a))
+	Shy.Gradient(bar.lead, "HORIZONTAL", c[1], c[2], c[3], 0, c[1], c[2], c[3], a)
 end
 Shy:On("SHY_THEME", function()
 	for _, bar in pairs(tools) do Back(bar, bar.crowded) end
@@ -804,7 +812,7 @@ local function Setup(frame)
 	frame:HookScript("OnShow", W.Wake)
 	frame:HookScript("OnHide", W.Wake)
 	frame:HookScript("OnSizeChanged", W.Wake)
-	if frame.SetScrollOffset then hooksecurefunc(frame, "SetScrollOffset", W.Wake) end
+	if frame.SetScrollOffset then hooksecurefunc(frame, "SetScrollOffset", watch.scroll) end
 	if tab then
 		tab:HookScript("OnShow", W.Wake)
 		tab:HookScript("OnHide", W.Wake)
@@ -1125,9 +1133,11 @@ function W.Watch()
 	return true
 end
 
--- Ticks a step apart while anything stirs or moves. Then it sleeps until the mouse moves (Shy.Hover.OnCursor),
--- W.Wake, or the next due time (one timer).
+-- Ticks a step apart while anything stirs or moves. Then it sleeps until the mouse moves over/off chat
+-- (Shy.Hover.OnCursor), W.Wake, or the next due time (one timer).
 local function Ring()
+	local alarm = watch.alarm
+	if not alarm or GetTime() + 0.005 < alarm then return end
 	watch.alarm = nil
 	watch.driver:Wake()
 end
@@ -1144,10 +1154,28 @@ local function Step()
 	end
 	return false
 end
+function watch.wake()
+	watch.driver:Wake()
+end
+function watch.active()
+	if watch.driver:Awake() then return false end
+	if rest.over or rest.moving then return true end
+	if QuickJoinToastButton:IsShown() and QuickJoinToastButton:IsMouseOver() then return true end
+	for frame in pairs(frames) do
+		if frame:IsVisible() then
+			if frame:IsMouseOver() then return true end
+			local bf = frame.buttonFrame
+			if bf and bf:IsShown() and bf:IsMouseOver() then return true end
+			local bar = tools[frame]
+			if bar and db.toolbar == "hover" and (bar.up or NearWindow(frame)) then return true end
+		end
+	end
+	return false
+end
 function W.Watching()
 	local frame = CreateFrame("Frame")
 	watch.driver = Shy.Driver(frame, "chat: the windows watched", Step, nil, W.STEP)
-	Shy.Hover.OnCursor(function() watch.driver:Wake() end)
+	Shy.Hover.OnCursor(watch.wake, watch.active)
 end
 
 local HOVER_TYPES = { item = true, spell = true, achievement = true, quest = true, enchant = true, currency = true, talent = true }

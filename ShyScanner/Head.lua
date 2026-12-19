@@ -32,6 +32,7 @@ local seatBeam                   -- warm inner beam light
 local seatPortrait               -- Shy.Head.Portrait inside the head's circle
 local seatEmblem                 -- fallback emblem inside the circle while portrait loads
 local headClick                  -- detached SecureActionButtonTemplate mirroring Shy.Notices.Plate()
+local headState = {}             -- last values written to headClick, to skip no-op writes
 local clickDirty = false
 
 function ns.HeadSpeaking()
@@ -269,7 +270,7 @@ local function SyncHeadSecure()
 	local speaking = not T.asleep and current ~= nil and plate and plate:IsVisible()
 		and Shy.Notices.Speaking and Shy.Notices.Speaking() == VOICE_ID
 	if not speaking then
-		if headClick then headClick:Hide() end
+		if headClick and headClick:IsShown() then headClick:Hide() end
 		return
 	end
 	if not headClick then
@@ -300,23 +301,48 @@ local function SyncHeadSecure()
 	local left, top = plate:GetLeft(), plate:GetTop()
 	local w, h = plate:GetWidth(), plate:GetHeight()
 	if not (left and top and w and h) or issecretvalue(left) or issecretvalue(top) then
-		headClick:Hide()
+		if headClick:IsShown() then headClick:Hide() end
 		return
 	end
-	local macro = "/targetexact " .. current.name
-	if T.db.autoMark and current.marker and (not (IsInGroup and IsInGroup()) or T.db.markInGroup) then
-		macro = macro .. ("\n/tm [@target,exists,nodead] !%d"):format(current.marker)
+	local wantMark = (T.db.autoMark and current.marker and (not (IsInGroup and IsInGroup()) or T.db.markInGroup)) and current.marker or false
+	local macro = headState.macro
+	if headState.name ~= current.name or headState.mark ~= wantMark then
+		macro = "/targetexact " .. current.name
+		if wantMark then
+			macro = macro .. ("\n/tm [@target,exists,nodead] !%d"):format(wantMark)
+		end
+		headState.name, headState.mark, headState.macro = current.name, wantMark, macro
+		headClick:SetAttribute("macrotext", macro)
 	end
-	headClick:SetAttribute("macrotext", macro)
-	headClick:SetScale(plate:GetEffectiveScale() / UIParent:GetEffectiveScale())
-	headClick:SetFrameStrata(plate:GetFrameStrata())
-	headClick:SetFrameLevel(plate:GetFrameLevel() + 15)
-	headClick:ClearAllPoints()
+	local scale = plate:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	if headState.scale ~= scale then
+		headState.scale = scale
+		headClick:SetScale(scale)
+	end
+	local strata = plate:GetFrameStrata()
+	if headState.strata ~= strata then
+		headState.strata = strata
+		headClick:SetFrameStrata(strata)
+	end
+	local level = plate:GetFrameLevel() + 15
+	if headState.level ~= level then
+		headState.level = level
+		headClick:SetFrameLevel(level)
+	end
 	-- Expand left by 23 units to cover the Head's 46px circle as well as the plate.
-	local k = plate:GetEffectiveScale() / UIParent:GetEffectiveScale() / headClick:GetScale()
-	headClick:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", (left - 23) * k, (top + 3) * k)
-	headClick:SetSize((w + 23) * k, (h + 6) * k)
-	headClick:Show()
+	local k = scale / headClick:GetScale()
+	local px, py = (left - 23) * k, (top + 3) * k
+	if headState.px ~= px or headState.py ~= py then
+		headState.px, headState.py = px, py
+		headClick:ClearAllPoints()
+		headClick:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", px, py)
+	end
+	local pw, ph = (w + 23) * k, (h + 6) * k
+	if headState.pw ~= pw or headState.ph ~= ph then
+		headState.pw, headState.ph = pw, ph
+		headClick:SetSize(pw, ph)
+	end
+	if not headClick:IsShown() then headClick:Show() end
 end
 
 local function RefreshNoticeBadge()

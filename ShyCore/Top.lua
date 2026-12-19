@@ -642,45 +642,77 @@ end
 --   Top.Make.Fill(p, frame)   a fill (Make.Drain, a status bar) laid to the plaque: inside its housing's frame
 --   Top.Make.FillIn(p)        left, top, right, bottom: how far inside the plaque that is, for a fill its owner lays
 --                             itself (the head's alarm)
-local plaques = setmetatable({}, { __mode = "k" })   -- every plaque made, dressed again whenever the theme changes
+local plaques = setmetatable({}, { __mode = "k" })   -- every plaque made
 function Make.Material(f, p, area)
 	p.owner, p.area, p.kit, p.fills = f, area, Skin.NewKit(), {}
-	-- (Its own: the kit keeps the plate's opts and dresses it with them again when the look changes.)
 	p.housing = { key = "plaque", panel = true, hud = true, mini = true, brackets = false, fill = C.tip, to = area }
 	plaques[p] = true
 	return p
 end
--- (The theme as it stands, counted: a plaque dressed for it is not dressed again until it changes. Make.Look)
-local themed = 1
-Shy:On("SHY_THEME", function()
-	themed = themed + 1
-	for p in pairs(plaques) do
-		if not Shy.WhenSeen(p.owner, p, Make.Look) then Make.Look(p) end
-	end
-end)
-
-function Make.Fill(p, d)
-	p.fills[d] = true
-	p.dressed = nil   -- (laid with the rest)
-	Make.Look(p)
-end
-
--- The fills: flush inside the plaque's own frame on each side, where the look's frame ends (UI.LookInside of its
--- housing, in its mini make). A fill stands over the frame, so it never reaches into it; nor past a frame's cut corners
--- (UI.LookFillInset, the least).
-function Make.FillIn(p)
-	local l, t, r, b = UI.LookInside(p and p.look)
-	local least = UI.LookFillInset()
-	return math.max(l, least), math.max(t, least), math.max(r, least), math.max(b, least)
-end
 
 local function LayFills(p)
+	if next(p.fills) == nil then
+		p.fillsDirty = nil
+		return
+	end
 	local l, t, r, b = Make.FillIn(p)
+	if not p.fillsDirty and p.fl == l and p.ft == t and p.fr == r and p.fb == b then return end
+	p.fl, p.ft, p.fr, p.fb, p.fillsDirty = l, t, r, b, nil
 	for d in pairs(p.fills) do
 		d:ClearAllPoints()
 		d:SetPoint("TOPLEFT", p.area, "TOPLEFT", l, -t)
 		d:SetPoint("BOTTOMRIGHT", p.area, "BOTTOMRIGHT", -r, b)
 	end
+end
+
+local function Floor(p)
+	if not p.floor then p.floor = p.owner:CreateTexture(nil, "BACKGROUND", nil, 7) end
+	UI.LookFloor(p.floor, p.area, UI.LookFillInset())
+end
+
+local themed, lastLook, lastStamp = 1, nil, nil
+function Make.Refit(p)
+	local look, stamp = Theme.Look(), Theme.LookStamp()
+	if not p.fillsDirty and p.lookAt == look and p.stampAt == stamp then
+		p.dressed = themed
+		return
+	end
+	p.lookAt, p.stampAt, p.dressed = look, stamp, themed
+	LayFills(p)
+	Floor(p)
+end
+-- On SHY_THEME, Skin's kit already redresses every plaque's plate at Turns.RANK.first.
+-- Top only refits fills and floor when the look or look stamp actually changed, at RANK.piece.
+Shy:On("SHY_THEME", function()
+	themed = themed + 1
+	local look, stamp = Theme.Look(), Theme.LookStamp()
+	if look == lastLook and stamp == lastStamp then return end
+	lastLook, lastStamp = look, stamp
+	local turns = Shy.Turns
+	local rank = turns and turns.RANK.piece
+	for p in pairs(plaques) do
+		if p.wore then
+			if turns then
+				turns.Seen(p.owner, Make.Refit, p, rank)
+			elseif not Shy.WhenSeen(p.owner, p, Make.Refit) then
+				Make.Refit(p)
+			end
+		end
+	end
+end)
+
+function Make.Fill(p, d)
+	p.fills[d] = true
+	p.fillsDirty = true
+	p.dressed = nil
+	Make.Look(p)
+end
+
+-- Returns fill insets inside the plaque's frame.
+function Make.FillIn(p)
+	local l, t, r, b = UI.LookInside(p and p.look)
+	local least = UI.LookFillInset()
+	return math.max(l, least), math.max(t, least), math.max(r, least), math.max(b, least)
 end
 
 -- The drawer
@@ -739,10 +771,28 @@ local function Sides(f)
 	return WRAP.BORDER, WRAP.BORDER, WRAP.BORDER, WRAP.BORDER
 end
 
--- The plate's shadow falls from the plate: dark on its side (over the cells, or turned under them).
+-- Vertical shadow gradient falling from the plate edge onto the first cell (zero allocation).
 local function Shade(lid, up)
-	local clear, dark = CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, WRAP.SHADE)
-	if up then lid.shade:SetGradient("VERTICAL", dark, clear) else lid.shade:SetGradient("VERTICAL", clear, dark) end
+	if up then
+		Shy.Gradient(lid.shade, "VERTICAL", 0, 0, 0, WRAP.SHADE, 0, 0, 0, 0)
+	else
+		Shy.Gradient(lid.shade, "VERTICAL", 0, 0, 0, 0, 0, 0, 0, WRAP.SHADE)
+	end
+end
+
+local ColumnInHand
+local function FollowStep(elapsed)
+	local d = drawer
+	if d and elapsed and not d.dirty and d.at == d.to and next(gliding) == nil then
+		if not ColumnInHand() then
+			d.hx, d.hy = nil, nil
+			return false
+		end
+		local x, y = GetCursorPosition()
+		if x == d.hx and y == d.hy then return true end
+		d.hx, d.hy = x, y
+	end
+	return Top.Follow(elapsed)
 end
 
 -- The drawer, made on first need (hidden: Follow shows it while something hangs).
@@ -750,11 +800,8 @@ local function Drawer()
 	if drawer then return drawer end
 	local f = CreateFrame("Frame", nil, UIParent)
 	f:EnableMouse(false)
-	-- The plate's shadow on what hangs from it: over the first cell's edge, on a frame over the cells, so the tray reads
-	-- as lying under the plate it slides out of.
 	local lid = CreateFrame("Frame", nil, f)
 	lid:EnableMouse(false)
-	-- A look's line stands over the cells, as a plate's over its bar: its cut corners and inner shadow fall on them.
 	f.shyLineOver = lid
 	Make.House(f)
 	f:Hide()
@@ -763,7 +810,7 @@ local function Drawer()
 	lid.shade:SetColorTexture(1, 1, 1, 1)
 	Shade(lid, false)
 	drawer = { frame = f, lid = lid, laid = {}, up = false }
-	f:SetScript("OnUpdate", Shy.Clocked("top: the head's drawer", function(_, elapsed) Top.Follow(elapsed) end))
+	drawer.driver = Shy.Driver(f, "top: the head's drawer", FollowStep)
 	return drawer
 end
 
@@ -801,7 +848,13 @@ local function Bed()
 	bed.l, bed.t, bed.r, bed.b, bed.lip = l, t, r, b, lip
 	return l, t, r, b, lip
 end
-Shy:On("SHY_THEME", function() bed.l = nil end)
+Shy:On("SHY_THEME", function()
+	bed.l = nil
+	if drawer and drawer.frame:IsShown() then
+		drawer.dirty = true
+		drawer.driver:Wake()
+	end
+end)
 
 local function Lip()
 	local _, _, _, _, lip = Bed()
@@ -843,10 +896,49 @@ function Indent(box)
 	return left + right, (left - right) / 2
 end
 
+local watchedHangs = setmetatable({}, { __mode = "k" })
+local function ColumnBox(box)
+	if box == nil then return true end
+	return box == headBox or box == column.head or wrapping[box] ~= nil or Of(box) ~= nil
+end
+function ColumnInHand()
+	if not HUD.InHand() then return false end
+	if HUD.Sizing and HUD.Sizing() then return true end
+	if headBox and HUD.IsDragging(headBox) then return true end
+	if column.head and HUD.IsDragging(column.head) then return true end
+	for box in pairs(wrapping) do
+		if HUD.IsDragging(box) then return true end
+	end
+	return false
+end
+local function WakeDrawer()
+	if not (drawer and drawer.frame:IsShown()) then return end
+	drawer.dirty = true
+	drawer.hx, drawer.hy = nil, nil
+	drawer.driver:Wake()
+end
+local function WakeDrawerFor(box)
+	if box ~= nil and not ColumnBox(box) then return end
+	WakeDrawer()
+end
+local function HangsChanged()
+	Soon()
+	WakeDrawer()
+end
+local function HangsSized()
+	WakeDrawer()
+end
+
 -- The head's frame of its own hanging in the drawer (its list), while it shows.
 local function Hangs(box)
 	local fn = box and Of(box).hangs
 	local frame = fn and fn()
+	if frame and not watchedHangs[frame] and frame.HookScript then
+		watchedHangs[frame] = true
+		frame:HookScript("OnShow", HangsChanged)
+		frame:HookScript("OnHide", HangsChanged)
+		frame:HookScript("OnSizeChanged", HangsSized)
+	end
 	if frame and frame:IsShown() then return frame end
 end
 
@@ -911,35 +1003,34 @@ end
 -- The shadow's two corners on the drawer's side by the plate, and which way its offset goes.
 local LID = { [false] = { "TOPLEFT", "TOPRIGHT", -1 }, [true] = { "BOTTOMLEFT", "BOTTOMRIGHT", 1 } }
 
--- The drawer stands round what hangs, every frame it is up: its sides and its edge under the plate the plate's, its far
--- edge gliding to the last cell's (out from under the plate as the first comes, back under it as the last goes; at once
--- in a fight, and wherever no time passes: Top.Settle). Turned, it grows up out of the plate the same way; turning puts
--- it there at once. All the way in with nothing hanging, it is put away.
+-- Tracks what hangs in the head's drawer, sliding its far edge smoothly and resting the driver
+-- when settled (neither sliding, gliding, nor in hand).
 local function Follow(elapsed)
-	if not drawer and not headBox then return end
+	if not drawer and not headBox then return false end
 	local d = Drawer()
+	d.dirty = nil
 	local f = d.frame
 	local up = column.up
 	local now = InCombatLockdown() or elapsed == true
 	if d.up ~= up then
-		d.up, d.at, d.fix = up, nil, nil
+		d.up, d.at, d.to, d.fix = up, nil, nil, nil
 		wipe(d.laid)
 		Shade(d.lid, up)
 		now = true
 	end
 	local l, b, r, t = Bounds(up)
 	if l then
-		-- (As they are, not rounded: the cells stand on the same measures, and a side rounded its own way would leave
-		-- a pixel between them and the frame, or cover it.)
 		d.l, d.r = l, r
 		if up then d.fix, d.to = b, t else d.fix, d.to = t, b end
 	elseif not d.fix then
+		d.to = nil
 		f:Hide()
-		return
+		return false
 	end
 	local tuck = Tuck(up)
 	local shut = up and d.fix + tuck or d.fix - tuck
 	local to = l and d.to or shut
+	d.to = to
 	local at = d.at or shut
 	if now then
 		at = to
@@ -949,21 +1040,25 @@ local function Follow(elapsed)
 	end
 	d.at = at
 	if not l and (up and at <= shut or not up and at >= shut) then
-		d.at, d.fix = nil, nil
+		d.at, d.to, d.fix = nil, nil, nil
 		wipe(d.laid)
 		f:Hide()
-		return
+		return false
 	end
 	f:Show()
 	local bottom, top = at, d.fix
 	if up then bottom, top = d.fix, at end
 	local laid = d.laid
-	if laid[1] == d.l and laid[2] == bottom and laid[3] == d.r and laid[4] == top then return end
+	local keepRunning = at ~= to or ColumnInHand() or next(gliding) ~= nil
+	if not keepRunning then d.hx, d.hy = nil, nil end
+	if laid[1] == d.l and laid[2] == bottom and laid[3] == d.r and laid[4] == top then
+		if keepRunning and not elapsed then d.driver:Wake() end
+		return keepRunning
+	end
 	laid[1], laid[2], laid[3], laid[4] = d.l, bottom, d.r, top
 	f:ClearAllPoints()
 	f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", d.l, bottom)
 	f:SetSize(d.r - d.l, math.max(1, top - bottom))
-	-- The plate's shadow: across the first cell from where it begins, never past the drawer's inner far edge.
 	local bl, bt, br, bb, lip = Bed()
 	local down = tuck + lip
 	local room = top - bottom - down - (up and bt or bb)
@@ -975,14 +1070,18 @@ local function Follow(elapsed)
 		d.lid:SetPoint(side[2], f, side[2], -br, side[3] * down)
 		d.lid:SetHeight(math.min(WRAP.LID, room))
 	end
-	-- (A frame as thick as the piece is big stands thinner or thicker once it is out: the cells are laid again by it.)
 	if l and at == to and d.bayL and (bl ~= d.bayL or br ~= d.bayR) then
 		Relay()
 		Widen()
 		Soon()
 	end
+	if keepRunning and not elapsed then d.driver:Wake() end
+	return keepRunning
 end
 Top.Follow = Follow
+for _, event in ipairs({ "SHY_HUD_MOVING", "SHY_HUD_SIZING", "SHY_HUD_MOVED" }) do
+	Shy:On(event, WakeDrawerFor)
+end
 
 -- Who hangs in it: the pieces that say so, in the column's place and showing, under the head wherever it stands;
 -- the drawer stands while any does, or the head's own list is open. In layout mode too: the column is one piece
@@ -1055,11 +1154,8 @@ Shy:On("SHY_THEME", function()
 	Soon()
 end)
 
--- The plaque by the theme's look (owners call this again on SHY_THEME): no point and no plaque of its own in any
--- look, but the look's housing where it stands (a plate of its kit at the hovers' strength: text stands on it over
--- the world), dressed again whenever the look changes. Its owners ask at every change of their words or their
--- width: one dressed for the theme as it stands is left as it is (its housing lays itself again as its size
--- changes), and only what its owner may have painted of its own pieces is put away again.
+-- Dresses a plaque on first use and hides legacy plaque textures. Subsequent SHY_THEME updates
+-- are handled by Skin's kit (plate) and Make.Refit (fills/floor when look changes).
 function Make.Look(p)
 	if p.head then p.head:SetVertexColor(1, 1, 1, 0) end
 	if p.mid then p.mid:SetVertexColor(1, 1, 1, 0) end
@@ -1068,14 +1164,19 @@ function Make.Look(p)
 	if s then
 		if s.cap then Make.ShadeAlpha(s, 0) else s:SetAlpha(0) end
 	end
-	if not p.kit or p.dressed == themed then return end
-	local set = p.kit:Plate(p.owner, p.housing)
-	p.look = set and set.look   -- (its housing in the look: what its fills are measured by)
-	p.wore, p.dressed = true, themed
-	LayFills(p)
-	-- The look's own ground under the words, inside its frame (the game's: the rock of its windows), or none.
-	if not p.floor then p.floor = p.owner:CreateTexture(nil, "BACKGROUND", nil, 7) end
-	UI.LookFloor(p.floor, p.area, UI.LookFillInset())
+	if not p.kit then return end
+	if not p.wore then
+		local set = p.kit:Plate(p.owner, p.housing)
+		p.look = set and set.look
+		p.wore, p.dressed = true, themed
+		p.lookAt, p.stampAt = Theme.Look(), Theme.LookStamp()
+		LayFills(p)
+		Floor(p)
+		return
+	end
+	if p.fillsDirty or (p.dressed ~= themed and (not p.look or p.look.look == Theme.Look())) then
+		Make.Refit(p)
+	end
 end
 
 -- The weave: tall, the head's 34 unit plaque's (Skin.HATCH_TALL, drawn for it).
@@ -1258,7 +1359,7 @@ function CellOf:Set(d)
 			Shy.Hover.Glyph(self.glyph, d.sign or "note", CELL.GLYPH)
 		end
 		UI.Tint(self.glyph, Make.Light(color))
-		self.wash:SetGradient("VERTICAL", CreateColor(r, g, b, CELL.WASH[1]), CreateColor(r, g, b, CELL.WASH[2]))
+		Shy.Gradient(self.wash, "VERTICAL", r, g, b, CELL.WASH[1], r, g, b, CELL.WASH[2])
 	end
 	-- The meter: the cell's body, from the tab on.
 	local fill = tabbed and d.fill or nil
@@ -1465,9 +1566,9 @@ function Make.Heading(parent)
 		UI.Tint(self.glyph, color)
 		UI.Ink(self.words, color)
 		self.words:SetText((d.title or ""):upper())
-		self.left:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0), CreateColor(r, g, b, 0.45))
-		self.right:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.45), CreateColor(r, g, b, 0))
-		self.wash:SetGradient("VERTICAL", CreateColor(r, g, b, 0), CreateColor(r, g, b, CELL.BAND))
+		Shy.Gradient(self.left, "HORIZONTAL", r, g, b, 0, r, g, b, 0.45)
+		Shy.Gradient(self.right, "HORIZONTAL", r, g, b, 0.45, r, g, b, 0)
+		Shy.Gradient(self.wash, "VERTICAL", r, g, b, 0, r, g, b, CELL.BAND)
 		local words = Wide(self.words)
 		self.need = words and Even(CELL.HEADING + 4 + words + 2 * (6 + CELL.HAIR + CELL.PAD)) or nil
 		return self.need

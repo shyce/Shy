@@ -78,9 +78,12 @@ local function Spots(jobs, build, opts, made, before, record, surface)
 	local kept = before and before.spots or {}
 	local pinned = before and before.pinned or EMPTY
 	local used, want = {}, {}
-	for _, job in ipairs(jobs) do
+	for i, job in ipairs(jobs) do
 		if job.key then used[job.key] = true end
 		if job.spot and Keys.Ever(job, opts, build) then want[#want + 1] = job end
+		if i % 4 == 0 then
+			if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
+		end
 	end
 	-- (one you put on another of these keys yourself: that key is its own from then on, bound yet or not)
 	if record then
@@ -99,7 +102,7 @@ local function Spots(jobs, build, opts, made, before, record, surface)
 		end
 	end
 	local chosen, filled = {}, {}
-	for _, job in ipairs(want) do
+	for i, job in ipairs(want) do
 		local key = kept[job.name]
 		if key and not used[key] then
 			local holds = Holder(key, job, opts, made, surface)
@@ -109,10 +112,13 @@ local function Spots(jobs, build, opts, made, before, record, surface)
 				chosen[job], used[key] = key, true
 			end
 		end
+		if i % 4 == 0 then
+			if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
+		end
 	end
 	-- The rest: a key whose button holds it already (yours, put there before), else the first free one.
 	for _, wanted in ipairs({ "own", "empty" }) do
-		for _, job in ipairs(want) do
+		for i, job in ipairs(want) do
 			if not chosen[job] then
 				for _, key in ipairs(list) do
 					if not used[key] and Holder(key, job, opts, made, surface) == wanted then
@@ -120,6 +126,9 @@ local function Spots(jobs, build, opts, made, before, record, surface)
 						break
 					end
 				end
+			end
+			if i % 4 == 0 then
+				if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
 			end
 		end
 	end

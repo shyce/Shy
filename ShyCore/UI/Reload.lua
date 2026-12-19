@@ -93,7 +93,7 @@ local function BuildReload()
 		return true
 	end
 	f:SetScript("OnShow", function(self) UI.PadShow(self, true, go) end)
-	f:SetScript("OnHide", function(self) UI.PadHide(self) end)
+	f:SetScript("OnHide", function(self) UI.PadHideSoon(self) end)
 	return f
 end
 
@@ -221,12 +221,21 @@ local queue = { list = {}, holds = {}, run = 0, WAIT = 4, STEP = 0.5 }
 Shy.Queue = {}
 
 local Serve
+local function QueueTick()
+	queue.armed = false
+	local left = (queue.at or 0) - GetTime()
+	if left > 0.01 then
+		queue.armed = true
+		C_Timer.After(left, QueueTick)
+		return
+	end
+	Serve()
+end
 local function Arm(after)
-	queue.run = queue.run + 1
-	local mine = queue.run
-	C_Timer.After(after or queue.STEP, function()
-		if mine == queue.run then Serve() end
-	end)
+	queue.at = GetTime() + (after or queue.STEP)
+	if queue.armed then return end
+	queue.armed = true
+	C_Timer.After(after or queue.STEP, QueueTick)
 end
 
 local function Held()
@@ -280,6 +289,6 @@ Shy:On("SHY_ADDON_LOADED", function(a)
 		wipe(reload.reasons)
 		reload.waiting = nil
 		wipe(queue.list)
-		queue.up, queue.from = nil, nil
+		queue.up, queue.from, queue.armed, queue.at = nil, nil, false, nil
 	end
 end)

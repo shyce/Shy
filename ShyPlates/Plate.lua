@@ -247,8 +247,13 @@ function P.MeasureDigit()
 	if line and not issecretvalue(line) and line > 0 then L.TAG_LINE = line end
 end
 
+local TEXT_OPTS = {
+	CENTER = { world = true, wrap = false, justify = "CENTER" },
+	LEFT = { world = true, wrap = false, justify = "LEFT" },
+	RIGHT = { world = true, wrap = false, justify = "RIGHT" },
+}
 local function Text(parent, size, justify)
-	return UI.Words(parent, P.Font(size), nil, { world = true, wrap = false, justify = justify or "CENTER" })
+	return UI.Words(parent, P.Font(size), nil, TEXT_OPTS[justify or "CENTER"] or TEXT_OPTS.CENTER)
 end
 P.Text = Text
 
@@ -323,9 +328,9 @@ P.NONE = {}   -- an empty list shared by every plate: never written to
 
 -- A plate's parts, each under its own clock: the monitor splits what a plate costs to build.
 P.PARTS = {
-	housing = Shy.Clocked("plates: a plate built, its housing", function(self, shell)
+	housing = Shy.Clocked("plates: a plate built, its housing", function(self, shell, span, per)
 		UI.Panel(shell, { hud = true, mini = true, brackets = false, line = false, fill = UI.colors.panel,
-			told = { L.HOUSING, L.HOUSING, self:Pixel() } })
+			told = { span or ns.T.db.width, L.HEALTH, per or self:Pixel() } })
 	end),
 	tag = Shy.Clocked("plates: a plate built, its tag", function(self) self:BuildTag() end),
 	seal = Shy.Clocked("plates: a plate built, its seal", function(self)
@@ -339,7 +344,14 @@ P.PARTS = {
 }
 
 function P.Create(parent, reader)
-	local self = setmetatable({ parent = parent, read = reader or U, mode = "full", casting = false, shines = {} }, Plate)
+	local self = setmetatable({
+		parent = parent, read = reader or U, mode = "full", casting = false, shines = {},
+		unseen = false, veil = false, veilTo = false, titleWaits = false, fresh = false, stale = false,
+		edgeColor = false, markShown = -1, moved = false, miniArt = false, gameLined = false,
+		paintCache = { false, false, false, false, false, false, false },
+		shellAt = { false, false, false, false, false, false, false, false, false },
+		game = { tall = false, per = false, lineTall = 0, meaning = false, metal = false, shown = false },
+	}, Plate)
 	playerClass = playerClass or UnitClassBase("player")
 
 	-- The root has the housing's position and size; the housing fills it. A nameplate moves with the camera by
@@ -362,13 +374,17 @@ function P.Create(parent, reader)
 	local house = CreateFrame("Frame", nil, root)
 	house:SetAllPoints()
 	self.house = house
-	-- The look's own small housing round the bar, as a tooltip's or a bubble's (UI.Panel's mini make), on a shell
-	-- standing out past the plate by as much of the look's border as is wider than the plate's own edge: the bar
-	-- keeps its size in every look. Told its size: nothing on a nameplate may be measured (LayShell). Told its scale
-	-- from the start, so its edge is laid once.
-	local shell = CreateFrame("Frame", nil, house)
+	-- The look's small housing round the bar, built at full bar width when themed border is active so Arrange never
+	-- resizes it from a placeholder width and combat spawns never pay UI.Panel construction on a fight frame.
+	-- When border is not "theme", shell stays unbuilt on parent (unrestricted) until LayShell builds it lazily.
+	local themed = P.Part("border") == "theme"
+	local shell = CreateFrame("Frame", nil, themed and house or parent)
+	if themed then
+		P.PARTS.housing(self, shell, ns.T.db.width, self:Pixel())
+	else
+		shell:Hide()
+	end
 	self.shell = shell
-	P.PARTS.housing(self, shell)
 	Pace()
 
 	self.shade = Sliced(root, "BACKGROUND", -8, L.SHADE, L.SHADE_SLICE)
@@ -465,8 +481,7 @@ function P.Create(parent, reader)
 	Pace()
 
 	local parts = P.PARTS
-	parts.tag(self)
-	Pace()
+	-- Tag cell and seat textures are built lazily in Plate:Tagged() the first time a tag is assigned.
 	parts.seal(self)
 	Pace()
 	parts.keel(self)
@@ -596,6 +611,22 @@ function Plate:BuildTag()
 	self.seatOver:Hide()
 end
 
+-- Lazily constructs the tag cell and name-only seat textures on first tag assignment.
+function Plate:Tagged()
+	if not self.tag then
+		P.PARTS.tag(self)
+		self:Levels()
+		self.tag.count:SetFontObject(P.Font(L.TEXT))
+		local c = self.ringColor
+		if c then self.tag.seam:SetVertexColor(c[1], c[2], c[3], 0.3) end
+		local shine = self.shine or 0
+		if shine > 0 then
+			for i = 1, #self.shines do UI.SetShine(self.shines[i], shine) end
+		end
+	end
+	return self.tag
+end
+
 -- What few plates ever wear is made the first time one does, not with every plate: a plate is built in the middle of
 -- a pull, a frame apiece, and a pull's plates are plain housings. Each maker reads nothing off the plate (it may be
 -- on a nameplate by then) and leaves its pieces hidden, as the plate's own are until they are shown.
@@ -645,7 +676,7 @@ end
 -- on the ring's middle and the name's right end, so it is never measured. Made in the colors and the look the plate
 -- wears now (PaintPlaque).
 function Plate:BuildPlaque()
-	local plaque, def, root, tag = { mini = {} }, L.PLAQUE, self.root, self.tag
+	local plaque, def, root, tag = { mini = {} }, L.PLAQUE, self.root, self:Tagged()
 	plaque.fill = root:CreateTexture(nil, "BACKGROUND", nil, -7)
 	plaque.surface = UI.LookSurface(root, "BACKGROUND", -6)
 	plaque.strip = self:Shiny(Sliced(root, "BORDER", -4, L.EDGE, L.EDGE_SLICE), root, "BORDER", -3)
@@ -783,6 +814,7 @@ end
 
 -- Target mark pieces: four corner brackets and the three parts of the top line (db.target picks which). Made the
 -- first time a mark in either style shows on the plate.
+local LINE_KEYS = { "left", "right", "mid" }
 function Plate:BuildTarget()
 	local corner, line, over = L.CORNER, L.LINE, self.marks
 	self.corners, self.line, self.pieces = {}, {}, {}
@@ -795,7 +827,8 @@ function Plate:BuildTarget()
 		self.corners[i] = t
 		self.pieces[#self.pieces + 1] = t
 	end
-	for i, key in ipairs({ "left", "right", "mid" }) do
+	for i = 1, 3 do
+		local key = LINE_KEYS[i]
 		local t = over:CreateTexture(nil, "ARTWORK")
 		UI.Mipped(t, key == "mid" and line.mid or line.ending)
 		if key == "right" then t:SetTexCoord(1, 0, 0, 1) end
@@ -860,7 +893,10 @@ function Plate:BuildKeel()
 	self.combo = combo
 	-- (A class that builds points has them from the start, so a change of target makes nothing. Anyone else's are
 	-- made the first time the row shows: UpdateCombo.)
-	if P.COMBO_CLASSES[playerClass] then P.Pips(combo) end
+	if P.COMBO_CLASSES[playerClass] then
+		Pace()
+		P.Pips(combo)
+	end
 end
 
 -- The combo row's pips, made once, laid to whole pixels as the rest of the housing is (Create).
@@ -961,7 +997,7 @@ function Plate:Arrange()
 	self.nameSized = look.nameSize   -- (a pet's name is smaller: UpdateName)
 	self.title:SetFontObject(P.Font(L.TITLE))
 	self.healthText:SetFontObject(P.Font(L.TEXT))
-	self.tag.count:SetFontObject(P.Font(L.TEXT))
+	if self.tag then self.tag.count:SetFontObject(P.Font(L.TEXT)) end
 	P.MeasureDigit()
 
 	self.execute:ClearAllPoints()
@@ -974,7 +1010,7 @@ function Plate:Arrange()
 	if ns.Doom then ns.Doom.Arrange(self) end
 	-- Laid out again whatever it shows. (What was kept is forgotten in place: a new table each time is garbage.)
 	if self.shape then self.shape.mode = nil end
-	self.moved = nil
+	self.moved = false
 	self:ArrangeMode()
 	ns.Cast.Paint(self)   -- db.casts may have changed
 end
@@ -1084,6 +1120,7 @@ function Plate:ArrangeMode()
 	local root, house = self.root, self.house
 	local full = self.mode == "full"
 	local info = self.tagInfo
+	if full and self.unit ~= nil and P.Part("border") == "theme" and not self.shell.shyLook then self:LayMini() end
 	self:LayGame()   -- (the game's art: a full plate's only)
 	if Shape(self, info, db) then
 		self:Berth()
@@ -1093,6 +1130,7 @@ function Plate:ArrangeMode()
 	local plaqued = not full and info ~= nil and info.lead == true
 	self.plaqued = plaqued
 	if plaqued and not self.plaque then self:BuildPlaque() end
+	if info and not self.tag then self:Tagged() end
 	house:SetShown(full)
 	self.shade:SetShown(full or plaqued)
 	self:ShowMini()
@@ -1110,45 +1148,47 @@ function Plate:ArrangeMode()
 	self.celled = celled
 	-- (Square in a compartment, round in a ring: painted again where the mode changed which.)
 	if info ~= nil and Boxed(self, info) ~= self.boxed then self:PaintTag() else self:TintTag() end
-	tag:SetShown(celled)
-	tag.groove:SetShown(not plaqued)
-	tag.seam:SetShown(not plaqued)
-	tag.count:SetShown(not plaqued)
-	if tag.ring then tag.ring:SetShown(plaqued) end
-	seat:SetShown(info ~= nil and not celled)
-	self.seatBack:SetShown(info ~= nil and not celled and info.back ~= nil)
-	self.seatFace:SetShown(info ~= nil and not celled and info.face ~= nil)
-	self.seatOver:SetShown(info ~= nil and not celled and info.over ~= nil)
 	local right = 0
-	tag:ClearAllPoints()
-	tag.art:ClearAllPoints()
-	if plaqued then
-		tag:SetPoint("CENTER", self.name, "LEFT", -(def.gap + round / 2), 0)
-		tag:SetSize(round, round)
-		tag.art:SetPoint("CENTER")
-		local across = info.back and def.face or def.art   -- a two-texture icon fills the ring
-		tag.art:SetSize(across, across)
-		-- From the ring's middle to past the name's right end.
-		OnPlaque(self, plaque.fill, 0)
-		OnPlaque(self, plaque.strip, 0)
-		OnPlaque(self, plaque.rim, 0)
-		OnPlaque(self, plaque.surface, L.INSET)
-		if plaque.sky then
-			for _, t in ipairs(plaque.sky) do OnPlaque(self, t, L.INSET) end
+	if tag then
+		tag:SetShown(celled)
+		tag.groove:SetShown(not plaqued)
+		tag.seam:SetShown(not plaqued)
+		tag.count:SetShown(not plaqued)
+		if tag.ring then tag.ring:SetShown(plaqued) end
+		seat:SetShown(info ~= nil and not celled)
+		self.seatBack:SetShown(info ~= nil and not celled and info.back ~= nil)
+		self.seatFace:SetShown(info ~= nil and not celled and info.face ~= nil)
+		self.seatOver:SetShown(info ~= nil and not celled and info.over ~= nil)
+		tag:ClearAllPoints()
+		tag.art:ClearAllPoints()
+		if plaqued then
+			tag:SetPoint("CENTER", self.name, "LEFT", -(def.gap + round / 2), 0)
+			tag:SetSize(round, round)
+			tag.art:SetPoint("CENTER")
+			local across = info.back and def.face or def.art   -- a two-texture icon fills the ring
+			tag.art:SetSize(across, across)
+			-- From the ring's middle to past the name's right end.
+			OnPlaque(self, plaque.fill, 0)
+			OnPlaque(self, plaque.strip, 0)
+			OnPlaque(self, plaque.rim, 0)
+			OnPlaque(self, plaque.surface, L.INSET)
+			if plaque.sky then
+				for _, t in ipairs(plaque.sky) do OnPlaque(self, t, L.INSET) end
+			end
+		else
+			-- Whole pixels through it all, so the picture and the count stand sharp whatever the count's digits.
+			local per = self:Pixel()
+			local count = info and info.count and tostring(info.count)
+			local gap, art, _, width = L.TagParts(count, per)
+			local edge = L.Px(L.CELL_GAP, per)
+			-- The compartment: from the bar's end, the tag's width and the housing's edge past it.
+			tag:SetPoint("TOPLEFT", root, "TOPRIGHT", 0, 0)
+			tag:SetSize(width + edge, L.HEALTH)
+			tag.art:SetPoint("TOPLEFT", gap, -L.Px((L.HEALTH - art) / 2, per))   -- a gap past the seam, on the middle
+			tag.art:SetSize(art, art)
+			if info and full then right = width + edge end
+			self:PlaceCount()
 		end
-	else
-		-- Whole pixels through it all, so the picture and the count stand sharp whatever the count's digits.
-		local per = self:Pixel()
-		local count = info and info.count and tostring(info.count)
-		local gap, art, _, width = L.TagParts(count, per)
-		local edge = L.Px(L.CELL_GAP, per)
-		-- The compartment: from the bar's end, the tag's width and the housing's edge past it.
-		tag:SetPoint("TOPLEFT", root, "TOPRIGHT", 0, 0)
-		tag:SetSize(width + edge, L.HEALTH)
-		tag.art:SetPoint("TOPLEFT", gap, -L.Px((L.HEALTH - art) / 2, per))   -- a gap past the seam, on the middle
-		tag.art:SetSize(art, art)
-		if info and full then right = width + edge end
-		self:PlaceCount()
 	end
 
 	-- The housing runs on past the bar to hold a tag (its compartment); laid again only when that changes.
@@ -1214,59 +1254,74 @@ function Plate:ArrangeMode()
 	self:Stack()
 end
 
--- Sets every theme color; called again on SHY_THEME.
+-- Sets every theme color; called again on SHY_THEME. On a color-only change (look, look options, parts and scale
+-- unchanged), repaints colors in place without re-laying the housing or reading UI.LookBorder.
 function Plate:Paint()
 	-- The palette's tables changed in place: what was told last is told again. (The keel's kept color is forgotten in
 	-- place, its table kept.)
-	self.edgeColor, self.markShown = nil, nil
+	self.edgeColor, self.markShown = false, -1
 	if self.keelColor then self.keelColor[1] = nil end
 	if self.said then self.said.glyphColor = nil end
 	local panel = UI.colors.panel
 	self.bg:SetColorTexture(panel[1], panel[2], panel[3], 1)
-	-- The look: its face over the fill (nameplates stay solid), its share of the shadow, and its border: its mini
-	-- border where it has one as files (LayMini; the plate's own steel edge is then kept for a meaning's color), else
-	-- its buttons' frame (drawn for small pieces; nothing on a nameplate may be measured, so no housing that lays
-	-- itself out by its size).
-	-- (The face is worn once: the core dresses every face again itself when the theme changes.)
 	if not self.faced then
 		self.faced = true
 		self.surface:Dress(1)
 	end
-	local look = Theme.Look()
+	local look, stamp = Theme.Look(), Theme.LookStamp()
+	local border, bar, font = P.Part("border"), P.Part("bar"), P.Part("font")
+	local gameStyle = (bar == "game" or border == "game") and P.GameStyle() or false
+	local per = self:Pixel()
+	local pc = self.paintCache
+	local colorOnly = pc[1] == look and pc[2] == stamp and pc[3] == border
+		and pc[4] == bar and pc[5] == font and pc[6] == gameStyle and pc[7] == per
+	if colorOnly then
+		if self.plaque then self:PaintPlaque() end
+		self:TintAccent()
+		if self.gameLined then self:TintGame() end
+		local ink = self.titleInk or UI.colors.head
+		self.titleInk = ink
+		self.title:SetTextColor(ink[1], ink[2], ink[3])
+		if (self.quiet or self.minion == "mine") and self.unit and self.read.Exists(self.unit) then self:UpdateName() end
+		self:TintTag()
+		ns.Cast.Paint(self)
+		ns.Auras.Paint(self)
+		if ns.Doom then ns.Doom.Paint(self) end
+		if self.unit then
+			self:UpdateEdge()
+			self:UpdateTarget()
+		end
+		return
+	end
+	pc[1], pc[2], pc[3], pc[4], pc[5], pc[6], pc[7] = look, stamp, border, bar, font, gameStyle, per
 	local file, slice = L.EDGE, L.EDGE_SLICE
 	if not UI.LookSays("forged", look) and not UI.LookSays("miniArt", look) then
 		local edge = UI.KeyMake(look).edge
 		file, slice = edge[1], math.min(edge[2], L.EDGE_MOST)
 	end
-	-- (Only for another edge: every plate is painted again at each change of the theme.)
 	if file ~= self.edgeFile or slice ~= self.edgeSlice then
 		self.edgeFile, self.edgeSlice = file, slice
 		self.edge:SetTexture(file)
 		self.edge:SetTextureSliceMargins(slice, slice, slice, slice)
 	end
 	if self.plaque then self:PaintPlaque() end
-	-- (The parts as they are picked: a font the look changed lays the words again.)
-	local font = P.Part("font")
 	if self.font ~= nil and self.font ~= font then self:Arrange() end
 	self.font = font
-	P.Fill(self.health, P.Part("bar"))
-	if self.cast then P.Fill(self.cast, P.Part("bar")) end
-	if self.health.near then P.Fill(self.health.near, P.Part("bar")) end
-	self.shadeAlpha = P.Part("border") == "theme" and UI.LookMaterial(look).shade or 0
+	P.Fill(self.health, bar)
+	if self.cast then P.Fill(self.cast, bar) end
+	if self.health.near then P.Fill(self.health.near, bar) end
+	self.shadeAlpha = border == "theme" and UI.LookMaterial(look).shade or 0
 	self.shade:SetAlpha(self.housed and 0 or self.shadeAlpha)
 	self:LayMini()
 	if self.moved then
-		self.moved = nil
+		self.moved = false
 		if self.shape then self.shape.mode = nil end
 		self:ArrangeMode()
 	end
 	self:LayGame()
-	-- The line under the name, in the ink it was last given (UpdateName): an NPC's title's until then.
 	local ink = self.titleInk or UI.colors.head
 	self.titleInk = ink
 	self.title:SetTextColor(ink[1], ink[2], ink[3])
-	-- (A friendly player's level is written into the name in that ink, and your pet's name is in your color: written
-	-- again.)
 	if (self.quiet or self.minion == "mine") and self.unit and self.read.Exists(self.unit) then self:UpdateName() end
 	self:PaintTag()
 	ns.Cast.Paint(self)
@@ -1388,6 +1443,7 @@ end
 -- centers it by the width it really draws (a width read off the plate can't be had); its line in whole pixels.
 -- Again when the look's frame changes (LayShell).
 function Plate:PlaceCount()
+	if not self.tag then return end
 	local count = self.tagInfo and self.tagInfo.count and tostring(self.tagInfo.count)
 	local text = self.tag.count
 	text:ClearAllPoints()
@@ -1416,23 +1472,41 @@ function Plate:Levels()
 end
 
 function Plate:LayShell()
-	local housed = P.Part("border") == "theme"
+	local housed = P.Part("border") == "theme" and self.mode == "full"
 	local shell = self.shell
-	if self.countInside ~= nil and self:Inside() ~= self.countInside then self:PlaceCount() end
-	if housed ~= self.housed then
-		self.housed = housed
-		shell:SetShown(housed)
-		self.shade:SetAlpha(housed and 0 or self.shadeAlpha or 0)
+	if not housed then
+		if housed ~= self.housed then
+			self.housed = false
+			shell:SetShown(false)
+			self.shade:SetAlpha(self.shadeAlpha or 0)
+		end
+		if self.countInside ~= nil and self:Inside() ~= self.countInside then self:PlaceCount() end
+		return
 	end
-	if not housed then return end
-	local h = shell.shyLook
 	local per = self:Pixel()
 	local span = (self.width or ns.T.db.width) + (self.reach or 0)
+	local look, stamp = Theme.Look(), Theme.LookStamp()
 	local was = self.shellAt
-	if not was then
-		was = {}
-		self.shellAt = was
+	if not shell.shyLook then
+		-- Built while shell still hangs from self.parent (unrestricted) so UI.Panel never measures a nameplate.
+		local from = debugprofilestop()
+		P.PARTS.housing(self, shell, span, per)
+		P.Spend(from)
+		shell:SetParent(self.house)
+		self:Levels()
+		PixelUtil.SetRoundLayoutToNearestPixelRecursively(shell, true)
+	elseif self.housed and was[5] == look and was[6] == stamp and was[7] == span
+		and was[8] == L.HEALTH and was[9] == per then
+		return
 	end
+	if not self.housed then
+		self.housed = true
+		shell:SetShown(true)
+		self.shade:SetAlpha(0)
+	end
+	was[5], was[6], was[7], was[8], was[9] = look, stamp, span, L.HEALTH, per
+	if self.countInside ~= nil and self:Inside() ~= self.countInside then self:PlaceCount() end
+	local h = shell.shyLook
 	-- The frame's inner face on the bar's edge, each a whole number of pixels in (UI.LookFlush): the shell stands out
 	-- past the plate by the difference. Its border is measured at the scale it is told (a crisp frame's art is drawn
 	-- at a whole step there), so a new scale is told first, then the shell laid by the border it gives.
@@ -1464,7 +1538,7 @@ function Plate:LayMini()
 	-- (The look's border only while the plate wears your theme's: the game's, or none, wears none of it.)
 	local themed = P.Part("border") == "theme"
 	self.themed = themed
-	local art = (themed and kind and kind.miniArt) and kind.miniArt() or nil
+	local art = (themed and kind and kind.miniArt) and kind.miniArt() or false
 	self.miniArt = art
 	-- How far the look's border stands out past the plate: the name keeps clear of it (NameGap). Another margin lays
 	-- the plate out again (Paint; a plate being laid out is on its way there already).
@@ -1509,7 +1583,7 @@ function Plate:LayMini()
 	end
 	self:LayPlaque()
 	self:TintAccent()
-	self.edgeColor = nil
+	self.edgeColor = false
 	if self.unit then self:UpdateEdge() end
 end
 
@@ -1517,23 +1591,24 @@ end
 -- nameplate can't be measured), round the housing and a tag's compartment with it.
 function Plate:LayGame()
 	local lined = P.Part("border") == "game" and self.mode == "full"
+	local gm = self.game
 	-- (Lit in the look's metal where it has one: lit again when that changes.)
-	local metal = UI.LookMetal()
-	if metal ~= self.gameMetal then
-		self.gameMetal = metal
+	local metal = UI.LookMetal() or false
+	if metal ~= gm.metal then
+		gm.metal = metal
 		if self.gameLined then self:TintGame() end
 	end
 	-- (Its line is the plate's one outline: the plate's own edge stands down over it, ShowEdge.)
-	if lined ~= self.gameShown then
-		self.gameShown = lined
+	if lined ~= gm.shown then
+		gm.shown = lined
 		self:ShowEdge()
 	end
 	-- (The line stands off the housing by whole pixels, so it, its ground and the bar round alike: laid again at
 	-- another size.)
-	local per = lined and self:Pixel() or nil
+	local per = lined and self:Pixel() or false
 	local tall = lined and L.HEALTH or false   -- (none, or a name: no line)
-	if tall == self.gameTall and per == self.gamePer then return end
-	self.gameTall, self.gamePer = tall, per
+	if tall == gm.tall and per == gm.per then return end
+	gm.tall, gm.per = tall, per
 	local back, line = self.gameBack, self.gameLine
 	back:SetShown(lined)
 	line:SetShown(lined)
@@ -1544,7 +1619,7 @@ function Plate:LayGame()
 	line:ClearAllPoints()
 	line:SetPoint("TOPLEFT", self.house, "TOPLEFT", -out, out)
 	line:SetPoint("BOTTOMRIGHT", self.house, "BOTTOMRIGHT", out - LINE.MEET, LINE.MEET - out)
-	self.gameLineTall = L.HEALTH + 2 * out - LINE.MEET
+	gm.lineTall = L.HEALTH + 2 * out - LINE.MEET
 	back:SetColorTexture(LINE.GROUND[1], LINE.GROUND[2], LINE.GROUND[3], LINE.GROUND[4])
 	back:SetSnapToPixelGrid(true)
 	back:SetTexelSnappingBias(0)
@@ -1558,7 +1633,7 @@ end
 -- Forever's line lit in its own color, or a meaning's while the plate carries one (your target, a rank): it is then
 -- the plate's one outline, as a look's own border carries it.
 function Plate:TintGame()
-	if self.gameLined then UI.NativeLine(self.gameLine, self.gameMeaning, self.gameLineTall) end
+	if self.gameLined then UI.NativeLine(self.gameLine, self.game.meaning or nil, self.game.lineTall) end
 end
 
 -- A player's first name and surname written together (U.Name gives both): the game's own separator between them, in
@@ -1617,8 +1692,8 @@ end
 function Plate:ShowEdge()
 	-- (Over the game's frame, or none, only a meaning's: your target, a rank.)
 	-- (Round the game's art its frame carries the meaning itself: TintGame.)
-	local own = self.housed or self.miniArt ~= nil or self.themed == false
-	local shown = not self.gameShown and (not own or (self.rimColor ~= nil and self.rimColor ~= Skin.colors.metal))
+	local own = self.housed or self.miniArt or self.themed == false
+	local shown = not self.game.shown and (not own or (self.rimColor ~= nil and self.rimColor ~= Skin.colors.metal))
 	if shown ~= self.edgeShown then
 		self.edgeShown = shown
 		self.edge:SetShown(shown)
@@ -1629,7 +1704,7 @@ end
 -- plate is asked at each change of its mode and its tag.
 function Plate:ShowMini()
 	local mini, art = self.mini, self.miniArt
-	local full = art ~= nil and self.mode == "full" and not self.housed
+	local full = (art and true or false) and self.mode == "full" and not self.housed
 	local runs = full and art.sides ~= nil
 	if runs ~= mini.runs then
 		mini.runs = runs
@@ -1667,8 +1742,8 @@ function Plate:ShowPlaque()
 	if not plaque or (not on and plaque.shows == false) then return end
 	local came = on and plaque.shows ~= true
 	plaque.shows = on
-	local art = on and self.miniArt or nil
-	local mini = art ~= nil
+	local art = on and self.miniArt or false
+	local mini = art and true or false
 	local plain = self.rimColor == nil or self.rimColor == Skin.colors.metal
 	plaque.fill:SetShown(on)
 	if plaque.on ~= on then
@@ -1700,6 +1775,7 @@ end
 -- color, its light a lift of it. None while the ring carries a meaning's color.
 function Plate:DressRing(on)
 	local tag = self.tag
+	if not tag then return end
 	local parts = tag.look
 	local art = on and self.round and UI.LookRingArt(Theme.Look(), self.round) or nil
 	local worn = art ~= nil
@@ -1730,7 +1806,7 @@ end
 local RING_GLASS = { 0.10, 0.10, 0.12 }
 function Plate:TintRing()
 	local tag, e = self.tag, self.ringColor or Skin.colors.metal
-	if tag.ring then
+	if tag and tag.ring then
 		local c = tag.ringDark and RING_GLASS or e
 		tag.ring:SetVertexColor(c[1], c[2], c[3])
 	end
@@ -1744,7 +1820,8 @@ end
 -- one: it is told when it comes (ShowPlaque).
 function Plate:TintAccent()
 	local art, tag = self.miniArt, self.tag
-	if not (art or tag.lookOn) then return end
+	local lookOn = tag and tag.lookOn
+	if not (art or lookOn) then return end
 	local ar, ag, ab = Theme.Accent()
 	local r, g, b = Theme.Lift(ar, ag, ab, self.lift)
 	if art then
@@ -1770,7 +1847,7 @@ function Plate:TintAccent()
 			end
 		end
 	end
-	if tag.lookOn then
+	if lookOn then
 		local parts, glow = tag.look, tag.lookGlow or 0.5
 		-- (A key in a color of its own, kin to yours: the look's rust or gilt.)
 		local kin = tag.lookKey
@@ -1792,23 +1869,24 @@ local LAYERED = { back = "seatBack", face = "seatFace", over = "seatOver" }
 function Plate:PaintTag()
 	local info = self.tagInfo
 	if not info then return end
+	local tag = self:Tagged()
 	local flat = Boxed(self, info) and info.flat or nil
 	self.boxed = flat ~= nil
 	if flat then
-		Picture(self.tag.art, flat.texture or info.texture, flat.coords)
+		Picture(tag.art, flat.texture or info.texture, flat.coords)
 	else
-		Picture(self.tag.art, info.texture, info.coords)
+		Picture(tag.art, info.texture, info.coords)
 	end
 	Picture(self.seat, info.texture, info.coords)
 	for key, seat in pairs(LAYERED) do
 		local layer = info[key]
-		self.tag[key]:SetShown(layer ~= nil and not flat)
+		tag[key]:SetShown(layer ~= nil and not flat)
 		if layer then
-			Picture(self.tag[key], layer.texture or info.texture, layer.coords)
+			Picture(tag[key], layer.texture or info.texture, layer.coords)
 			Picture(self[seat], layer.texture or info.texture, layer.coords)
 		end
 	end
-	self.tag.count:SetText(info.count and tostring(info.count) or "")
+	tag.count:SetText(info.count and tostring(info.count) or "")
 	self:TintTag()
 end
 
@@ -1816,7 +1894,7 @@ end
 -- that show are told, the cell's or the seat's (self.celled: ArrangeMode, which tells them again as it changes).
 function Plate:TintTag()
 	local info = self.tagInfo
-	if not info then return end
+	if not info or not self.tag then return end
 	local hot, lift = UI.colors.hot, self.lift   -- (hot: for want of a color of its own)
 	local flat = self.boxed and info.flat or nil
 	if flat then
@@ -1847,11 +1925,15 @@ local function SameTag(a, b)
 		and SameLayer(a.flat, b.flat)
 end
 
--- The parts of a tag that affect layout or which pieces show; a change here needs ArrangeMode.
-local function TagShape(info)
-	if not info then return "" end
-	return L.TagWidth(info.count) .. (info.lead and " lead" or "") .. (info.back and " back" or "") .. (info.face and " face" or "")
-		.. (info.over and " over" or "")
+-- Compares tag fields that affect layout or piece visibility without allocating strings.
+local function SameTagShape(a, b)
+	if a == nil and b == nil then return true end
+	if a == nil or b == nil then return false end
+	return L.TagWidth(a.count) == L.TagWidth(b.count)
+		and (a.lead == true) == (b.lead == true)
+		and (a.back ~= nil) == (b.back ~= nil)
+		and (a.face ~= nil) == (b.face ~= nil)
+		and (a.over ~= nil) == (b.over ~= nil)
 end
 
 -- info: { texture =, coords = { l, r, t, b }, color = { r, g, b }, count = n }, or nil to clear. Optional:
@@ -1868,7 +1950,7 @@ function Plate:SetTag(info)
 	local led = (was ~= nil and was.lead == true) ~= (info ~= nil and info.lead == true)
 	local mode = self.mode
 	if led and self.unit then self:UpdateTarget() end   -- a lead picks the mode; the marks follow it
-	if self.mode == mode and TagShape(was) ~= TagShape(info) then
+	if self.mode == mode and not SameTagShape(was, info) then
 		self:ArrangeMode()
 		if led and self.unit then self:UpdateName() end   -- a plaque's name has no level, and a title
 	end
@@ -1946,12 +2028,12 @@ function P.Deafen()
 	end
 end
 
--- Behind a wall a plate glides to its share (Fade: none hidden, L.WALL.alpha faded, all in sight) over L.WALL.glide
--- seconds, so an edge the game can't make up its mind about never pops. self.veil: the share now; self.veilTo: where
--- it is going. One frame runs while any plate is on its way.
+-- Behind-wall alpha glide (Plate:Fade). Runs via a paced Shy.Driver (30 Hz) only while at least one
+-- plate is actively transitioning; rests completely when veiling is empty.
 local veiling = {}
-local veiler
-local Veil = Shy.Clocked("plates: behind walls, fading", function(_, elapsed)
+local veilDriver
+local function VeilStep(elapsed)
+	if not next(veiling) then return false end
 	local step = elapsed / L.WALL.glide
 	for plate, to in pairs(veiling) do
 		local now = plate.veil or to
@@ -1960,22 +2042,22 @@ local Veil = Shy.Clocked("plates: behind walls, fading", function(_, elapsed)
 		if now == to then veiling[plate] = nil end
 		plate:Fade()
 	end
-	if not next(veiling) then veiler:SetScript("OnUpdate", nil) end
-end)
+	return next(veiling) ~= nil
+end
 
--- Every plate on its way is put where it is going (tests; drawings of the screen).
+-- Immediately finishes every active behind-wall fade (used by tests and screenshots).
 function P.Settle()
 	for plate, to in pairs(veiling) do
 		veiling[plate] = nil
 		plate.veil = to
 		plate:Fade()
 	end
-	if veiler then veiler:SetScript("OnUpdate", nil) end
+	if veilDriver then veilDriver:Rest() end
 end
 
--- The share the plate shows behind its wall, gliding to `to` (at once the first time it is told).
+-- Returns the current behind-wall alpha multiplier, gliding toward `to` (immediate on first read).
 local function Veiled(self, to)
-	if self.veil == nil then
+	if not self.veil then
 		self.veil, self.veilTo = to, to
 		return to
 	end
@@ -1983,10 +2065,14 @@ local function Veiled(self, to)
 		self.veilTo = to
 		if self.veil ~= to then
 			veiling[self] = to
-			veiler = veiler or CreateFrame("Frame")
-			veiler:SetScript("OnUpdate", Veil)
+			if not veilDriver then
+				veilDriver = Shy.Driver(CreateFrame("Frame"), "plates: behind walls, fading", VeilStep, nil, 1 / 30)
+			else
+				veilDriver:Wake()
+			end
 		else
 			veiling[self] = nil
+			if veilDriver and not next(veiling) then veilDriver:Rest() end
 		end
 	end
 	return self.veil
@@ -2045,7 +2131,7 @@ function Plate:SetUnit(unit)
 	DRESSED.cast(self)
 	self:Update()
 	if self.stale then   -- (no such unit yet: nothing was picked)
-		self.stale = nil
+		self.stale = false
 		self:ArrangeMode()
 	end
 	self.fresh = false
@@ -2065,9 +2151,10 @@ function Plate:Clear()
 	if self.health.warn then self.health.warn:SetAlpha(0) end
 	if self.health.near then self.health.near:Hide() end
 	self.minion = nil
-	self.behind, self.wallReads, self.gone, self.unseen = nil, nil, nil, nil
-	self.titleWaits = nil
-	self.veil, self.veilTo, veiling[self] = nil, nil, nil
+	self.behind, self.wallReads, self.gone, self.unseen = nil, nil, nil, false
+	self.titleWaits = false
+	self.veil, self.veilTo, veiling[self] = false, false, nil
+	if veilDriver and not next(veiling) then veilDriver:Rest() end
 	soon[self] = nil
 	if self.animating then
 		self.animating = nil
@@ -2082,7 +2169,10 @@ function Plate:OnEvent(event)
 	local unit = self.unit
 	if not unit or not self.read.Exists(unit) then return end
 	local handler = HANDLERS[event]
-	if event == "UNIT_NAME_UPDATE" then self.kin = nil end   -- (a pet's owner the game couldn't name yet: asked again)
+	if event == "UNIT_NAME_UPDATE" then
+		self.kin = nil
+		if self.guid and self.read.ForgetOwner then self.read.ForgetOwner(self.guid) end
+	end
 	if handler then
 		self[handler](self)
 	elseif event == "UNIT_CLASSIFICATION_CHANGED" then
@@ -2212,7 +2302,7 @@ function Plate:UpdateMode(told)
 		self:Fade()
 	end
 	local stale = self.stale
-	self.stale = nil
+	self.stale = false
 	if mode ~= self.mode then
 		self.mode = mode
 		if mode == "name" then ns.Cast.Stop(self) else ns.Cast.Read(self) end
@@ -2262,6 +2352,28 @@ local function LevelPattern(R, level, quiet)
 	return pattern
 end
 
+-- Formatted "<Guild>" strings cached across plates (bounded and registered with Shy.Memory.Cache).
+local GUILDS = { held = 0, most = 400 }
+local function GuildLine(guild)
+	if not guild then return nil end
+	local line = GUILDS[guild]
+	if not line then
+		if GUILDS.held >= GUILDS.most then
+			wipe(GUILDS)
+			GUILDS.held, GUILDS.most = 0, 400
+		end
+		line = "<" .. guild .. ">"
+		GUILDS[guild], GUILDS.held = line, GUILDS.held + 1
+	end
+	return line
+end
+if Shy.Memory then
+	Shy.Memory.Cache("Guild lines on nameplates", function()
+		wipe(GUILDS)
+		GUILDS.held, GUILDS.most = 0, 400
+	end, function() return GUILDS.held end)
+end
+
 -- A player's guild as the line under their name says it: `"<Guild>", yours`. A secret answer is never read: the
 -- last plain one this unit gave stands, so the line doesn't come and go with a fight. (Then it waits for a plain one:
 -- lineWaits.)
@@ -2273,7 +2385,7 @@ function Plate:Guild()
 	end
 	if guild ~= self.guild then
 		self.guild = guild
-		self.guildLine = guild and ("<" .. guild .. ">") or nil
+		self.guildLine = GuildLine(guild)
 	end
 	self.guildKin = yours
 	return self.guildLine, yours
@@ -2408,7 +2520,7 @@ function Plate:UpdateName()
 	if leadRank ~= self.leadRank or (leadRank and self.round ~= self.leadRound) then
 		self.leadRank, self.leadRound = leadRank, self.round
 		-- (A lead's rank is a plaque's: no plaque yet, no dragon to put away.)
-		local dragon = self.tag.dragon
+		local dragon = self.tag and self.tag.dragon
 		if dragon then Dragon(dragon, leadRank, self.round or L.TAG) end
 	end
 
@@ -2566,14 +2678,14 @@ function Plate:UpdateEdge()
 		end
 		r, g, b = Theme.Lift(r, g, b, self.lift)
 		self.edge:SetVertexColor(r, g, b)
-		self.tag.seam:SetVertexColor(r, g, b, 0.3)
+		if self.tag then self.tag.seam:SetVertexColor(r, g, b, 0.3) end
 		-- (Plain metal leaves the game's art its own metal.)
-		local meaning = color ~= Skin.colors.metal and (self.gameMeaningColor or {}) or nil
+		local meaning = color ~= Skin.colors.metal and (self.gameMeaningColor or {}) or false
 		if meaning then
 			self.gameMeaningColor = meaning
 			meaning[1], meaning[2], meaning[3] = r, g, b
 		end
-		self.gameMeaning = meaning
+		self.game.meaning = meaning
 		self:TintGame()
 		-- In a look's mini border the plate's own edge shows only to carry a meaning (a rank's gold or silver, your
 		-- color on your target: a fine line along the look's border): plain, the look's rim is its edge.
@@ -2824,7 +2936,7 @@ function Plate:UpdateTarget(picked)
 		self:UpdateLift()
 		self:SetTargetMark(full, MarkColor())
 		for _, t in ipairs(self.pieces) do t:SetAlphaFromBoolean(isTarget, 1, 0) end
-		self.markShown = nil   -- the pieces' alpha is the game's now: the next mark is told whole
+		self.markShown = -1   -- the pieces' alpha is the game's now: the next mark is told whole
 		local alphas = self.alphas or {}
 		self.alphas = alphas
 		alphas[1], alphas[2], alphas.secret = dim, isTarget, true
@@ -2964,11 +3076,12 @@ function Plate:Fade()
 	local shade, quiet = self.alphas, ns.quiet or 1
 	if not shade then return end
 	if self.titleWaits and not (self.unseen or self.gone) then
-		self.titleWaits = nil
+		self.titleWaits = false
 		self:UpdateName()
 	end
-	-- (Unseen: just come up, not yet looked at. Hidden behind walls, it waits for the look: Driver.lua.)
-	local wall = Veiled(self, (self.unseen or self.gone) and 0 or self.behind and L.WALL.alpha or 1)
+	-- Unseen plates wait at alpha 0 until the first wall check without seeding self.veil = 0, so a unit that
+	-- spawns in sight appears immediately at full alpha instead of running a fade-in transition.
+	local wall = self.unseen and 0 or Veiled(self, self.gone and 0 or self.behind and L.WALL.alpha or 1)
 	-- (A mob that casts is never dimmed beside your target: its cast is yours to answer.)
 	local dim = self.casting and 1 or shade[1]
 	if shade.secret then
@@ -3016,7 +3129,7 @@ function Plate:UpdateLift()
 	if shone then
 		for _, t in ipairs(self.shines) do UI.SetShine(t, shine) end
 	end
-	self.edgeColor = nil
+	self.edgeColor = false
 	if self.unit then self:UpdateEdge() end
 	-- (Its colors only where they are lifted another way: a target under the mouse keeps the target's.)
 	if lifted then

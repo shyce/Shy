@@ -426,8 +426,12 @@ local GRID = 16
 -- other; it breaks away once the hand goes breakSlow across (breakFast at speed).
 --   border      a strong line reaches this share of a seat's reach: a twin's (Hand.Like), or a border a sized edge meets
 --   twinPull    a twin's line counts as this much of its distance against a seat's other places
+-- A window brought beside another docks by a fixed zone, not by the hand's speed (Snap):
+--   windowIn    this near the side (past the seam) it takes the seat, where the hand has it along the side
+--   windowOut   in the seat, it is kept till pulled this far off (and STAY): more to leave than to take
+--   align       along the side, within this of the host's near edge, middle or far edge it is made level with it
 local FEEL = { snap = 5, seam = 4, seat = 12, rejoin = 36, stay = 2, push = 8, keep = 16,
-	slow = 90, fast = 900, smooth = 0.4, snapSlow = 1, rejoinSlow = 6, hold = 12,
+	slow = 90, fast = 900, smooth = 0.4, snapSlow = 1, rejoinSlow = 6, hold = 12, windowIn = 12, windowOut = 16, align = 10,
 	rail = 2.5, breakSlow = 6, breakFast = 22, border = 0.6, twinPull = 0.5 }
 HUD.FEEL = FEEL
 local SNAP = FEEL.snap
@@ -471,12 +475,13 @@ local function Keep(box)
 end
 
 -- Off its host, to stand by itself: a piece made to dock keeps that it stands free (`dock = false`); one you stuck
--- to another forgets it.
+-- to another forgets it. Either way the one it stood beside is forgotten: kept, it would count as hanging from that
+-- one still, and that one could never dock to it (the bags pulled off the loot record).
 local function Loosen(box)
 	local saved = Keep(box)
 	saved.snug = nil
 	if box.dock then
-		saved.dock = false
+		saved.dock, saved.dockTo, saved.along = false, nil, nil
 	else
 		saved.dock, saved.dockTo, saved.along = nil, nil, nil
 	end
@@ -1120,6 +1125,11 @@ local function RawHost(box)
 		end
 		return nil
 	end
+	-- (Set free, with the one it stood beside still written down, from before Loosen forgot it: it hangs from nothing,
+	-- and that one may dock to it.)
+	if saved and saved.dock == false and (saved.dockTo or saved.along) then
+		saved.dockTo, saved.along = nil, nil
+	end
 	local stuck = saved and saved.dockTo and HUD.Find(saved.dockTo) or nil
 	-- (Stuck to a piece that takes none, `seat = false`, from before it said so: the pairing is dropped. It hangs
 	-- where it was made to, or stands at its home. One you set free stays free.)
@@ -1616,9 +1626,9 @@ end
 -- piece the game guards sticks only to another it guards: hung from one it doesn't, that one could not be moved in a
 -- fight. Why each is refused: Refused.
 local function Sticks(box, other)
-	if box.window or box.leader or box.nodock then return false end
+	if box.leader or box.nodock then return false end
 	-- (One with no mover is moved by its owner. It takes pieces only where it is made a `host`.)
-	if other.window or other.leader or (other.still and not other.host) or other.carried or other.retired then return false end
+	if (other.window and not box.window) or other.leader or (other.still and not other.host) or other.carried or other.retired then return false end
 	if Guarded(box) and not Guarded(other) then return false end
 	local grid = core.db.grid
 	return not (grid and grid.stick == false)
@@ -1645,7 +1655,12 @@ local function CanDock(box, other)
 	-- (A `stack` piece docks only where bars stack: seq.Takes.)
 	if seq.First(box) and other ~= MadeHost(box) and not seq.Takes(other) then return false end
 	-- (A window made with `dock = false` has no dock: it never docks.)
-	if box.window then return box.dock ~= nil and other.window and not other.foreign end
+	-- (One that has a dock docks to another window of ours, or to any piece that takes one: Sticks.)
+	if box.window then
+		if box.dock == nil then return false end
+		if other.window then return not other.foreign end
+		return Sticks(box, other)
+	end
 	if other.window then return false end
 	return (box.dock ~= nil and other.host and not (Guarded(box) and not Guarded(other))) or Sticks(box, other)
 end
@@ -1660,8 +1675,8 @@ function HUD.Refused(box, other)
 	if other == box or Hangs(other, box) then return "it hangs from this one" end
 	if seq.First(box) and other ~= MadeHost(box) and not seq.Takes(other) then return "no bar docks there" end
 	if box.window and box.dock == nil then return "made not to dock" end
-	if box.window ~= other.window and (box.window or other.window) then return "a window with a piece" end
-	if box.window then return "a game window" end
+	if other.window and not box.window then return "a window with a piece" end
+	if box.window and other.foreign then return "a game window" end
 	if box.leader or other.leader or other.carried or (other.still and not other.host) then return "moves with another" end
 	if other.retired then return "put away" end
 	if Guarded(box) and not Guarded(other) then return "guarded by the game" end
@@ -1689,9 +1704,9 @@ end
 -- One place along a host's side for a piece at `at`, `size` long: kept if it is in reach and nearer than the last one
 -- kept (Hand.lvTo, lvD). `pull`: what its distance is multiplied by. `most`: the screen's length that way. A place
 -- that takes the piece off the screen is none. `guide`: the line lit for it.
-function Hand.Level(at, to, size, most, pull, guide)
+function Hand.Level(at, to, size, most, pull, guide, reach)
 	local d = math.abs(at - to)
-	if d >= REJOIN or (size <= most and (to < 0 or to + size > most)) then return end
+	if d >= (reach or REJOIN) or (size <= most and (to < 0 or to + size > most)) then return end
 	if d * pull < Hand.lvD then Hand.lvTo, Hand.lvD, Hand.lvG = to, d * pull, guide end
 end
 
@@ -1699,15 +1714,16 @@ end
 -- or with a twin's foot or top (over or under a host: as far out as the twin is on the other side), whichever is
 -- nearest within a seat's reach (REJOIN, as across). Out of reach of all it stands where it is. at, size: the piece's,
 -- along the side; from, span: the host's; `upright`: the side runs up the screen. Returns the place and the twin's line.
-local function AlongSide(at, size, from, span, upright)
+local function AlongSide(at, size, from, span, upright, reach)
 	local most = upright and Hand.sh or Hand.sw
+	reach = reach or REJOIN
 	-- (Held past the screen's edge, it is looked at from where it could stand.)
 	at = Hand.Inside(at, size, most)
-	Hand.lvTo, Hand.lvD, Hand.lvG = at, REJOIN, nil
-	Hand.Level(at, from, size, most, 1)
-	Hand.Level(at, from + span - size, size, most, 1)
-	Hand.Level(at, from + (span - size) / 2, size, most, 1)
-	local ends = Hand.lvD < REJOIN
+	Hand.lvTo, Hand.lvD, Hand.lvG = at, reach, nil
+	Hand.Level(at, from, size, most, 1, nil, reach)
+	Hand.Level(at, from + span - size, size, most, 1, nil, reach)
+	Hand.Level(at, from + (span - size) / 2, size, most, 1, nil, reach)
+	local ends = Hand.lvD < reach
 	-- (The twins' lines are for the border: how far it starts off what the piece docks by, and its length.)
 	local inset, face = upright and Hand.ly or Hand.lx, upright and Hand.lh or Hand.lw
 	if Hand.byFace then inset = inset - (upright and Hand.fy or Hand.fx) end
@@ -1715,14 +1731,14 @@ local function AlongSide(at, size, from, span, upright)
 		local e = Hand.others[i]
 		if e.like then
 			if upright then
-				Hand.Level(at, e.lb - inset, size, most, FEEL.twinPull, e.lb)
-				Hand.Level(at, e.lb + e.lh - face - inset, size, most, FEEL.twinPull, e.lb + e.lh)
+				Hand.Level(at, e.lb - inset, size, most, FEEL.twinPull, e.lb, reach)
+				Hand.Level(at, e.lb + e.lh - face - inset, size, most, FEEL.twinPull, e.lb + e.lh, reach)
 			else
 				-- (The side of it that faces the screen's edge, mirrored. Under or over a host, the host's own ends
 				-- come first: this one only where none of them is in reach.)
 				local left = e.ll + e.lw / 2 < most / 2
 				local line = left and most - e.ll or most - e.ll - e.lw
-				if not ends then Hand.Level(at, (left and line - face or line) - inset, size, most, 1, line) end
+				if not ends then Hand.Level(at, (left and line - face or line) - inset, size, most, 1, line, reach) end
 			end
 		end
 	end
@@ -2260,6 +2276,8 @@ function HUD.Update(box)
 		m:SetShown(on)
 	end
 	if not box.secure then
+		-- (Going, with the gamepad's navigation on it: let go of first, UI.PadLetGo.)
+		if not show and box:IsShown() and Shy.UI and Shy.UI.PadLetGo then Shy.UI.PadLetGo(box) end
 		box:SetShown(show)
 	elseif InCombatLockdown() then
 		waiting[box] = true
@@ -2999,9 +3017,12 @@ end
 -- that axis is put back where the rail runs. A seat it is brought to comes first: the rail never keeps it from one.
 -- A clear pull across (farther at speed), or a move that is no more one way than the other, breaks it away. Standing
 -- on a seat or a line, a rail is laid from there (kept while one is laid already). x, y: the cursor's.
+-- A window has no rail: it is placed from the hand afresh every frame (KWin's adjustWindowPosition and tldraw's
+-- BoundsSnaps work it out from the raw pointer each time), so it never lags behind the hand and then leaps to it as a
+-- rail breaks.
 function Hand.Rail(box, x, y, l, b)
 	Hand.onX, Hand.onY = Hand.xto, Hand.yto
-	if not l or HUD.Free() then
+	if not l or HUD.Free() or box.window then
 		Hand.railed = false
 		return l, b
 	end
@@ -3282,7 +3303,38 @@ local function Snap(box, left, bottom, width, height)
 							db = Slack(other, side, db, oh, faceB)
 							local near = math.abs(faceB - db)
 							if not UPRIGHT[side] then db, snug, near = Hand.Body(side, db, faceB, stood) end
-							d = math.max(math.abs(faceL - dl), near)
+							local upright = UPRIGHT[side]
+							local across, along = math.abs(faceL - dl), near
+							if not upright then across, along = near, across end
+							-- (A window held against a side of another, along it for half the shorter of the two, is in
+							-- reach of its seat there wherever along the side the hand has it: it lands in that seat. Only
+							-- how far off the side it is counts, so each of two windows docks to the other alike.)
+							-- It docks where the hand has it along that side, not at one set place on it: only how far off the
+							-- side it is counts, and it is never moved along the side more than FEEL.align, to be level with
+							-- the host's near edge, middle or far edge (AlongSide). Nothing jumps it there from afar (KWin's
+							-- window snapping lines edges up only once they are this close; tldraw's bounds snapping is the
+							-- same per axis), and so each of two windows docks to the other alike.
+							if box.window then
+								local at, size, lo, span = faceL, dfw, ol, ow
+								if upright then at, size, lo, span = faceB, dfh, ob, oh end
+								if math.min(at + size, lo + span) - math.max(at, lo) >= math.min(size, span) / 2 then
+									at, line = AlongSide(at, size, lo, span, upright, FEEL.align)
+									local far = at + size / 2 > lo + span / 2
+									off = far and (at + size) - (lo + span) or at - lo
+									local was = level
+									if upright then
+										db, level, along = at, far and "TOP" or "BOTTOM", 0
+									else
+										dl, level, along = at, far and "RIGHT" or "LEFT", 0
+									end
+									-- (Level with the end Beside would pick anyway: nothing kept, so it keeps picking it, as the
+									-- host moves or is sized: right edges level once lefts would take it off the screen.)
+									if math.abs(off) < 0.01 and level == was then off = nil end
+								else
+									across = nil
+								end
+							end
+							d = across and math.max(across, along) or nil
 						end
 						-- A piece that will stand as wide as this host (the screen's edge, or a skirt over or under any
 						-- host) lands at the host's left, wherever along the side it is held. Only how far it is from
@@ -3327,6 +3379,16 @@ local function Snap(box, left, bottom, width, height)
 							local reach = held and SEAM or (seq.tried == box and other == Hand.tHost and side == Hand.tSide
 								and ins == Hand.tIns) and Hand.LEAVE
 								or (other == wasHost and side == wasSide) and math.max(Hand.rejoinR, FEEL.hold) or Hand.rejoinR
+							-- (A window's seat is taken from FEEL.windowIn and kept to FEEL.windowOut (more STAY), whatever
+							-- the hand's speed: a fixed zone, a little more to leave than to take (mutter's edge
+							-- resistance takes 16 toward a window, KWin's and Openbox's 10; Compiz holds half again as far
+							-- as it attracts), so it never jumps far and never flickers as the hand slows to let go. Tried there
+							-- (Hand.Try) it is kept no farther: Hand.LEAVE is a piece's. Shift held
+							-- lines it up with nothing.)
+							if box.window and not held then
+								local tried = seq.tried == box and other == Hand.tHost and side == Hand.tSide and ins == Hand.tIns
+								reach = (tried or (other == wasHost and side == wasSide)) and FEEL.windowOut or FEEL.windowIn
+							end
 							if d < reach and band == "apart" and not ins then
 								-- (Apart: no dock. It stands free there if no seat is in reach: Hand.aHost.)
 								if not aD or d < aD then aD, aHost, aSide, aL, aB = d, other, side, dl, db end
@@ -3505,17 +3567,46 @@ end
 -- Whatever is docked to `host` is placed against it again: it moved, changed size, or was placed anew, so a
 -- side may have run out of room or the tops may now take a window off the screen's foot.
 -- They are seated in the order they opened, so each finds room past the ones before it.
+Hand.followPool = {}
+Hand.following = {}
+
+function Hand.HasDocked(host)
+	local db = core.db.hud
+	for i = 1, #boxes do
+		local other = boxes[i]
+		if other ~= host and other ~= dragging then
+			local saved = db[other.id]
+			if (saved and saved.dockTo) or rawget(other, "dock") then
+				if Host(other) == host and DockSide(other) then return true end
+			end
+		end
+	end
+	return false
+end
+
 function Follow(host)
+	if Hand.following[host] then return end
 	local docked
-	for _, other in ipairs(boxes) do
-		if other ~= host and other ~= dragging and Host(other) == host and DockSide(other) then
-			docked = docked or {}
-			docked[#docked + 1] = other
+	local db = core.db.hud
+	for i = 1, #boxes do
+		local other = boxes[i]
+		if other ~= host and other ~= dragging then
+			local saved = db[other.id]
+			if (saved and saved.dockTo) or rawget(other, "dock") then
+				if Host(other) == host and DockSide(other) then
+					if not docked then docked = table.remove(Hand.followPool) or {} end
+					docked[#docked + 1] = other
+				end
+			end
 		end
 	end
 	if not docked then return end
-	table.sort(docked, seq.Ahead)
-	for _, other in ipairs(docked) do HUD.Apply(other) end
+	if #docked > 1 then table.sort(docked, seq.Ahead) end
+	Hand.following[host] = true
+	for i = 1, #docked do HUD.Apply(docked[i]) end
+	Hand.following[host] = nil
+	for i = #docked, 1, -1 do docked[i] = nil end
+	Hand.followPool[#Hand.followPool + 1] = docked
 end
 
 -- Stood with its bottom left corner at left, bottom (UIParent units). `corner`: anchored by that corner instead, where
@@ -4162,14 +4253,12 @@ end
 -- It is never bare on the world: on its piece's fade or card, else on a dark chip of its own (`back`).
 function Overlay:Named()
 	if self.plate or not Plate.order[self] then return end
-	-- (Sized and stood where it goes as it is first laid: Plate.Put.)
+	-- Sized and positioned on first Plate.Put; plate.back is created lazily only when placed off-center.
 	local plate = CreateFrame("Frame", nil, Plate.layer)
 	plate:Hide()
 	plate.on = false
+	plate.backed = false
 	self.plate = plate
-	plate.back = plate:CreateTexture(nil, "BACKGROUND")
-	plate.back:SetAllPoints()
-	Theme.Paint(plate.back, UI.colors.bg, Plate.BACK.a)
 	self.label = UI.Words(plate, UI.TitleFont(Plate.SIZE), UI.colors.text, { world = true, wrap = false, justify = "CENTER" })
 	self.label:SetPoint("CENTER")
 	self.label:SetText(self.said)
@@ -4471,20 +4560,29 @@ local function Rides(other, box)
 end
 
 -- What rides on the box in hand, nearest first: taken once as the drag starts (driver.riders).
-local function Riders(box)
-	local list, deep = {}, {}
-	for _, other in ipairs(boxes) do
-		local n = other ~= box and Rides(other, box)
-		if n then
-			list[#list + 1] = other
-			deep[other] = n
+-- Pooled lists and comparator avoid per-drag table and closure allocations.
+Hand.riders, Hand.riderTmp, Hand.riderDeep = {}, {}, {}
+function Hand.RiderBefore(a, b)
+	local deep = Hand.riderDeep
+	if deep[a] ~= deep[b] then return deep[a] < deep[b] end
+	return seq.Ahead(a, b)
+end
+local function Riders(box, out)
+	local list = out or Hand.riderTmp
+	for i = #list, 1, -1 do list[i] = nil end
+	local deep = Hand.riderDeep
+	for k in pairs(deep) do deep[k] = nil end
+	local n = 0
+	for i = 1, #boxes do
+		local other = boxes[i]
+		local d = other ~= box and Rides(other, box)
+		if d then
+			n = n + 1
+			list[n] = other
+			deep[other] = d
 		end
 	end
-	-- (Nearest first; side by side, in the order they stack, so each is seated past the ones before it.)
-	table.sort(list, function(a, b)
-		if deep[a] ~= deep[b] then return deep[a] < deep[b] end
-		return seq.Ahead(a, b)
-	end)
+	if n > 1 then table.sort(list, Hand.RiderBefore) end
 	return list
 end
 
@@ -4495,6 +4593,25 @@ end
 -- hung from with them.
 Hand.WINDOWS = { "ChatFrame1", "DamageMeter" }
 Hand.gathered, Hand.pairs, Hand.bodies = {}, {}, {}
+Hand.bodyPool, Hand.pairPool = {}, {}
+
+function Hand.AddBody(h, left, bottom)
+	if not (h and h.root and h.frame:IsShown()) or (h.k or 1) < 1 then return end
+	local list = Hand.bodies
+	for i = 1, #list do
+		if list[i].root == h.root then return end
+	end
+	local l, b, w, hh = Rect(h.frame)
+	if not l then return end
+	local n = #list + 1
+	local rec = Hand.bodyPool[n]
+	if not rec then
+		rec = {}
+		Hand.bodyPool[n] = rec
+	end
+	rec.root, rec.l, rec.b, rec.w, rec.h, rec.x, rec.y = h.root, l, b, w, hh, l - left, b - bottom
+	list[n] = rec
+end
 
 -- The housings that move with `box`, its own and those of the bars that ride on it: { root, l, b, w, h, x, y }, x and
 -- y off its corner. Empty for anything but the first bar of a housing.
@@ -4505,37 +4622,32 @@ function Hand.Bodies(box, riders)
 	local own = groups and Guarded(box) and groups.Of(box)
 	local left, bottom = Rect(box)
 	if not (own and own.root == box and left) then return list end
-	local function Add(h)
-		if not (h and h.root and h.frame:IsShown()) or (h.k or 1) < 1 then return end
-		for _, body in ipairs(list) do
-			if body.root == h.root then return end
-		end
-		local l, b, w, hh = Rect(h.frame)
-		if l then list[#list + 1] = { root = h.root, l = l, b = b, w = w, h = hh, x = l - left, y = b - bottom } end
-	end
-	Add(own)
-	for _, rider in ipairs(riders) do Add(groups.Of(rider)) end
+	Hand.AddBody(own, left, bottom)
+	for i = 1, #riders do Hand.AddBody(groups.Of(riders[i]), left, bottom) end
 	return list
+end
+
+function Hand.TellWindow(fn, other, face)
+	if face and Visible(other) and not DockSide(other) and not Busy(other) and not Guarded(other) then
+		local l, b, w, h = Rect(face)
+		if l then fn(other, l, b, w, h) end
+	end
 end
 
 -- Each window that stands free and may dock to the bars: fn(window, l, b, w, h), by its border. Chat and the meter;
 -- `all`: the ones of ours you have placed too (the quests). One in its home belongs to the layout.
 function Hand.EachWindow(fn, all)
-	local function Told(other, face)
-		if face and Visible(other) and not DockSide(other) and not Busy(other) and not Guarded(other) then
-			local l, b, w, h = Rect(face)
-			if l then fn(other, l, b, w, h) end
-		end
-	end
-	for _, name in ipairs(Hand.WINDOWS) do
-		local frame = rawget(_G, name)
+	for i = 1, #Hand.WINDOWS do
+		local frame = rawget(_G, Hand.WINDOWS[i])
 		local other = frame and HUD.Adopted(frame)
-		if other then Told(other, HUD.HousingOf(frame)) end
+		if other then Hand.TellWindow(fn, other, HUD.HousingOf(frame)) end
 	end
 	if not (all and Shy.Housings) then return end
-	for _, other in ipairs(boxes) do
-		if not other.foreign and not other.still and not other.carried and Shy.Housings.Windowed(other) and HUD.IsPlaced(other) then
-			Told(other, Face(other))
+	for i = 1, #boxes do
+		local other = boxes[i]
+		if not rawget(other, "foreign") and not other.still and not other.carried
+			and Shy.Housings.Windowed(other) and HUD.IsPlaced(other) then
+			Hand.TellWindow(fn, other, Face(other))
 		end
 	end
 end
@@ -4551,25 +4663,29 @@ function Hand.Hang(other, root, side, b, h, rb, rh)
 	Dock(other, side, root, { high and "TOP" or "BOTTOM", high and (b + h) - (rb + rh) or b - rb }, nil, true)
 end
 
+function Hand.GatherOne(other, l, b, w, h)
+	local bodies = Hand.bodies
+	for i = 1, #bodies do
+		local body = bodies[i]
+		local left = math.abs(body.l - (l + w) - SEAM) < Hand.FLUSH
+		if (left or math.abs(l - (body.l + body.w) - SEAM) < Hand.FLUSH) and Hand.Beside(b, h, body.b, body.h)
+			and CanDock(other, body.root) then
+			local saved = Saved(other)
+			Hand.gathered[other] = { saved = saved and Shy.CopyTable(saved) or false, placed = HUD.IsPlaced(other) }
+			Hand.Hang(other, body.root, left and "LEFT" or "RIGHT", b, h, body.b, body.h)
+			Hand.gatherAny = true
+			return
+		end
+	end
+end
+
 -- The windows a seam off the housings of `box` dock to them. Returns whether any did.
 function Hand.Gather(box)
-	local bodies = Hand.Bodies(box, Riders(box))
+	local bodies = Hand.Bodies(box, Riders(box, Hand.riderTmp))
 	if #bodies == 0 then return false end
-	local any = false
-	Hand.EachWindow(function(other, l, b, w, h)
-		for _, body in ipairs(bodies) do
-			local left = math.abs(body.l - (l + w) - SEAM) < Hand.FLUSH
-			if (left or math.abs(l - (body.l + body.w) - SEAM) < Hand.FLUSH) and Hand.Beside(b, h, body.b, body.h)
-				and CanDock(other, body.root) then
-				local saved = Saved(other)
-				Hand.gathered[other] = { saved = saved and Shy.CopyTable(saved) or false, placed = HUD.IsPlaced(other) }
-				Hand.Hang(other, body.root, left and "LEFT" or "RIGHT", b, h, body.b, body.h)
-				any = true
-				return
-			end
-		end
-	end)
-	return any
+	Hand.gatherAny = false
+	Hand.EachWindow(Hand.GatherOne)
+	return Hand.gatherAny
 end
 Hand.FLUSH = 1.5   -- (two borders this near a seam apart stand a seam apart: whole pixels round them)
 
@@ -4587,14 +4703,27 @@ function Hand.Scatter(box, stays)
 	end
 end
 
+function Hand.ApartOne(other, l, b, w, h)
+	if not CanDock(other, Hand.apartBox) then return end
+	local list = Hand.pairs
+	local n = #list + 1
+	local rec = Hand.pairPool[n]
+	if not rec then
+		rec = {}
+		Hand.pairPool[n] = rec
+	end
+	rec.box, rec.l, rec.b, rec.w, rec.h = other, l, b, w, h
+	list[n] = rec
+end
+
 -- The windows apart from the bars as these are taken up, for Hand.Pair.
 function Hand.Apart(box)
 	local list = Hand.pairs
 	for i = #list, 1, -1 do list[i] = nil end
 	if #Hand.Bodies(box, driver.riders) == 0 then return end
-	Hand.EachWindow(function(other, l, b, w, h)
-		if CanDock(other, box) then list[#list + 1] = { box = other, l = l, b = b, w = w, h = h } end
-	end, true)
+	Hand.apartBox = box
+	Hand.EachWindow(Hand.ApartOne, true)
+	Hand.apartBox = nil
 end
 
 -- The box in hand moved: what lines up on it is told (SHY_HUD_DRAGGING), as it goes, not only once it is let go of.
@@ -4648,8 +4777,8 @@ function Hand.Reaches(box, riders)
 	end
 	Hand.reachX, Hand.reachY, Hand.sat = x, y, false
 end
-local function Ride(box)
-	local left, bottom, width, height = Rect(box)
+local function Ride(box, left, bottom, width, height)
+	if not left then left, bottom, width, height = Rect(box) end
 	if not left then return end
 	if driver.rodeX and math.abs(driver.rodeX - left) < 1 and math.abs(driver.rodeY - bottom) < 1 then return end
 	driver.rodeX, driver.rodeY = left, bottom
@@ -4676,9 +4805,10 @@ function HUD.Turning() return Hand.turning == true end
 -- Whether `box` rides the box in hand (docked to it, or to what is): the engine moves it along. What hangs on
 -- `box` may hang on it for the drag, as on a box in hand.
 function HUD.Riding(box)
-	if not dragging then return false end
-	for _, rider in ipairs(driver.riders or {}) do
-		if rider == box then return true end
+	local riders = dragging and driver.riders
+	if not riders then return false end
+	for i = 1, #riders do
+		if riders[i] == box then return true end
 	end
 	return false
 end
@@ -4687,7 +4817,7 @@ end
 -- room a window leaves itself above it (the quests, the menu under them).
 function HUD.Below(box)
 	local tall = 0
-	for _, other in ipairs(Riders(box)) do
+	for _, other in ipairs(Riders(box, Hand.riderTmp)) do
 		local up, under = other, true
 		while up and up ~= box do
 			if up.dockedOn ~= "BOTTOM" or not Visible(up) then
@@ -4713,6 +4843,61 @@ local function Unmark()
 	end
 end
 
+-- Shared drop settlement callback for StopDrag (avoids allocating a closure per drop).
+function Hand.SettleDrop()
+	local box, tried = Hand.dropBox, Hand.dropTried
+	local applied = false
+	if box.stays and not Busy(box) then
+		HUD.Apply(box)
+		applied = true
+	elseif box.docking and not Busy(box) then
+		if seq.First(box) then
+			Hand.Rank(box, box.docking[2], box.docking[1], box.docking.ins or false)
+			Hand.Order()
+		end
+		local along = box.docking[4]
+		Dock(box, box.docking[1], box.docking[2], along and { along[1], along[2] }, box.docking.snug, true,
+			box.docking.kind or nil)
+		Joined.Flash(box)
+		applied = true
+	elseif box.homing and not Busy(box) then
+		GoHome(box)
+		local pushed = box.edgePushed
+		if pushed or (Saved(box) and Saved(box).snug) then Keep(box).snug = pushed end
+		applied = true
+	else
+		local saved = Saved(box)
+		if box.dock or (saved and saved.dockTo) then Loosen(box) end
+		if saved and seq.First(box) then saved.order = nil end
+		Remember(box)
+		if box.hang or DockSide(box) then applied = true end
+		local pushed = box.edgePushed
+		if pushed or (Saved(box) and Saved(box).snug) then Keep(box).snug = pushed end
+	end
+	local mate = box.rejoin
+	box.rejoin = nil
+	if mate and not Busy(mate) then
+		local pair = Hand.pair
+		if pair.mate == mate then
+			pair.mate = false
+			Dock(mate, pair.side, pair.root, { pair.level, pair.off }, nil, true)
+		else
+			Dock(mate, mate.dock.side or "LEFT", box)
+		end
+		Joined.Flash(mate)
+	end
+	Hand.Scatter(box, box.stays == true)
+	box.leftSeat, box.leftHome, box.wasSeated, box.stays = nil, nil, nil, nil
+	if not applied then Follow(box) end
+	if not box.window then
+		for i = 1, #boxes do
+			local other = boxes[i]
+			if other.leader and Lead(other) == box then HUD.Apply(other) end
+		end
+	end
+	if tried and not tried.retired then Follow(tried) end
+end
+
 local function StopDrag()
 	carry.ui = nil
 	if driver.marked and not driver.unmarking then
@@ -4729,17 +4914,13 @@ local function StopDrag()
 		return
 	end
 	if not dragging then
-		-- (A press that never became a carry, or one refused: nothing is left waiting on the mouse.)
 		driver:UnregisterEvent("GLOBAL_MOUSE_UP")
 		return
 	end
 	local box = dragging
 	local kept = keeps
-	-- (Escape: back where it was taken from, Hand.Cancel.)
 	local cancel = Hand.cancel
 	Hand.cancel = false
-	-- (A seat tried: its entry is put back here, and written again as it lands. What stood round it was seated for
-	-- it, past it by the screen: all of it is seated again as it lands, in the same places.)
 	local tried = seq.tried == box and Hand.tHost or nil
 	Hand.Unseat(box, true)
 	Hand.wHost, Hand.wSide, Hand.wIns, Hand.wKind = false, false, false, false
@@ -4753,112 +4934,58 @@ local function StopDrag()
 		Hand.keyed = false
 		if not unlocked then HUD.keys:Hide() end
 	end
-	-- (From here what is read is asked of the game again.)
 	Hand.at = nil
 	if not box.foreign then
 		box:StopMovingOrSizing()
-		box:SetUserPlaced(false)   -- positions are saved here, not in the client's layout cache
-		-- Where it stands is where it lands. The carry's last step lined it up, chose its seat and showed both. Nothing
-		-- is looked for again from there: a second look from the place it was lined up to can find another line, or a
-		-- seat that was never shown. (No step ran yet, or it was kept to the mouse for the carry: it lines up now.)
+		box:SetUserPlaced(false)
 		if not cancel and (driver.cx == nil or kept == true) and (not box.docking or HUD.Free()) then Place(box, Snap(box, Rect(box))) end
 	elseif kept == true and not cancel then
-		-- (Kept to the mouse until now: it lines up as it is let go.)
 		local l, b, w, h = Rect(box)
 		if l then Place(box, Snap(box, l, b, w, h)) end
 	end
 	if cancel then box.docking, box.homing, box.rejoin, box.stays = nil, nil, nil, true end
 	driver.pinned = false
-	-- (Pushed home on the screen's edge as it was let go: kept as it lands free, below.)
 	box.edgePushed = not cancel and Hand.box == box and Hand.EDGE_TURN[Hand.pushed] and Hand.pushed or nil
 	Hand.Drop()
-	-- (Docked again, it is as wide as its host again: HUD.DockWide.)
 	box.lifted = nil
-	-- (Before it is placed: off the screen with Shift, it is to stay there.)
 	if not cancel then Hand.Landed(box) end
-	-- (Back among the pieces, on top of them.)
 	if Shy.Layers then Shy.Layers.Land(box) end
-	-- What moves as it lands glides there. (Tried where it lands, nothing does.)
-	Hand.Glide(function()
-		if box.stays and not Busy(box) then
-			-- (Let go where it was taken from: in its seat as before, nothing kept anew.)
-			HUD.Apply(box)
-		elseif box.docking and not Busy(box) then
-			-- (A `stack` piece takes its place in the stack, kept: saved.order.)
-			if seq.First(box) then
-				Hand.Rank(box, box.docking[2], box.docking[1], box.docking.ins or false)
-				Hand.Order()
-			end
-			-- (Kept: the drag's own table is used again by the next one.)
-			local along = box.docking[4]
-			Dock(box, box.docking[1], box.docking[2], along and { along[1], along[2] }, box.docking.snug, true,
-				box.docking.kind or nil)
-			Joined.Flash(box)
-		elseif box.homing and not Busy(box) then
-			GoHome(box)
-			local pushed = box.edgePushed
-			if pushed or (Saved(box) and Saved(box).snug) then Keep(box).snug = pushed end
-		else
-			-- A docking window let go of anywhere else stands free where it is; so does a piece pulled off the one it
-			-- was stuck to. (Out of a stack, it has no place in one.)
-			local saved = Saved(box)
-			if box.dock or (saved and saved.dockTo) then Loosen(box) end
-			if saved and seq.First(box) then saved.order = nil end
-			Remember(box)
-			-- (Pushed home on the screen's foot or top past its skirt: kept so, the skirt on its other side, Forced.)
-			local pushed = box.edgePushed
-			if pushed or (Saved(box) and Saved(box).snug) then Keep(box).snug = pushed end
-		end
-		-- Brought to the piece it pairs with: that piece docks to it again, on its made side.
-		local mate = box.rejoin
-		box.rejoin = nil
-		if mate and not Busy(mate) then
-			local pair = Hand.pair
-			if pair.mate == mate then
-				pair.mate = false
-				Dock(mate, pair.side, pair.root, { pair.level, pair.off }, nil, true)
-			else
-				Dock(mate, mate.dock.side or "LEFT", box)
-			end
-			Joined.Flash(mate)
-		end
-		Hand.Scatter(box, box.stays == true)
-		box.leftSeat, box.leftHome, box.wasSeated, box.stays = nil, nil, nil, nil
-		Follow(box)
-		for _, other in ipairs(boxes) do
-			if other.leader and Lead(other) == box then HUD.Apply(other) end
-		end
-		if tried and not tried.retired then Follow(tried) end
-	end)
-	Look(box)
+	Hand.dropBox, Hand.dropTried = box, tried
+	-- A plain free window drop with no docked children moves nothing else; skip Glide's full-screen snapshot.
+	local plainWindow = box.window and not box.stays and not box.docking and not box.homing and not box.rejoin
+		and not tried and not next(Hand.gathered) and not box.hang and not seq.First(box) and not DockSide(box)
+		and not Hand.HasDocked(box)
+	if plainWindow then
+		Hand.SettleDrop()
+	else
+		Hand.Glide(Hand.SettleDrop)
+	end
+	Hand.dropBox, Hand.dropTried = nil, nil
+	if box.mover then Look(box) end
 	Unseat()
 	if Shy.Grid then
 		Shy.Grid.Hide("drag")
 		Shy.Grid.See(box.foreign or box, false)
 	end
-	Plate.Dirty()
-	-- (Its panel, where it was asked for, hid while the piece was in hand: it is back beside it.)
+	if unlocked then Plate.Dirty() end
 	if unlocked and selected and Focus.wanted and HUD.OnOpen then HUD.OnOpen(selected) end
-	-- (Places that waited for the hand to be empty take their edge now.)
 	if Edge.due then Edge.Sweep() end
-	-- (Lining up from code, after: every line and seat reaches as far as any.)
 	Hand.Fresh()
 end
 StopDrag = Shy.Clocked("hud: a piece let go", StopDrag)
 
--- A box of ours in hand: the engine moves it while nothing is in reach. Within reach of a line or a seat it stands
--- there already, held by us, and the engine lets go of it; pulled out of reach, the engine has it again from where
--- the mouse is. So it lands where it stands, with no hop as it is let go of. Looked for again only as the mouse
--- moves, or Shift changes. (grabX, grabY: the point you took it by, off its corner.)
 local Guides = Shy.Clocked("hud: guides for a box in hand", function(self, elapsed)
 	local box = dragging
-	if not box then return end
-	-- (The engine moves it only as the mouse moves. The hand's speed is read every frame: a pause slows it.)
+	if not box then
+		self:SetScript("OnUpdate", nil)
+		return
+	end
 	local x, y = GetCursorPosition()
 	local shift = HUD.Free()
 	Hand.Pace(x, y, elapsed, shift)
 	if x == self.cx and y == self.cy and shift == self.shift and not Hand.again then return end
 	self.cx, self.cy, self.shift, Hand.again = x, y, shift, false
+	if Shy.Grid and Shy.Grid.Cursor then Shy.Grid.Cursor(x, y) end
 	-- (Shift held: it may go off the screen. Asked only as Shift changes.)
 	local loose = IsShiftKeyDown()
 	if loose ~= self.loose then
@@ -4871,7 +4998,7 @@ local Guides = Shy.Clocked("hud: guides for a box in hand", function(self, elaps
 	Hand.at = nil
 	local left, bottom, width, height
 	if self.pinned then
-		local ui = UIParent:GetEffectiveScale()
+		local ui = self.ui or UIParent:GetEffectiveScale()
 		left, bottom, width, height = x / ui - self.grabX, y / ui - self.grabY, Hand.w, Hand.h
 	else
 		left, bottom, width, height = Rect(box)
@@ -4904,7 +5031,7 @@ local Guides = Shy.Clocked("hud: guides for a box in hand", function(self, elaps
 	at[1], at[2] = l, b
 	box.landAt = l and at or nil
 	HUD.DragTurn(box)   -- (a window turns over its header the moment the room under it runs out)
-	Ride(box)
+	Ride(box, standL, standB, width, height)
 	-- (What it would stand against, told as that changes: a piece laid out by it turns as you move it.)
 	local side, level = HUD.Against(box)
 	if side ~= box.leansOn or level ~= box.leansLevel then
@@ -4935,7 +5062,14 @@ local function StartDrag(box, cx, cy)
 		cx, cy = cx - sx * ui, cy - sy * ui
 	end
 	-- Where it was taken from: its seat beside a host, or its home.
-	box.leftSeat = DockSide(box) and box.dockedOn and { box.dockedOn, box.dockedBy or Host(box) } or nil
+	if DockSide(box) and box.dockedOn then
+		local seatBuf = box.leftSeatBuf or {}
+		box.leftSeatBuf = seatBuf
+		seatBuf[1], seatBuf[2] = box.dockedOn, box.dockedBy or Host(box)
+		box.leftSeat = seatBuf
+	else
+		box.leftSeat = nil
+	end
 	box.wasSeated = box.leftSeat ~= nil   -- (pulled off, its name says it is free)
 	Hand.oHost = box.leftSeat and box.leftSeat[2] or false
 	Hand.oSide = box.leftSeat and box.leftSeat[1] or false
@@ -4960,7 +5094,7 @@ local function StartDrag(box, cx, cy)
 	end
 	box.leftHome = not box.leftSeat and not HUD.IsPlaced(box) or nil
 	Hand.Gather(box)
-	driver.riders, driver.loose = Riders(box), nil
+	driver.riders, driver.loose = Riders(box, Hand.riders), nil
 	Hand.Reaches(box, driver.riders)
 	-- (Where it is taken from, read before it moves: the first step may snap it already.)
 	driver.rodeX, driver.rodeY = Rect(box)
@@ -5004,7 +5138,9 @@ local function StartDrag(box, cx, cy)
 			Told.Moved(box)
 			return
 		end
-		box.dragOffset = { cx / ui - left, cy / ui - bottom }
+		local off = box.dragOffset or {}
+		box.dragOffset = off
+		off[1], off[2] = cx / ui - left, cy / ui - bottom
 		driver.cx, driver.cy, driver.shift, driver.atL, driver.atB = nil, nil, nil, nil, nil
 		driver:SetScript("OnUpdate", function(_, elapsed)
 			local x, y = GetCursorPosition()
@@ -5012,6 +5148,7 @@ local function StartDrag(box, cx, cy)
 			Hand.Pace(x, y, elapsed, free)
 			if x == driver.cx and y == driver.cy and free == driver.shift and not Hand.again then return end
 			driver.cx, driver.cy, driver.shift, Hand.again = x, y, free, false
+			if Shy.Grid and Shy.Grid.Cursor then Shy.Grid.Cursor(x, y) end
 			local loose = IsShiftKeyDown()
 			if loose ~= driver.loose then
 				driver.loose = loose
@@ -5026,7 +5163,7 @@ local function StartDrag(box, cx, cy)
 				Place(box, l, b)
 			end
 			HUD.DragTurn(box)
-			Ride(box)
+			Ride(box, l, b, w, h)
 			if unlocked then Plate.Hand() end
 		end)
 	else
@@ -5034,6 +5171,7 @@ local function StartDrag(box, cx, cy)
 		-- press began (the engine would start from where the mouse is now): the point you took it by stays under the mouse.
 		local x, y = GetCursorPosition()
 		local ui = UIParent:GetEffectiveScale()
+		driver.ui = ui
 		cx, cy = cx or x, cy or y
 		local dx, dy = (x - cx) / ui, (y - cy) / ui
 		driver.grabX, driver.grabY = bl and cx / ui - bl or 0, bl and cy / ui - bb or 0
@@ -5077,11 +5215,15 @@ function HUD.Guide(frame)
 		strays[frame] = box
 	end
 	local left, bottom = Snap(box, Rect(box))
-	if Shy.Grid and strays.held ~= frame then
-		if strays.held then Shy.Grid.See(strays.held, false) end
-		strays.held = frame
-		Shy.Grid.Show("drag")
-		Shy.Grid.See(frame, true)
+	if Shy.Grid then
+		if strays.held ~= frame then
+			if strays.held then Shy.Grid.See(strays.held, false) end
+			strays.held = frame
+			Shy.Grid.Show("drag")
+			Shy.Grid.See(frame, true)
+		elseif Shy.Grid.Cursor then
+			Shy.Grid.Cursor()
+		end
 	end
 	if not left then return nil end
 	local s = Scaled(box)
@@ -5133,26 +5275,91 @@ end
 -- `sized`: the box is sized where it stands, not moved. A seam off another piece's side is a line only where the two
 -- stand side by side (level with it across, or over and under it up): over chat, the meter's side meets chat's on it
 -- alone, not on a second line a seam past it.
-function HUD.EdgeLines(box, holds, sized)
+-- Optional `out` scratch table pools snap-line records across drags (zero repeat allocation);
+-- callers without `out` receive fresh un-aliased tables safe to retain across calls.
+function Hand.EdgeRecycle(pool, list)
+	local lines, meets = pool.lines, pool.meets
+	local ln, mn = pool.lineN, pool.meetN
+	for i = #list, 1, -1 do
+		local rec = list[i]
+		list[i] = nil
+		local m = rec[5]
+		if m then
+			rec[5] = nil
+			mn = mn + 1
+			meets[mn] = m
+		end
+		ln = ln + 1
+		lines[ln] = rec
+	end
+	pool.lineN, pool.meetN = ln, mn
+end
+
+function Hand.EdgeAdd(pool, list, a, b, c, d, e, f)
+	local rec
+	if pool then
+		local ln = pool.lineN
+		if ln > 0 then
+			rec = pool.lines[ln]
+			pool.lines[ln] = nil
+			pool.lineN = ln - 1
+		else
+			rec = { false, false, false, false, false, false }
+		end
+		rec[1], rec[2], rec[3], rec[4], rec[5], rec[6] = a, b, c, d, e, f
+	else
+		rec = { a, b, c, d, e, f }
+	end
+	list[#list + 1] = rec
+end
+
+function Hand.EdgeMeet(pool, side, ol, ob, ow, oh)
+	if not pool then return { side, ol, ob, ow, oh } end
+	local mn = pool.meetN
+	local m
+	if mn > 0 then
+		m = pool.meets[mn]
+		pool.meets[mn] = nil
+		pool.meetN = mn - 1
+	else
+		m = {}
+	end
+	m[1], m[2], m[3], m[4], m[5] = side, ol, ob, ow, oh
+	return m
+end
+
+function HUD.EdgeLines(box, holds, sized, out)
+	local xs, ys
+	if out then
+		if not out.x then out.x, out.y, out.lines, out.meets, out.lineN, out.meetN = {}, {}, {}, {}, 0, 0 end
+		xs, ys = out.x, out.y
+		Hand.EdgeRecycle(out, xs)
+		Hand.EdgeRecycle(out, ys)
+	else
+		xs, ys = {}, {}
+	end
+	local Add, Meet = Hand.EdgeAdd, Hand.EdgeMeet
 	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
 	local bl, bb, bw, bh
 	if sized then bl, bb, bw, bh = Rect(Face(box)) end
-	local xs, ys = { { SEAM, SEAM }, { sw - SEAM, sw - SEAM }, { sw / 2, sw / 2, true } }, { { SEAM, SEAM }, { sh - SEAM, sh - SEAM }, { sh / 2, sh / 2, true } }
+	Add(out, xs, SEAM, SEAM)
+	Add(out, xs, sw - SEAM, sw - SEAM)
+	Add(out, xs, sw / 2, sw / 2, true)
+	Add(out, ys, SEAM, SEAM)
+	Add(out, ys, sh - SEAM, sh - SEAM)
+	Add(out, ys, sh / 2, sh / 2, true)
 	for _, other in ipairs(boxes) do
 		local level = Level(other, box, holds)
 		if level and Visible(other) then
-			-- (On them only: a seam off would land the map just short of them, or just past.)
 			local ol, ob, ow, oh = Rect(Face(other))
 			if ol and level == "x" then
-				xs[#xs + 1], xs[#xs + 2] = { ol, ol }, { ol + ow, ol + ow }
+				Add(out, xs, ol, ol)
+				Add(out, xs, ol + ow, ol + ow)
 			elseif ol then
-				ys[#ys + 1], ys[#ys + 2] = { ob, ob }, { ob + oh, ob + oh }
+				Add(out, ys, ob, ob)
+				Add(out, ys, ob + oh, ob + oh)
 			end
 		end
-		-- (A host sized: what stands at its home may go by it, the buffs and the column under the map, and moves as it is
-		-- sized. Its edges would be where it stood as the drag began: only the pieces you placed stay where they are.
-		-- What is docked to it goes with it, placed or not: sized by it, the map would jump on and off the quests under it.
-		-- A window is a line to a window only: sized beside one, its foot meets the other's foot.)
 		if other ~= box and not other.still and not other.carried and not other.leader and (box.window or not other.window)
 			and Visible(other)
 			and not (box.host and not DockSide(box) and not HUD.IsPlaced(other)) and not Rides(other, box) then
@@ -5161,49 +5368,56 @@ function HUD.EdgeLines(box, holds, sized)
 			if seen then ol, ob, ow, oh = Rect(seen) end
 			if ol then
 				local right, top = ol + ow, ob + oh
-				-- (Sized, with the other straight over or under it, or at its side: only like edges line up. A top on the
-				-- foot over it would leave no seam between the two.)
 				local over = bl ~= nil and ol < bl + bw and right > bl
 				local beside = bl ~= nil and ob < bb + bh and top > bb
-				xs[#xs + 1] = { ol, ol, false, nil, nil, beside and "LEFT" or nil }
-				xs[#xs + 1] = { right, right, false, nil, nil, beside and "RIGHT" or nil }
-				ys[#ys + 1] = { ob, ob, false, nil, nil, over and "BOTTOM" or nil }
-				ys[#ys + 1] = { top, top, false, nil, nil, over and "TOP" or nil }
-				-- (Sized, an edge meets the border of what is beside it as a carried piece takes a seat: from farther, lit.)
-				-- (Each of those is for one edge: a top meets the foot over it, never the top beside it.)
+				local nearX = bl ~= nil and math.max(ol - bl - bw, bl - right) < SEAM + FEEL.windowIn
+				local nearY = bl ~= nil and math.max(ob - bb - bh, bb - top) < SEAM + FEEL.windowIn
+				local facesX = not (box.window and bl) or beside or nearY
+				local facesY = not (box.window and bl) or over or nearX
+				if facesX then
+					Add(out, xs, ol, ol, false, nil, nil, beside and "LEFT" or nil)
+					Add(out, xs, right, right, false, nil, nil, beside and "RIGHT" or nil)
+				end
+				if facesY then
+					Add(out, ys, ob, ob, false, nil, nil, over and "BOTTOM" or nil)
+					Add(out, ys, top, top, false, nil, nil, over and "TOP" or nil)
+				end
 				local meets = bl ~= nil
+				local pull = meets and (box.window and FEEL.windowIn or true)
 				if not bl or (ob < bb + bh and top > bb) then
-					xs[#xs + 1] = { ol - SEAM, ol, false, meets, meets and { "LEFT", ol, ob, ow, oh } or nil, meets and "RIGHT" or nil }
-					xs[#xs + 1] = { right + SEAM, right, false, meets, meets and { "RIGHT", ol, ob, ow, oh } or nil, meets and "LEFT" or nil }
+					Add(out, xs, ol - SEAM, ol, false, pull, meets and Meet(out, "LEFT", ol, ob, ow, oh) or nil, meets and "RIGHT" or nil)
+					Add(out, xs, right + SEAM, right, false, pull, meets and Meet(out, "RIGHT", ol, ob, ow, oh) or nil, meets and "LEFT" or nil)
 				end
 				if not bl or (ol < bl + bw and right > bl) then
-					ys[#ys + 1] = { ob - SEAM, ob, false, meets, meets and { "BOTTOM", ol, ob, ow, oh } or nil, meets and "TOP" or nil }
-					ys[#ys + 1] = { top + SEAM, top, false, meets, meets and { "TOP", ol, ob, ow, oh } or nil, meets and "BOTTOM" or nil }
+					Add(out, ys, ob - SEAM, ob, false, pull, meets and Meet(out, "BOTTOM", ol, ob, ow, oh) or nil, meets and "TOP" or nil)
+					Add(out, ys, top + SEAM, top, false, pull, meets and Meet(out, "TOP", ol, ob, ow, oh) or nil, meets and "BOTTOM" or nil)
 				end
-				-- (So does it level with its host's ends and with a twin's: foot with foot, top with top. A twin gives its
-				-- width and height too, and its sides mirrored across the screen's middle.)
 				if bl and not box.window then
 					local like = Hand.Like(bw, bh, ow, oh)
 					local on = DockSide(box) and Host(box)
 					local block = on and on ~= other and Hand.Block(on, box)
 					if like or (on and (on == other or (block and Hand.Leads(block, other)))) then
-						ys[#ys + 1], ys[#ys + 2] = { ob, ob, false, true, nil, "BOTTOM" }, { top, top, false, true, nil, "TOP" }
-						xs[#xs + 1], xs[#xs + 2] = { ol, ol, false, true, nil, "LEFT" }, { right, right, false, true, nil, "RIGHT" }
+						Add(out, ys, ob, ob, false, true, nil, "BOTTOM")
+						Add(out, ys, top, top, false, true, nil, "TOP")
+						Add(out, xs, ol, ol, false, true, nil, "LEFT")
+						Add(out, xs, right, right, false, true, nil, "RIGHT")
 					end
 					if like then
-						-- (Nothing stands where its size would end: those pull from close by only.)
 						local by = FEEL.rejoinSlow
 						local t, b, r, l = bb + oh, bb + bh - oh, bl + ow, bl + bw - ow
-						ys[#ys + 1], ys[#ys + 2] = { t, t, false, by, nil, "TOP" }, { b, b, false, by, nil, "BOTTOM" }
-						xs[#xs + 1], xs[#xs + 2] = { r, r, false, by, nil, "RIGHT" }, { l, l, false, by, nil, "LEFT" }
+						Add(out, ys, t, t, false, by, nil, "TOP")
+						Add(out, ys, b, b, false, by, nil, "BOTTOM")
+						Add(out, xs, r, r, false, by, nil, "RIGHT")
+						Add(out, xs, l, l, false, by, nil, "LEFT")
 						l, r = sw - right, sw - ol
-						xs[#xs + 1], xs[#xs + 2] = { l, l, false, true, nil, "LEFT" }, { r, r, false, true, nil, "RIGHT" }
+						Add(out, xs, l, l, false, true, nil, "LEFT")
+						Add(out, xs, r, r, false, true, nil, "RIGHT")
 					end
 				end
 			end
 		end
 	end
-	return { x = xs, y = ys }
+	return out or { x = xs, y = ys }
 end
 -- The nearest of `lines` (EdgeLines' x or y) within a drag's reach of `v`: where the edge goes, and its guide. Nil
 -- with none near. `firm`: real edges only, not the screen's middle.
@@ -6297,9 +6511,15 @@ end
 
 -- The thin border the frame wears in the look worn: how thick it is on the left, top, right and bottom, in units,
 -- and the colour on its edge. What stands on the border (the handles) matches these.
+Focus.rimOpts = { look = nil, mini = true }
 function HUD.Rim()
 	local f = Focus.frame
-	local l, t, r, b = UI.LookBorder(f and f.shyLook or { look = Theme.Look(), mini = true })
+	local opts = f and f.shyLook
+	if not opts then
+		opts = Focus.rimOpts
+		opts.look = Theme.Look()
+	end
+	local l, t, r, b = UI.LookBorder(opts)
 	return l, t, r, b, UI.colors.hot
 end
 
@@ -6441,11 +6661,11 @@ watch.Slow = Shy.Clocked("hud: pieces looked at slowly", function()
 	Plate.Moved()
 end)
 
--- A game frame says when it shows, hides or is sized; so does a box of ours. Each is hooked as Edit Mode first opens
--- with it there, or as it is made while it is open. (A fight closes Edit Mode: a protected frame can't be hooked in one.)
+-- Watches show/hide/size changes while Edit Mode is open. Never attaches script handlers to
+-- Blizzard or scriptless frames: the engine rejects Blizzard's SetShown(secret)/SetSize(secret)
+-- calls in combat when addon script handlers exist on those frames.
 watch.hooked = setmetatable({}, { __mode = "k" })
--- (Every piece that hears a frame is told.)
-function watch.Listen(frame, box, sized)
+function watch.Listen(frame, box, sized, foreign)
 	local over = watch.hooked[frame]
 	if over then
 		for i = 1, #over do
@@ -6454,18 +6674,33 @@ function watch.Listen(frame, box, sized)
 		over[#over + 1] = box
 		return
 	end
-	if not frame.HookScript or (InCombatLockdown() and frame:IsProtected()) then return end
+	if InCombatLockdown() and frame:IsProtected() then return end
+	local noScript = foreign or owners[frame] ~= nil or (Shy.IsScriptless and Shy.IsScriptless(frame))
+		or (box.foreign ~= nil and frame:IsProtected())
+	if not noScript and not frame.HookScript then return end
 	over = { box }
 	watch.hooked[frame] = over
 	local function Due()
+		if not unlocked then return end
 		for i = 1, #over do watch.Due(over[i]) end
 	end
-	frame:HookScript("OnShow", Due)
-	frame:HookScript("OnHide", Due)
-	if sized then frame:HookScript("OnSizeChanged", Due) end
+	if noScript then
+		if type(frame.Show) == "function" then hooksecurefunc(frame, "Show", Due) end
+		if type(frame.Hide) == "function" then hooksecurefunc(frame, "Hide", Due) end
+		if type(frame.SetShown) == "function" then hooksecurefunc(frame, "SetShown", Due) end
+		if sized then
+			if type(frame.SetSize) == "function" then hooksecurefunc(frame, "SetSize", Due) end
+			if type(frame.SetWidth) == "function" then hooksecurefunc(frame, "SetWidth", Due) end
+			if type(frame.SetHeight) == "function" then hooksecurefunc(frame, "SetHeight", Due) end
+		end
+	else
+		frame:HookScript("OnShow", Due)
+		frame:HookScript("OnHide", Due)
+		if sized then frame:HookScript("OnSizeChanged", Due) end
+	end
 end
 function watch.Hook(box)
-	if box.mover then watch.Listen(box.foreign or box, box, box.foreign ~= nil) end
+	if box.mover then watch.Listen(box.foreign or box, box, box.foreign ~= nil, box.foreign ~= nil) end
 end
 
 -- A target, focus, pet or group taken or lost while you arrange: the pieces that can stand empty are due.
@@ -6756,7 +6991,6 @@ end
 -- A `hang` box keeps its top edge (its foot, let go of low); a position saved without either gets its top recorded
 -- once.
 function HUD.Resize(box, width, height)
-	-- (Folded to its header, a window keeps the header's height: the size asked for is kept for when it opens.)
 	if box.foldTo and math.abs(height - box.foldTo) > 0.01 then
 		box.foldOpen = height
 		height = box.foldTo
@@ -6769,17 +7003,14 @@ function HUD.Resize(box, width, height)
 		if saved.ax then Edge.Keep(box, saved) end
 		HUD.Apply(box)
 	elseif box.hang and changed then
-		HUD.Apply(box)   -- down while there is room under it, else up (Room)
+		HUD.Apply(box)
 	elseif changed and box.window and not box.dockedOn and not Busy(box) then
-		-- Kept on the screen across (Across), and back where it was once it fits: placed again only then.
 		local l, _, w = Rect(box)
 		if l and (l < -0.5 or l + w > UIParent:GetWidth() + 0.5 or box.across) then HUD.Apply(box) end
 	end
-	-- Told at once, so whoever stacks the box with others can move them before the frame is drawn. Docked, what
-	-- shares its host is seated again: it may now stand in the way.
 	if changed then
 		local host = box.dockedOn and RawHost(box)
-		if host and not Busy(box) then Follow(host) end
+		if host and not Busy(box) and not Hand.following[host] then Follow(host) end
 		Follow(box)
 		Shy:Fire("SHY_HUD_RESIZED", box)
 	end
@@ -7047,9 +7278,8 @@ local function ClampTo(frame)
 	local fl, fb, fr, ft = frame:GetLeft(), frame:GetBottom(), frame:GetRight(), frame:GetTop()
 	local rl, rb, rr, rt = region:GetLeft(), region:GetBottom(), region:GetRight(), region:GetTop()
 	if not (fl and fb and fr and ft and rl and rb and rr and rt) then return end
-	for _, v in ipairs({ fl, fb, fr, ft, rl, rb, rr, rt }) do
-		if issecretvalue(v) then return end
-	end
+	if issecretvalue(fl) or issecretvalue(fb) or issecretvalue(fr) or issecretvalue(ft)
+		or issecretvalue(rl) or issecretvalue(rb) or issecretvalue(rr) or issecretvalue(rt) then return end
 	local k = region:GetEffectiveScale() / frame:GetEffectiveScale()
 	frame:SetClampRectInsets(rl * k - fl, rr * k - fr, rt * k - ft, rb * k - fb)
 end
@@ -7059,7 +7289,13 @@ function HUD.KeepOnScreen(frame, region)
 	onScreen[frame] = region or nil
 	if region and not clampHooked[frame] then
 		clampHooked[frame] = true
-		frame:HookScript("OnSizeChanged", ClampTo)
+		if owners[frame] ~= nil or (Shy.IsScriptless and Shy.IsScriptless(frame)) then
+			if type(frame.SetSize) == "function" then hooksecurefunc(frame, "SetSize", ClampTo) end
+			if type(frame.SetWidth) == "function" then hooksecurefunc(frame, "SetWidth", ClampTo) end
+			if type(frame.SetHeight) == "function" then hooksecurefunc(frame, "SetHeight", ClampTo) end
+		else
+			frame:HookScript("OnSizeChanged", ClampTo)
+		end
 	end
 	if region or was then ClampTo(frame) end
 end
@@ -7938,6 +8174,12 @@ function HUD.PutPlaces(kept)
 	for id, saved in pairs(windows) do
 		if saved then hud[id] = saved end
 	end
+	-- (The side a piece stood docked on is read again from its entry put back, never kept from the layout let go of.)
+	for _, box in ipairs(boxes) do
+		if not box.window and box.dockedOn then
+			box.dockedOn, box.dockedBy, box.dockedLevel = nil, nil, nil
+		end
+	end
 	for _, box in ipairs(boxes) do
 		if not box.window then HUD.Apply(box) end
 	end
@@ -8740,38 +8982,37 @@ Plate.CHIP = { pad = 10, top = 5, one = 24, two = 40, level = 9600,
 
 -- Where a piece stands, in plain words.
 function Plate.Where(box)
-	-- In hand: in reach of a seat, what it docks to; pulled off the one it had, free.
 	if box == dragging and box.docking and box.docking.words then return box.docking.words end
-	-- (Over a piece that takes none: why, "Player: no bar docks there".)
 	if box == dragging and Hand.why then return Hand.why end
 	local across, x, up, y = HUD.Stands(box)
 	if not across then return nil end
 	x, y = math.floor(x + 0.5), math.floor(y + 0.5)
+	local free = box == dragging and box.wasSeated == true
+	if Plate.wAcross == across and Plate.wX == x and Plate.wUp == up and Plate.wY == y and Plate.wFree == free then
+		return Plate.wStr
+	end
 	local a = across == "LEFT" and (x .. " from the left") or across == "RIGHT" and (x .. " from the right")
 		or x == 0 and "in the middle" or x > 0 and (x .. " right of middle") or (-x .. " left of middle")
 	local b = up == "BOTTOM" and (y .. " up") or up == "TOP" and (y .. " down")
 		or y == 0 and "level with the middle" or y > 0 and (y .. " above middle") or (-y .. " below middle")
-	if box == dragging and box.wasSeated then return Plate.FREE .. a .. ", " .. b end
-	return a .. ", " .. b
+	local text = free and (Plate.FREE .. a .. ", " .. b) or (a .. ", " .. b)
+	Plate.wAcross, Plate.wX, Plate.wUp, Plate.wY, Plate.wFree, Plate.wStr = across, x, up, y, free, text
+	return text
 end
 Plate.FREE = "Free, "
 
--- Docked groups in Edit Mode: a piece docked to another is drawn with its host as one thing. One line runs round the
--- group's pieces, the host's name stands once in its middle, each docked piece carries a short tag ("2" on Action
--- Bar 2, "Buffs"; none where its name has no short form) and a seam in the accent marks each link. Under the mouse a
--- docked piece shows its own line and its full name, and its seam lights.
---   GROUP.tag: the tag's size. longest: the longest name worn whole as a tag. reach: how far two pieces of a group
---   may stand apart and still share one line. seam: the link's width, its inset from each end, its strength at rest.
 Plate.GROUP = { tag = math.floor(Plate.SIZE * 0.75 + 0.5), longest = 8, reach = 32, seam = 2, inset = 8, rest = 0.55 }
 
--- A docked piece's short name at rest: its `tag` where it has one (false: none), a bar's number, or a one-word name.
 function Plate.Tag(box)
 	if box.tag ~= nil then return box.tag or "" end
 	local title = box.title or ""
-	local n = title:match("^Bar (%d+)$") or title:match("^Action Bar (%d+)$")
-	if n then return n end
-	if #title <= Plate.GROUP.longest and not title:find(" ", 1, true) then return title end
-	return ""
+	if box.tagFor == title then return box.tagCache end
+	local tag = title:match("^Bar (%d+)$") or title:match("^Action Bar (%d+)$")
+	if not tag then
+		tag = (#title <= Plate.GROUP.longest and not title:find(" ", 1, true)) and title or ""
+	end
+	box.tagFor, box.tagCache = title, tag
+	return tag
 end
 
 -- The piece a docked piece's group hangs from: up its docks, never past the piece in hand (taken out of its group).
@@ -8845,10 +9086,13 @@ end
 -- dark edge a pixel wider all round.
 function Plate.Run(o, i, x1, y1, x2, y2, s, to)
 	local seg = Plate.Strip(o, i)
+	local ox, oy, w, h = (x1 - o.l) / s, (y1 - o.b) / s, (x2 - x1) / s, (y2 - y1) / s
+	if seg.to == to and seg.ox == ox and seg.oy == oy and seg.w == w and seg.h == h and seg.s == s then return end
+	seg.to, seg.ox, seg.oy, seg.w, seg.h, seg.s = to, ox, oy, w, h, s
 	local E = LINE.EDGE
 	seg.line:ClearAllPoints()
-	seg.line:SetPoint("BOTTOMLEFT", to, "BOTTOMLEFT", (x1 - o.l) / s, (y1 - o.b) / s)
-	seg.line:SetSize((x2 - x1) / s, (y2 - y1) / s)
+	seg.line:SetPoint("BOTTOMLEFT", to, "BOTTOMLEFT", ox, oy)
+	seg.line:SetSize(w, h)
 	seg.dark:ClearAllPoints()
 	seg.dark:SetPoint("BOTTOMLEFT", to, "BOTTOMLEFT", (x1 - E - o.l) / s, (y1 - E - o.b) / s)
 	seg.dark:SetSize((x2 - x1 + 2 * E) / s, (y2 - y1 + 2 * E) / s)
@@ -8977,10 +9221,14 @@ function Plate.Seam(o, root, s, to)
 	end
 	if x2 <= x1 or y2 <= y1 then return end
 	if not o.seam then o.seam = o.frame:CreateTexture(nil, "BORDER", nil, 1) end
-	local t = o.seam
-	t:ClearAllPoints()
-	t:SetPoint("BOTTOMLEFT", to, "BOTTOMLEFT", (x1 - o.l) / s, (y1 - o.b) / s)
-	t:SetSize((x2 - x1) / s, (y2 - y1) / s)
+	local ox, oy, w, h = (x1 - o.l) / s, (y1 - o.b) / s, (x2 - x1) / s, (y2 - y1) / s
+	if o.seamTo ~= to or o.seamOx ~= ox or o.seamOy ~= oy or o.seamW ~= w or o.seamH ~= h then
+		o.seamTo, o.seamOx, o.seamOy, o.seamW, o.seamH = to, ox, oy, w, h
+		local t = o.seam
+		t:ClearAllPoints()
+		t:SetPoint("BOTTOMLEFT", to, "BOTTOMLEFT", ox, oy)
+		t:SetSize(w, h)
+	end
 	o.seamOn = true
 end
 
@@ -9013,16 +9261,35 @@ function Plate.Paint(o)
 		if o.darks[i] then o.darks[i]:SetShown(own) end
 	end
 	local runs, segs = o.runs or 0, o.segs
-	for i, seg in ipairs(segs or {}) do
-		local up = on and grouped and i <= runs or false
-		seg.line:SetShown(up)
-		seg.dark:SetShown(up)
-		if up then Theme.Paint(seg.line, o.off and UI.colors.dim or UI.colors.hot) end
+	if segs then
+		local off = o.off == true
+		for i = 1, #segs do
+			local seg = segs[i]
+			local up = on and grouped and i <= runs or false
+			if seg.up ~= up then
+				seg.up = up
+				seg.line:SetShown(up)
+				seg.dark:SetShown(up)
+			end
+			if up and seg.off ~= off then
+				seg.off = off
+				Theme.Paint(seg.line, off and UI.colors.dim or UI.colors.hot)
+			end
+		end
 	end
 	if o.seam then
 		local up = on and grouped and o.seamOn or false
-		o.seam:SetShown(up)
-		if up then Theme.Paint(o.seam, Theme.Accent, o.state == "hover" and 1 or Plate.GROUP.rest) end
+		if o.seamUp ~= up then
+			o.seamUp = up
+			o.seam:SetShown(up)
+		end
+		if up then
+			local hot = o.state == "hover"
+			if o.seamHot ~= hot then
+				o.seamHot = hot
+				Theme.Paint(o.seam, Theme.Accent, hot and 1 or Plate.GROUP.rest)
+			end
+		end
 	end
 end
 
@@ -9172,11 +9439,16 @@ function Plate.Lay()
 			at[laid] = o
 			o.plate.x, o.plate.y = x, y
 			Plate.Put(o.plate, o, way, x, y, wide, tall, Plate.Level(o))
-			-- In its middle it stands on the piece's fade or card. Off it, on a chip of its own.
 			local back = way ~= "CENTER"
 			if o.plate.backed ~= back then
 				o.plate.backed = back
-				o.plate.back:SetShown(back)
+				if back and not o.plate.back then
+					local tex = o.plate:CreateTexture(nil, "BACKGROUND")
+					tex:SetAllPoints()
+					Theme.Paint(tex, UI.colors.bg, Plate.BACK.a)
+					o.plate.back = tex
+				end
+				if o.plate.back then o.plate.back:SetShown(back) end
 			end
 		end
 		o.way = way
@@ -9194,13 +9466,16 @@ end
 -- are laid once, as it is taken (its chip or tab comes up), and then not till it is let go of: Plate.Hand keeps its
 -- own words where they are meanwhile.
 Plate.run = Shy.Driver(Plate.driver, "hud: names laid", function()
-	if not unlocked then return false end
+	if not unlocked then
+		Plate.inHand = false
+		return false
+	end
 	if HUD.InHand() then
 		if Plate.dirty and not Plate.inHand then
 			Plate.inHand = true
 			Plate.Lay()
 		end
-		return true   -- (let go of, what changed meanwhile is laid)
+		return false
 	end
 	Plate.inHand = false
 	if Plate.dirty then Plate.Lay() end

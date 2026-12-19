@@ -191,8 +191,22 @@ end
 -- Zone names and the clock are localized: a font family.
 local LabelFont = UI.TitleFont
 
+-- Reusable tables and last-placed layout metrics (folded into one table to stay well within Lua 5.1 local limits).
+local CACHE = {
+	holdGround = { 0, 0, 0, 0 },
+	holdBody = { 0, 0, 0, 0 },
+	ground = { key = "ground", panel = true, cap = true, title = STRIP, hud = true },
+	body = { key = "body", panel = true, cap = true, hud = true },
+	line = { key = "line", over = true, fill = CLEAR, inset = MAP_LINE, sunk = true },
+	roundHeader = { hover = true },
+	roundGloss = { x = 1, y = 1 },
+	track = { inset = BAND.tracking, fill = CLEAR, border = CLEAR, hover = true },
+	clockPt = { "RIGHT", nil, "RIGHT", -PAD, CLOCK_Y },
+}
+
 local function KeepZoneColor()
-	zone = { MinimapZoneText:GetTextColor() }
+	if not zone then zone = {} end
+	zone[1], zone[2], zone[3], zone[4] = MinimapZoneText:GetTextColor()
 end
 
 -- Ours: the header color every Shy title is written in. Else Blizzard's territory color, back with the skin off.
@@ -313,10 +327,11 @@ end
 
 -- The game's own zoom buttons: faded out and deaf while ours stand in for them.
 local function Theirs(on)
-	for _, button in ipairs({ Minimap.ZoomIn, Minimap.ZoomOut }) do
-		button:SetAlpha(on and 1 or 0)
-		button:EnableMouse(on)
-	end
+	local alpha = on and 1 or 0
+	Minimap.ZoomIn:SetAlpha(alpha)
+	Minimap.ZoomIn:EnableMouse(on)
+	Minimap.ZoomOut:SetAlpha(alpha)
+	Minimap.ZoomOut:EnableMouse(on)
 end
 
 -- The day and night dial: a glass of the lens's make (Tracking.lua) in the map's top right corner, the sun or the
@@ -326,9 +341,11 @@ local sky
 
 local function SkyLook()
 	if not sky then return end
-	UI.Mipped(sky.glyph, C_DateAndTime.IsDayTime() and GLYPH.sun or GLYPH.moon)
-	UI.Tint(sky.glyph, C.glyph, SKY_REST)
-	UI.Tint(sky.ring, C.idle)
+	local day = C_DateAndTime.IsDayTime() and true or false
+	if CACHE.skyDay ~= day then
+		CACHE.skyDay = day
+		UI.Mipped(sky.glyph, day and GLYPH.sun or GLYPH.moon)
+	end
 	sky.ring.look:Plain(true)
 end
 
@@ -347,6 +364,8 @@ local function MakeSky()
 	sky.glyph:SetSize(SKY_GLYPH, SKY_GLYPH)
 	sky.glyph:SetPoint("CENTER")
 	UI.Concentric(sky.ring, sky.glyph)
+	UI.Tint(sky.glyph, C.glyph, SKY_REST)
+	UI.Tint(sky.ring, C.idle)
 	-- The look's ring stands over it, as over the lens.
 	sky.above = CreateFrame("Frame", nil, sky)
 	sky.above:SetAllPoints()
@@ -699,8 +718,24 @@ end
 -- Where the map stands in each housing (UI.LookContent): a look with a well sinks it there. Folded, none.
 local function Hold()
 	local h, b = ground and ground.look, low and low.look
-	if h then UI.LookContent(h, not sunk and not shut and { rim, REACH, rim, rim } or nil) end
-	if b then UI.LookContent(b, sunk and not shut and { rim, rim, rim, rim } or nil) end
+	if h then
+		if not sunk and not shut then
+			local g = CACHE.holdGround
+			g[1], g[2], g[3], g[4] = rim, REACH, rim, rim
+			UI.LookContent(h, g)
+		else
+			UI.LookContent(h, nil)
+		end
+	end
+	if b then
+		if sunk and not shut then
+			local g = CACHE.holdBody
+			g[1], g[2], g[3], g[4] = rim, rim, rim, rim
+			UI.LookContent(b, g)
+		else
+			UI.LookContent(b, nil)
+		end
+	end
 end
 
 local function Hem()
@@ -1162,11 +1197,17 @@ local function Place(cluster)
 		fold:SetPoint("BOTTOMLEFT", room, "BOTTOMLEFT")
 		fold:SetPoint("TOPRIGHT", under, "TOPRIGHT")
 		local over = fold:GetFrameLevel() + 1
-		for _, tool in ipairs({ GameTimeFrame, clock and TimeManagerClockButton or false, tracking }) do
-			if tool and tool:GetFrameLevel() < over then
-				KeepLevel(tool)
-				tool:SetFrameLevel(over)
-			end
+		if GameTimeFrame and GameTimeFrame:GetFrameLevel() < over then
+			KeepLevel(GameTimeFrame)
+			GameTimeFrame:SetFrameLevel(over)
+		end
+		if clock and TimeManagerClockButton and TimeManagerClockButton:GetFrameLevel() < over then
+			KeepLevel(TimeManagerClockButton)
+			TimeManagerClockButton:SetFrameLevel(over)
+		end
+		if tracking and tracking:GetFrameLevel() < over then
+			KeepLevel(tracking)
+			tracking:SetFrameLevel(over)
 		end
 		head:Place()
 		head:Set(not shut)
@@ -1220,6 +1261,9 @@ local function Place(cluster)
 	end
 	placing = false
 	placed = true
+	CACHE.rim, CACHE.mid = rim, StripMid()
+	CACHE.left = house and UI.PieceLeft(house) or nil
+	CACHE.right = house and UI.PieceRight(house) or nil
 	-- What lines up on the map's panel looks again (the quest window). A handle's step is told once the core has held
 	-- the map where the step leaves it (SHY_HUD_SIZING): told now, it would be read where the map was a moment ago.
 	if sizing and sizing.step then sizing.told = true else Placed() end
@@ -1245,13 +1289,14 @@ end
 
 -- Blizzard has just re-anchored the cluster's children: place again next frame, once per pass.
 local soon
+CACHE.placeLater = Shy.Clocked("skin: minimap placed", function()
+	soon = nil
+	if placed then ns.AfterCombat(STAND, Stand) end
+end)
 local function PlaceSoon(cluster)
 	if soon or placing or not placed then return end
 	soon = true
-	C_Timer.After(0, function()
-		soon = nil
-		if placed then ns.AfterCombat(STAND, Stand) end
-	end)
+	C_Timer.After(0, CACHE.placeLater)
 end
 
 -- Restores Blizzard's layout: kept anchors and sizes, then the cluster's own passes.
@@ -1292,11 +1337,15 @@ local function Unplace(cluster)
 	-- again on its own pass (SetHeaderUnderneath below: the container, the mail flag, the instance flag) wait on the
 	-- cluster till then.
 	for frame in pairs(kept) do frame:ClearAllPoints() end
-	for _, frame in ipairs({ container, cluster.IndicatorFrame or false, cluster.InstanceDifficulty or false }) do
-		if frame then
-			frame:ClearAllPoints()
-			frame:SetPoint("TOPRIGHT", cluster, "TOPRIGHT")
-		end
+	container:ClearAllPoints()
+	container:SetPoint("TOPRIGHT", cluster, "TOPRIGHT")
+	if cluster.IndicatorFrame then
+		cluster.IndicatorFrame:ClearAllPoints()
+		cluster.IndicatorFrame:SetPoint("TOPRIGHT", cluster, "TOPRIGHT")
+	end
+	if cluster.InstanceDifficulty then
+		cluster.InstanceDifficulty:ClearAllPoints()
+		cluster.InstanceDifficulty:SetPoint("TOPRIGHT", cluster, "TOPRIGHT")
 	end
 	for frame in pairs(kept) do Give(frame) end
 	Shy.MinimapStrip()   -- the strip is Blizzard's again: no row of ours in it
@@ -1398,6 +1447,26 @@ local function Carry()
 			local k = cluster:GetEffectiveScale() / UIParent:GetEffectiveScale()
 			return (MAP_DROP + MapWidth(s) * s + rim) * k
 		end)
+		-- Listen only for this HUD box so dragging unrelated HUD frames never wakes the minimap.
+		Shy:OnFor("SHY_HUD_TURNED", carried, function()
+			if placed and not InCombatLockdown() then Stand() end
+		end)
+		Shy:OnFor("SHY_HUD_MOVING", carried, function()
+			if Shy.HUD.Sizing() then sizing = {} end
+		end)
+		Shy:OnFor("SHY_HUD_SIZING", carried, function()
+			if not (sizing and sizing.told) then return end
+			sizing.told = nil
+			Placed()
+		end)
+		Shy:OnFor("SHY_HUD_DRAGGING", carried, function()
+			Placed()
+		end)
+		Shy:OnFor("SHY_HUD_MOVED", carried, function()
+			sizing = nil
+			SeatZoom()
+			PlaceSoon(MinimapCluster)
+		end)
 		if placed then ns.AfterCombat(STAND, Stand) end   -- (its width is its piece's)
 	else
 		C_Timer.After(1, Carry)
@@ -1457,17 +1526,18 @@ end
 local function PaintGround(kit, cluster)
 	-- (The map is drawn over the panel: a look's line stands over it, so the map sits inside the line and its shadow.)
 	Under().shyLineOver = Minimap
-	ground = kit:Plate(Under(), { key = "ground", panel = true, cap = true, title = STRIP, hud = true })
+	ground = kit:Plate(Under(), CACHE.ground)
 	-- (Low on the screen the map's own panel, over its header.)
 	body.shyLineOver = Minimap
-	low = kit:Plate(body, { key = "body", panel = true, cap = true, hud = true })
+	low = kit:Plate(body, CACHE.body)
 	-- The layout editor fits its sheet to the panel as you see it, not the cluster (wider and shorter than the square
 	-- map), and what docks to the map or lines up with it goes by it: its header and the map, either way up.
 	Shy.HUD.SetHousing(cluster, whole)
 	-- MinimapBackdrop is above the map and under the buttons.
 	-- (The map sinks under the look's shadow at its edges, inside the line: UI.LookSunk.)
-	kit:Plate(MinimapBackdrop, { key = "line", to = Minimap, over = true, fill = CLEAR, border = C.edge, inset = MAP_LINE,
-		sunk = true })
+	CACHE.line.to = Minimap
+	CACHE.line.border = C.edge
+	kit:Plate(MinimapBackdrop, CACHE.line)
 end
 
 -- grounded: the panel carries the strip and the zone's name is the fold's title. Round: the button carries the strip.
@@ -1502,8 +1572,10 @@ local function PaintHeader(kit, cluster, grounded)
 		return
 	end
 	if fold then fold:Hide() end
-	kit:Plate(button, { fill = C.strip, hover = true })
-	ns.Gloss(kit, button, { over = button, x = 1, y = 1 })
+	CACHE.roundHeader.fill = C.strip
+	kit:Plate(button, CACHE.roundHeader)
+	CACHE.roundGloss.over = button
+	ns.Gloss(kit, button, CACHE.roundGloss)
 	kit:Line(button, button)
 	kit:FontObject(MinimapZoneText, LabelFont())
 	InkZone(true)
@@ -1518,7 +1590,8 @@ local function PaintTracking(kit, tracking)
 	local button = tracking.Button
 	kit:Hide(tracking.Background)
 	Quiet(kit, button)
-	kit:Plate(button, { to = tracking, inset = BAND.tracking, fill = CLEAR, border = CLEAR, hover = true })
+	CACHE.track.to = tracking
+	kit:Plate(button, CACHE.track)
 	local lens = lenses[button]
 	if not lens then
 		local holder = CreateFrame("Frame", nil, button)
@@ -1575,39 +1648,54 @@ end
 
 -- In the strip the time stands at its button's right end, a glyph's room in, so it sits as near the calendar as one
 -- glyph to the next (the game centres it in a wider button).
-local function PaintClock(kit)
-	kit:FontObject(TimeManagerClockTicker, LabelFont(11))
+local function PaintClock(kit, colors)
+	if not colors then kit:FontObject(TimeManagerClockTicker, LabelFont(11)) end
 	kit:Text(TimeManagerClockTicker, C.text)
-	if squared then
-		kit:Place(TimeManagerClockTicker, nil, nil, { "RIGHT", TimeManagerClockButton, "RIGHT", -PAD, CLOCK_Y })
+	if squared and not colors then
+		CACHE.clockPt[2] = TimeManagerClockButton
+		kit:Place(TimeManagerClockTicker, nil, nil, CACHE.clockPt)
 	end
 end
 
--- The day/night dial: everything but the sun or moon (Background) is tinted.
+-- Tint dial regions except the sun/moon background without allocating a temporary list.
+local function PaintDialRegions(kit, bg, metal, ...)
+	for i = 1, select("#", ...) do
+		local region = select(i, ...)
+		if region and region ~= bg then kit:Tint(region, metal) end
+	end
+end
 local function PaintDial(kit, dial)
-	for _, region in ipairs({ dial:GetRegions() }) do
-		if region ~= dial.Background then kit:Tint(region, C.metal) end
-	end
+	PaintDialRegions(kit, dial.Background, C.metal, dial:GetRegions())
 end
 
--- The whole paint, or with colors its colors alone: a theme that keeps the look places nothing again. (The panel
--- and its fold wear the theme by themselves; what follows the look's shape is painted whole: dressed.)
+-- Full paint, or with colors=true an in-place theme/look recolor (housings self-redress via Skin.lua;
+-- layout is only scheduled next frame if rim or header insets changed for the new look).
 local dressed = {}
 local function Dress(m, kit, colors)
 	local cluster = MinimapCluster
 	if colors then
+		dressed.look, dressed.stamp, dressed.chrome = Shy.Theme.Look(), Shy.Theme.LookStamp(), Chrome()
 		PaintRing(kit)
 		if squared then
-			kit:Plate(MinimapBackdrop, { key = "line", to = Minimap, over = true, fill = CLEAR, border = C.edge, inset = MAP_LINE,
-				sunk = true })
+			CACHE.line.to = Minimap
+			CACHE.line.border = C.edge
+			kit:Plate(MinimapBackdrop, CACHE.line)
 		else
 			PaintHeader(kit, cluster, false)
 		end
-		PaintTracking(kit, cluster.Tracking)
-		PaintCalendar(kit)
-		if clock then PaintClock(kit) end
+		-- Tracking/calendar/zoom/sky glyphs already follow SHY_THEME via UI.Tint; only kit-owned plates and dial re-tint.
+		CACHE.track.to = cluster.Tracking
+		kit:Plate(cluster.Tracking.Button, CACHE.track)
+		if clock then PaintClock(kit, true) end
 		PaintDial(kit, cluster.DielFrame)
-		SkyLook()
+		if sky then sky.ring.look:Plain(true) end
+		if squared and placed then
+			local newLeft = house and UI.PieceLeft(house) or nil
+			local newRight = house and UI.PieceRight(house) or nil
+			if Rim() ~= CACHE.rim or StripMid() ~= CACHE.mid or newLeft ~= CACHE.left or newRight ~= CACHE.right then
+				PlaceSoon(cluster)
+			end
+		end
 		return
 	end
 	dressed.look, dressed.stamp, dressed.chrome = Shy.Theme.Look(), Shy.Theme.LookStamp(), Chrome()
@@ -1765,30 +1853,6 @@ ns.Module({
 			if clock then FitClock() end
 			FIT.Again()
 		end)
-		-- The map let go of, or its size given back: which way it folds and how wide it is may have changed.
-		-- Dragged, the map changes sides as the room under its header comes and goes, not only once let go of.
-		Shy:On("SHY_HUD_TURNED", function(box)
-			if box == carried and placed and not InCombatLockdown() then Stand() end
-		end)
-		-- A handle in your hand: the grip has its size until you let go.
-		Shy:On("SHY_HUD_MOVING", function(box)
-			if box and box == carried and Shy.HUD.Sizing() then sizing = {} end
-		end)
-		-- A step of the handle done and the map held where it leaves it: now what lines up on it looks.
-		Shy:On("SHY_HUD_SIZING", function(box)
-			if not (box and box == carried and sizing and sizing.told) then return end
-			sizing.told = nil
-			Placed()
-		end)
-		-- Carried by its header: what stands under it and by it (the quests, the menu, the buffs) follows as it goes.
-		Shy:On("SHY_HUD_DRAGGING", function(box)
-			if box and box == carried then Placed() end
-		end)
-		Shy:On("SHY_HUD_MOVED", function(box)
-			if not (box and box == carried) then return end
-			sizing = nil
-			Again()
-		end)
 		-- The map is as wide as the objective tracker's panel (MapWidth), whose reach is said once everyone has
 		-- logged in, after the map was first placed, and again whenever that panel comes or goes: placed again
 		-- then, so the map is the same width at every login.
@@ -1812,13 +1876,13 @@ ns.Module({
 		Dress(m, kit)
 	end,
 
-	-- A change of theme that keeps the look (an accent, a preset in the same look): the colors, nothing placed again.
-	-- A new look sizes the panel's rim: painted whole then (Recolors).
+	-- Theme and look swaps recolor in place; only chrome (native bronze/silver) transitions need a full repaint
+	-- so kit:Repaint restores Blizzard's bronze ring texture.
 	Recolor = function(m, kit)
 		Dress(m, kit, true)
 	end,
 	Recolors = function()
-		return dressed.look == Shy.Theme.Look() and dressed.stamp == Shy.Theme.LookStamp() and dressed.chrome == Chrome()
+		return dressed.chrome == Chrome()
 	end,
 
 	-- The kit's restore resets the zone name's font and with it its color.

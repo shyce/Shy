@@ -1348,6 +1348,23 @@ function R.Stand(up)
 	R.Settle()
 end
 
+-- Theme changed: repaint shades and tab inks; only re-stand tabs and re-fill when the look or font changed.
+function R.OnTheme(layoutChanged)
+	if not on then return end
+	local face = C.hudStrip
+	for i, shade in ipairs(S.shades) do
+		UI.PaintEdge(shade.fill, shade.glint, i == 1 and "LEFT" or "RIGHT", face[1], face[2], face[3])
+	end
+	if layoutChanged then
+		for _, slot in ipairs(slots) do slot.tabs:Restand() end
+		R.Fill(true)
+		R.Settle()
+	else
+		for _, slot in ipairs(S.own) do slot.ink = nil end
+		R.Paint()
+	end
+end
+
 -- For the tests: the row frame, view, ordered tabs, buttons, state, lane and floats.
 function R.State() return row, view, order, overs, S, lane, floats end
 
@@ -1857,6 +1874,10 @@ function R.SeenBy(frame)
 	if not frame then return R.Seen() end
 	local r = Rowed(frame)
 	if r then r.Seen() end
+end
+-- Theme changed across every row (docked and undocked).
+function R.ThemeAll(layoutChanged)
+	for _, r in ipairs(rows) do r.OnTheme(layoutChanged) end
 end
 R.Aimed, R.Landing, R.Press, R.Id, R.FrameOf = G.Aimed, G.Landing, G.Press, G.Id, G.Frame
 function R.InHand() return G.lifted ~= nil or G.float ~= nil end

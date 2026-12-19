@@ -84,7 +84,7 @@ end
 -- One cap: the family's keyed plate, the key's letter at its corner, the ability in a slot, the macro's name
 -- along its foot. Made ahead a few a frame while the /shy window is open (Keys.Ahead), kept by the size of its slot
 -- until a board takes it; a board finding none makes its own.
-local AHEAD = { now = 3, turn = 3 }   -- ms of making caps: as a board is made, then a frame
+local AHEAD = { now = 2, turn = 2 }   -- ms of making caps: as a board is made, then a frame
 local spare, apart = {}, CreateFrame("Frame")   -- slot size -> caps made ahead; where they wait, out of sight
 apart:Hide()
 local function SlotOf(size) return Shy.Slot.SIZES[size >= 40 and "compact" or "small"] end
@@ -319,6 +319,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		f.hint:SetPoint("LEFT", f.lay, "RIGHT", GAP + 4, 0)
 		f.hint:SetWidth(third - 4)
 		f.hint:SetJustifyH("LEFT")
+		Cut()
 		-- Following your talents, a line of its own under the button, saying what it does (not a part of setting up).
 		f.follow = UI.Checkbox(f, "Follow my talents", function()
 			local mine = Keys.Mine()
@@ -334,6 +335,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		f.followSay = UI.Text(f, "When you switch to another talent build, your keys are laid out for it.", UI.TYPE.note, false, C.dim)
 		f.followSay:SetPoint("LEFT", f.follow, "RIGHT", 12, 0)
 		f.flip:SetPoint("LEFT", f.lay, "RIGHT", GAP, 0)
+		Cut()
 		for _, piece in ipairs({ f.lay, f.hint, f.follow, f.followSay }) do piece:SetShown(plan == nil) end
 		-- One part alone: the buttons go too, but under the choices in the /shy window (nothing changes until it is
 		-- pressed).
@@ -415,7 +417,9 @@ function Keys.Panel(parent, width, plan, part, cut)
 		end
 		if ns.PadWatch then ns.PadWatch(f) end
 		Fit(f)
-		f:SetScript("OnShow", function(self) self:Refresh(true) end)
+		f:SetScript("OnShow", function(self)
+			if not cut or self.drawn then self:Refresh(true) end
+		end)
 		Shy:On("SHY_KEYS_SCHEME", function()
 			if f:IsVisible() then f:Refresh(true) end
 		end)
@@ -477,6 +481,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 	f.before.glyph:SetRotation(-math.pi / 2)
 	f.after = UI.GlyphButton(f, Shy.Skin.GLYPH.caret, VIEW.arrow, Step(1))
 	f.after.glyph:SetRotation(math.pi / 2)
+	Cut()
 	local reach = width - 2 * (VIEW.arrow + GAP)
 	f.level = UI.Slider(f, "At level", 1, top, 1, function() return view.level or Mine() end, function(v)
 		f:At(v)
@@ -716,7 +721,10 @@ function Keys.Panel(parent, width, plan, part, cut)
 			board:SetHeight(f.pad:GetHeight())
 			return
 		end
-		for _, cap in ipairs(f.caps) do PaintCap(cap) end
+		for _, cap in ipairs(f.caps) do
+			PaintCap(cap)
+			Cut()
+		end
 	end
 
 	-- A cap in its place, painted at the level drawn when it comes after the drawing.
@@ -739,6 +747,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		end
 		return #f.caps >= #places
 	end
+	Cut()
 	if not Make(debugprofilestop() + AHEAD.now) then
 		-- (the rest a few a frame, while the board is in sight)
 		Shy.Driver(board, "keys: the board's caps made", function()
@@ -775,33 +784,45 @@ function Keys.Panel(parent, width, plan, part, cut)
 		local shown = view.allTurns and #list or math.min(#list, most)
 		local down = math.max(1, math.ceil(shown / 2))
 		for i = 1, math.max(shown, #f.turns) do
-			local row = i <= shown and f:Turn(i) or f.turns[i]
 			local turn = i <= shown and list[i] or nil
+			local existed = f.turns[i] ~= nil
+			if turn and not existed then Cut() end
+			local row = turn and f:Turn(i) or f.turns[i]
 			row:SetShown(turn ~= nil)
 			if turn then
 				local c, r = math.floor((i - 1) / down), (i - 1) % down
-				row:ClearAllPoints()
-				row:SetPoint("TOPLEFT", f.turnsHead, "BOTTOMLEFT", c * (column + GAP), -8 - r * VIEW.turnRow)
-				-- (a gamepad's button: its glyphs, as wide as they are, the picture after them)
-				local pad = turn.key ~= nil and Keys.IsPad(turn.key)
-				row.plate:SetShown(turn.key ~= nil and not pad)
-				if pad and not row.pad then
-					row.pad = ns.PadPlate(row, ns.PADVIEW.inline)
-					row.pad:SetPoint("LEFT")
+				if row.lastC ~= c or row.lastR ~= r then
+					row.lastC, row.lastR = c, r
+					row:ClearAllPoints()
+					row:SetPoint("TOPLEFT", f.turnsHead, "BOTTOMLEFT", c * (column + GAP), -8 - r * VIEW.turnRow)
 				end
-				if row.pad then row.pad:SetShown(pad) end
-				local lead = pad and math.max(TURN.plate, row.pad:Set(turn.key)) or TURN.plate
-				if row.lead ~= lead then
-					row.lead = lead
-					row.well:ClearAllPoints()
-					row.well:SetPoint("LEFT", lead + 8, 0)
-					for _, text in ipairs({ row.title, row.sub }) do text:SetWidth(column - lead - 8 - Shy.Slot.SIZES.small - 8) end
+				if row.lastKey ~= turn.key or row.lastTitle ~= turn.job.name or row.lastKind ~= turn.kind
+					or row.lastName ~= turn.name or row.lastIcon ~= turn.icon then
+					row.lastKey, row.lastTitle, row.lastKind, row.lastName, row.lastIcon = turn.key, turn.job.name, turn.kind, turn.name, turn.icon
+					-- (a gamepad's button: its glyphs, as wide as they are, the picture after them)
+					local pad = turn.key ~= nil and Keys.IsPad(turn.key)
+					row.plate:SetShown(turn.key ~= nil and not pad)
+					if pad and not row.pad then
+						row.pad = ns.PadPlate(row, ns.PADVIEW.inline)
+						row.pad:SetPoint("LEFT")
+					end
+					if row.pad then row.pad:SetShown(pad) end
+					local lead = pad and math.max(TURN.plate, row.pad:Set(turn.key)) or TURN.plate
+					if row.lead ~= lead then
+						row.lead = lead
+						row.well:ClearAllPoints()
+						row.well:SetPoint("LEFT", lead + 8, 0)
+						local tw = column - lead - 8 - Shy.Slot.SIZES.small - 8
+						row.title:SetWidth(tw)
+						row.sub:SetWidth(tw)
+					end
+					row.key:SetText(turn.key and not pad and Hot.Plate(turn.key) or "")
+					row.plate:SetWidth(math.max(22, math.ceil(row.key:GetStringWidth()) + 12))
+					row.icon:SetTexture(turn.icon or ICON)
+					row.title:SetText(turn.job.name)
+					row.sub:SetText(SAY[turn.kind](turn))
 				end
-				row.key:SetText(turn.key and not pad and Hot.Plate(turn.key) or "")
-				row.plate:SetWidth(math.max(22, math.ceil(row.key:GetStringWidth()) + 12))
-				row.icon:SetTexture(turn.icon or ICON)
-				row.title:SetText(turn.job.name)
-				row.sub:SetText(SAY[turn.kind](turn))
+				Cut()
 			end
 		end
 		local hidden = #list - shown
@@ -829,42 +850,49 @@ function Keys.Panel(parent, width, plan, part, cut)
 					notch.line = notch:CreateTexture(nil, "ARTWORK")
 					notch.line:SetColorTexture(1, 1, 1, 1)
 					notch.line:SetPoint("TOP")
+					function notch:Paint()
+						Theme.Tint(self.line, self.yours and C.alert or self.play and Theme.Accent or C.dim, 1)
+					end
 					notch:SetScript("OnClick", function(self) f:At(self.at) end)
 					notch:SetScript("OnEnter", function(self) self.line:SetAlpha(1) Theme.Tint(self.line, C.head, 1) end)
 					notch:SetScript("OnLeave", function(self) self:Paint() end)
 					f.notches[n] = notch
+					Cut()
 				end
 				notch.at = level
 				notch:ClearAllPoints()
 				notch:SetPoint("TOP", track, "BOTTOMLEFT", math.floor(knob / 2 + (level - 1) / (top - 1) * reachable), 0)
 				-- (yours in gold, longest; where how you play changes in your color, longer; any other change dim)
 				local yours, play = level == Mine(), plays[level]
+				notch.yours, notch.play = yours, play
 				notch.line:SetSize(VIEW.notch[1], VIEW.notch[2] + (yours and 4 or play and 2 or 0))
-				function notch:Paint()
-					Theme.Tint(self.line, yours and C.alert or play and Theme.Accent or C.dim, 1)
-				end
 				notch:Paint()
 				notch:Show()
+				if n % 4 == 0 then Cut() end
 			end
 		end
 	end
 
-	function f:At(level)
+	function f:At(level, silent)
 		view.level = math.max(1, math.min(top, level))
 		if not view.levels then return end
 		Paint(view.level)
+		Cut()
 		Turns(view.level)
+		Cut()
 		self.level:Refresh()
-		for _, arrow in ipairs({ { self.before, view.level > 1 }, { self.after, view.level < top } }) do
-			arrow[1]:SetEnabled(arrow[2])
-			arrow[1]:SetAlpha(arrow[2] and 1 or 0.4)
-		end
-		Shy:Fire("SHY_KEYS_LEVEL", view.level)   -- (the guide to playing follows)
+		local hasBefore, hasAfter = view.level > 1, view.level < top
+		self.before:SetEnabled(hasBefore)
+		self.before:SetAlpha(hasBefore and 1 or 0.4)
+		self.after:SetEnabled(hasAfter)
+		self.after:SetAlpha(hasAfter and 1 or 0.4)
+		if not silent then Shy:Fire("SHY_KEYS_LEVEL", view.level) end   -- (the guide to playing follows)
 	end
 
 	function f:Refresh(kept)
 		if Drawn(self, nil, kept) then return end
 		local mine, laid = Said(self)
+		Cut()
 		if self.step3 then self.step3.title:SetText(self.hot.shown == "shy" and "Your new keys" or "Your keys") end
 		-- The keys of yours that change, for the caps' marks; the board, for the number row's extra buttons; and
 		-- everything as it was before: the keys alone, what each does, with no ability on them.
@@ -878,11 +906,14 @@ function Keys.Panel(parent, width, plan, part, cut)
 		if old and self.hint then self.hint:SetText("") end
 		view.changing, view.board, view.bare = nil, nil, shown == "off" or view.now == true
 		if mine and shown == "shy" then
+			Cut()
 			view.board = Keys.Board(mine.opts)
 			if not Hot.On() then
+				Cut()
 				view.changing = {}
 				for _, change in ipairs(Hot.Plan(mine.opts).changes) do view.changing[change.key] = change end
 			end
+			Cut()
 		end
 		self.whose:SetText(view.now and "What you have now" or old and "Preview: the new layout"
 			or (standing and "In use: %s" or "Preview: %s"):format(self.hot:Title(shown)))
@@ -892,6 +923,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		view.pad = Keys.Viewing() == "pad" and ns.PadBoard ~= nil
 		if view.pad then
 			if not self.pad then
+				Cut()
 				self.pad = ns.PadBoard(self, width)
 				self.pad:SetPoint("TOPLEFT", board, "TOPLEFT", -math.floor((width - hands) / 2), 0)
 				self.pad.paged = function()
@@ -902,6 +934,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 			end
 			local lit, state = ns.PadLit(), ns.PadState()
 			view.bare = lit == "off"
+			Cut()
 			view.marks = mine and not view.bare and ns.PadMovesAt(mine) or nil
 			local say = ns.PAD_SAY
 			self.pad.whose:SetText(lit == "off" and say.had or state == "shy" and say.inUse or say.preview)
@@ -911,10 +944,13 @@ function Keys.Panel(parent, width, plan, part, cut)
 		end
 		if self.pad then self.pad:SetShown(view.pad and mine ~= nil) end
 		if mine then
+			Cut()
 			view.levels, view.changes, view.story, view.jobs = Keys.Story(mine.jobs, mine.opts, mine.addon, view.pad and "pad" or nil)
+			Cut()
 			view.plays = Keys.PlayLevels(mine.opts)
 			Notches()
-			self:At(view.level or Mine())
+			Cut()
+			self:At(view.level or Mine(), cut)
 		end
 		-- (Show more is shown by what it has to say: Turns)
 		for _, piece in ipairs({ board, self.level, self.before, self.after, self.turnsHead, self.turnsRule }) do
@@ -927,7 +963,9 @@ function Keys.Panel(parent, width, plan, part, cut)
 		end
 	end
 	if ns.PadWatch then ns.PadWatch(f) end
-	f:SetScript("OnShow", function(self) self:Refresh(true) end)
+	f:SetScript("OnShow", function(self)
+		if not cut or self.drawn then self:Refresh(true) end
+	end)
 	Shy:On("SHY_KEYS_SCHEME", function()
 		if f:IsVisible() then f:Refresh(true) end
 	end)

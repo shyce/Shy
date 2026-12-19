@@ -11,13 +11,19 @@ local Window = {}
 ns.Window = Window
 
 -- foot: the shopping list's band, measured as the auction house's scan bar (Wares.lua lays it the same way).
-local L = { w = 640, h = 380, least = { 520, 280 }, pad = 10, foot = 58,
+local L = { w = 640, h = 380, pad = 10, foot = 58, row = 44,
 	measures = { pad = 12, market = 200, button = 124, buttonHeight = 26 } }
+-- The least its body can be, which its grip reads: what the list and the foot show need (Draw measures it).
+local least = { 0, 0 }
 local box, page, list, foot
 local open = false
-local fromBags = false   -- opened from the crate on the bags' rail: it closes with them
 
 local function Top() return UI.HEAD.window.line + UI.LINE + 6 end
+
+local function Wide(fs)
+	local w = fs:GetUnboundedStringWidth()
+	return (w and not issecretvalue(w)) and math.ceil(w) or 0
+end
 
 local function Draw()
 	if not (box and box:IsVisible()) then return end
@@ -25,6 +31,13 @@ local function Draw()
 	if issecretvalue(w) or issecretvalue(h) then return end
 	list:Draw(math.floor(w) - L.pad * 2, math.floor(h) - Top() - L.foot - L.pad)
 	foot:Draw(math.floor(w), list:Upcoming())
+	-- The least: the list's rows and the foot whole, the title clear of the head's buttons, a row's height of list.
+	local head = box.head
+	local l, _, r = UI.BodyIn(box)
+	least[1] = math.max(list:Least() + 2 * L.pad, foot:Least(), (head.x or 0) + Wide(head.title) + 10 + (head.right or 0) - l - r)
+	least[2] = Top() + L.row + L.foot + L.pad
+	-- (What it shows came to need more than it has: it grows to that, and is drawn again as it flows.)
+	if (w < least[1] - 0.5 or h < least[2] - 0.5) and not InCombatLockdown() then Shy.HUD.Made(box, L.w, L.h) end
 end
 local Stale = Shop.Later(Draw)
 
@@ -39,7 +52,7 @@ local function Build()
 			ns.Rail.Refresh()
 		end,
 		head = { size = "window", title = "Waylaid Crates", icon = T.mark },
-		grip = { flow = function() Stale() end, min = { L.least[1], L.least[2] } },
+		grip = { flow = function() Stale() end, min = least },
 	})
 	local body = UI.Body(box)
 	page = CreateFrame("Frame", nil, body)
@@ -71,27 +84,27 @@ local function Build()
 	Shy:On("SHY_CRATES", Stale)
 end
 
-function Window.Open(bags)
+function Window.Open()
 	if not box then Build() end
-	fromBags = bags == true
 	open = true
 	Shy.HUD.Update(box)
 	Draw()
 	ns.Rail.Refresh()
 end
 
--- bags: only if the bags opened it.
-function Window.Close(bags)
-	if not box or (bags and not fromBags) then return end
+function Window.Close()
+	if not box then return end
 	open = false
 	Shy.HUD.Update(box)
 	ns.Rail.Refresh()
 end
 
-function Window.Toggle(bags)
-	if open then Window.Close() else Window.Open(bags) end
+function Window.Toggle()
+	if open then Window.Close() else Window.Open() end
 end
 
 function Window.Shown() return box ~= nil and box:IsShown() end
+-- Open, even while it steps aside for a fight.
+function Window.Up() return open end
 function Window.List() return list end
 function Window.Foot() return foot end

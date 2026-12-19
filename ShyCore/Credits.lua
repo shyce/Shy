@@ -81,6 +81,7 @@ Shy.HubSection("tools", function(page, top)
 	local last = lead
 	Credits.rows = {}
 	for i, work in ipairs(Credits.WORKS) do
+		if Shy.HubTurn then Shy.HubTurn() end
 		local row = Row(page, work)
 		row:SetPoint("TOPLEFT", last, "BOTTOMLEFT", 0, i == 1 and -6 or -L.gap)
 		Credits.rows[i] = row

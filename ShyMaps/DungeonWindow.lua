@@ -249,7 +249,7 @@ local function Kicker(parent)
 		UI.Ink(self.text, quiet and C.dim or C.text)
 		self.rule:SetShown(not quiet)
 		local e = C.border
-		self.rule:SetGradient("HORIZONTAL", CreateColor(e[1], e[2], e[3], 1), CreateColor(e[1], e[2], e[3], 0))
+		Shy.Gradient(self.rule, "HORIZONTAL", e[1], e[2], e[3], 1, e[1], e[2], e[3], 0)
 	end
 	return k
 end
@@ -716,7 +716,7 @@ local function FillBand(width, tall, book)
 	band.plain:SetShown(not band.art:IsShown())
 	-- Its foot melts into the page: the page's own ground, coming up from nothing.
 	local ground = C.bg
-	band.fade:SetGradient("VERTICAL", CreateColor(ground[1], ground[2], ground[3], 0.85), CreateColor(ground[1], ground[2], ground[3], 0))
+	Shy.Gradient(band.fade, "VERTICAL", ground[1], ground[2], ground[3], 0.85, ground[1], ground[2], ground[3], 0)
 
 	Rest(own.pills)
 	local x = 8
@@ -1682,7 +1682,7 @@ local function MakeBand(main)
 	band.shade = band:CreateTexture(nil, "ARTWORK", nil, 1)
 	band.shade:SetAllPoints()
 	band.shade:SetColorTexture(1, 1, 1, 1)
-	band.shade:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0.15))
+	Shy.Gradient(band.shade, "HORIZONTAL", 0, 0, 0, UI.UNDER_WORDS, 0, 0, 0, 0.15)
 	band.fade = band:CreateTexture(nil, "ARTWORK", nil, 2)
 	band.fade:SetPoint("BOTTOMLEFT")
 	band.fade:SetPoint("BOTTOMRIGHT")

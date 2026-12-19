@@ -183,14 +183,24 @@ H.TITLE = "the action bars"
 -- stand (Block). Never recomputed in combat.
 local head, alone, loose
 
+-- Edit Mode (or the layout unlock) is open: every bar shows, so the bars stand in one housing, rows and all, to be
+-- dragged and docked as in any layout.
+local function Editing()
+	local manager = _G.EditModeManagerFrame
+	return (manager ~= nil and manager:IsEditModeActive() == true) or Shy.HUD.IsUnlocked() == true
+end
+
 local function Head()
 	if InCombatLockdown() then return end
 	local L = ns.Layout
 	local active = L.IsActive()
 	local g = active and L.Plan() or nil
 	head = g and L.Plates() > 0 and g.head or nil
-	alone = g ~= nil and g.role ~= nil and g.role.reveal == true
+	local was = alone
+	alone = g ~= nil and g.role ~= nil and g.role.reveal == true and not Editing()
 	loose = not active
+	-- (The rows join the main group, or leave it, as Edit Mode opens or closes.)
+	if alone ~= was and H.Grouped() and Shy.Housings and Shy.Housings.Groups then Shy.Housings.Groups.Soon() end
 end
 
 -- Where ShyXP's strip nestles in the housing's foot: as wide as the bars, the bars' own rim between them, the housing's
@@ -390,6 +400,7 @@ function H.Measure(following)
 	keep[1], keep[2], keep[3], keep[4] = bars[1] - left, top - bars[4], right - bars[3], bars[2] - bottom
 	H.keep = keep
 	Fit()
+	H.Grow()   -- (as last told: the reach follows whether the rows stand apart now)
 	dock:Show()
 	H.Told()
 	Tell(changed, following)
@@ -404,7 +415,8 @@ function H.Grow(top, level)
 	if level ~= nil then grow.top, grow.level = top, level end
 	local rect = H.rect
 	if not rect then return end
-	local reach = grow.top and math.max(0, grow.top - rect[4]) * grow.level or 0
+	-- (None while the rows stand in the housing themselves: Edit Mode.)
+	local reach = alone and grow.top and math.max(0, grow.top - rect[4]) * grow.level or 0
 	if math.abs(reach - H.reach) > Console.SAME then
 		H.reach = reach
 		if H.Grouped() then Shy.Housings.Groups.Soon() end
@@ -834,6 +846,18 @@ function Gryphons()
 		end
 	end
 end
+-- Re-tint visible gryphons for a color-only theme change without re-anchoring or reading the plan.
+local function RecolorGryphons()
+	if not (gryphons and gryphons:IsShown()) then return end
+	local color = (UI.LookGameArt() and (UI.NativeMetal and UI.NativeMetal() or WHITE)) or (ns.Left() and WHITE)
+		or Shy.Theme.Accent
+	for _, s in pairs(gryphons.sides) do
+		if s.t:IsShown() then
+			s.t:SetDesaturated(color ~= WHITE)
+			UI.Tint(s.t, color)
+		end
+	end
+end
 H.Gryphons = Gryphons
 
 -- Where the gryphon on a side (1 right, -1 left) stands while it shows: left, bottom, right, top in UIParent units;
@@ -868,9 +892,10 @@ local function Part(frame, key)
 	local part = frame and frame[key]
 	return type(part) == "table" and part or nil
 end
+local DIVIDER_POOLS = { "HorizontalDividersPool", "VerticalDividersPool" }
 local function Dividers()
 	local bar = MainActionBar
-	for _, key in ipairs({ "HorizontalDividersPool", "VerticalDividersPool" }) do
+	for _, key in ipairs(DIVIDER_POOLS) do
 		local pool = Part(bar, key)
 		if pool and pool.EnumerateActive then
 			for divider in pool:EnumerateActive() do kit:Hide(divider) end
@@ -903,6 +928,7 @@ end
 local LONE = { "bar2", "bar3", "bar6", "bar7", "bar8" }
 H.lone = {}   -- bar id -> its housing
 local none = {}
+local RACK_KEYS = { "right", "left" }
 local function Lone(id)
 	local bar = Frame(id)
 	if not (bar and ns.Housed() and not alone) or H.Grouped() then return none end
@@ -910,7 +936,7 @@ local function Lone(id)
 		if frame == bar then return none end
 	end
 	if ns.Rack and ns.Rack.Holds then
-		for _, key in ipairs({ "right", "left" }) do
+		for _, key in ipairs(RACK_KEYS) do
 			for _, frame in ipairs(ns.Rack.Holds(key) or none) do
 				if frame == bar then return none end
 			end
@@ -1080,17 +1106,16 @@ function H.Apply()
 	if Shy.Housings and Shy.Housings.Touch then Shy.Housings.Touch() end
 end
 
--- Another color in the same look: painted again, nothing measured.
+-- Color-only theme change in the same look: recolor visible housings and gryphons without measuring or moving frames.
 function H.Recolor()
-	UI.SetFill(housing, ns.Graphite)
+	if housing and housing:IsShown() then UI.SetFill(housing, ns.Graphite) end
 	for _, h in pairs(H.lone) do
-		if h.frame.shyLook then UI.SetFill(h.frame, ns.Graphite) end   -- (one never shown is dressed when it is)
+		if h.frame.shyLook and h.frame:IsShown() then UI.SetFill(h.frame, ns.Graphite) end
 	end
 	for _, h in pairs(H.sets) do
-		if h.frame.shyLook then UI.SetFill(h.frame, ns.Graphite) end
+		if h.frame.shyLook and h.frame:IsShown() then UI.SetFill(h.frame, ns.Graphite) end
 	end
-	kit:Repaint(Under, ns.Housed())
-	Gryphons()
+	RecolorGryphons()
 end
 
 function H.Start()
@@ -1153,6 +1178,7 @@ function H.Start()
 	EventRegistry:RegisterCallback("EditMode.SavedLayouts", H.Touch, H)
 	-- (Bars of ours stand in housings hung from them: nothing is measured while they move, only once they land.)
 	EventRegistry:RegisterCallback("EditMode.Enter", function()
+		H.Measure()   -- (the rows joined to the housing, as every bar shows)
 		if H.Grouped() then return end
 		driver:SetScript("OnUpdate", function() H.Measure(true) end)
 	end, H)

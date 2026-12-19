@@ -22,8 +22,9 @@ local UI, Skin = Shy.UI, Shy.Skin
 
 local Auras = {}
 -- How long adding one group takes, in ms: the slowest recent add, decaying by `forget` on each new one. Another group
--- is only added when the frame has at least this much time left.
-local COST = { group = 0, forget = 0.9 }
+-- is only added when the frame has at least this much time left. Starts at 1.5 ms so the first enemy plate of a
+-- session does not stack a full debuff group onto a frame that already spent its budget building a housing.
+local COST = { group = 1.5, forget = 0.9 }
 ns.Auras = Auras
 
 -- What every button of one size shares, worked out once a size and number size (db.auraText): its icon's crop, its
@@ -71,13 +72,16 @@ function Auras.Numbers(p, kit)
 end
 
 -- rim: the border's color table (kept by reference so it follows the theme).
-local function Pieces(frame, kit, rim)
+-- scriptless: true for buttons inside Blizzard's aura container; mark cooldown and overlay frames scriptless
+-- immediately after creation, before UI.Words or any helper can attach a script handler.
+local function Pieces(frame, kit, rim, scriptless)
 	frame:SetSize(kit.w, kit.h)
 	local icon = frame:CreateTexture(nil, "ARTWORK")
 	icon:SetAllPoints()
 	local c = kit.coords
 	icon:SetTexCoord(c[1], c[2], c[3], c[4])
 	local cooldown = CreateFrame("Cooldown", nil, frame, "CooldownFrameTemplate")
+	if scriptless then Shy.Scriptless(cooldown) end
 	cooldown:SetAllPoints(icon)
 	cooldown:SetReverse(true)             -- the shade grows as time runs out
 	cooldown:SetDrawEdge(true)
@@ -86,6 +90,7 @@ local function Pieces(frame, kit, rim)
 	local swipe = Shy.Theme.SWIPE
 	cooldown:SetSwipeColor(swipe[1], swipe[2], swipe[3], swipe[4])
 	local over = CreateFrame("Frame", nil, frame)
+	if scriptless then Shy.Scriptless(over) end
 	over:SetAllPoints()
 	over:SetFrameLevel(cooldown:GetFrameLevel() + 1)
 	local edge = over:CreateTexture(nil, "BORDER")
@@ -102,18 +107,22 @@ local function Pieces(frame, kit, rim)
 	return { icon = icon, cooldown = cooldown, over = over, edge = edge, time = time, count = count, rim = rim }
 end
 
--- initializeFrame for a group. The button and the frames made on it are the game's to show: no script of ours, ever
--- (said first, before anything can hook one). EnableMouse goes last: if the game refuses it, the button is already
--- complete.
-local function Maker(plate, scale, rim)
+-- Container -> plate map used by the shared per-group initializeFrame callbacks (avoids per-plate closures).
+local containers = setmetatable({}, { __mode = "kv" })
+
+-- initializeFrame for a group. The button and its child frames are controlled by Blizzard's aura container:
+-- mark them scriptless before touching anything that might hook OnShow. EnableMouse goes last so the button
+-- is still initialized if the client refuses mouse changes.
+local function MakeInit(scale, rim)
 	return function(button)
 		Shy.Scriptless(button)
-		local p = Pieces(button, Kit(scale), rim)
-		Shy.Scriptless(p.cooldown)
-		Shy.Scriptless(p.over)
+		local p = Pieces(button, Kit(scale), rim, true)
 		p.button = button
-		local pieces = plate.auraPieces
-		pieces[#pieces + 1] = p
+		local plate = containers[button:GetParent()]
+		if plate then
+			local pieces = plate.auraPieces
+			pieces[#pieces + 1] = p
+		end
 		button:SetIcon(p.icon)
 		button:SetDurationCooldown(p.cooldown)
 		button:SetDurationText(p.time, TIME)
@@ -133,10 +142,32 @@ local GROUPS = {
 	{ key = "steal", on = "steal", most = "stealMost", told = "stealTold", filter = "HELPFUL", index = 4 },
 }
 local RIMS = { control = Skin.colors.lit, mine = Skin.colors.metal, always = Skin.colors.idle, steal = UI.colors.alert }
+local FILTER_KEYS = { "mine", "control", "always" }
 
 -- Your lists, as the container takes them: every rank of each debuff picked. Built again when a list changes
 -- (Auras.Lists), one set for every plate: the container keeps its own copy.
-local lists = { serial = 0, any = false, always = {}, hidden = {}, never = {} }
+local lists = { serial = 0, any = false, always = {}, hidden = {}, never = {},
+	filters = { mine = {}, control = {}, always = {}, steal = { isStealable = true } } }
+lists.filters.mine.excludeSpellIDs = lists.hidden
+lists.filters.control.excludeSpellIDs = lists.never
+lists.filters.always.includeSpellIDs = lists.always
+-- Per-group options tables reused across plates (AddAuraGroup copies its options synchronously).
+local GROUP_OPTS = {}
+for _, group in ipairs(GROUPS) do
+	local key = group.key
+	local scale = group.big and L.CONTROL or 1
+	GROUP_OPTS[key] = {
+		maxFrameCount = 1,
+		initializeFrame = MakeInit(scale, RIMS[key]),
+		candidateFilters = lists.filters[key],
+		sortMethod = AuraContainerSortMethod.Expiration,
+		layout = {
+			elementSpacing = L.AURA_GAP, groupSpacing = L.AURA_GAP,
+			elementWidth = L.AURA_W * scale, elementHeight = L.AURA_H * scale,
+			layoutIndex = group.index,
+		},
+	}
+end
 local ranks   -- any rank -> every rank of that debuff (the generated list)
 
 function Auras.Ranks(id)
@@ -154,11 +185,15 @@ function Auras.Ranks(id)
 end
 
 local function Spread(out, picked)
-	for id, on in pairs(picked or {}) do
-		-- (Only a spell's number is handed to the game: a list may come from a setup someone sent.)
+	if not picked then return end
+	for id, on in pairs(picked) do
+		-- Only pass numeric spell IDs to the container (lists may arrive from shared settings).
 		if on == true and type(id) == "number" then
 			out[id] = true
-			for _, rank in ipairs(Auras.Ranks(id) or {}) do out[rank] = true end
+			local all = Auras.Ranks(id)
+			if all then
+				for i = 1, #all do out[all[i]] = true end
+			end
 		end
 	end
 end
@@ -186,6 +221,9 @@ function Auras.Lists()
 	end
 	if lists.serial > 0 and Same(always, lists.always) and Same(never, lists.never) then return end
 	lists.always, lists.never, lists.hidden = always, never, hidden
+	lists.filters.mine = { excludeSpellIDs = hidden }
+	lists.filters.control = { excludeSpellIDs = never }
+	lists.filters.always = { includeSpellIDs = always }
 	lists.any = next(always) ~= nil
 	lists.serial = lists.serial + 1
 end
@@ -193,10 +231,7 @@ end
 ns.OnApply(Auras.Lists)
 
 local function Filters(key)
-	if key == "mine" then return { excludeSpellIDs = lists.hidden } end
-	if key == "control" then return { excludeSpellIDs = lists.never } end
-	if key == "always" then return { includeSpellIDs = lists.always } end
-	return { isStealable = true }
+	return lists.filters[key]
 end
 
 -- Whether a group is switched on.
@@ -217,6 +252,8 @@ local function Begin(plate)
 	plate.auraPieces = {}
 	plate.auraSetting = { lists = lists.serial, made = {}, text = ns.T.db.auraText }
 	local c = CreateFrame("AuraContainer", nil, plate.root, "CustomAuraContainerTemplate")
+	Shy.Scriptless(c)
+	containers[c] = plate
 	c:SetPoint("BOTTOM", plate.name, "TOP", 0, L.AURA_RISE)
 	-- The container sizes to its contents, so a single BOTTOM anchor centers the row.
 	c:SetFlowLayoutAnchorPoint("BOTTOMLEFT")
@@ -230,19 +267,11 @@ end
 -- Adds one group with the current settings and spell lists.
 local function Add(plate, c, group)
 	local db, key = ns.T.db, group.key
-	local scale = group.big and L.CONTROL or 1
 	local most = db[group.most]
-	c:AddAuraGroup(key, group.filter, {
-		maxFrameCount = most,
-		initializeFrame = Maker(plate, scale, RIMS[key]),
-		candidateFilters = Filters(key),
-		sortMethod = AuraContainerSortMethod.Expiration,
-		layout = {
-			elementSpacing = L.AURA_GAP, groupSpacing = L.AURA_GAP,
-			elementWidth = L.AURA_W * scale, elementHeight = L.AURA_H * scale,
-			layoutIndex = group.index,
-		},
-	})
+	local opts = GROUP_OPTS[key]
+	opts.maxFrameCount = most
+	opts.candidateFilters = Filters(key)
+	c:AddAuraGroup(key, group.filter, opts)
 	-- New groups start enabled.
 	local have = plate.auraSetting
 	have.made[key], have[key], have[group.told] = true, true, most
@@ -321,6 +350,11 @@ local function Queue(plate)
 	end
 end
 local function Unqueue(plate) queued[plate] = nil end
+
+-- True while debuff rows are queued to build across frames (used by Driver.lua so spare building yields to rows).
+function Auras.Busy()
+	return serving or next(queued) ~= nil
+end
 
 -- Whether your target's or focus's row is still queued. No other row is built before it.
 local function AimedWaits()
@@ -425,7 +459,8 @@ function Auras.Arrange(plate)
 	end
 	if have.lists ~= lists.serial then
 		have.lists = lists.serial
-		for _, key in ipairs({ "mine", "control", "always" }) do
+		for i = 1, #FILTER_KEYS do
+			local key = FILTER_KEYS[i]
 			if made[key] then c:SetAuraGroupCandidateFilters(key, Filters(key)) end
 		end
 	end
@@ -544,7 +579,8 @@ end
 function Auras.Paint(plate)
 	local pieces = plate.auraPieces
 	if not pieces then return end
-	for _, p in ipairs(pieces) do
+	for i = 1, #pieces do
+		local p = pieces[i]
 		if Shy.Sealed(p.button) then
 			Auras.repaint, Auras.waiting = true, true
 			return

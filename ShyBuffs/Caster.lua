@@ -28,8 +28,20 @@ local holder              -- owns the tooltip while it's ours
 local told                -- the first failure, reported once
 local last = {}           -- what the last checks found (for /shy buffs who)
 local looks = 0
-local shownKey, shownAt   -- the icon the tooltip shows, and since when
+local shownKey, shownAt, shownTimed   -- the icon the tooltip shows, since when, and whether it expires
 local shown = {}          -- that icon's unit, aura and slot
+local HEARD = { player = true, target = true, focus = true, party1 = true, party2 = true, party3 = true, party4 = true }
+local heard = { everyone = 0 }   -- unit -> times its auras changed; everyone: times anything else did
+local snaps = {}          -- unit -> filter -> { heard, everyone, whole, list } (shared across plans for the same unit)
+if Shy.Memory and Shy.Memory.Cache then
+	Shy.Memory.Cache("buffs: aura hover snapshots", function() wipe(snaps) end, function()
+		local n = 0
+		for _, by in pairs(snaps) do
+			for _ in pairs(by) do n = n + 1 end
+		end
+		return n
+	end)
+end
 
 -- Reported once in chat (the game hides Lua errors) and kept for the report.
 local function Report(where, err)
@@ -109,6 +121,26 @@ local function Row(rows, n, layout, hit)
 	wipe(row.list)
 	return row
 end
+-- Shared aura snapshot per (unit, filter) for watched units, stamped with heard[unit] / heard.everyone so multiple
+-- containers on the same unit do not re-allocate Blizzard aura tables on the same change.
+local function Snapshot(unit, filter)
+	if not HEARD[unit] then return Auras(unit, filter, all) end
+	local by = snaps[unit]
+	if not by then
+		by = {}
+		snaps[unit] = by
+	end
+	local s = by[filter]
+	if not s then
+		s = { list = {} }
+		by[filter] = s
+	end
+	if s.heard ~= heard[unit] or s.everyone ~= heard.everyone then
+		s.heard, s.everyone = heard[unit], heard.everyone
+		s.whole = Auras(unit, filter, s.list) ~= nil
+	end
+	return s.whole and s.list or nil
+end
 local function Rows(plan, rows)
 	local n = 0
 	local coating = plan.coating
@@ -129,13 +161,14 @@ local function Rows(plan, rows)
 			end
 		end
 	end
-	-- (Groups with the same filter share one read. `all` holds `read`'s result.)
-	local read
+	-- Groups with the same filter share one read.
+	local read, src
 	for _, group in ipairs(plan.groups) do
 		if group.on then
 			local compare = Sorts()[group.options.sortMethod]
 			if group.filter ~= read then
-				read = compare and Auras(plan.unit, group.filter, all) and group.filter
+				src = compare and Snapshot(plan.unit, group.filter) or nil
+				read = src and group.filter or nil
 			end
 			if not (compare and read) then
 				wipe(all)
@@ -143,7 +176,7 @@ local function Rows(plan, rows)
 			end
 			n = n + 1
 			local list = Row(rows, n, group.options.layout, group.hit).list
-			for _, aura in ipairs(all) do
+			for _, aura in ipairs(src) do
 				if Passes(aura, group.filters) then list[#list + 1] = aura end
 			end
 			table.sort(list, compare)
@@ -206,16 +239,19 @@ local function Corner(plan)
 	local frame = at and at.frame
 	if not frame or not frame:IsVisible() then return nil end
 	local eff = frame:GetEffectiveScale()
-	local x = at.corner:find("RIGHT") and frame:GetRight() or frame:GetLeft()
-	local y = at.corner:find("TOP") and frame:GetTop() or frame:GetBottom()
+	if at.right == nil then
+		at.right = at.corner:find("RIGHT", 1, true) ~= nil
+		at.top = at.corner:find("TOP", 1, true) ~= nil
+	end
+	local x = at.right and frame:GetRight() or frame:GetLeft()
+	local y = at.top and frame:GetTop() or frame:GetBottom()
 	if issecretvalue(eff) or issecretvalue(x) or issecretvalue(y) or not (eff and x and y) then return nil end
 	local unit = eff * plan.scale   -- one of the container's units, on screen
 	return x * eff + at.x * unit, y * eff + at.y * unit, unit, plan.flow.across == "Left" and -1 or 1, plan.flow.up == "Up" and 1 or -1
 end
 
--- The farthest across its rows (Find's `v`) any icon of a plan could sit: every aura its groups' filters match,
--- each group at its maximum, every weapon enchant. Counted from the aura slots the game returns, without reading
--- any aura. Nil where that can't be told.
+-- Upper-bound horizontal and vertical extent (Find's u and v) any icon of a plan could reach, counted from
+-- GetAuraSlots without reading aura data tables. Consecutive groups sharing a filter reuse the same slot count.
 local FILL = {}                                   -- (a stand-in item for each of them)
 local reachRows, reachCells = {}, { n = 0 }       -- (one plan at a time, refilled on every call)
 local function Counted(token, ...) return token, select("#", ...) end
@@ -223,18 +259,32 @@ local function Reach(plan)
 	local n = 0
 	local coating = plan.coating
 	if coating.layout then
-		n = n + 1
-		local list = Row(reachRows, n, coating.layout, coating.hit).list
-		for i = 1, #coating.order do list[i] = FILL end
+		local slots = 0
+		for i = 1, #coating.order do
+			if coating.on[coating.order[i]] then slots = slots + 1 end
+		end
+		if slots > 0 then
+			n = n + 1
+			local list = Row(reachRows, n, coating.layout, coating.hit).list
+			for i = 1, slots do list[i] = FILL end
+		end
 	end
+	local lastFilter, lastCount
 	for _, group in ipairs(plan.groups) do
 		if group.on then
-			local count, token, got = 0, nil, 0
-			repeat
-				token, got = Counted(C_UnitAuras.GetAuraSlots(plan.unit, group.filter, nil, token))
-				count = count + got
-			until token == nil or issecretvalue(token)
-			if token ~= nil then return nil end
+			local count
+			if group.filter == lastFilter then
+				count = lastCount
+			else
+				local token, got = nil, 0
+				count = 0
+				repeat
+					token, got = Counted(C_UnitAuras.GetAuraSlots(plan.unit, group.filter, nil, token))
+					count = count + got
+				until token == nil or issecretvalue(token)
+				if token ~= nil then return nil end
+				lastFilter, lastCount = group.filter, count
+			end
 			local most = group.options.maxFrameCount
 			if most and count > most then count = most end
 			n = n + 1
@@ -244,19 +294,22 @@ local function Reach(plan)
 	end
 	for i = n + 1, #reachRows do wipe(reachRows[i].list) end
 	local cells = Cells(reachRows, plan.flow.line or math.huge, reachCells)
-	local far = 0
-	for i = 1, cells.n do far = math.max(far, cells[i].across + cells[i].h) end
-	return far
+	local farU, farV = 0, 0
+	for i = 1, cells.n do
+		local cell = cells[i]
+		local right, bottom = cell.along + cell.w, cell.across + cell.h
+		if right > farU then farU = right end
+		if bottom > farV then farV = bottom end
+	end
+	return farU, farV
 end
 
 -- A plan's icons as last worked out, kept until something moves them: its unit's auras (`heard`), who units are,
 -- a weapon enchant or a dropped box (`everyone`), new filters, counts, rows or unit (`made`, from Kit), or a shown
 -- weapon enchant running out (`ends`). Only for units whose aura events we watch. Anyone else is read every check.
-local HEARD = { player = true, target = true, focus = true, party1 = true, party2 = true, party3 = true, party4 = true }
-local heard = { everyone = 0 }   -- unit -> times its auras changed; everyone: times anything else did
 -- plan -> { heard, everyone, made, ends, rows, cells, readable }
 local worked = setmetatable({}, { __mode = "k" })
-local function PlanCells(plan, v)
+local function PlanCells(plan, u, v)
 	local now = GetTime()
 	local unit = plan.unit
 	local kept = worked[plan]
@@ -264,8 +317,10 @@ local function PlanCells(plan, v)
 		and now < kept.ends and HEARD[unit] then
 		return kept.readable and kept.cells
 	end
-	local far = v and Reach(plan)
-	if far and v > far then return nil end
+	if u and v then
+		local farU, farV = Reach(plan)
+		if farU and (farU == 0 or farV == 0 or u > farU or v > farV) then return nil end
+	end
 	if not kept then
 		kept = { rows = {}, cells = { n = 0 } }
 		worked[plan] = kept
@@ -290,7 +345,7 @@ local function Find()
 			if cx then
 				local u, v = (mx - cx) * dx / unit, (my - cy) * dy / unit
 				local reach = plan.flow.line or REACH
-				local cells = u >= 0 and u <= reach and v >= 0 and v <= REACH and PlanCells(plan, v)
+				local cells = u >= 0 and u <= reach and v >= 0 and v <= REACH and PlanCells(plan, u, v)
 				for i = 1, cells and cells.n or 0 do
 					local cell = cells[i]
 					if u >= cell.along and u <= cell.along + cell.w and v >= cell.across and v <= cell.across + cell.h then
@@ -299,6 +354,7 @@ local function Find()
 						local item, hit = cell.item, found
 						hit.unit, hit.id, hit.slot, hit.name, hit.spell = plan.unit, item.auraInstanceID, item.slot, item.name, item.spellId
 						hit.harm = item.isHarmful
+						hit.timed = item.slot ~= nil or (item.duration ~= nil and item.duration > 0)
 						hit.left, hit.right, hit.bottom, hit.top = math.min(x0, x1), math.max(x0, x1), math.min(y0, y1), math.max(y0, y1)
 						hit.bar, hit.down, hit.rightward = cell.w > 3 * cell.h, dy < 0, dx > 0
 						return hit
@@ -311,7 +367,7 @@ end
 
 local function Drop()
 	if not shownKey then return end
-	shownKey = nil
+	shownKey, shownTimed = nil, false
 	if GameTooltip:IsOwned(holder) then GameTooltip:Hide() end
 end
 
@@ -381,9 +437,9 @@ local function Look()
 	end
 	local same = shownKey and shown.slot == hit.slot and shown.unit == hit.unit and shown.id == hit.id
 		and GameTooltip:IsOwned(holder)
-	if same and GetTime() - shownAt < REFRESH then return end
+	if same and (not hit.timed or GetTime() - shownAt < REFRESH) then return end
 	Tip(hit, same)
-	shownKey, shownAt = true, GetTime()
+	shownKey, shownAt, shownTimed = true, GetTime(), hit.timed
 	shown.unit, shown.id, shown.slot = hit.unit, hit.id, hit.slot
 end
 
@@ -519,18 +575,19 @@ Run = Shy.Clocked("buffs: the icon under the mouse", function()
 	lookedAt = GetTime()
 	local ok, err = pcall(Step)
 	if not ok then Report("looking", err) end
-	if shownKey and not refreshing then
+	if shownKey and shownTimed and not refreshing then
 		refreshing = true
 		C_Timer.After(REFRESH, Refresh)
 	end
 end)
 function Refresh()
 	refreshing = false
-	if shownKey then Run() end
+	if shownKey and shownTimed then Run() end
 end
 -- At most one check every LOOK seconds, however fast the mouse moves. A waiting one runs when its turn comes.
 function Soon()
 	if due then return end
+	if not ns.Free() and not shownKey and not shielded and not IsShiftKeyDown() then return end
 	local wait = LOOK - (GetTime() - lookedAt)
 	if wait <= 0 then return Run() end
 	due = true

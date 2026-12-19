@@ -162,6 +162,8 @@ Skin.GLYPH = {
 	tick     = Shy.MEDIA .. "GlyphCheck",     -- a menu row's check
 	funnel   = Shy.MEDIA .. "GlyphFunnel",    -- what is shown: filters (12)
 	pin      = Shy.MEDIA .. "GlyphPin",       -- a pin of your own on a map (14)
+	pinned   = Shy.MEDIA .. "GlyphPinned",    -- a pin pressed in: the window is kept up (12)
+	unpinned = Shy.MEDIA .. "GlyphUnpinned",  -- a pin lifted and tipped: click to keep the window up (12)
 	maximize = Shy.MEDIA .. "GlyphMaximize",  -- fill the screen (8)
 	restore  = Shy.MEDIA .. "GlyphRestore",   -- back into its window (9)
 	chevron  = Shy.MEDIA .. "GlyphChevron",   -- points onward (7)
@@ -874,7 +876,7 @@ Slot.SIZE, Slot.GAP = 37, 5   -- a bag slot and the gap between two
 Slot.SIZES = { tiny = 18, small = 22, compact = 26, medium = 30, bag = 37, button = 45 }
 -- A stack count's text by the size a slot is nearest: read on the picture without covering it (Slot.CountSize,
 -- slot:Count).
-Slot.COUNT = { [18] = 9, [22] = 9, [26] = 10, [30] = 10, [37] = 11, [45] = 12 }
+Slot.COUNT = { [18] = 9, [22] = 9, [26] = 10, [30] = 11, [37] = 12, [45] = 13 }
 local COUNTED = { 18, 22, 26, 30, 37, 45 }
 Slot.HALO = 3                 -- how far the halo reaches past a bag slot, in units: the same share of any slot
 
@@ -2307,7 +2309,7 @@ end
 -- Set again as it stands (the skins set every slot again on each update of the game's buttons), it lays
 -- nothing out again.
 function SlotMixin:Set(opts)
-	opts = opts or {}
+	opts = opts or NO_OPTS
 	local to, x, y = opts.to or self.owner, opts.x or 0, opts.y or 0
 	local flat = opts.flat and true or false
 	-- Its width: the size it was told, else measured.
@@ -2552,92 +2554,231 @@ end
 
 -- Under pcall: a slot that fails must not stop the rest. One on an aura's button shut to us while auras are secret
 -- (Shy.Sealed) isn't touched: it is dressed as auras are told again (Shy.WhenSeen waits for that).
-local wore = { Shy.Theme.LOOK_DEFAULT }   -- what the slots were last dressed for: the look, its options' stamp, the finish, the well
-local function Owed(slot)
-	if slot.owesDress then pcall(Dress, slot) else pcall(Colors, slot) end
-end
--- Its colors alone again (an accent, the metal, the wells' opacity): what it shows and where stay.
-local function Recolor(slot)
-	if slot.owesDress then pcall(Dress, slot) else pcall(Colors, slot, true) end
-end
-local function Sealed(slot, dress)
-	if not Shy.Sealed(slot.owner) then return false end
-	if dress then slot.owesDress = true end
-	Shy.WhenSeen(slot.owner, slot, Owed)
-	return true
-end
-local function Redress()
-	wore[1], wore[2], wore[3], wore[4] = Look(), Shy.Theme.LookStamp(), Slot.Style(), Slot.Ground()
-	for slot in pairs(slots) do
-		if not Sealed(slot, true) then pcall(Dress, slot) end
+do
+	local wore = { Shy.Theme.LOOK_DEFAULT }   -- what the slots were last dressed for: the look, its options' stamp, the finish, the well
+	-- One callback for both full redress and recolor so hidden slots keep a single wait entry.
+	local function Owed(slot)
+		if slot.owesDress then
+			slot.owesColor = nil
+			pcall(Dress, slot)
+		elseif slot.owesColor then
+			slot.owesColor = nil
+			pcall(Colors, slot, true)
+		else
+			pcall(Colors, slot)
+		end
 	end
-	for texture, f in pairs(following) do pcall(LayFollower, texture, f) end
-	for cooldown, f in pairs(shaded) do pcall(Shade, cooldown, f) end
-end
-
--- How opaque the wells are, 0 to 1 (core.db.wellArt, a percent: the Icon wells setting): its art whole at 100, what
--- is behind showing through it lower.
-Slot.WELL_ART = 100
-function Slot.WellArt()
-	local db = Shy.core.db
-	local v = db and db.wellArt
-	return (type(v) == "number" and v >= 0 and v <= 100 and v or Slot.WELL_ART) / 100
-end
-
-function Slot.SetWellArt(percent)
-	percent = math.max(0, math.min(100, math.floor(percent + 0.5)))
-	if percent == math.floor(Slot.WellArt() * 100 + 0.5) then return end
-	Shy.core.db.wellArt = percent ~= Slot.WELL_ART and percent or nil
-	if Shy.Theme.Later("SHY_SLOT_WELL", percent) then return end   -- (colored by SHY_THEME at the batch's end)
-	for slot in pairs(slots) do
-		if not Sealed(slot) then pcall(Colors, slot) end
+	local function FollowSlot(texture)
+		local f = following[texture]
+		if f then pcall(LayFollower, texture, f) end
 	end
-	Shy:Fire("SHY_SLOT_WELL", percent)
-end
-
-function Slot.SetStyle(key)
-	if key ~= "auto" and not STYLE_BY_KEY[key] then return end
-	if key == Slot.Style() then return end
-	Shy.core.db.slotStyle = key ~= "auto" and key or nil
-	if Shy.Theme.Later("SHY_SLOT_STYLE", key) then return end   -- (dressed by SHY_THEME at the batch's end)
-	Redress()
-	Shy:Fire("SHY_SLOT_STYLE", key)
-end
-
--- The well under every icon: "auto" (the look's own), "plain", or a key of Slot.GROUNDS (the game's among them).
-function Slot.SetGround(key)
-	if key ~= "auto" and key ~= "plain" and not GROUNDS[key] then return end
-	if key == Slot.Ground() then return end
-	Shy.core.db.slotGround = key ~= "auto" and key or nil
-	if Shy.Theme.Later("SHY_SLOT_STYLE", key) then return end
-	Redress()
-	Shy:Fire("SHY_SLOT_STYLE", key)
-end
-
--- The saved finish and well are only known once the core's settings have loaded.
-Shy:On("SHY_ADDON_LOADED", function(addon)
-	if addon ~= Shy.core then return end
-	-- (Icons came in three shapes once. The one picked goes, once, on every profile.)
-	addon:Once("slotSquare", function(db) db.slot = nil end)
-	Redress()
-end)
--- The accent: colors again. The look, its options, the finish or the well: every slot dressed again (its frame or its
--- well another piece). One out of sight is done as it shows; one in sight in turns (Shy.Turns); a dress it still owes
--- outlasts a later accent's colors.
-Shy:On("SHY_THEME", function()
-	local look, stamp, style, ground = Look(), Shy.Theme.LookStamp(), Slot.Style(), Slot.Ground()
-	local again = look ~= wore[1] or stamp ~= wore[2] or style ~= wore[3] or ground ~= wore[4]
-	wore[1], wore[2], wore[3], wore[4] = look, stamp, style, ground
-	local job, rank = again and Owed or Recolor, Shy.Turns.RANK.piece
-	for slot in pairs(slots) do
-		if again then slot.owesDress = true end
-		Shy.Turns.Seen(slot.owner, job, slot, rank)
+	local function ShadeSlot(cooldown)
+		local f = shaded[cooldown]
+		if f then pcall(Shade, cooldown, f) end
 	end
-	if again then
+	local function Sealed(slot, dress)
+		if not Shy.Sealed(slot.owner) then return false end
+		if dress then slot.owesDress = true end
+		Shy.WhenSeen(slot.owner, slot, Owed)
+		return true
+	end
+	local function Redress()
+		wore[1], wore[2], wore[3], wore[4] = Look(), Shy.Theme.LookStamp(), Slot.Style(), Slot.Ground()
+		for slot in pairs(slots) do
+			if not Sealed(slot, true) then pcall(Dress, slot) end
+		end
 		for texture, f in pairs(following) do pcall(LayFollower, texture, f) end
 		for cooldown, f in pairs(shaded) do pcall(Shade, cooldown, f) end
 	end
-end)
+
+	-- How opaque the wells are, 0 to 1 (core.db.wellArt, a percent: the Icon wells setting): its art whole at 100, what
+	-- is behind showing through it lower.
+	Slot.WELL_ART = 100
+	function Slot.WellArt()
+		local db = Shy.core.db
+		local v = db and db.wellArt
+		return (type(v) == "number" and v >= 0 and v <= 100 and v or Slot.WELL_ART) / 100
+	end
+
+	function Slot.SetWellArt(percent)
+		percent = math.max(0, math.min(100, math.floor(percent + 0.5)))
+		if percent == math.floor(Slot.WellArt() * 100 + 0.5) then return end
+		Shy.core.db.wellArt = percent ~= Slot.WELL_ART and percent or nil
+		if Shy.Theme.Later("SHY_SLOT_WELL", percent) then return end   -- (colored by SHY_THEME at the batch's end)
+		for slot in pairs(slots) do
+			if not Sealed(slot) then pcall(Colors, slot) end
+		end
+		Shy:Fire("SHY_SLOT_WELL", percent)
+	end
+
+	function Slot.SetStyle(key)
+		if key ~= "auto" and not STYLE_BY_KEY[key] then return end
+		if key == Slot.Style() then return end
+		Shy.core.db.slotStyle = key ~= "auto" and key or nil
+		if Shy.Theme.Later("SHY_SLOT_STYLE", key) then return end   -- (dressed by SHY_THEME at the batch's end)
+		Redress()
+		Shy:Fire("SHY_SLOT_STYLE", key)
+	end
+
+	-- The well under every icon: "auto" (the look's own), "plain", or a key of Slot.GROUNDS (the game's among them).
+	function Slot.SetGround(key)
+		if key ~= "auto" and key ~= "plain" and not GROUNDS[key] then return end
+		if key == Slot.Ground() then return end
+		Shy.core.db.slotGround = key ~= "auto" and key or nil
+		if Shy.Theme.Later("SHY_SLOT_STYLE", key) then return end
+		Redress()
+		Shy:Fire("SHY_SLOT_STYLE", key)
+	end
+
+	-- The saved finish and well are only known once the core's settings have loaded.
+	Shy:On("SHY_ADDON_LOADED", function(addon)
+		if addon ~= Shy.core then return end
+		-- (Icons came in three shapes once. The one picked goes, once, on every profile.)
+		addon:Once("slotSquare", function(db) db.slot = nil end)
+		Redress()
+	end)
+	-- The accent: colors again. The look, its options, the finish or the well: every slot dressed again (its frame or its
+	-- well another piece). One out of sight waits on its nearest hidden ancestor (one wait per hidden window, not one per
+	-- slot); one in sight runs in turns (Shy.Turns); a dress it still owes outlasts a later accent's colors.
+	local slotUnseen = setmetatable({}, { __mode = "k" })   -- hidden ancestor -> weak-value list of waiting slots
+	local slotWait = setmetatable({}, { __mode = "kv" })    -- slot -> hidden ancestor it currently waits on
+	local slotCant = setmetatable({}, { __mode = "k" })     -- unhookable/protected hidden frame -> true
+	local slotLists = {}
+	local LIST_MT = { __mode = "v" }
+	local shutCache = setmetatable({}, { __mode = "k" })
+
+	local function HiddenAncestor(frame, hidden)
+		if not frame then return nil end
+		local cached = shutCache[frame]
+		if cached ~= nil then return cached or nil end
+		local f = frame
+		local found = nil
+		while f do
+			local shown
+			if hidden then
+				local ok, s = pcall(f.IsShown, f)
+				if not ok then break end
+				shown = s
+			else
+				shown = f:IsShown()
+			end
+			if issecretvalue(shown) then break end
+			if not shown then
+				found = f
+				break
+			end
+			if hidden then
+				local ok, up = pcall(f.GetParent, f)
+				if not ok then break end
+				f = up
+			else
+				f = f:GetParent()
+			end
+		end
+		shutCache[frame] = found or false
+		return found
+	end
+
+	local function SlotSeenOn(shut)
+		local list = slotUnseen[shut]
+		if not list then return end
+		slotUnseen[shut] = nil
+		for i = 1, #list do
+			local slot = list[i]
+			list[i] = nil
+			if slot and slotWait[slot] == shut then
+				slotWait[slot] = nil
+				if slot.owesDress or slot.owesColor then
+					if not Shy.WhenSeen(slot.owner, slot, Owed) then Owed(slot) end
+				end
+			end
+		end
+		if #slotLists < 32 then slotLists[#slotLists + 1] = list end
+	end
+
+	local function ParkSlot(slot, hidden)
+		local was = slotWait[slot]
+		if was then
+			local ok, shown = true, nil
+			if hidden then ok, shown = pcall(was.IsShown, was) else shown = was:IsShown() end
+			if ok and not issecretvalue(shown) and not shown then return true end
+			slotWait[slot] = nil
+		end
+		local owner = slot.owner
+		if not owner then return false end
+		local shown
+		if hidden then
+			local ok, s = pcall(owner.IsShown, owner)
+			if not ok then return Shy.WhenSeen(owner, slot, Owed) end
+			shown = s
+		else
+			shown = owner:IsShown()
+		end
+		if issecretvalue(shown) then return false end
+		local shut
+		if not shown then
+			shut = owner
+		else
+			local vis
+			if hidden then
+				local ok, v = pcall(owner.IsVisible, owner)
+				if not ok then return Shy.WhenSeen(owner, slot, Owed) end
+				vis = v
+			else
+				vis = owner:IsVisible()
+			end
+			if issecretvalue(vis) or vis then return false end
+			local parent
+			if hidden then
+				local ok, up = pcall(owner.GetParent, owner)
+				if ok then parent = up end
+			else
+				parent = owner:GetParent()
+			end
+			shut = HiddenAncestor(parent, hidden) or owner
+		end
+		local list = slotUnseen[shut]
+		if not list then
+			if slotCant[shut] then return false end
+			if not Shy.WhenSeen(shut, shut, SlotSeenOn) then
+				slotCant[shut] = true
+				return false
+			end
+			local n = #slotLists
+			if n > 0 then
+				list = slotLists[n]
+				slotLists[n] = nil
+			else
+				list = setmetatable({}, LIST_MT)
+			end
+			slotUnseen[shut] = list
+		end
+		list[#list + 1] = slot
+		slotWait[slot] = shut
+		return true
+	end
+
+	Shy:On("SHY_THEME", function()
+		local look, stamp, style, ground = Look(), Shy.Theme.LookStamp(), Slot.Style(), Slot.Ground()
+		local again = look ~= wore[1] or stamp ~= wore[2] or style ~= wore[3] or ground ~= wore[4]
+		wore[1], wore[2], wore[3], wore[4] = look, stamp, style, ground
+		local rank = Shy.Turns.RANK.piece
+		local hidden = C_Secrets.ShouldAurasBeSecret()
+		wipe(shutCache)
+		for slot in pairs(slots) do
+			if again then slot.owesDress = true else slot.owesColor = true end
+			if ParkSlot(slot, hidden) then
+				Shy.Turns.Drop(Owed, slot)
+			else
+				Shy.Turns.Do(Owed, slot, rank)
+			end
+		end
+		if again then
+			for texture in pairs(following) do Shy.Turns.Seen(texture, FollowSlot, texture, rank) end
+			for cooldown in pairs(shaded) do Shy.Turns.Seen(cooldown, ShadeSlot, cooldown, rank) end
+		end
+	end)
+end
 
 -- Our own art on Blizzard's frames
 
@@ -2723,12 +2864,26 @@ end
 local looked = setmetatable({}, { __mode = "k" })
 local themed = 0   -- SHY_THEMEs so far: a plate painted since the last one is in its colors
 local function Unpainted(set)
+	Shy.Turns.Drop(Unpainted, set)
+	if set.look then set.look.owed = nil end
 	if set.paintedAt ~= themed and set.fill:IsShown() then set.redress() end
 end
-Shy:On("SHY_THEME", function() themed = themed + 1 end)   -- (first: a plate any listener paints is counted painted)
-Shy:After("SHY_THEME", function()
+local function PlateDue(h)
+	local set = h.plateSet
+	if set then Unpainted(set) end
+end
+Shy:On("SHY_THEME", function()
+	themed = themed + 1
 	for set in pairs(looked) do
-		if set.paintedAt ~= themed and set.fill:IsShown() and not Shy.WhenSeen(set.fill, set, Unpainted) then set.redress() end
+		if set.look then set.look.owed = PlateDue end
+	end
+end)   -- (first: a plate any listener paints is counted painted)
+Shy:After("SHY_THEME", function()
+	local first = Shy.Turns.RANK.first
+	for set in pairs(looked) do
+		if set.paintedAt ~= themed and set.fill:IsShown() then
+			Shy.Turns.Seen(set.fill, Unpainted, set, first)
+		end
 	end
 end)
 
@@ -2887,9 +3042,9 @@ end
 -- its share of the button's height and its darkness at the foot.
 Skin.WORDS = {
 	key = { share = 0.3, px = 12, least = UI.TYPE.small, most = UI.TYPE.title, inset = 3 },
-	name = { share = 0.26, px = 11, least = UI.TYPE.small, most = UI.TYPE.label, fit = 8, smallest = UI.TYPE.micro,
-		inset = 2, gap = 2,
-		foot = 0.42, footAlpha = 0.6 },
+	name = { share = 0.26, px = 11, least = UI.TYPE.note, most = UI.TYPE.body, fit = 10, smallest = UI.TYPE.small,
+		inset = 2, gap = 3,
+		foot = 0.44, footAlpha = 0.65 },
 	numbers = { share = 0.42, px = 13, least = UI.TYPE.small, most = UI.TYPE.page },
 }
 
@@ -3135,9 +3290,16 @@ function Kit:NameLabel(owner, text, count, said)
 	for s = size, least, -1 do
 		if Fits(label, short, s, room) then return label end
 	end
-	-- (A letter at a time from the end.)
+	-- (A letter at a time from the end, trimming trailing punctuation or spaces left by the cut.)
 	local letters = UI.Letters(short)
-	while letters > 1 and not Fits(label, UI.Cut(short, 1, letters), least, room) do letters = letters - 1 end
+	local cut = UI.Cut(short, 1, letters)
+	while letters > 1 and not Fits(label, cut, least, room) do
+		letters = letters - 1
+		cut = UI.Cut(short, 1, letters)
+	end
+	if letters == 1 then Fits(label, cut, least, room) end
+	local clean = cut:gsub("[%s%-%.:]+$", "")
+	if clean ~= "" and clean ~= cut then label:SetText(clean) end
 	return label
 end
 
@@ -3773,6 +3935,7 @@ function Plating.Build()
 			back:SetAllPoints(s.strip)
 		end
 		-- (Its fill painted again from what it was last asked: Kin.Refill, a shade showing or going.)
+		s.look.plateSet = s
 		s.look.fillPaint = function() return Plating.Fill(s) end
 		s.look.repaint = function() Plating.Repaint(s) end
 	end
@@ -3789,6 +3952,7 @@ function Kit:Plate(owner, opts)
 	-- hud: fill at the Background; edge, strip and gloss solid (Theme.lua).
 	local hud = opts.hud and true or false
 	set.paintedAt = themed
+	if set.look then set.look.owed = nil end
 	-- With a look, the fill takes the look's ground (UI.LookFillAlpha: solved against its shade while that shows), the
 	-- strip and gloss its opacity, each dressed again when it changes. An inner piece on screen (the damage meter's
 	-- head) takes its housing's, the theme's look, as every header does.

@@ -107,6 +107,7 @@ function Paging.Attach(bar)
 	local slot = ns.Slots.Get(bar.id)
 	frame:SetAttribute("shy-home", slot.page)
 	frame:SetAttribute("shy-stride", NUM_ACTIONBAR_BUTTONS)
+	frame:SetAttribute("state-special", 0)
 	for i, cell in ipairs(bar.cells) do frame:SetFrameRef("button" .. i, cell.button) end
 	frame:SetAttribute("_onstate-page", TURN)
 	frame:SetAttribute("_onstate-special", TURN)
@@ -117,10 +118,11 @@ end
 local given = {}
 
 local function Clicks(bar, on)
+	local flag = on and true or nil
+	local unit = on and K.self or nil
 	for _, cell in ipairs(bar.cells) do
 		local button = cell.button
-		if button:GetAttribute("shy-self") ~= on then button:SetAttribute("shy-self", on) end
-		local unit = on and K.self or nil
+		if button:GetAttribute("shy-self") ~= flag then button:SetAttribute("shy-self", flag) end
 		if button:GetAttribute("*unit-self") ~= unit then button:SetAttribute("*unit-self", unit) end
 	end
 end
@@ -138,8 +140,10 @@ function Paging.Apply(bar)
 		given[bar] = was
 	end
 	if was.rule == rule and was.follows == follows and was.mine == mine and was.made then return end
+	local first = not was.made
 	was.made = true
-	if was.rule ~= rule then
+	local ruleChanged = was.rule ~= rule
+	if ruleChanged then
 		was.rule = rule
 		if rule then
 			RegisterStateDriver(frame, "page", rule)
@@ -148,8 +152,12 @@ function Paging.Apply(bar)
 			frame:SetAttribute("state-page", nil)
 		end
 	end
+	local mineChanged = was.mine ~= mine
 	was.follows, was.mine = follows, mine
-	frame:SetAttribute("shy-override", follows)
-	Clicks(bar, mine)
-	SecureHandlerExecute(frame, TURN)
+	if frame:GetAttribute("shy-override") ~= (follows or nil) then frame:SetAttribute("shy-override", follows or nil) end
+	if mineChanged or (not first) then
+		if mine or not first then Clicks(bar, mine) end
+	end
+	-- On first apply, buttons already hold their home page slots; only run TURN if paging or override is active.
+	if not first or rule ~= nil or follows then SecureHandlerExecute(frame, TURN) end
 end

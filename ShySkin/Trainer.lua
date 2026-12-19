@@ -564,7 +564,7 @@ local function Build()
 	end
 	stage.line = 2
 	-- The gamepad's keys: X trains everything you can afford; Y is the game's own (your spellbook), said here.
-	local function Train() return own.train:IsVisible() and own.train:IsEnabled() and not run and own.train or nil end
+	local function Train() return own.train:IsVisible() and not own.train.dimmed and own.train:IsEnabled() and not run and own.train or nil end
 	Shop.Pad(box, {
 		A = { text = function(at)
 			if at == own.learn then return WORDS.learn end

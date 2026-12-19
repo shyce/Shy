@@ -429,7 +429,8 @@ local function Walk(house)
 	Rest(house.glyphs, glyphs)
 	house.over, house.overAt = over, at
 	LightRow(house, over)
-	if mark then Across(house, house.tick, mark, R.edge + house.rail:GetWidth() / 2) else house.tick:Hide() end
+	-- (The rail's width as it was set, not read back: in a unit's menu what the housing reads of its place is secret.)
+	if mark then Across(house, house.tick, mark, R.edge + (house.railWidth or R.rail) / 2) else house.tick:Hide() end
 end
 
 -- Whether the mouse may be on the housing: off it, no row is looked at. Where its place can't be read, it may be.
@@ -573,7 +574,8 @@ local function House(menu)
 	local level = Known(menu:GetFrameLevel())
 	if level then house:SetFrameLevel(level) end
 	-- The rail as wide as the rows were laid out for (wider when they wear glyphs).
-	house.rail:SetWidth(Icons(menu) and R.railIcons or R.rail)
+	house.railWidth = Icons(menu) and R.railIcons or R.rail
+	house.rail:SetWidth(house.railWidth)
 	local light = Theme.light
 	house.tick:SetVertexColor(light[1], light[2], light[3])
 	-- Rules and glyphs placed again (the rows, the rail or the palette may have changed).
@@ -639,7 +641,7 @@ M = ns.Module({
 			local house = houses[menu]
 			if house then Shut(house) end
 		end, M)
-		Shy.Hover.OnCursor(Moved)
+		Shy.Hover.OnCursor(Moved, function() return next(open) ~= nil end)
 		-- The game's gamepad navigation moving onto a row lights it as the mouse does (its highlight shows there).
 		if SmartNavigation and SmartNavigation.RegisterCallback then
 			SmartNavigation:RegisterCallback("SelectedButtonUpdated", Moved, M)

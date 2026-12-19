@@ -72,9 +72,9 @@ local plan         -- the plan the plate was last drawn from
 local flapPlan     -- the plan the flap was last drawn from (a home of the bars' own outlives the plate)
 local tilesAt, gemsAt, buffsAt, stancesAt   -- the rows' rects as last measured
 local buffsSoon
-local pulsing = {}    -- essential items whose cooldown's end is followed
+local pulsing = setmetatable({}, { __mode = "k" })   -- essential item -> last known isOnActualCooldown state
 local docksWas     -- last value of "blades dock in the top edge"
-local dressWas     -- the layout, scale and bars' side last applied
+local dressScale, dressSide     -- the scale and bars' side last applied
 local casting      -- the cockpit holds the cast bar
 local castWas      -- the cast bar's own size, to restore: { width, height }
 local castSaid     -- signature last fired for the cast bar
@@ -82,7 +82,7 @@ local wing, slider -- the floor of the plate's grown part, and the frame that sl
 local wingWant, wingNow, wingSpan = 0, 0, 0   -- the bay's width while it is out, slid out so far, and the last width
 local wingRider    -- frame faded in as the wing slides out
 local wingOut = false   -- the Shift strip is up: the plate reaches over its bay
-local bayWas       -- the bay the strip was last told of
+local bayWas, bayGen = {}, 0   -- last Shift strip bay geometry fired (side, left, bottom, width, height, cell, rows)
 local rowsWas      -- how much stood in the gems' row and the foot row's groups when the plate was last drawn
 -- The plate glides to a new shape (a fight begins and the cooldowns come, one is learned, a row grows): it is
 -- drawn at `drawn`, on its way to K.rect, which stays the plate as planned. The cast bar's row opens
@@ -97,10 +97,13 @@ local later        -- the layout shows the essential cooldowns only in combat
 local fighting = false
 local apart = false   -- the vessel is taken apart (Pieces.lua): the plate stays up whatever stands in it
 
+local rowsByKey
 local function Rows()
-	local rows = {}
-	for _, def in ipairs(ns.Layout.ROWS) do rows[def.key] = def end
-	return rows
+	if not rowsByKey then
+		rowsByKey = {}
+		for _, def in ipairs(ns.Layout.ROWS) do rowsByKey[def.key] = def end
+	end
+	return rowsByKey
 end
 
 local function Present(c)
@@ -320,7 +323,7 @@ local function Tell(changed)
 	local hand = p and p.hand and p.hand.bars
 	local now = told.now or {}
 	now[1], now[2], now[3], now[4] = r ~= nil, r and r[1] or 0, r and r[2] or 0, r and r[3] or 0
-	now[5], now[6], now[7], now[8] = r and r[4] or 0, bayWas or false, castSaid or false, dressWas or false
+	now[5], now[6], now[7], now[8] = r and r[4] or 0, bayGen, castSaid or false, dressWas or false
 	now[9], now[10], now[11] = p and p.casting or false, p and p.swinging or false, hand and #hand or 0
 	local was = told.was
 	if was then
@@ -351,7 +354,9 @@ end
 -- keep: the flap stays as it is (a home of the bars' own: Apart redraws it); else it goes with the plate.
 local function Down(keep)
 	local had = K.rect ~= nil
-	K.rect, plan, bayWas, drawn, glide, rowsWas, shapedTo = nil, nil, nil, nil, nil, nil, nil
+	K.rect, plan, drawn, glide, rowsWas, shapedTo = nil, nil, nil, nil, nil, nil
+	wipe(bayWas)
+	bayGen = 0
 	glider:Hide()
 	box:Hide()
 	box.shyCast:Hide()
@@ -727,28 +732,31 @@ function Flap(c, quiet)
 	return true
 end
 
--- The look is the theme's and ShyCore dresses the housings; what was drawn is only signed, so a change
--- of size or the bars' side is told of (Draw).
+-- The look is the theme's and ShyCore dresses the housings; track scale and bars' side so changes notify listeners.
 local function Dress(c)
-	local sign = table.concat({ c.scale or 1, c.barsSide or "" }, " ")
-	if dressWas ~= sign then
-		dressWas = sign
+	local scale, side = c.scale or 1, c.barsSide or ""
+	if dressScale ~= scale or dressSide ~= side then
+		dressScale, dressSide = scale, side
 		return true
 	end
 	return false
 end
 
--- The look's light (in the top edge, or round the slab) rests out of a fight and brightens in one.
+-- The look's light rests out of combat and brightens in combat.
+local function SetFrameLight(f, strength, quiet)
+	local h = f and f.shyLook
+	if not h then return end
+	if h.light then
+		if quiet then h.light:SetAlpha(strength) else Drift(h.light, strength) end
+	end
+	if h.halo then
+		if quiet then h.halo:SetAlpha(strength) else Drift(h.halo, strength) end
+	end
+end
 local function LightStrength(quiet)
 	local strength = fighting and FIGHT or REST
-	for _, f in ipairs({ box, flap }) do
-		local h = f.shyLook
-		if h then
-			for _, light in ipairs({ h.light, h.halo }) do
-				if quiet then light:SetAlpha(strength) else Drift(light, strength) end
-			end
-		end
-	end
+	SetFrameLight(box, strength, quiet)
+	SetFrameLight(flap, strength, quiet)
 end
 
 -- A row's light, for a moment. Gold: an essential cooldown ended (the gems'), unless an alert of yours lights
@@ -778,28 +786,28 @@ function K.Pulse(slot, color)
 	lit.fade:Play()
 end
 
--- An essential item's cooldown ends (not a global one): the gems' row lights.
-local function Pulsed(item)
-	if issecretvalue(item) or pulsing[item] then return end
-	local cooldown = item.Cooldown
-	if type(cooldown) ~= "table" or not cooldown.HookScript then return end
-	pulsing[item] = true
-	cooldown:HookScript("OnCooldownDone", function()
-		-- (An alert of yours lights the very icon: one light for one cooldown.)
+-- Detect when an essential item finishes a real cooldown without attaching script handlers to Blizzard frames.
+local function CheckItemCooldown(item, notify)
+	if issecretvalue(item) then return end
+	local real = item.isOnActualCooldown
+	if issecretvalue(real) then return end
+	local on = real and true or false
+	local was = pulsing[item]
+	pulsing[item] = on
+	if notify and was == true and not on and gemsAt then
 		local alerts = Shy.Alerts
 		if alerts and alerts.Lights and alerts.Lights(item) then return end
-		local real = item.isOnActualCooldown
-		if not issecretvalue(real) and real and gemsAt then K.Pulse(gems) end
-	end)
+		K.Pulse(gems)
+	end
 end
 
-local function PulseEssential()
+local function PulseEssential(notify)
 	local essential = EssentialCooldownViewer
 	if not essential then return end
 	if essential.itemFramePool and essential.itemFramePool.EnumerateActive then
-		for item in essential.itemFramePool:EnumerateActive() do Pulsed(item) end
+		for item in essential.itemFramePool:EnumerateActive() do CheckItemCooldown(item, notify) end
 	elseif essential.items then
-		for _, item in ipairs(essential.items) do Pulsed(item) end
+		for _, item in ipairs(essential.items) do CheckItemCooldown(item, notify) end
 	end
 end
 
@@ -979,11 +987,15 @@ local function Draw(c, quiet)
 		Shape(shape, quiet or not box:IsShown() or (empty and not lone), span)
 	end
 	Fade(box, not empty or lone, quiet)
-	-- The Shift strip's bay goes by the plate: it is told when the bay changes, and the plate reaches as far.
+	-- The Shift strip's bay goes by the plate: notify only when its geometry changed.
 	local bay = c.strip
-	local bayNow = table.concat({ bay.side, bay.left, bay.bottom, bay.width, bay.height, bay.cell, bay.rows }, " ")
-	local bayChanged = bayNow ~= bayWas
-	bayWas = bayNow
+	local bayChanged = bayWas[1] ~= bay.side or bayWas[2] ~= bay.left or bayWas[3] ~= bay.bottom
+		or bayWas[4] ~= bay.width or bayWas[5] ~= bay.height or bayWas[6] ~= bay.cell or bayWas[7] ~= bay.rows
+	if bayChanged then
+		bayGen = bayGen + 1
+		bayWas[1], bayWas[2], bayWas[3], bayWas[4], bayWas[5], bayWas[6], bayWas[7] =
+			bay.side, bay.left, bay.bottom, bay.width, bay.height, bay.cell, bay.rows
+	end
 	Reach()
 	local cast = Cast(c)
 	if cast or handed or ((changed or dressed or bayChanged) and not quiet) then Tell(true) end
@@ -1091,16 +1103,20 @@ function K.SetApart(on)
 	K.Measure()
 end
 
+local vesselWas = {}
 function K.Apply()
-	for _, f in ipairs({ box, flap }) do
-		if not K.undressed[f] then UI.SetFill(f, ns.CockpitGraphite) end
-	end
+	if box and not K.undressed[box] then UI.SetFill(box, ns.CockpitGraphite) end
+	if flap and not K.undressed[flap] then UI.SetFill(flap, ns.CockpitGraphite) end
 	-- Docking or undocking the blades moves the tracked buffs to the other edge; another size or side for
 	-- the bars moves every piece.
 	local docks = T.db.arrange and T.db.blades
-	local vessel = table.concat({ T.db.cockpitScale or 1, T.db.barsSide or "", T.db.swing and 1 or 0, T.db.joined and 1 or 0 }, " ")
-	local changed = (docksWas ~= nil and docksWas ~= docks) or (K.vessel ~= nil and K.vessel ~= vessel)
-	docksWas, K.vessel = docks, vessel
+	local scale, side = T.db.cockpitScale or 1, T.db.barsSide or ""
+	local swingOn, joinedOn = T.db.swing and true or false, T.db.joined and true or false
+	local vesselChanged = vesselWas.set and (vesselWas.scale ~= scale or vesselWas.side ~= side
+		or vesselWas.swing ~= swingOn or vesselWas.joined ~= joinedOn)
+	local changed = (docksWas ~= nil and docksWas ~= docks) or vesselChanged
+	docksWas = docks
+	vesselWas.set, vesselWas.scale, vesselWas.side, vesselWas.swing, vesselWas.joined = true, scale, side, swingOn, joinedOn
 	if changed then
 		-- Every seat moves: the pieces are seated at once (Move.Sync measures the cockpit after), not a frame on.
 		ns.Move.Sync()
@@ -1272,18 +1288,14 @@ function K.Start()
 
 	driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
+	driver:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 	Shy.Entered(driver)
 	driver:RegisterUnitEvent("UNIT_AURA", "player")   -- every nameplate and raid member would wake it otherwise
-	-- The frames a fight can show or hide by their own settings (Layout.FightShows): the vessel's rows and the
-	-- totems, but for those whose showing and hiding is followed already (hooked below: the essential and utility
-	-- cooldowns, the display, the cast bar).
-	local HOOKED = { EssentialCooldownViewer = true, UtilityCooldownViewer = true, PersonalResourceDisplayFrame = true,
-		PlayerCastingBarFrame = true }
+	-- All vessel rows and totems that combat visibility settings can show or hide.
 	local rowFrames = { "MultiCastActionBarFrame" }
 	for _, def in ipairs(ns.Layout.ROWS) do
-		for _, name in ipairs({ def.frame, def.stead }) do
-			if not HOOKED[name] then rowFrames[#rowFrames + 1] = name end
-		end
+		if def.frame then rowFrames[#rowFrames + 1] = def.frame end
+		if def.stead then rowFrames[#rowFrames + 1] = def.stead end
 	end
 	-- Move.Sync measures the plate from the plan it seats the pieces by: a sync due next frame is the plate's
 	-- measure too, and the plate isn't planned twice in a frame. With only a settle's sync to come, it is measured itself.
@@ -1292,7 +1304,10 @@ function K.Start()
 		K.Touch()
 	end
 	driver:SetScript("OnEvent", function(_, event)
-		if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+		if event == "SPELL_UPDATE_COOLDOWN" then
+			PulseEssential(true)
+			return
+		elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
 			fighting = event == "PLAYER_REGEN_DISABLED"
 			LightStrength()
 			-- The plate is drawn again only where the fight's edge changes it: a row shown in fights only, or
@@ -1324,30 +1339,33 @@ function K.Start()
 	local function SoonChanged()
 		C_Timer.After(0, Changed)
 	end
-	for _, viewer in ipairs({ EssentialCooldownViewer, UtilityCooldownViewer }) do
+	-- Never attach HookScript/SetScript to Blizzard CooldownViewer, PersonalResourceDisplay, or CastingBar frames:
+	-- Blizzard calls Frame:SetShown(secretBool) in combat and the engine blocks it if addon script handlers exist.
+	-- Use safe method post-hooks (hooksecurefunc) and unit/game events instead.
+	local function SafeHook(frame, method, fn)
+		if frame and type(frame[method]) == "function" then hooksecurefunc(frame, method, fn) end
+	end
+	for _, name in ipairs({ "EssentialCooldownViewer", "UtilityCooldownViewer" }) do
+		local viewer = rawget(_G, name)
 		if viewer then
-			-- (Above the bars, which are MEDIUM: on a gamepad's wide bars the viewer sat behind them. Not in a fight.)
+			-- Keep cooldown viewers above action bars (MEDIUM) out of combat.
 			local function Lift()
 				if InCombatLockdown() then return end
 				if viewer:GetFrameStrata() ~= "MEDIUM" then viewer:SetFrameStrata("MEDIUM") end
 				if viewer:GetFrameLevel() < 200 then viewer:SetFrameLevel(200) end
 			end
+			local function ViewerShown()
+				Lift()
+				SoonChanged()
+			end
 			Lift()
-			viewer:HookScript("OnShow", Lift)
-			viewer:HookScript("OnShow", SoonChanged)
-			viewer:HookScript("OnHide", SoonChanged)
+			SafeHook(viewer, "Show", ViewerShown)
+			SafeHook(viewer, "Hide", SoonChanged)
+			SafeHook(viewer, "SetShown", ViewerShown)
 		end
 	end
-	PulseEssential()
-	local display = PersonalResourceDisplayFrame
-	if display then
-		-- (Your health and power coming or going moves the rows under them: the pieces are seated again too.)
-		display:HookScript("OnShow", Changed)
-		display:HookScript("OnHide", Changed)
-		PollDisplay()   -- as it stands now: only a change from this is acted on
-	end
-	-- Looked at while something that moves them is told (an aura on you or your target, a new target, your power or
-	-- form, a fight's edge, the display or the viewer shown, hidden or sized), then the look rests.
+	PulseEssential(false)
+	-- Poll display and tracked bars briefly after relevant events or safe method calls, then rest.
 	local looker = CreateFrame("Frame", nil, UIParent)
 	local look = Shy.Driver(looker, "ShyDock cockpit: the display and the tracked bars looked at", PollDisplay)
 	local function Look() look:Wake(LOOK.seconds) end
@@ -1357,40 +1375,78 @@ function K.Start()
 	looker:SetScript("OnEvent", Look)
 	EventRegistry:RegisterCallback("CooldownViewerSettings.OnDataChanged", Look, LOOK)
 	EventRegistry:RegisterCallback("EditMode.Exit", Look, LOOK)
-	local watched = { display or false, display and display.AlternatePowerBar or false,
-		display and display.ClassFrameContainer or false, BuffBarCooldownViewer or false }
-	for _, frame in ipairs(watched) do
-		if frame and frame.HookScript then
-			frame:HookScript("OnShow", Look)
-			frame:HookScript("OnHide", Look)
-			frame:HookScript("OnSizeChanged", Look)
+	local display = PersonalResourceDisplayFrame
+	if display then
+		local function DisplayChanged()
+			Changed()
+			Look()
 		end
+		SafeHook(display, "Show", DisplayChanged)
+		SafeHook(display, "Hide", DisplayChanged)
+		SafeHook(display, "SetShown", DisplayChanged)
+		SafeHook(display, "UpdateFrameHeight", Look)
+		SafeHook(display, "UpdateAdditionalBarAnchors", Look)
+		SafeHook(display.AlternatePowerBar, "Show", Look)
+		SafeHook(display.AlternatePowerBar, "Hide", Look)
+		SafeHook(display.AlternatePowerBar, "SetShown", Look)
+		SafeHook(display.ClassFrameContainer, "Show", Look)
+		SafeHook(display.ClassFrameContainer, "Hide", Look)
+		SafeHook(display.ClassFrameContainer, "SetShown", Look)
+		PollDisplay()   -- baseline: only subsequent changes trigger Redisplay
+	end
+	if BuffBarCooldownViewer then
+		SafeHook(BuffBarCooldownViewer, "Show", Look)
+		SafeHook(BuffBarCooldownViewer, "Hide", Look)
+		SafeHook(BuffBarCooldownViewer, "SetShown", Look)
+		SafeHook(BuffBarCooldownViewer, "RefreshLayout", Look)
 	end
 	-- SetLook resets the cast bar's size: remember the new original, then size it again. A cast beginning
-	-- opens the bar's row in the plate at once (the plate grows down round it, quickly); the cast over (the
-	-- bar fading, PlayFadeAnim, or hidden) closes it after a moment's hold, unless another cast has begun.
+	-- opens the bar's row in the plate at once; the cast ending closes it after a brief hold.
 	local bar = PlayerCastingBarFrame
 	if bar then
-		-- The row opening or closing seats the foot row again (it rides the plate's foot): Changed, not Touch.
-		bar:HookScript("OnShow", function()
+		local function CastShown()
 			if casting then SizeCast(plan) end
 			castEnded = nil
 			Changed()
-		end)
-		-- A cast's end (the fade, or a hide with no fade) starts the hold, and the close after it; while one
-		-- runs, the fade's hide does not start another. A hide after the row has closed is nothing: the row
-		-- must not open again, empty. A cast begun while the last bar still fades ends into a hold of its own.
+		end
 		local function Ended()
 			if not (plan and plan.casting) then return end
 			if castEnded and GetTime() - castEnded < CAST_HOLD then return end
 			castEnded = GetTime()
 			C_Timer.After(CAST_HOLD + 0.05, Changed)
 		end
-		bar:HookScript("OnHide", Ended)
-		if bar.PlayFadeAnim then hooksecurefunc(bar, "PlayFadeAnim", Ended) end
-		hooksecurefunc(bar, "SetLook", function(self)
+		local function CastSetShown(_, shown)
+			if issecretvalue(shown) then
+				Changed()
+			elseif shown then
+				CastShown()
+			else
+				Ended()
+			end
+		end
+		SafeHook(bar, "Show", CastShown)
+		SafeHook(bar, "Hide", Ended)
+		SafeHook(bar, "SetShown", CastSetShown)
+		SafeHook(bar, "PlayFadeAnim", Ended)
+		SafeHook(bar, "SetLook", function(self)
 			if castWas then castWas = { self:GetWidth(), self:GetHeight() } end
 			if casting then SizeCast(plan) end
+		end)
+		local castEvents = CreateFrame("Frame")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_START", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_STOP", "player")
+		castEvents:SetScript("OnEvent", function(_, event)
+			if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" or event == "UNIT_SPELLCAST_EMPOWER_START" then
+				CastShown()
+			else
+				Ended()
+			end
 		end)
 	end
 end

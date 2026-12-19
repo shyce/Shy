@@ -469,10 +469,10 @@ local function Fill(row, index, width)
 	row.mine:SetShown(taken or (live and not side))
 	if taken then
 		local ink = C.alert
-		row.mine:SetGradient("HORIZONTAL", CreateColor(ink[1], ink[2], ink[3], GOLD.from), CreateColor(ink[1], ink[2], ink[3], GOLD.to))
+		Shy.Gradient(row.mine, "HORIZONTAL", ink[1], ink[2], ink[3], GOLD.from, ink[1], ink[2], ink[3], GOLD.to)
 	elseif live and not side then
 		local ink = C.fill
-		row.mine:SetGradient("HORIZONTAL", CreateColor(ink[1], ink[2], ink[3], 0.28), CreateColor(ink[1], ink[2], ink[3], 0.05))
+		Shy.Gradient(row.mine, "HORIZONTAL", ink[1], ink[2], ink[3], 0.28, ink[1], ink[2], ink[3], 0.05)
 	end
 end
 

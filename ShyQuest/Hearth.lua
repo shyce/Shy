@@ -70,14 +70,16 @@ local function Ends(continent, north, west, toNorth, toWest)
 	return (continent * 65536 + floor(north + 0.5) + 32768) * 65536 + floor(west + 0.5) + 32768,
 		(floor(toNorth + 0.5) + 32768) * 65536 + floor(toWest + 0.5) + 32768
 end
+local NONE = {}
 local leadDue = false
+local function RunLeadReady()
+	leadDue = false
+	ns.RefreshErrands()
+end
 local function LeadReady()
 	if leadDue then return end
 	leadDue = true
-	C_Timer.After(0, function()
-		leadDue = false
-		ns.RefreshErrands()
-	end)
+	C_Timer.After(0, RunLeadReady)
 end
 -- urgent: for the stop that leads now (LeadSaving). Its walks get the ground's whole frame share and wake us as soon
 -- as they finish, never sleeping LOOSE seconds between hops.
@@ -128,7 +130,7 @@ local function Innkeeper()
 	if same and (not kept.best or kept.best.yards > INN * 3) then return kept.best end
 	local best
 	-- (One near: how far it is now is asked at every build, of the few round here and not of every inn there is.)
-	for _, npc in ipairs(same and kept.near or {}) do
+	for _, npc in ipairs(same and kept.near or NONE) do
 		local map, x, y, yards, dungeon = W.Nearest(npc.places)
 		if map and yards and not dungeon and (not best or yards < best.yards) then
 			best = { npc = npc, map = map, x = x, y = y, yards = yards, inside = W.Distance(map, x, y) <= INN }
@@ -195,14 +197,17 @@ end
 -- the game's name for home says here.
 local function Note(set)
 	local home, name = Home()
-	if home and not set then return end
-	if not name or name == "" or not W.Known() or not (set or Here(name)) then return end
+	if home and not set then return false end
+	if not name or name == "" or not W.Known() or not (set or Here(name)) then return false end
 	local inn = Innkeeper()
 	if inn and inn.inside then
 		ns.char.home = { name = name, map = inn.map, x = inn.x, y = inn.y }
+		return true
 	elseif set then
 		ns.char.home = { name = name, map = W.map, x = W.x, y = W.y }
+		return true
 	end
+	return false
 end
 
 -- Whether home is the inn the character stands in already: talking to its innkeeper again, to
@@ -243,6 +248,16 @@ Hearth.Cooling, Hearth.Minutes, Hearth.STONE = Cooling, Minutes, STONE   -- (NoP
 -- real way is at least that long, so a stone that beats it wins before the slow walks are known.
 -- Kept by where from and to, until R.Forget.
 local least = {}
+local leastScratch = { n = {}, w = {}, flies = {}, at = {}, rides = {}, best = {}, done = {} }
+local function LeastPlace(s, stop)
+	local idx = s.at[stop]
+	if not idx then
+		idx = #s.n + 1
+		s.n[idx], s.w[idx] = stop.north, stop.west
+		s.at[stop] = idx
+	end
+	return idx
+end
 local function Least(continent, north, west, toNorth, toWest)
 	if least.gen ~= R.forgotten then least = { gen = R.forgotten, from = {} } end
 	local from, to = Ends(continent, north, west, toNorth, toWest)
@@ -253,27 +268,22 @@ local function Least(continent, north, west, toNorth, toWest)
 	end
 	if row[to] then return row[to] end
 	local foot, air = Shy.Way.Pace(), Shy.Way.Flight.Speed()
-	-- (The places: where from, where to, then the flight points and each other ride's ends on this continent.
-	-- flies[i]: a flight point.)
-	local n, w, flies, at, rides = { north, toNorth }, { west, toWest }, {}, {}, {}
-	local function Place(stop)
-		if not at[stop] then
-			n[#n + 1], w[#w + 1] = stop.north, stop.west
-			at[stop] = #n
-		end
-		return at[stop]
-	end
+	local s = leastScratch
+	local n, w, flies, at, rides, best, done = wipe(s.n), wipe(s.w), wipe(s.flies), wipe(s.at), wipe(s.rides), wipe(s.best), wipe(s.done)
+	n[1], n[2], w[1], w[2] = north, toNorth, west, toWest
 	for _, stop in ipairs(Shy.Way.Stops()) do
-		if stop.by == "flight" and stop.world == continent then flies[Place(stop)] = true end
+		if stop.by == "flight" and stop.world == continent then flies[LeastPlace(s, stop)] = true end
 	end
+	local rn = 0
 	for _, ride in ipairs(Shy.Way.Rides()) do
 		if ride.by ~= "flight" and ride.from.world == continent and ride.to.world == continent then
-			rides[#rides + 1] = { Place(ride.from), Place(ride.to), ride.aboard or 0 }
+			rides[rn + 1], rides[rn + 2], rides[rn + 3] = LeastPlace(s, ride.from), LeastPlace(s, ride.to), ride.aboard or 0
+			rn = rn + 3
 		end
 	end
-	-- (The shortest from the start over that small graph.)
-	local count, best, done = #n, {}, {}
+	local count = #n
 	for i = 1, count do best[i] = W.Between(north, west, n[i], w[i]) / foot end
+	local airSpeed = math.max(air, foot)
 	for _ = 1, count do
 		local here
 		for i = 1, count do
@@ -281,15 +291,18 @@ local function Least(continent, north, west, toNorth, toWest)
 		end
 		if not here or here == 2 then break end
 		done[here] = true
+		local hereFlies = flies[here]
 		for i = 1, count do
 			if not done[i] then
-				local speed = flies[here] and flies[i] and math.max(air, foot) or foot
+				local speed = hereFlies and flies[i] and airSpeed or foot
 				local by = best[here] + W.Between(n[here], w[here], n[i], w[i]) / speed
 				if by < best[i] then best[i] = by end
 			end
 		end
-		for _, ride in ipairs(rides) do
-			if ride[1] == here and best[here] + ride[3] < best[ride[2]] then best[ride[2]] = best[here] + ride[3] end
+		for i = 1, rn, 3 do
+			if rides[i] == here and best[here] + rides[i + 2] < best[rides[i + 1]] then
+				best[rides[i + 1]] = best[here] + rides[i + 2]
+			end
 		end
 	end
 	row[to] = best[2]
@@ -320,14 +333,19 @@ end
 -- (Saving): while a journey of it is being worked out it is not, nor kept, and is asked again (leadOpen).
 local leadSaved = {}
 local leadOpen
--- The stop whose saving is still open with nothing known of it yet (its key), and since when: meanwhile the route
+-- The stop whose saving is still open with nothing known of it yet, and since when: meanwhile the route
 -- holds back that stop's way (Hearth.Weighing), so a flight never leads a moment before the stone does.
-local blind, blindKey, blindSince
+local blindHome, blindSpot, blindKeyHome, blindKeySpot, blindSince
+local function SpotKey(north, west)
+	return (math.floor(north + 0.5) + 32768) * 65536 + math.floor(west + 0.5) + 32768
+end
 local function LeadSaving(home, lead)
-	local key = home.name .. ":" .. lead.north .. ":" .. lead.west
+	local hName = home.name
+	local spot = SpotKey(lead.north, lead.west)
 	local away = W.Between(W.north, W.west, lead.north, lead.west)
 	if leadSaved.gen ~= R.forgotten then leadSaved = { gen = R.forgotten } end
-	local kept = leadSaved[key]
+	local byHome = leadSaved[hName]
+	local kept = byHome and byHome[spot]
 	-- (Walking nearer or farther moves what the stone saves by the seconds of the walk: it is worked out whole,
 	-- two journeys, again every REDO yards, and between them moved by the walk.)
 	-- (... at the character's pace: Shy.Way.Pace.)
@@ -335,10 +353,24 @@ local function LeadSaving(home, lead)
 	if kept and math.abs(away - kept.away) <= REDO then return moved, kept.known end
 	local saved, known, settled = Saving(home, W.north, W.west, lead.north, lead.west)
 	leadOpen = not settled or nil
-	blind = not known and not settled and not kept and key or nil
-	if blind and blindKey ~= key then blindKey, blindSince = key, GetTime() end
+	if not known and not settled and not kept then
+		blindHome, blindSpot = hName, spot
+		if blindKeyHome ~= hName or blindKeySpot ~= spot then
+			blindKeyHome, blindKeySpot, blindSince = hName, spot, GetTime()
+		end
+	else
+		blindHome, blindSpot = nil, nil
+	end
 	if settled then
-		leadSaved[key] = { saved = saved, away = away, known = known }
+		if not byHome then
+			byHome = {}
+			leadSaved[hName] = byHome
+		end
+		if kept then
+			kept.saved, kept.away, kept.known = saved, away, known
+		else
+			byHome[spot] = { saved = saved, away = away, known = known }
+		end
 	elseif kept then
 		-- (Worked out again while its journeys are still being worked out: what was known stands until they are.)
 		return moved, kept.known
@@ -368,7 +400,25 @@ end
 -- a place at a time until `upTo`, and on the worker's frames after that. Meanwhile the way as it read before stands,
 -- as it does while its uses are worked out: reading.)
 local way = {}
-local reading                -- the way being read again: { stamp, places, at, seconds, parts }
+local reading                -- the way being read again: { ..., places, at, seconds }
+local function SameInputs(a, guide, step, gStamp, lStamp, level, drops, stock, forgotten)
+	return a.guide == guide and a.step == step and a.gStamp == gStamp and a.lStamp == lStamp
+		and a.level == level and a.drops == drops and a.stock == stock and a.forgotten == forgotten
+end
+local function SamePlaces(old, places, seconds)
+	if not old or #old ~= #places then return false end
+	local floor = math.floor
+	for i = 1, #places do
+		local a, b = old[i], places[i]
+		if a.index ~= b.index or a.continent ~= b.continent
+			or floor(a.north + 0.5) ~= floor(b.north + 0.5)
+			or floor(a.west + 0.5) ~= floor(b.west + 0.5)
+			or floor((a.seconds or 0) + 0.5) ~= floor(seconds[i] + 0.5) then
+			return false
+		end
+	end
+	return true
+end
 -- True once it is read whole (then true again where it reads otherwise than before); false when the clock ran to
 -- `upTo` first, or over() said the build's turn is spent.
 local function Read(upTo, over)
@@ -381,46 +431,49 @@ local function Read(upTo, over)
 			seconds = seconds + (task.quest and R.Effort(task.quest, task.objective) or R.EffortOf(task.item, task.need))
 		end
 		r.seconds[r.at] = seconds
-		r.parts[#r.parts + 1] = ("%d,%d,%.0f,%.0f,%.0f"):format(place.index, place.continent, place.north, place.west, seconds)
 		r.at = r.at + 1
 		if r.at <= #places and (debugprofilestop() >= upTo or (over and over())) then return false end
 	end
 	reading = nil
-	for i, place in ipairs(places) do place.seconds = r.seconds[i] end
-	local key = table.concat(r.parts, ":")
-	if way.key == key then
-		way.stamp = r.stamp
+	if way.guide == r.guide and way.forgotten == r.forgotten and SamePlaces(way.places, places, r.seconds) then
+		way.step, way.gStamp, way.lStamp, way.level, way.drops, way.stock = r.step, r.gStamp, r.lStamp, r.level, r.drops, r.stock
 		return true
 	end
+	for i, place in ipairs(places) do place.seconds = r.seconds[i] end
 	-- What was worked out for the way as it read before stands while the new one is worked out (before): a
 	-- kill moves what each place takes, and the inn's row or the stone's must not go and come back meanwhile.
 	-- Not across a journey forgotten, another guide or another home.
 	local before = {}
-	if way.forgotten == R.forgotten and way.guide == G.current then
-		for name, best in pairs(way.best or {}) do
+	if way.forgotten == r.forgotten and way.guide == r.guide then
+		for name, best in pairs(way.best or NONE) do
 			before[name] = best.done and best or (way.before and way.before[name]) or nil
 		end
 	end
-	way = { key = key, stamp = r.stamp, at = GetTime(), places = places, best = {}, before = before,
-		forgotten = R.forgotten, guide = G.current }
+	way = { guide = r.guide, step = r.step, gStamp = r.gStamp, lStamp = r.lStamp, level = r.level, drops = r.drops,
+		stock = r.stock, forgotten = r.forgotten, at = GetTime(), places = places, best = {}, before = before }
 	return true, true
 end
 -- (With over, a build's warming: nil, nil and true while it waits for the next turn.)
 local function Way(upTo, over)
 	local main = G.active[1]
 	if not main then return nil end
-	local stamp = tostring(G.current) .. ":" .. main.step.index .. ":" .. tostring(G.asked) .. ":" .. tostring(R.forgotten)
-	if way.stamp ~= stamp then
-		if not (reading and reading.stamp == stamp) then
+	local guide, step = G.current, main.step.index
+	local gStamp, lStamp, level = G.stamp, L.stamp, L.Level()
+	local drops = D.dropsVersion
+	local stock = ns.Stock and ns.Stock.version or 0
+	local forgotten = R.forgotten
+	if not SameInputs(way, guide, step, gStamp, lStamp, level, drops, stock, forgotten) then
+		if not (reading and SameInputs(reading, guide, step, gStamp, lStamp, level, drops, stock, forgotten)) then
 			local places = G.Places(AHEAD, over)
 			if not places then return nil, nil, true end
-			reading = { stamp = stamp, places = places, at = 1, seconds = {}, parts = { tostring(G.current), R.forgotten } }
+			reading = { guide = guide, step = step, gStamp = gStamp, lStamp = lStamp, level = level, drops = drops,
+				stock = stock, forgotten = forgotten, places = places, at = 1, seconds = {} }
 		end
 		if not Read(upTo or Deadline(), over) then
 			if over then return nil, nil, true end
 			worker:Show()
 			-- (Only the way of this guide and these journeys stands meanwhile.)
-			if not (way.stamp and way.forgotten == R.forgotten and way.guide == G.current) then return nil end
+			if not (way.places and way.forgotten == forgotten and way.guide == guide) then return nil end
 		end
 	end
 	return way, main
@@ -442,6 +495,7 @@ end
 
 -- True once `best` is worked out whole; false when the clock ran to `upTo` first, or over() said the build's turn is
 -- spent.
+local stepPool = {}
 local function Work(best, found, home, upTo, over)
 	local places = found.places
 	while not best.walked do
@@ -455,7 +509,9 @@ local function Work(best, found, home, upTo, over)
 		if from.continent == home.continent and to.continent == home.continent then
 			local walk, settled = Travel(home.continent, from.north, from.west, to.north, to.west)
 			if not settled then best.loose = true end
-			best.steps[#best.steps + 1] = { walk = walk, to = to, order = i }
+			local entry = table.remove(stepPool) or {}
+			entry.walk, entry.to, entry.order = walk, to, i
+			best.steps[#best.steps + 1] = entry
 			best.clock = best.clock + walk
 		end
 		best.clock = best.clock + to.seconds
@@ -475,6 +531,12 @@ local function Work(best, found, home, upTo, over)
 		end
 		best.next = best.next + 1
 		if best.next <= #steps and (debugprofilestop() >= upTo or (over and over())) then return false end
+	end
+	for i = 1, #steps do
+		local entry = steps[i]
+		entry.to = nil
+		stepPool[#stepPool + 1] = entry
+		steps[i] = nil
 	end
 	best.steps, best.done, best.since = nil, true, GetTime()
 	return true
@@ -499,7 +561,7 @@ worker:SetScript("OnUpdate", Shy.Clocked("hearth: the way ahead", function(self)
 		if changed then worker.news = true end
 	end
 	local found = way
-	for _, best in pairs(found.best or {}) do
+	for _, best in pairs(found.best or NONE) do
 		local redo = best.redo
 		if not best.done then
 			if not Work(best, found, best.home, upTo) then
@@ -624,9 +686,9 @@ Hearth.Plan, Hearth.Minutes = Plan, Minutes
 -- True while the stone is still being weighed against the way to `stop`, with nothing known of it yet, for up
 -- to WEIGH_MOST seconds (a slow search doesn't hold the stop for long).
 function Hearth.Weighing(stop)
-	if not (blind and stop and stop.north) then return false end
+	if not (blindHome and stop and stop.north) then return false end
 	local noted = Home()
-	if not noted or blind ~= noted.name .. ":" .. stop.north .. ":" .. stop.west then return false end
+	if not noted or blindHome ~= noted.name or blindSpot ~= SpotKey(stop.north, stop.west) then return false end
 	return GetTime() - blindSince <= WEIGH_MOST
 end
 
@@ -685,7 +747,7 @@ local function Returns()
 	local back = 0
 	for _, entry in ipairs(L.order) do
 		local quest = not entry.complete and not entry.failed and D.Quest(entry.id)
-		for _, token in ipairs(quest and quest.ends or {}) do
+		for _, token in ipairs(quest and quest.ends or NONE) do
 			local thing = (token.kind == "n" or token.kind == "o") and D.Thing(token.kind, token.id)
 			if thing and (token.kind == "o" or L.Friendly(thing)) then
 				local _, _, _, yards, dungeon = W.Nearest(thing.places)
@@ -763,6 +825,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "HEARTHSTONE_BOUND", "PLAYER_U
 end
 Shy.Entered(events)
 -- The game says its cooldowns changed after every spell and potion: only the stone's own matters here.
+local resting
 events:SetScript("OnEvent", function(_, event)
 	if not ns.char then return end
 	if event == "BAG_UPDATE_COOLDOWN" then
@@ -784,15 +847,19 @@ events:SetScript("OnEvent", function(_, event)
 		Note(true)
 		-- (What the stone saves from home is reckoned again.)
 		way = {}
-	elseif event ~= "BAG_UPDATE_COOLDOWN" then
-		Note(false)
+		ns.Refresh()
+		return
 	end
+	local noted = Note(false)
 	-- (Resting come or gone is read by the errands alone: the stops and the guide stand.)
 	if event == "PLAYER_UPDATE_RESTING" then
+		local now = IsResting() == true
+		if now == resting and not noted then return end
+		resting = now
 		ns.RefreshErrands()
 		return
 	end
-	ns.Refresh()
+	if noted then ns.Refresh() end
 end)
 
 ns.CardSwitch("way", function(root)

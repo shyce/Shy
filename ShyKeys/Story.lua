@@ -19,14 +19,19 @@ local Seat, watched, KeyOf = ns.Seat, ns.watched, ns.KeyOf
 -- With a leveling build, a talent comes at the level that build first takes it, and never for a build that doesn't
 -- (Shy.KeyBuilds, by class and build). Asked once a spell and build: none of it changes while you play.
 local NEVER = math.huge
-local learnt = {}            -- "class|build" -> spell -> { level, talent }
+local learnt = {}            -- class -> build -> spell -> { level, talent }
 local function Learned(spell, build)
-	local class = select(2, UnitClass("player"))
-	local id = tostring(class) .. "|" .. tostring(build)
-	local mine = learnt[id]
+	local class = select(2, UnitClass("player")) or false
+	local byClass = learnt[class]
+	if not byClass then
+		byClass = {}
+		learnt[class] = byClass
+	end
+	local bkey = build or false
+	local mine = byClass[bkey]
 	if not mine then
 		mine = {}
-		learnt[id] = mine
+		byClass[bkey] = mine
 	end
 	local kept = mine[spell]
 	if not kept then
@@ -41,6 +46,7 @@ local function Learned(spell, build)
 	end
 	return kept[1], kept[2]
 end
+Keys.Learned = Learned
 
 -- What a macro would know at a level, for a build: every spell that can be had by then. (A table Known reads.)
 -- With `real`, only what you really know as well (asked as a macro asks): at your own level and below, the keys
@@ -51,7 +57,15 @@ local function KnownAt(level, build, real)
 		local name = spell and C_Spell.GetSpellName(spell)
 		local learned = name and Learned(spell, build)
 		local value = name ~= nil and learned ~= nil and math.max(learned, 1) <= level and name or false
-		if value and real and real.learns and SecureCmdOptionParse("[known:" .. name .. "] 1; 0") ~= "1" then value = false end
+		if value and real and real.learns then
+			local cache = real.known
+			local knownNow = cache and cache[name]
+			if knownNow == nil then
+				knownNow = SecureCmdOptionParse("[known:" .. name .. "] 1; 0") == "1"
+				if cache then cache[name] = knownNow end
+			end
+			if not knownNow then value = false end
+		end
 		rawset(known, id, value)
 		return value
 	end })
@@ -75,10 +89,16 @@ local function SupplyIcon(job)
 	return spells and C_Spell.GetSpellTexture(spells[1])
 end
 
+local function YieldTurn()
+	if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
+end
+
 -- The keys as they stand at a level, laid out as Apply would lay them (a key you moved stays where you put
 -- it).  -> job -> { key, spell, name, icon } for every job on a key
 -- With `real` ({ learns }: whether macros can ask what is known), only what you really know counts.
 -- scheme "pad": the gamepad's spots (the jobs laid out for it, Keys.Jobs(..., "pad")), and what you moved there.
+local seatCache = { does = {}, ids = {}, whens = {} }
+
 function Keys.At(jobs, opts, level, addon, real, scheme)
 	opts = opts or {}
 	local surface = scheme == "pad" and ns.SURFACE.pad or nil
@@ -86,18 +106,23 @@ function Keys.At(jobs, opts, level, addon, real, scheme)
 	local book = before and (surface and before.pad or before)
 	local pinned = book and book.pinned or {}
 	local known = KnownAt(level, opts.build and (opts.build()), real)
-	local seats = Seat(jobs, opts, {}, CARRIED, true, known, pinned, nil, surface)
+	wipe(seatCache.does)
+	wipe(seatCache.ids)
+	wipe(seatCache.whens)
+	local seats = Seat(jobs, opts, {}, CARRIED, true, known, pinned, nil, surface, seatCache)
 	local Where = surface and surface.KeyOf or KeyOf
 	local at = {}
-	for _, job in ipairs(jobs) do
+	for i, job in ipairs(jobs) do
 		local seat = seats[job]
 		if seat then
-			local does, ids, whens = Does(job, known, opts.shifts)
+			local does, ids, whens = seatCache.does[job], seatCache.ids[job], seatCache.whens[job]
+			if not does then does, ids, whens = Does(job, known, opts.shifts) end
 			local spell = ids and ids[1]
 			if pinned[job.name] then seat = Where(pinned[job.name], opts) end   -- (nil: on no key you have)
 			at[job] = { key = seat, spell = spell, name = does and does[1], does = does or {}, ids = ids or {}, whens = whens or {},
 				icon = spell and C_Spell.GetSpellTexture(spell) or (job.make and select(2, job.make())) or SupplyIcon(job) }
 		end
+		if i % 4 == 0 then YieldTurn() end
 	end
 	return at
 end
@@ -106,13 +131,14 @@ end
 -- what macros know is the same, so the keys are).
 local function Turning(jobs, build, top)
 	local at = { [1] = true }
-	for _, job in ipairs(jobs) do
+	for i, job in ipairs(jobs) do
 		for _, line in ipairs(job) do
 			for id in line:gmatch("(%d+)") do
 				local level = Learned(tonumber(id), build)
 				if level and level >= 1 and level <= top then at[level] = true end
 			end
 		end
+		if i % 8 == 0 then YieldTurn() end
 	end
 	return at
 end
@@ -180,6 +206,7 @@ function Keys.Story(jobs, opts, addon, scheme)
 	if told.stamp and Asked(jobs, opts, addon, build, scheme) then return told.levels, told.changes, told.story, told.jobs end
 	local given = jobs
 	jobs = Keys.Jobs(jobs, build, pad)
+	YieldTurn()
 	local stamp = Stamp(jobs, build, addon, scheme)
 	if told.stamp == stamp then
 		Ask(given, opts, addon, build, scheme)
@@ -194,9 +221,10 @@ function Keys.Story(jobs, opts, addon, scheme)
 	end
 	local top = GetMaxLevelForPlayerExpansion()
 	local turning = Turning(jobs, build, top)
+	YieldTurn()
 	-- (your own level and below: what you really know; above it, what you can learn by then)
 	local current = math.max(1, math.min(top, UnitLevel("player")))
-	local real = { learns = Learns(opts.knows) }
+	local real = { learns = Learns(opts.knows), known = {} }
 	turning[current], turning[math.min(top, current + 1)] = true, true
 	local levels, changes, story = {}, {}, {}
 	local was = {}
@@ -204,10 +232,10 @@ function Keys.Story(jobs, opts, addon, scheme)
 		if not turning[level] then
 			levels[level], changes[level] = was, NONE
 		else
-			if ns.Pause then ns.Pause() end   -- (worked out ahead in turns: a level at a time)
+			YieldTurn()   -- yield between turning levels
 			local at = Keys.At(jobs, opts, level, addon, level <= current and real or nil, pad)
 			local here = {}
-			for _, job in ipairs(jobs) do
+			for j, job in ipairs(jobs) do
 				local now, before = at[job], was[job]
 				local kind
 				if now and not before then
@@ -234,11 +262,13 @@ function Keys.Story(jobs, opts, addon, scheme)
 						end
 					end
 				end
+				if j % 4 == 0 then YieldTurn() end
 			end
 			levels[level], changes[level], was = at, here, at
 		end
 	end
 	-- (and at your level, what a trainer would have taught you: the guide says what is still to train)
+	YieldTurn()
 	told = { stamp = stamp, levels = levels, changes = changes, story = story, jobs = jobs, current = current,
 		could = Keys.At(jobs, opts, current, addon, nil, pad), scheme = scheme }
 	if HOT.told >= HOT.tells then HOT.stories, HOT.told = {}, 0 end
@@ -370,7 +400,7 @@ function Keys.Play(jobs, opts, level, addon, scheme)
 	for _, job in ipairs(laid) do named[job.name] = job end
 	local function Steps(list)
 		local out = {}
-		for _, step in ipairs(list or {}) do
+		for i, step in ipairs(list or {}) do
 			local job = named[step[1]]
 			local info = job and at[job]
 			-- (at your level, one a trainer would have taught you by now that you haven't learned: no key yet)
@@ -384,6 +414,7 @@ function Keys.Play(jobs, opts, level, addon, scheme)
 				out[#out + 1] = { job = job, name = name or could.name or job.name, spell = spell or could.spell,
 					icon = spell and C_Spell.GetSpellTexture(spell) or could.icon, when = "learn it at your trainer", untrained = true }
 			end
+			if i % 2 == 0 then YieldTurn() end
 		end
 		return out
 	end
@@ -561,4 +592,4 @@ function Keys.SetScheme(scheme)
 end
 
 -- What the files after this one use.
-ns.NONE = NONE
+ns.NONE, ns.KnownAt = NONE, KnownAt

@@ -155,7 +155,9 @@ local function SeeThrough(model)
 end
 
 -- The head models for the style: one for the square, or one per band of the circle. Made once and kept.
-local function Heads(plate, box)
+-- `limit`: create at most this many new strips hidden (used by P.Warm across post-login turns), returning
+-- whether every strip for the current size exists.
+local function Heads(plate, box, limit)
 	local key = box.ringed and "round" or "square"
 	local set = box.heads[key]
 	if not set then
@@ -164,26 +166,38 @@ local function Heads(plate, box)
 	end
 	local at = box.ringed and box.r or box.side
 	if set.at == at then return set end
-	set.at = at
 	local level = plate.owner:GetFrameLevel() + LEVELS.head
 	local bands = box.ringed and Strips(box.r, box.R - CLEAR) or { false }
+	local made, complete = 0, true
 	for i, band in ipairs(bands) do
 		local model = set[i]
 		if not model then
+			if limit and made >= limit then
+				complete = false
+				break
+			end
+			made = made + 1
 			local holder = box.col
 			if band then
 				holder = CreateFrame("Frame", nil, box.col)
 				holder:SetClipsChildren(true)
 				holder:SetFrameLevel(level)
+				if limit then holder:Hide() end
 				set.frames[i] = holder
 			end
 			model = CreateFrame("PlayerModel", nil, holder)
 			model:SetFrameLevel(level)
 			model:SetKeepModelOnHide(true)
-			model:SetScript("OnShow", function()
-				if box.pending then P.Draw(plate) end
-				P.Refocus()
-			end)
+			if limit then model:Hide() end
+			if i == 1 then
+				model:SetScript("OnShow", function()
+					if box.pending then
+						box.pending = nil
+						P.Draw(plate)
+					end
+					P.Refocus()
+				end)
+			end
 			model:SetScript("OnSizeChanged", P.Refocus)
 			model:SetScript("OnModelLoaded", Camera)
 			heads[model] = true
@@ -195,13 +209,15 @@ local function Heads(plate, box)
 			holder:ClearAllPoints()
 			holder:SetPoint("BOTTOMLEFT", box.col, "CENTER", -band[3], band[1])
 			holder:SetPoint("TOPRIGHT", box.col, "CENTER", band[3], band[2])
-			holder:Show()
+			if not limit then holder:Show() end
 			model:SetPoint("TOPLEFT", box.col, "CENTER", -box.r, box.r)
 			model:SetPoint("BOTTOMRIGHT", box.col, "CENTER", box.r, -box.r)
 		else
 			model:SetAllPoints(box.col)
 		end
 	end
+	if not complete then return nil end
+	set.at = at
 	for i = #bands + 1, #set do
 		set[i]:Hide()
 		if set.frames[i] then set.frames[i]:Hide() end
@@ -389,9 +405,21 @@ local function ClassOf(unit)
 end
 
 -- The class picture from the game's class atlas, cropped like an icon. Returns false where there's none.
+local classAtlas = {}
+if Shy.Memory and Shy.Memory.Cache then
+	Shy.Memory.Cache("frames: class portrait atlases", function() wipe(classAtlas) end, function()
+		local n = 0
+		for _ in pairs(classAtlas) do n = n + 1 end
+		return n
+	end)
+end
 local function ClassPicture(box, class)
 	if box.class == class then return true end
-	local info = C_Texture.GetAtlasInfo(GetClassAtlas(class))
+	local info = classAtlas[class]
+	if info == nil then
+		info = C_Texture.GetAtlasInfo(GetClassAtlas(class)) or false
+		classAtlas[class] = info
+	end
 	if not info then return false end
 	local l, r, t, b = info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord
 	local icon = box.icon
@@ -484,6 +512,15 @@ Shy:On("SHY_IMMERSION_FADE", P.Follow)
 -- Returns whether the head is drawn. SetUnit returns false, or a secret, when it can't be. Models keep their unit
 -- while hidden, so a frame shown again for the same unit isn't set again, which would reload it. `again` forces it.
 local function Head(plate, box, unit, again)
+	-- During OnLogin (while the loading screen is still up), defer building the 9 PlayerModel strip frames to the
+	-- post-login turns; FlatPicture shows the portrait immediately until those turns finish.
+	local key = box.ringed and "round" or "square"
+	local at = box.ringed and box.r or box.side
+	local existing = box.heads[key]
+	if (not existing or existing.at ~= at) and (box.warming or (ns.Frames and ns.Frames.first and ns.Frames.Holding and ns.Frames.Holding())) then
+		if not box.warming then P.Warm(plate, plate.unit or plate.kind) end
+		return false
+	end
 	local set = Heads(plate, box)
 	for i = 1, set.count do
 		local holder = set.frames[i]
@@ -791,7 +828,7 @@ local function MakeButton(button, plate)
 	fade:SetPoint("BOTTOMLEFT", icon, "BOTTOMLEFT")
 	fade:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT")
 	fade:SetColorTexture(1, 1, 1)
-	fade:SetGradient("VERTICAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0))
+	Shy.Gradient(fade, "VERTICAL", 0, 0, 0, UI.UNDER_WORDS, 0, 0, 0, 0)
 	parts.fade = fade
 	local ring = over:CreateTexture(nil, "ARTWORK")
 	ring:SetSnapToPixelGrid(false)
@@ -812,6 +849,7 @@ end
 local function MakeCover(plate)
 	local owner = plate.owner
 	local c = CreateFrame("AuraContainer", nil, owner, "CustomAuraContainerTemplate")
+	Shy.Scriptless(c)
 	c:SetEnabled(false)
 	c:Hide()
 	c:SetPoint("TOPLEFT", owner, "TOPLEFT", 0, 0)
@@ -838,6 +876,17 @@ function P.Cover(plate)
 	local c = box.cover
 	if not c and not on then return end
 	if on == box.covering and (not on or (Fitted(box) and box.coverUnit == unit)) then return end
+	-- Defer creating the first-screen CC cover container until the post-login turns so OnLogin stays fast.
+	if not c and on and Free() and (box.coverQueued or (ns.Frames and ns.Frames.first and ns.Frames.Holding and ns.Frames.Holding())) then
+		if not box.coverQueued then
+			box.coverQueued = true
+			ns.Frames.Later("cover " .. (plate.unit or plate.kind), function()
+				box.coverQueued = nil
+				P.Cover(plate)
+			end)
+		end
+		return
+	end
 	if not Free() then
 		waiting[plate] = true
 		return
@@ -858,6 +907,53 @@ function P.Cover(plate)
 		c:SetEnabled(false)
 		c:Hide()
 		box.covering = false
+	end
+end
+
+-- Pre-builds a plate's CC cover, level badge, and 3D head strips across post-login turns so OnLogin and the first
+-- OnShow in combat or Edit Mode do not create a CustomAuraContainer or 9+ PlayerModel frames in one frame.
+local WARM_STRIPS = 3
+function P.Warm(plate, key)
+	local box = plate.portrait
+	if not (box and box.col:IsShown()) or box.warming then return end
+	local frames = ns.Frames
+	if not (frames and frames.Later) then return end
+	box.warming = true
+	local tag = key or plate.unit or plate.kind
+	if T.db.control and not box.cover then
+		box.coverQueued = true
+		frames.Later("cover " .. tag, function()
+			box.coverQueued = nil
+			P.Cover(plate)
+		end)
+	end
+	if box.ringed and plate.layout.texts.class ~= nil and T.db.portrait.level and not box.badge then
+		frames.Later("badge " .. tag, function()
+			if box.ringed and box.col:IsShown() and T.db.portrait.level and not box.badge then
+				Badge(plate, box)
+			end
+		end)
+	end
+	if P.Mode(plate.kind) == "head" and not plate.gameFramed then
+		local label = "portrait " .. tag
+		local function Step()
+			if not (box.col:IsShown() and box.mode == "head" and not plate.gameFramed) then
+				box.warming = nil
+				return
+			end
+			if not Heads(plate, box, WARM_STRIPS) then
+				frames.Later(label, Step)
+			else
+				box.warming = nil
+				local shown = plate.owner:IsVisible()
+				if (issecretvalue(shown) or shown) and plate.unit and UnitExists(plate.unit) then
+					P.Draw(plate)
+				end
+			end
+		end
+		frames.Later(label, Step)
+	else
+		box.warming = nil
 	end
 end
 

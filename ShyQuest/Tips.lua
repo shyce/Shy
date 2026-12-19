@@ -17,6 +17,12 @@ local MAX_QUESTS = 8       -- quests listed for one NPC
 local MAX_PEOPLE = 5       -- NPCs listed for a merged pin
 local MAX_STEPS = 4        -- guide steps listed for one pin
 local MARK = 12            -- size of the mark before a quest's name
+local NONE = {}
+local function NearCompare(a, b)
+	if (a.yards ~= nil) ~= (b.yards ~= nil) then return a.yards ~= nil end
+	if a.yards and a.yards ~= b.yards then return a.yards < b.yards end
+	return a.at < b.at
+end
 
 -- indent: true for one level, or a number of levels.
 local function Pad(indent)
@@ -131,11 +137,7 @@ local function GoalLines(tip, token, most, indent)
 				end
 			end
 		end
-		table.sort(near, function(a, b)
-			if (a.yards ~= nil) ~= (b.yards ~= nil) then return a.yards ~= nil end
-			if a.yards and a.yards ~= b.yards then return a.yards < b.yards end
-			return a.at < b.at
-		end)
+		table.sort(near, NearCompare)
 		for i = 1, math.min(most, #near) do
 			local thing = near[i].thing
 			if near[i].kind == "n" then
@@ -242,7 +244,10 @@ local function Mark(kind, quest, tone)
 end
 
 local function ItemName(id)
-	return C_Item.GetItemNameByID(id) or (D.Item(id) or {}).name or "an item"
+	local item = C_Item.GetItemNameByID(id)
+	if item then return item end
+	local rec = D.Item(id)
+	return rec and rec.name or "an item"
 end
 
 -- The indent one level below `indent`.
@@ -398,7 +403,7 @@ local function StepLines(tip, view, said, indent, detail, tasks)
 			if detail and line.command == "complete" and line.id and L.Has(line.id) then
 				local index = ObjectiveOf(line)
 				local goal = L.Goals(line.id)[index]
-				for _, token in ipairs(goal and not goal.finished and goal.tokens or {}) do GoalLines(tip, token, STOP_SOURCES, under) end
+				for _, token in ipairs(goal and not goal.finished and goal.tokens or NONE) do GoalLines(tip, token, STOP_SOURCES, under) end
 				Tips.Under(tip, line.id, index, under)
 			end
 		end

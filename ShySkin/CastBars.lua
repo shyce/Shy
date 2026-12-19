@@ -29,6 +29,7 @@ local full = setmetatable({}, { __mode = "k" })   -- bar -> Blizzard last set th
 local hatched = setmetatable({}, { __mode = "k" })   -- fills with the tiling hatch on them
 local docked = setmetatable({}, { __mode = "k" })    -- bar -> in ShyDock's cockpit, where we show its icon
 local worn = setmetatable({}, { __mode = "k" })      -- bar -> wearing our frame, fill and words (not the game's art)
+local wasGameArt
 local TEXT_IN = 4    -- text inset on a docked bar
 local ICON_GAP = 2   -- the spell's picture off a bar's left end, out of the cockpit (in it, the cockpit's own gap)
 
@@ -361,12 +362,15 @@ local m = ns.Module({
 	sized = function() return PlayerCastingBarFrame end,
 
 	Paint = function(m, kit)
+		wasGameArt = ns.GameArt()
 		for _, bar in ipairs(Bars()) do PaintBar(m, kit, bar) end
 		PaintMark(m)
 	end,
 
-	-- A new theme: the colors and the words' faces only. The panel, the icon's slot and the track's hatch follow it on
-	-- their own.
+	-- Color and font updates only when staying on the same side of GameArt (native vs styled bars).
+	Recolors = function()
+		return wasGameArt == ns.GameArt()
+	end,
 	Recolor = function(m, kit)
 		for bar in pairs(worn) do
 			kit:Art(bar.Background, C.well)

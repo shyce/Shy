@@ -519,7 +519,7 @@ do
 			self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
 			self:UnregisterEvent("PLAYER_REGEN_DISABLED")
 			self:EnableKeyboard(false)
-			UI.PadHide(self)
+			UI.PadHideSoon(self)
 		end)
 		f:SetScript("OnEvent", function(self, event)
 			-- (the click that asked, heard the same frame, is not a click elsewhere)

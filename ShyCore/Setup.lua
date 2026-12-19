@@ -2255,7 +2255,7 @@ end
 local MASTER = { title = "Use the recommended game settings", say = "Left unticked, every game setting stays as it is.",
 	desc = "Finish changes the ones ticked below. Green ones are already on. You can undo any of them later in /shy." }
 
-function S.GameList(parent, width, plan)
+function S.GameList(parent, width, plan, cut)
 	local f = CreateFrame("Frame", nil, parent)
 	local rows = {}
 	local function Changed() f:Refresh() end
@@ -2303,10 +2303,12 @@ function S.GameList(parent, width, plan)
 					if def.group == name then
 						if not any then
 							any = true
+							local existed = caps[name] ~= nil
 							caps[name] = caps[name] or GameCaption(f, name, col)
 							caps[name]:ClearAllPoints()
 							caps[name]:SetPoint("TOPLEFT", x, -y)
 							caps[name]:Show()
+							if cut and not existed then Shy.HubTurn() end
 							y = y + Q_CAPTION
 						end
 						spots[#spots + 1] = { def = def, x = x, y = y }
@@ -2321,6 +2323,7 @@ function S.GameList(parent, width, plan)
 		return true
 	end
 	Lay()
+	if cut then Shy.HubTurn() end
 	local function Make()
 		made = made + 1
 		local spot = spots[made]
@@ -2335,14 +2338,21 @@ function S.GameList(parent, width, plan)
 		row:Show()
 		row:Refresh()
 	end
-	-- Every row once the list is in sight. Made ahead out of sight (the /shy window's room), some at a time in
-	-- the window's spare frames: the room then comes up with them.
+	-- Every row once the list is in sight. When built inside the Hub (cut), yield between rows on the Hub's turn budget
+	-- instead of building the whole grid in one frame.
 	local function All()
+		if cut then
+			while made < #spots do
+				Make()
+				Shy.HubTurn()
+			end
+			return
+		end
 		if Shy.WhenSeen(f, f, All) then return end
 		while made < #spots do Make() end
 	end
 	All()
-	if made < #spots and not plan then
+	if not cut and made < #spots and not plan then
 		Shy.HubWarm(function(deadline)
 			while made < #spots do
 				Make()
@@ -2353,7 +2363,10 @@ function S.GameList(parent, width, plan)
 	end
 	function f:Refresh()
 		if Lay() then All() end
-		for _, row in ipairs(rows) do row:Refresh() end
+		for _, row in ipairs(rows) do
+			row:Refresh()
+			if cut then Shy.HubTurn() end
+		end
 	end
 	return f
 end
@@ -4503,8 +4516,9 @@ Shy.Command("fresh", nil, function() S.Fresh() end)   -- (the same, as it gets t
 
 -- The /shy window's Game room: the same list, each row switched as it is ticked.
 Shy.HubSection("game", function(page, top)
-	local list = S.GameList(page, page.width)
+	local list = S.GameList(page, page.width, nil, true)
 	Shy.HubPlace(page, list, top)
+	if Shy.HubSized then Shy.HubSized(list) end
 	return list, function() list:Refresh() end
 end)
 Shy.HubAhead("game")   -- (made in the window's spare frames: it opens at once)

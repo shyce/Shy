@@ -1463,7 +1463,7 @@ local function Second()
 end
 
 local function Words(b) return b and b.text and b.text:GetText() or nil end
-local function Press(b) if b and b:IsVisible() and b:IsEnabled() then b:Click() end end
+local function Press(b) if b and b:IsVisible() and not b.dimmed and b:IsEnabled() then b:Click() end end
 
 -- Y on a new letter: your bags, ShyBags' window (ours, never the game's bags opened from here).
 local function Bags()

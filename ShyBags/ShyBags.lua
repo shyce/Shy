@@ -9,6 +9,7 @@
 --   :Count(itemID)  total on the account, and who has them where (each character's name and record with it)
 --   :Gold()         { hand, mail, sold, chars } in copper: carried, in mailboxes, from auctions sold
 --   :GoldGlance()   for a hover: { today, week, waiting, others } in copper; :OpenGold() opens the window on the gold
+--   :Ledger([guid]) opens the Gold Ledger window (all characters, or filtered to `guid`)
 --   :Currency(id)   how many of a currency your characters hold
 --   :CurrencyBy(id) total, { { name, class, n } }, the most first
 --   :Total(ids)     how many of these items your characters hold anywhere (ids: { [itemID] = true })
@@ -49,7 +50,7 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = MEDIA .. "ShyBagsSmall",
 	savedVariables = "ShyBagsDB",
 	-- What a code of your setup carries. `mine` stays yours: what fits your bags, what you keep, your guild's gold.
-	share = { settings = "apart backward bagRow bagbar bar costly keys latest marks oldest order repair repairReport sellJunk sellReport tooltip",
+	share = { settings = "apart backward bagRow bagbar bar costly keys latest marks oldest order pins repair repairReport sellJunk sellReport tooltip",
 		mine = "columns bankColumns keptFromSale repairGuild searches",
 		items = { order = { "bags", "type", "worth", "age" }, latest = { "type", "worth", "age" } } },
 	defaults = {},   -- each file adds its own (T.defaults.x = ...)
@@ -94,7 +95,7 @@ function ns.Guard(fn, ...)
 end
 
 local PARTS = { "Scan", "Mail", "Auctions", "Ledger", "Index", "Search", "Marks", "Room", "Fresh", "Sets", "Order", "Takeover",
-	"Window", "Professions", "Bank", "Vendor", "BagBar", "BankWindow", "AuctionWindow", "Sellout", "Gear", "Tooltip", "Check" }
+	"Window", "Professions", "Bank", "Vendor", "BagBar", "BankWindow", "AuctionWindow", "LedgerWindow", "Sellout", "Gear", "Tooltip", "Check" }
 
 function T:OnLoad()
 	self.db.shape = nil   -- ShyBags once had its own slot shape setting
@@ -104,6 +105,7 @@ end
 -- Turned off without a reload. The game's bags and bag bar come back and `rest` applies. Window.Apply lets the
 -- window go. Turned on again, all is as it was.
 function T:OnSleep()
+	if ns.LedgerWindow and ns.LedgerWindow.Close then ns.LedgerWindow.Close() end
 	ns.Takeover.Close()
 	ns.Window.Apply()
 	ns.BagBar.Apply()

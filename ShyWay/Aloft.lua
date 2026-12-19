@@ -79,7 +79,7 @@ local function Plate(f)
 	local function Wear(sign, hue)
 		if sign == f.sign and hue == f.hue then return end
 		f.sign, f.hue = sign, hue
-		wash:SetGradient("HORIZONTAL", CreateColor(hue[1], hue[2], hue[3], 0.16), CreateColor(hue[1], hue[2], hue[3], 0.03))
+		Shy.Gradient(wash, "HORIZONTAL", hue[1], hue[2], hue[3], 0.16, hue[1], hue[2], hue[3], 0.03)
 		mark:Set(sign, hue, false)
 		UI.Ink(clock, hue)
 		UI.Paint(fill, hue, 1)

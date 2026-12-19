@@ -41,7 +41,9 @@ local MOST_SHOWN = 6         -- spells listed in the card's hover
 
 -- Spells due at a trainer, as last computed: { count, cost (nil: unknown), names, from, spells }.
 local waiting
-local stale = true
+local stale, workGen, inWork = true, 0, false
+local tidyDirty, tidySpells, tidyCount = true, nil, 0
+local tidyBare, scratchNeed, scratchHave, havePool = {}, {}, {}, {}
 
 local function Class()
 	local _, token = UnitClass("player")
@@ -77,34 +79,47 @@ end
 
 -- A spell's entry on the trainer's list: by name and rank, or by name and level when the
 -- spellbook gives no rank.
-local function Listed(known, spell)
-	local key = Key(spell.name, spell.rank)
+local function ListedBy(known, name, rank, level)
+	local key = Key(name, rank)
 	if known.spells[key] then return key, known.spells[key] end
-	if spell.rank == "" or spell.rank == nil then
-		local head = spell.name .. "|"
+	if rank == "" or rank == nil then
+		local head = (name or "") .. "|"
 		for other, entry in pairs(known.spells) do
-			if entry[1] == spell.level and other:sub(1, #head) == head then return other, entry end
+			if entry[1] == level and other:sub(1, #head) == head then return other, entry end
 		end
 	end
+end
+
+local function Listed(known, spell)
+	return ListedBy(known, spell.name, spell.rank, spell.level)
 end
 
 -- The spellbook's future spells: how many, how many of those the trainer's list has, and the
 -- ones whose level is reached.
 local function Book(known)
 	local level, listed, matched, due = UnitLevel("player"), 0, 0, {}
-	for line = 1, C_SpellBook.GetNumSpellBookSkillLines() do
-		local bank, future = Enum.SpellBookSpellBank.Player, Enum.SpellBookItemType.FutureSpell
+	local bank, future = Enum.SpellBookSpellBank.Player, Enum.SpellBookItemType.FutureSpell
+	local general = Enum.SpellBookSkillLineIndex.General
+	local needMatch = known.whole and true or false
+	local slots = 0
+	for line = 1, C_SpellBook.GetNumSpellBookSkillLines() or 0 do
 		local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
 		-- Skip the general tab, guild perks and off-spec lines.
-		if info and line ~= Enum.SpellBookSkillLineIndex.General and not info.isGuild and not info.offSpecID then
+		if info and line ~= general and not info.isGuild and not info.offSpecID then
 			for slot = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+				slots = slots + 1
+				if slots % 16 == 0 and Shy.HubTurn then Shy.HubTurn() end
 				local item = C_SpellBook.GetSpellBookItemInfo(slot, bank)
 				if item and item.itemType == future and not item.isOffSpec then
-					local spell = { name = item.name, rank = item.subName or "", id = item.spellID,
-						level = C_SpellBook.GetSpellBookItemLevelLearned(slot, bank) or 0 }
+					local spellLevel = C_SpellBook.GetSpellBookItemLevelLearned(slot, bank) or 0
+					local rank = item.subName or ""
 					listed = listed + 1
-					if Listed(known, spell) then matched = matched + 1 end
-					if spell.level > 0 and spell.level <= level then due[#due + 1] = spell end
+					if needMatch and matched == 0 and ListedBy(known, item.name, rank, spellLevel) then
+						matched = 1
+					end
+					if spellLevel > 0 and spellLevel <= level then
+						due[#due + 1] = { name = item.name, rank = rank, id = item.spellID, level = spellLevel }
+					end
 				end
 			end
 		end
@@ -112,22 +127,48 @@ local function Book(known)
 	return listed, matched, due
 end
 
--- The spells you know, from the spellbook: name -> { level, rank }, the highest of each learned.
-local function Have()
-	local have, bank = {}, Enum.SpellBookSpellBank.Player
+-- Known spellbook entries for names present in `need`: name -> { level, rank }, highest learned.
+local function Have(need, reuse)
+	local have = reuse and wipe(scratchHave) or {}
+	local bank, spellType = Enum.SpellBookSpellBank.Player, Enum.SpellBookItemType.Spell
+	local slots, poolAt = 0, 0
 	for line = 1, C_SpellBook.GetNumSpellBookSkillLines() or 0 do
 		local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
-		for slot = info and info.itemIndexOffset + 1 or 1, info and info.itemIndexOffset + info.numSpellBookItems or 0 do
-			local item = C_SpellBook.GetSpellBookItemInfo(slot, bank)
-			local name = item and item.itemType == Enum.SpellBookItemType.Spell and item.name
-			if name and not issecretvalue(name) then
-				local mine = have[name] or { level = 0, rank = 0 }
-				have[name] = mine
-				-- (the slot's level, and the spell's own: one rank's, where the slot may give the first's)
-				local id = item.spellID
-				mine.level = math.max(mine.level, C_SpellBook.GetSpellBookItemLevelLearned(slot, bank) or 0,
-					id and not issecretvalue(id) and C_Spell.GetSpellLevelLearned(id) or 0)
-				mine.rank = math.max(mine.rank, tonumber((item.subName or ""):match("%d+")) or 0)
+		if info then
+			for slot = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+				slots = slots + 1
+				if slots % 16 == 0 and Shy.HubTurn then Shy.HubTurn() end
+				local item = C_SpellBook.GetSpellBookItemInfo(slot, bank)
+				local name = item and item.itemType == spellType and item.name
+				if name and not issecretvalue(name) and need[name] then
+					local mine = have[name]
+					if not mine then
+						if reuse then
+							poolAt = poolAt + 1
+							mine = havePool[poolAt]
+							if not mine then
+								mine = { level = 0, rank = 0 }
+								havePool[poolAt] = mine
+							else
+								mine.level, mine.rank = 0, 0
+							end
+						else
+							mine = { level = 0, rank = 0 }
+						end
+						have[name] = mine
+					end
+					-- (the slot's level, and the spell's own: one rank's, where the slot may give the first's)
+					local id = item.spellID
+					local learned = C_SpellBook.GetSpellBookItemLevelLearned(slot, bank) or 0
+					local spellLevel = id and not issecretvalue(id) and C_Spell.GetSpellLevelLearned(id) or 0
+					if learned > mine.level then mine.level = learned end
+					if spellLevel > mine.level then mine.level = spellLevel end
+					local sub = item.subName
+					if sub and sub ~= "" then
+						local rank = tonumber(sub:match("%d+")) or 0
+						if rank > mine.rank then mine.rank = rank end
+					end
+				end
 			end
 		end
 	end
@@ -148,15 +189,37 @@ end
 -- A spell kept without its rank, read before the rank showed, goes once that rank is kept: the same
 -- name at the same level. Until then it stands for that rank.
 local function Tidy(known)
-	local ranked = {}
-	for key, entry in pairs(known.spells) do
-		local name, rank = key:match("^(.-)|(.*)$")
-		if name and rank ~= "" then ranked[name .. "|" .. entry[1]] = true end
+	local spells = known.spells
+	local n, any = 0, false
+	wipe(tidyBare)
+	for key, entry in pairs(spells) do
+		n = n + 1
+		if key:byte(-1) == 124 then
+			tidyBare[key] = entry
+			any = true
+		end
 	end
-	for key, entry in pairs(known.spells) do
-		local name, rank = key:match("^(.-)|(.*)$")
-		if name and rank == "" and ranked[name .. "|" .. entry[1]] then known.spells[key] = nil end
+	if not any then
+		tidyDirty, tidySpells, tidyCount = false, spells, n
+		return
 	end
+	if not tidyDirty and tidySpells == spells and n == tidyCount then return end
+	for key, entry in pairs(spells) do
+		if key:byte(-1) ~= 124 then
+			local bar = key:find("|", 1, true)
+			if bar then
+				local bareKey = key:sub(1, bar)
+				local bareEntry = tidyBare[bareKey]
+				if bareEntry and bareEntry[1] == entry[1] then
+					spells[bareKey] = nil
+					tidyBare[bareKey] = nil
+					n = n - 1
+					if next(tidyBare) == nil then break end
+				end
+			end
+		end
+	end
+	tidyDirty, tidySpells, tidyCount = false, spells, n
 end
 
 -- Spells due according to the saved trainer list: what was still for sale at the last visit,
@@ -174,18 +237,47 @@ local function Since(known, mine)
 	return due
 end
 
+local function SortDue(a, b)
+	if a.level ~= b.level then return a.level > b.level end
+	return a.name < b.name
+end
+
 local function Work()
-	stale, waiting = false, nil
-	if not Class() or not ns.char then return end
+	local gen = workGen
+	local reuse = not inWork
+	if reuse then inWork = true end
+	if not Class() or not ns.char then
+		if reuse then inWork = false end
+		waiting = nil
+		if workGen == gen then stale = false end
+		return
+	end
 	local known, mine = Prices(), Mine()
 	Tidy(known)
 	local listed, matched, found = Book(known)
-	mine.saw = { listed = listed, due = #found, level = UnitLevel("player") }
+	local saw = mine.saw
+	if not saw then
+		saw = {}
+		mine.saw = saw
+	end
+	saw.listed, saw.due, saw.level = listed, #found, UnitLevel("player")
 	local from = "book"
 	if listed == 0 then found, from = Since(known, mine), "trainer" end
+	if #found == 0 then
+		if reuse then inWork = false end
+		waiting = nil
+		if workGen == gen then stale = false end
+		return
+	end
+	local need = reuse and wipe(scratchNeed) or {}
+	for i = 1, #found do
+		local name = found[i].name
+		if name then need[name] = true end
+	end
 	-- With the trainer's full list known, a spell it doesn't list isn't sold by trainers.
 	local strict = from == "book" and known.whole and matched > 0
-	local due, cost, names, have = {}, 0, {}, Have()
+	local have = Have(need, reuse)
+	local due, cost, names = {}, 0, {}
 	for _, spell in ipairs(found) do
 		local key, entry = Listed(known, spell)
 		if not (key and mine.blocked[key]) and (entry or not strict) and not Knows(have, spell) then
@@ -195,15 +287,18 @@ local function Work()
 			if cost then cost = entry and cost + entry[2] or nil end
 		end
 	end
-	if #due == 0 then return end
-	table.sort(due, function(a, b)
-		if a.level ~= b.level then return a.level > b.level end
-		return a.name < b.name
-	end)
+	if reuse then inWork = false end
+	if #due == 0 then
+		waiting = nil
+		if workGen == gen then stale = false end
+		return
+	end
+	table.sort(due, SortDue)
 	for i, spell in ipairs(due) do
 		names[i] = (spell.rank and spell.rank ~= "") and ("%s (%s)"):format(spell.name, spell.rank) or spell.name
 	end
 	waiting = { count = #due, cost = cost, names = names, from = from, spells = due }
+	if workGen == gen then stale = false end
 end
 
 -- Spells due at a trainer now: { count, cost, names, from, spells }, or nil.
@@ -502,7 +597,10 @@ local function Read()
 			local key = Key(name, rank)
 			local cost = GetTrainerServiceCost(index) or 0
 			-- A learned spell may report no price: keep the saved one.
-			if kind ~= "used" or not known.spells[key] then known.spells[key] = { needs or 0, cost } end
+			if kind ~= "used" or not known.spells[key] then
+				known.spells[key] = { needs or 0, cost }
+				tidyDirty = true
+			end
 			if kind == "available" then
 				mine.open[key] = true
 			elseif kind == "unavailable" and (needs or 0) <= level then
@@ -537,13 +635,13 @@ events:SetScript("OnEvent", function(_, event, id)
 		if not (quest and quest.classes) then return end
 		Mine().blocked = {}
 	end
-	stale = true
+	stale, workGen = true, workGen + 1
 	-- (The trainer's row is an errand: the errands are fitted again, not the route.)
 	ns.RefreshErrands()
 end)
 -- A spell learned, or a new one to come: the spells due are counted again.
 Shy:On("SHY_SPELLS", function()
-	stale = true
+	stale, workGen = true, workGen + 1
 	if ns.char then ns.RefreshErrands() end
 end)
 

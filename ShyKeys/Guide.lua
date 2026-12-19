@@ -21,6 +21,52 @@ local function Plate(key)
 	return (key:gsub("^SHIFT%-", "Shift "):gsub("BUTTON(%d)", "Mouse %1"))
 end
 
+local function StepEnter(self)
+	if not self.spell then return end
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetSpellByID(self.spell)
+	GameTooltip:Show()
+end
+local function StepLeave() GameTooltip:Hide() end
+local function StepSet(self, i, step)
+	local spell = step.job and step.spell or nil
+	local alert = step.alert and true or false
+	local untrained = step.untrained and true or false
+	if self.lastI == i and self.lastKey == step.key and self.lastName == step.name and self.lastWhen == step.when
+		and self.lastIcon == step.icon and self.lastAlert == alert and self.lastUntrained == untrained
+		and self.lastSpell == spell then
+		return
+	end
+	self.lastI, self.lastKey, self.lastName, self.lastWhen = i, step.key, step.name, step.when
+	self.lastIcon, self.lastAlert, self.lastUntrained, self.lastSpell = step.icon, alert, untrained, spell
+	self.number:Set(i, i == 1)
+	-- (a gamepad's button: its own glyphs in the plate's place, the picture after them)
+	local pad = Keys.IsPad(step.key) and ns.PadPlate ~= nil
+	if pad and not self.pad then
+		self.pad = ns.PadPlate(self, PLAY.glyph)
+		self.pad:SetPoint("LEFT", PLAY.number, 0)
+	end
+	if self.pad then self.pad:SetShown(pad) end
+	self.plate:SetShown(not pad)
+	if pad then self.pad:Set(step.key) end
+	if self.padded ~= pad then
+		self.padded = pad
+		self.well:ClearAllPoints()
+		self.well:SetPoint("LEFT", pad and self.pad or self.plate, "RIGHT", 8, 0)
+	end
+	self.key:SetText(step.key and not pad and Plate(step.key) or "-")   -- (no key yet: still to train)
+	self:SetAlpha(untrained and 0.6 or 1)
+	self.plate:SetWidth(math.max(PLAY.plate, math.ceil(self.key:GetStringWidth()) + 12))
+	self.icon:SetTexture(step.icon or ICON)
+	self.name:SetText(step.name)
+	self.when:SetText(step.when or "")
+	Theme.Ink(self.when, alert and C.alert or C.dim)
+	self.name:ClearAllPoints()
+	self.name:SetPoint(step.when and "TOPLEFT" or "LEFT", self.well, step.when and "TOPRIGHT" or "RIGHT", 8, step.when and 2 or 0)
+	self.name:SetPoint("RIGHT")
+	self.spell = spell
+end
+
 -- A step: its place in the order, the key you press (a keyed plate, as wide as its words), the ability's picture,
 -- its name and when to press it under that. The ability's own card on its hover.
 local function Step(parent, width)
@@ -48,45 +94,13 @@ local function Step(parent, width)
 	row.when = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.when:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
 	row.when:SetPoint("RIGHT")
-	for _, text in ipairs({ row.name, row.when }) do
-		text:SetJustifyH("LEFT")
-		text:SetWordWrap(false)
-	end
-	row:SetScript("OnEnter", function(self)
-		if not self.spell then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetSpellByID(self.spell)
-		GameTooltip:Show()
-	end)
-	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	function row:Set(i, step)
-		self.number:Set(i, i == 1)
-		-- (a gamepad's button: its own glyphs in the plate's place, the picture after them)
-		local pad = Keys.IsPad(step.key) and ns.PadPlate ~= nil
-		if pad and not self.pad then
-			self.pad = ns.PadPlate(self, PLAY.glyph)
-			self.pad:SetPoint("LEFT", PLAY.number, 0)
-		end
-		if self.pad then self.pad:SetShown(pad) end
-		self.plate:SetShown(not pad)
-		if pad then self.pad:Set(step.key) end
-		if self.padded ~= pad then
-			self.padded = pad
-			self.well:ClearAllPoints()
-			self.well:SetPoint("LEFT", pad and self.pad or self.plate, "RIGHT", 8, 0)
-		end
-		self.key:SetText(step.key and not pad and Plate(step.key) or "-")   -- (no key yet: still to train)
-		self:SetAlpha(step.untrained and 0.6 or 1)
-		self.plate:SetWidth(math.max(PLAY.plate, math.ceil(self.key:GetStringWidth()) + 12))
-		self.icon:SetTexture(step.icon or ICON)
-		self.name:SetText(step.name)
-		self.when:SetText(step.when or "")
-		Theme.Ink(self.when, step.alert and C.alert or C.dim)
-		self.name:ClearAllPoints()
-		self.name:SetPoint(step.when and "TOPLEFT" or "LEFT", self.well, step.when and "TOPRIGHT" or "RIGHT", 8, step.when and 2 or 0)
-		self.name:SetPoint("RIGHT")
-		self.spell = step.job and step.spell or nil
-	end
+	row.name:SetJustifyH("LEFT")
+	row.name:SetWordWrap(false)
+	row.when:SetJustifyH("LEFT")
+	row.when:SetWordWrap(false)
+	row:SetScript("OnEnter", StepEnter)
+	row:SetScript("OnLeave", StepLeave)
+	row.Set = StepSet
 	return row
 end
 
@@ -115,7 +129,7 @@ end
 -- How to play at the level the keys show (yours to start with): the bracket's levels and build, a sentence on how
 -- fights go, then what to press in order against one enemy and against several, each as your key for the way you
 -- move. f:Show(level) at a level; it follows the keys' slider.
-function Keys.Guide(parent, width)
+function Keys.Guide(parent, width, cut)
 	local f = CreateFrame("Frame", nil, parent)
 	local column = math.floor((width - PLAY.apart) / 2)
 	f.title = UI.Text(f, "", UI.TYPE.card, true, C.head)
@@ -126,6 +140,7 @@ function Keys.Guide(parent, width)
 	local function Pulled() f.pull:SetLabel(Keys.GuideShown() and "Put the guide away" or "Pull out the guide") end
 	Pulled()
 	Shy:On("SHY_KEYS_GUIDE", Pulled)
+	if cut and Shy.HubTurn then Shy.HubTurn() end
 	-- (at your own level: what waits at your trainer, and what to buy first with the gold you have)
 	f.train = CreateFrame("Frame", nil, f)
 	f.train:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -6)
@@ -140,6 +155,7 @@ function Keys.Guide(parent, width)
 	f.tip:SetPoint("TOPLEFT", f.train, "BOTTOMLEFT", 0, -6)
 	f.tip:SetWidth(width)
 	f.tip:SetJustifyH("LEFT")
+	if cut and Shy.HubTurn then Shy.HubTurn() end
 	-- (what to stay in: the aura, stance or form your build keeps on, as a row of its own)
 	f.keepCaption = UI.Text(f, "", UI.TYPE.note, true, C.dim)
 	f.keepCaption:SetPoint("TOPLEFT", f.tip, "BOTTOMLEFT", 0, -14)
@@ -149,6 +165,7 @@ function Keys.Guide(parent, width)
 		list.caption = UI.Text(f, i == 1 and "ONE ENEMY" or "SEVERAL ENEMIES", UI.TYPE.note, true, C.dim)
 		list.caption:SetPoint("TOPLEFT", f.tip, "BOTTOMLEFT", (i - 1) * (column + PLAY.apart), -14)
 		f.lists[i] = list
+		if cut and Shy.HubTurn then Shy.HubTurn() end
 	end
 	-- (a step's row made the first time a list is that long)
 	local function Row(list, n)
@@ -158,12 +175,14 @@ function Keys.Guide(parent, width)
 		return row
 	end
 	local top = GetMaxLevelForPlayerExpansion()
-	function f:Show(level, kept)
+	function f:Show(level, kept, mayCut)
 		local mine = Keys.Mine()
 		level = level or math.max(1, math.min(top, UnitLevel("player")))
 		if Drawn(self, level, kept) then return end
 		self.level = level
+		if mayCut and Shy.HubTurn then Shy.HubTurn() end
 		local play = mine and Keys.Play(mine.jobs, mine.opts, level, mine.addon, Keys.Viewing())
+		if mayCut and Shy.HubTurn then Shy.HubTurn() end
 		if not play then
 			self.title:SetText(mine and "No guide for this class yet" or (Keys.NoneSaid():gsub("%.$", "")))
 			self.tip:SetText("")
@@ -185,9 +204,11 @@ function Keys.Guide(parent, width)
 		self.title:SetText(span .. (build and (", " .. build) or ""))
 		local said
 		if level == math.max(1, math.min(top, UnitLevel("player"))) then
+			if mayCut and Shy.HubTurn then Shy.HubTurn() end
 			local list, sum = Keys.Training(play)
 			said = Keys.TrainingSays(list, sum)
 			self.train.list = list
+			if mayCut and Shy.HubTurn then Shy.HubTurn() end
 		else
 			self.train.list = nil
 		end
@@ -198,13 +219,16 @@ function Keys.Guide(parent, width)
 		local keep = play.keep
 		self.keepCaption:SetShown(keep ~= nil)
 		if keep and not self.keep then
+			if mayCut and Shy.HubTurn then Shy.HubTurn() end
 			self.keep = TakeStep(self, column)
 			self.keep:SetPoint("TOPLEFT", self.keepCaption, "BOTTOMLEFT", 0, -6)
+			if mayCut and Shy.HubTurn then Shy.HubTurn() end
 		end
 		if self.keep then self.keep:SetShown(keep ~= nil) end
 		if keep then
 			self.keepCaption:SetText(("YOUR %s"):format(keep.word:upper()))
 			self.keep:Set("", keep)
+			if mayCut and Shy.HubTurn then Shy.HubTurn() end
 		end
 		local most = 0
 		for i, list in ipairs(self.lists) do
@@ -215,10 +239,12 @@ function Keys.Guide(parent, width)
 			local shown = math.min(#steps, PLAY.most)
 			for n = 1, math.max(shown, #list.rows) do
 				local step = n <= shown and steps[n] or nil
+				if step and not list.rows[n] and mayCut and Shy.HubTurn then Shy.HubTurn() end
 				local row = list.rows[n] or (step and Row(list, n))
 				if row then
 					row:SetShown(step ~= nil)
 					if step then row:Set(n, step) end
+					if mayCut and Shy.HubTurn then Shy.HubTurn() end
 				end
 			end
 			most = math.max(most, shown)
@@ -229,18 +255,20 @@ function Keys.Guide(parent, width)
 	-- (Out of sight, only the level is kept: it is drawn as it shows. A room kept for another width of the /shy
 	-- window, setup's tab and a class's page each have a guide of their own.)
 	Shy:On("SHY_KEYS_LEVEL", function(level)
-		if f:IsVisible() then f:Show(level, true) else f.level = level end
+		if f:IsVisible() and (not cut or f.drawn) then f:Show(level, true) else f.level = level end
 	end)
 	Shy:On("SHY_KEYS_STANCE", function()
-		if f:IsVisible() then f:Show(f.level) end
+		if f:IsVisible() and (not cut or f.drawn) then f:Show(f.level) end
 	end)
 	Shy:On("SHY_KEYS_SCHEME", function()
-		if f:IsVisible() then f:Show(f.level, true) end
+		if f:IsVisible() and (not cut or f.drawn) then f:Show(f.level, true) end
 	end)
 	-- (what you can afford at your trainer is said at your level: gold changed, it is drawn again as it shows)
 	Shy:On("SHY_MONEY", function() f.drawn = nil end)
-	f:SetScript("OnShow", function(self) self:Show(self.level, true) end)
-	f:Show()
+	f:SetScript("OnShow", function(self)
+		if not cut or self.drawn then self:Show(self.level, true) end
+	end)
+	if not cut then f:Show() else f:SetSize(width, 24) end
 	return f
 end
 

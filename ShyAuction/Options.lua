@@ -69,4 +69,7 @@ T:Settings({
 })
 
 -- When a scan starts or ends, or the auction house opens or closes, the scan row refreshes.
-Shy:On("SHY_AUCTION", function() Shy.Settings.Refresh() end)
+local REFRESH_ON = { scan = true, scanning = true, shown = true, closed = true, stopped = true, refused = true }
+Shy:On("SHY_AUCTION", function(why)
+	if REFRESH_ON[why] then Shy.Settings.Refresh() end
+end)

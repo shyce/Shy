@@ -121,7 +121,7 @@ events:SetScript("OnEvent", function()
 	C_Timer.After(0, Due)
 end)
 
-function Keys.Start()
+function Keys.Start(alreadyBound)
 	events:RegisterEvent("UPDATE_BINDINGS")
-	Keys.Bind()
+	if not alreadyBound then Keys.Bind() end
 end

@@ -29,6 +29,7 @@ local AREA, LAND = 11, 10                 -- the lines under the plaque, in capi
 local GAP, STEP = 4, 2                    -- the plaque to the first line; one line to the next
 local IN, OUT, QUICK = 0.25, 0.6, UI.MOTION.fade   -- fade in; fade out before the game's time is up; when the game drops it
 local RISE = 6                            -- how far the plaque rises as it comes in
+local PACE = 1 / 30                       -- 30 Hz fade cadence while actively fading
 
 local banner, box
 local drawings = setmetatable({}, { __mode = "k" })
@@ -306,12 +307,13 @@ end
 local function Tick(_, elapsed)
 	local s = Read()
 	local d = banner.drawing
+	local ribbon = Ribbon()
 	-- New words come in from nothing; the same words said again stay up.
 	if not Same(s.name, said.name) or s.alone ~= said.alone then now.plate, now.up = 0, 0 end
 	if not Same(s.area, said.area) then now.under = 0 end
 	if not Same(s.land, said.land) then now.word = 0 end
 	if not (Same(s.name, said.name) and Same(s.area, said.area) and Same(s.land, said.land) and s.kind == said.kind and s.alone == said.alone) then
-		Lay(d, s)
+		if not ribbon then Lay(d, s) end
 		said.name, said.area, said.land, said.kind, said.alone, said.risen = s.name, s.area, s.land, s.kind, s.alone, nil
 		said.landCaps = (not Empty(s.land or "")) and Caps(s.land) or nil
 		said.areaCaps = (not s.alone and not Empty(s.area or "")) and Caps(s.area) or nil
@@ -323,17 +325,21 @@ local function Tick(_, elapsed)
 	now.plate = noName and 0 or Follow(now.plate, plateLeft, elapsed)
 	now.under = noArea and 0 or Follow(now.under, areaLeft, elapsed)
 	now.word = noLand and 0 or Follow(now.word, wordLeft, elapsed)
-	if now.up < 1 or said.risen ~= true then
-		now.up = math.min(1, now.up + elapsed / IN)
-		local eased = 1 - (1 - now.up) * (1 - now.up)
-		d.plate:SetPoint("TOP", banner, "TOP", 0, -RISE * (1 - eased))
-		said.risen = now.up >= 1
+	if ribbon then
+		now.up, said.risen = 1, true
+	else
+		if now.up < 1 or said.risen ~= true then
+			now.up = math.min(1, now.up + elapsed / IN)
+			local eased = 1 - (1 - now.up) * (1 - now.up)
+			d.plate:SetPoint("TOP", banner, "TOP", 0, -RISE * (1 - eased))
+			said.risen = now.up >= 1
+		end
+		if gave.plate ~= now.plate then gave.plate = now.plate; d.plate:SetAlpha(now.plate) end
+		if gave.under ~= now.under then gave.under = now.under; d.area:SetAlpha(now.under) end
+		if gave.word ~= now.word then gave.word = now.word; d.land:SetAlpha(now.word) end
 	end
-	if gave.plate ~= now.plate then gave.plate = now.plate; d.plate:SetAlpha(now.plate) end
-	if gave.under ~= now.under then gave.under = now.under; d.area:SetAlpha(now.under) end
-	if gave.word ~= now.word then gave.word = now.word; d.land:SetAlpha(now.word) end
 	local done = not (ZoneTextFrame:IsShown() or area:IsShown()) and now.plate == 0 and now.under == 0 and now.word == 0
-	if Ribbon() then
+	if ribbon then
 		if done then
 			telling.told = nil
 			Shy.Notices.Headline(nil)
@@ -414,7 +420,7 @@ local function Build()
 	banner:EnableMouse(false)
 	banner:Hide()
 	banner.drawing = Draw(banner)
-	driver = Shy.Driver(banner, "skin: the zone's name coming and going", Step)
+	driver = Shy.Driver(banner, "skin: the zone's name coming and going", Step, false, PACE)
 	-- The game shows its two frames through FadingFrame_Show, which also starts their time again while they are up;
 	-- each hides itself as its time is out, or is hidden early (a toast). Their words change on the zone events.
 	hooksecurefunc("FadingFrame_Show", Shy.Clocked("skin: the zone's name shown", function(frame)
@@ -438,6 +444,7 @@ function Z.Now()
 end
 
 function Z.Banner() return banner end
+function Z.Resting() return driver == nil or not driver.on end
 
 local function Looked(on)
 	if Shy.Top and Shy.Top.Look then

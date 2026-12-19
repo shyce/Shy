@@ -3,8 +3,8 @@
 ## Notes: The look, layout and setup every ShyUI addon shares |cff888888/shy|r
 ## Author: Shyce Cream
 ## Category: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffUI|r
-## Version: 6.0.0
-## X-Date: 2026-12-17
+## Version: 6.1.3
+## X-Date: 2026-12-19
 ## IconTexture: Interface\AddOns\ShyCore\Media\ShyCoreMarkColor
 ## SavedVariables: ShyCoreDB
 ## SavedVariablesPerCharacter: ShyCoreCharDB

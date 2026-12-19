@@ -638,12 +638,16 @@ Shy.HubSection("profiles", function(page, top)
 	words:SetWidth(page.width)
 	words:SetJustifyH("LEFT")
 	words:SetWordWrap(true)
+	if Shy.HubTurn then Shy.HubTurn() end
 	local copy = UI.Button(page, "Copy my setup", 130, function() W.Open("copy") end)
 	copy:SetPoint("TOPLEFT", words, "BOTTOMLEFT", 0, -10)
+	if Shy.HubTurn then Shy.HubTurn() end
 	local take = UI.Button(page, "Take a code", 110, function() W.Open("code") end)
 	take:SetPoint("LEFT", copy, "RIGHT", K.GAP, 0)
+	if Shy.HubTurn then Shy.HubTurn() end
 	local from = UI.Button(page, "Take from a profile", 150, function() W.Open("profile") end)
 	from:SetPoint("LEFT", take, "RIGHT", K.GAP, 0)
+	if Shy.HubTurn then Shy.HubTurn() end
 	local Again
 	local back = UI.Button(page, "Go back to mine", 130, function()
 		Back()

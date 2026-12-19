@@ -131,6 +131,18 @@ end
 
 local WATCHED = { "PLAYER_SWING", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD" }
 
+local function Paint()
+	if not pip then return end
+	local r, g, b = Theme.Accent()
+	Shy.Gradient(pip, "HORIZONTAL", r, g, b, 0, r, g, b, 1)
+	lands:SetColorTexture(r, g, b)
+end
+
+local function OnTheme()
+	if not pip or Shy.WhenSeen(pip, "theme", OnTheme) then return end
+	Paint()
+end
+
 function TW.Apply()
 	if not events then return end
 	local now = up and T.db.twist ~= "off" and Talent()
@@ -145,11 +157,7 @@ function TW.Apply()
 			for _, event in ipairs(WATCHED) do events:UnregisterEvent(event) end
 		end
 	end
-	if pip then
-		local r, g, b = Theme.Accent()
-		pip:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0), CreateColor(r, g, b, 1))
-		lands:SetColorTexture(r, g, b)
-	end
+	Paint()
 	Show()
 end
 
@@ -220,7 +228,7 @@ function TW.Start()
 	events:SetScript("OnEvent", OnEvent)
 	-- Always: a talent learned or a respec turns the twist on or off (the spellbook, from ShyCore).
 	Shy:On("SHY_SPELLS", TW.Apply)
-	Shy:On("SHY_THEME", TW.Apply)
+	Shy:On("SHY_THEME", OnTheme)
 	if ns.Seal then ns.Seal.Watch(Replaced) end   -- guarded: a newly added file isn't loaded until the client restarts
 	TW.Apply()
 end

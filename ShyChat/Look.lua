@@ -486,9 +486,9 @@ local function Hairline(row, r, g, b, a)
 		t:SetHeight(1)
 		line[i] = t
 	end
-	line[1]:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0), CreateColor(r, g, b, a))
+	Shy.Gradient(line[1], "HORIZONTAL", r, g, b, 0, r, g, b, a)
 	line[2]:SetVertexColor(r, g, b, a)
-	line[3]:SetGradient("HORIZONTAL", CreateColor(r, g, b, a), CreateColor(r, g, b, 0))
+	Shy.Gradient(line[3], "HORIZONTAL", r, g, b, a, r, g, b, 0)
 	line[1]:SetWidth(SEAM_ENDS)
 	line[3]:SetWidth(SEAM_ENDS)
 	line[2]:SetPoint("TOPLEFT", line[1], "TOPRIGHT")
@@ -517,9 +517,9 @@ local function Field(frame, h)
 	local l, r = to:GetLeft(), to:GetRight()
 	local el, er, eb, et, bb = box:GetLeft(), box:GetRight(), box:GetBottom(), box:GetTop(), bg:GetBottom()
 	local ks, ts = box:GetEffectiveScale(), to:GetEffectiveScale()
-	for _, v in ipairs({ l or 0, r or 0, el or 0, er or 0, eb or 0, et or 0, bb or 0, ks or 0, ts or 0 }) do
-		if issecretvalue(v) then return end
-	end
+	if issecretvalue(l) or issecretvalue(r) or issecretvalue(el) or issecretvalue(er)
+		or issecretvalue(eb) or issecretvalue(et) or issecretvalue(bb)
+		or issecretvalue(ks) or issecretvalue(ts) then return end
 	if not (l and r and el and er and eb and et and bb and ks and ts and ts > 0) then return end
 	local k = ks / ts   -- box units to panel units
 	return { left = el * k - l + EDIT_PAD * k, right = r - er * k + TEXT_RIGHT * k, mid = (bb - SEAM_Y - (eb + et) / 2) * k }
@@ -559,6 +559,7 @@ local function Row(frame, inset)
 		row:SetScript("OnSizeChanged", Reach)
 		row:SetAlpha(0)
 		row:Hide()
+		row.laidAlpha, row.laidShown = 0, false
 		rows[frame] = row
 	end
 	row.inset = inset
@@ -590,7 +591,7 @@ end
 -- Docked windows share the most open box, which lifts the piece. An undocked window's panel grows down instead.
 -- The panels' feet drop inside the lift (HUD.Lift's `foot`). One step apart, the info bar docked under the panel
 -- measures a foot too low as the row closes, finds no room on screen and flips to the top.
-local laid = { docked = 0, lift = 0, live = false }
+local laid = { docked = 0, lift = 0, lifted = nil, live = false, closing = false }
 local function Feet()
 	local docked, lift, live = laid.docked, laid.lift, laid.live
 	for frame, foot in pairs(feet) do
@@ -604,8 +605,16 @@ local function Feet()
 			-- Fades in late as it rises from under the panel's foot. A look that draws the row itself (UI.LookOwnsFoot)
 			-- hides it.
 			local set = wings[frame]
-			row:SetAlpha(open * open)
-			row:SetShown(open > 0 and not (set and set.look and UI.LookOwnsFoot(set.look)))
+			local alpha = open * open
+			local show = open > 0 and not (set and set.look and UI.LookOwnsFoot(set.look))
+			if row.laidAlpha ~= alpha then
+				row.laidAlpha = alpha
+				row:SetAlpha(alpha)
+			end
+			if row.laidShown ~= show then
+				row.laidShown = show
+				row:SetShown(show)
+			end
 		end
 	end
 end
@@ -617,7 +626,12 @@ local function Lay()
 	local live = on and editOn
 	laid.docked, laid.live = docked, live
 	laid.lift = live and math.floor(FOOT * Ease(docked) + 0.5) or 0
-	if piece then Shy.HUD.Lift(piece, laid.lift, Feet) else Feet() end
+	if piece and laid.lift ~= laid.lifted then
+		laid.lifted = laid.lift
+		Shy.HUD.Lift(piece, laid.lift, Feet)
+	else
+		Feet()
+	end
 end
 
 local function Typing(box)
@@ -641,6 +655,26 @@ end
 
 local glider = CreateFrame("Frame")
 glider:Hide()
+function laid.CloseCheck()
+	laid.closing = false
+	local now, soonest, due = GetTime(), nil, false
+	for _, foot in pairs(feet) do
+		local at = foot.closeAt
+		if at then
+			if now >= at then
+				foot.to, foot.closeAt = 0, nil
+				due = true
+			elseif not soonest or at < soonest then
+				soonest = at
+			end
+		end
+	end
+	if due then glider:Show() end
+	if soonest then
+		laid.closing = true
+		C_Timer.After(math.max(0, soonest - now), laid.CloseCheck)
+	end
+end
 glider:SetScript("OnUpdate", Shy.Clocked("chat: the typing row", function(self, elapsed)
 	local now, busy, moved, landed = GetTime(), false, false, false
 	for _, foot in pairs(feet) do
@@ -652,7 +686,7 @@ glider:SetScript("OnUpdate", Shy.Clocked("chat: the typing row", function(self, 
 			moved = true
 			if foot.at == foot.to then landed = true end
 		end
-		if foot.at ~= foot.to or foot.closeAt then busy = true end
+		if foot.at ~= foot.to then busy = true end
 	end
 	if moved then Lay() end
 	-- The box hangs from the lifted foot, so the corner grip's handles refresh.
@@ -667,10 +701,14 @@ local function Want(frame)
 		foot.to, foot.closeAt = 1, nil
 	elseif foot.to == 1 and not foot.closeAt then
 		foot.closeAt = GetTime() + HOLD
+		if not laid.closing then
+			laid.closing = true
+			C_Timer.After(HOLD, laid.CloseCheck)
+		end
 	end
 	Speak(frame)   -- typed in or only holding text
 	Hush(frame)
-	glider:Show()
+	if foot.at ~= foot.to then glider:Show() end
 end
 
 local attended = setmetatable({}, { __mode = "k" })   -- chat frames whose box is followed
@@ -1611,6 +1649,54 @@ local function Paint(was, wasEdit)
 	-- The kit restored the covered tab's glow with the rest of its art.
 	if covered then Recolor(covered) end
 	Announce()
+	dress.housed = UI.GroundAlpha() > 0
+	dress.look, dress.stamp = Shy.Theme.Look(), Shy.Theme.LookStamp()
+	dress.fontFile, dress.fontSize = UI.TitleFont():GetFont()
+	dress.layoutAt = dress.layoutAt or 0
+end
+
+-- Repaints a visible window's chrome on SHY_THEME without refitting its panel (Skin.lua redresses panels in turns).
+function dress.ThemeFrame(frame)
+	if not (on and frame:IsShown()) then return end
+	local k = kept.Window(frame)
+	kit:Button(frame.buttonFrame.minimizeButton, C.metal, C.lit, C.hover)
+	Glyph(frame.ScrollToBottomButton, kept.bottom, 2, 1)
+	k.flash.color = C.hover
+	kit:Art(frame.ScrollToBottomButton.Flash, kept.bottom, k.flash)
+	if not Movable() then Glyph(frame.ResizeButton, kept.grip, 2, 2) end
+	ScrollBar(frame.ScrollBar)
+	if k.layoutAt ~= dress.layoutAt then
+		k.layoutAt = dress.layoutAt
+		Band(frame, Foot(frame).drop or 0)
+		WASH.Lay(frame)
+		if not frame.isDocked then FitTab(frame) end
+	end
+end
+
+function dress.ThemeTab(tab)
+	if not (on and tab:IsShown()) then return end
+	local frame = frameOf[tab]
+	if not frame then return end
+	local k = kept.Tab(tab, frame)
+	if k.layoutAt ~= dress.layoutAt then
+		k.layoutAt = dress.layoutAt
+		kit:ButtonFont(tab, UI.TitleFont())
+		fitted[tab] = nil
+		FitTab(frame)
+	end
+	TabColors(tab, tab.ActiveMiddle:IsShown())
+end
+
+function dress.ThemeOverflow(list)
+	if not (on and list:IsShown()) then return end
+	if list.numTabs then
+		if dress.overflowLayoutAt ~= dress.layoutAt then
+			dress.overflowLayoutAt = dress.layoutAt
+			kit:FontObject(list.numTabs, UI.TitleFont())
+		end
+		kit:Text(list.numTabs, UI.colors.dim)
+	end
+	for _, row in ipairs(list.buttons or NONE) do PaintOverflowRow(row) end
 end
 
 -- Safe to call any time, and again for new windows. With both restyles unchanged it paints over the current art
@@ -1626,4 +1712,60 @@ function L.Apply()
 	editKit:Restore()
 	WASH.Off()
 	Paint(was, wasEdit)
+end
+
+-- Theme changed: Skin.lua redresses panels via Shy.Turns.Seen, so skip refitting panels and slice chrome repaints.
+function L.OnTheme()
+	local db = ns.T.db
+	local housed = UI.GroundAlpha() > 0
+	if on == nil or on ~= db.windowSkin or editOn ~= db.editSkin or housed ~= dress.housed then
+		return L.Apply()
+	end
+	local look, stamp = Shy.Theme.Look(), Shy.Theme.LookStamp()
+	local fontFile, fontSize = UI.TitleFont():GetFont()
+	local layoutChanged = look ~= dress.look or stamp ~= dress.stamp
+		or fontFile ~= dress.fontFile or fontSize ~= dress.fontSize
+	dress.look, dress.stamp, dress.fontFile, dress.fontSize = look, stamp, fontFile, fontSize
+	if layoutChanged then dress.layoutAt = (dress.layoutAt or 0) + 1 end
+	if not on then return end
+	-- Update shared button-column edge colors in place before Skin.lua's After("SHY_THEME") redresses plates.
+	if housed then
+		for _, k in pairs(kept.windows) do
+			local edge = k.edge
+			edge[1], edge[2], edge[3] = C.edge[1], C.edge[2], C.edge[3]
+		end
+	end
+	local turns = Shy.Turns
+	local rank = turns and turns.RANK.piece or nil
+	if layoutChanged then
+		drop = nil
+		Feet()
+		if ns.Order and ns.Order.Laid then ns.Order.Laid() end
+	end
+	for frame in pairs(watched) do
+		if frame:IsShown() then
+			if turns then turns.Seen(frame, dress.ThemeFrame, frame, rank) else dress.ThemeFrame(frame) end
+		else
+			dress.worn[frame] = nil
+		end
+	end
+	for tab in pairs(frameOf) do
+		if tab:IsShown() then
+			if turns then turns.Seen(tab, dress.ThemeTab, tab, rank) else dress.ThemeTab(tab) end
+		else
+			local k = kept.tabs[tab]
+			if k and k.paint then InSight(tab, k.paint) end
+		end
+	end
+	kit:Button(ChatFrameMenuButton, C.metal, C.lit, C.hover)
+	local overflow = GeneralDockManager.overflowButton
+	if overflow then
+		kit:Button(overflow, C.metal, C.lit, UI.colors.alert)
+		local list = overflow.list
+		if list then
+			if turns then turns.Seen(list, dress.ThemeOverflow, list, rank) else dress.ThemeOverflow(list) end
+		end
+	end
+	if ns.Row and ns.Row.ThemeAll then ns.Row.ThemeAll(layoutChanged) end
+	if covered then Recolor(covered) end
 end

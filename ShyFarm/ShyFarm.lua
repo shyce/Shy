@@ -73,13 +73,15 @@ function ns.Apply()
 	Shy:Fire("SHY_SWITCH", "shyfarm")   -- its piece's switch in layout mode follows its setting
 end
 
--- Something changed that the piece and other addons show: said the frame after, each kind of change once and in
--- order (a farm started and stopped in one frame says both), the appliers run once.
-local whys = {}
+-- Coalesces notifications per frame using two alternating scratch arrays.
+local whys, whysAlt = {}, {}
 local function Say()
 	local said = whys
-	whys = {}
-	for _, why in ipairs(said) do Shy:Fire("SHY_FARM", why) end
+	whys, whysAlt = whysAlt, said
+	for i = 1, #said do
+		Shy:Fire("SHY_FARM", said[i])
+		said[i] = nil
+	end
 	for _, fn in ipairs(appliers) do fn() end
 	if ns.RefreshOptions then ns.RefreshOptions() end   -- (the settings say how the session stands)
 end

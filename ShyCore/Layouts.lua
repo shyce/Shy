@@ -115,12 +115,18 @@ local function KeyOf(layout)
 	return "account:" .. layout.layoutName
 end
 
--- The game's own layouts: where each stands in its list, its name and what it is for (mouse and keys, or a gamepad).
+-- Cached copy of Blizzard's preset layouts (shared by Presets, LayoutAt, and Shape).
+local presetLayouts
+local function PresetLayouts()
+	if not presetLayouts then presetLayouts = EditModePresetLayoutManager:GetCopyOfPresetLayouts() end
+	return presetLayouts
+end
+
 local presets
 local function Presets()
 	if presets then return presets end
 	presets = {}
-	for _, preset in ipairs(EditModePresetLayoutManager:GetCopyOfPresetLayouts()) do
+	for _, preset in ipairs(PresetLayouts()) do
 		presets[#presets + 1] = { index = preset.layoutIndex + 1, name = preset.layoutName, style = preset.interfaceStyle }
 	end
 	return presets
@@ -195,7 +201,7 @@ end
 -- A layout whole, a copy: one of yours from the store, or one of the game's.
 local function LayoutAt(info, count, index)
 	if index > count then return info.layouts[index - count] end
-	for _, preset in ipairs(EditModePresetLayoutManager:GetCopyOfPresetLayouts()) do
+	for _, preset in ipairs(PresetLayouts()) do
 		if preset.layoutIndex + 1 == index then return preset end
 	end
 	return nil
@@ -378,7 +384,7 @@ local shape
 local function Shape()
 	if shape then return shape end
 	shape = { systems = {}, frames = { UIParent = true }, base = {} }
-	for _, preset in ipairs(EditModePresetLayoutManager:GetCopyOfPresetLayouts()) do
+	for _, preset in ipairs(PresetLayouts()) do
 		local slot = preset.interfaceStyle == Enum.InputDeviceInterfaceType.Gamepad and "gamepad" or "plain"
 		shape.base[slot] = shape.base[slot] or preset.systems
 		for _, entry in ipairs(preset.systems) do

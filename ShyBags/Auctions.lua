@@ -99,17 +99,22 @@ function Auctions.Init()
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("AUCTION_HOUSE_SHOW")
 	events:RegisterEvent("AUCTION_HOUSE_CLOSED")
+	events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
+	events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
 	events:RegisterEvent("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
 	events:RegisterEvent("OWNED_AUCTIONS_UPDATED")
 	events:RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED")
 	events:RegisterEvent("AUCTION_CANCELED")
 	events:RegisterEvent("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION")
 	events:SetScript("OnEvent", function(_, event, a, _, auctionID)
-		if event == "AUCTION_HOUSE_SHOW" then
-			open, wanted = true, true
+		local kinds = Enum and Enum.PlayerInteractionType
+		if event == "AUCTION_HOUSE_SHOW" or (event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" and kinds and a == kinds.Auctioneer) then
+			if not open then open, wanted = true, true end
+			if ns.Window and ns.Window.OnStation then ns.Window.OnStation() end
 			Ask()
-		elseif event == "AUCTION_HOUSE_CLOSED" then
-			open = false
+		elseif event == "AUCTION_HOUSE_CLOSED" or (event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" and kinds and a == kinds.Auctioneer) then
+			open, wanted = false, false
+			if ns.Window and ns.Window.OnStation then ns.Window.OnStation() end
 		elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
 			Ask()
 		elseif event == "OWNED_AUCTIONS_UPDATED" then

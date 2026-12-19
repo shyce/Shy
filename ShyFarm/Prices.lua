@@ -23,32 +23,34 @@ local function Book(item, make)
 	return entry
 end
 
--- The game's facts about an item: quality, sell price, bound when picked up. Until the game has it (it is asked for,
--- and GET_ITEM_INFO_RECEIVED says when it comes), the loot data's where it has them, else nil.
+-- Item facts (quality, sell price, bind-on-pickup): read from the client cache first, then Data/Loot.lua.
+-- Only items absent from Data/Loot.lua request an asynchronous item load from the server.
 local asked, waiting = {}, {}
 function P.Facts(item)
 	local name, _, quality, _, _, _, _, _, _, _, sell, _, _, bind = C_Item.GetItemInfo(item)
 	if not name then
+		local worth = ns.Worth
+		if worth and worth.ItemFacts then
+			local kq, ks, kb = worth.ItemFacts(item)
+			if kq ~= nil then return kq, ks, kb end
+		end
 		if not asked[item] then
 			asked[item], waiting[item] = true, true
 			C_Item.RequestLoadItemDataByID(item)
 		end
-		local known = ns.Worth and ns.Worth.Item(item)
-		if known then return known.quality, known.sell, known.bound end
 		return nil
 	end
 	return quality, sell or 0, bind == 1
 end
 
--- An item asked for came in: its own sell price now stands for the data's (what holds it is reckoned again if that
--- moved it), and whatever showed it unpriced is drawn again. Each is asked for once: one the game can't find stays
--- on the data's word. (The auction house loads hundreds of others: they cost a lookup.)
+-- Runs when a requested unknown item finishes loading: updates cached worths and refreshes listeners.
 local arrivals = CreateFrame("Frame")
 arrivals:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 arrivals:SetScript("OnEvent", Shy.Clocked("farm: an item came in", function(_, _, item, success)
 	if item == nil or not waiting[item] then return end
 	waiting[item] = nil
-	if success and ns.Worth and ns.Worth.Priced then ns.Worth.Priced(item) end
+	if not success then return end
+	if ns.Worth and ns.Worth.Priced then ns.Worth.Priced(item) end
 	ns.Changed("item")
 end))
 
@@ -103,15 +105,15 @@ function P.Value(item)
 	if use == "own" and entry.own then return entry.own, "own" end
 	local quality, sell, bound = P.Facts(item)
 	local sellable = quality == nil or (quality > 0 and not bound)
-	local ah = sellable and use ~= "vendor" and Market(item)
+	if use == "vendor" then return sell, sell and "vendor" or nil end
+	if entry and entry.own and use == nil then return entry.own, "own" end
+	local wantAh = sellable and (use == "auction" or T.db.value == "auction")
+	local ah = wantAh and Market(item)
 	if use == "auction" and ah then return ah, "auction" end
-	if use ~= "vendor" then
-		if entry and entry.own and use == nil then return entry.own, "own" end
-		-- (Valued at the auction house: whichever pays more, it or the vendor, since that's where you'd sell it.)
-		if T.db.value == "auction" and ah then
-			if sell and sell > ah then return sell, "vendor" end
-			return ah, "auction"
-		end
+	-- (Valued at the auction house: whichever pays more, it or the vendor, since that's where you'd sell it.)
+	if T.db.value == "auction" and ah then
+		if sell and sell > ah then return sell, "vendor" end
+		return ah, "auction"
 	end
 	if sell then return sell, "vendor" end
 	return nil

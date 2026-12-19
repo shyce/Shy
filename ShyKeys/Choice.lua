@@ -48,20 +48,23 @@ function Keys.AheadMini(boards, deadline)
 end
 
 -- f:Light(lit): the keys lit, lit(letter) saying which.
-local function MiniBoard(parent, lit)
+local function MiniBoard(parent, lit, cut)
 	local f = CreateFrame("Frame", nil, parent)
 	local step = MINI.cap + MINI.gap
 	f:SetSize(math.ceil((5 + MINI.rows[#MINI.rows][1]) * step), #MINI.rows * step)
-	local caps = {}
+	local caps, n = {}, 0
 	for r, row in ipairs(MINI.rows) do
 		for i = 1, #row[2] do
+			n = n + 1
 			local letter = row[2]:sub(i, i)
 			local cap = minis[#minis]
 			if cap then
 				minis[#minis] = nil
 				cap:SetParent(f)
+				if cut and n % 5 == 0 and Shy.HubTurn then Shy.HubTurn() end
 			else
 				cap = MakeMini(f)
+				if cut and Shy.HubTurn then Shy.HubTurn() end
 			end
 			cap:SetPoint("TOPLEFT", math.floor((row[1] + i - 1) * step), -(r - 1) * step)
 			cap.words:SetText(letter)
@@ -85,11 +88,13 @@ end
 
 -- A choice: its picture (the little board, or the little gamepad) with its words beside it, or under it where the card
 -- is too narrow for both (stood).
-local function Choice(parent, width, tall, scheme, words, onPick, stood)
+local function Choice(parent, width, tall, scheme, words, onPick, stood, cut)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(width, tall)
 	UI.KeyPress(b, { fill = C.bg })
-	b.board = scheme == "pad" and ns.MiniPad(b) or MiniBoard(b, function(letter) return Keys.SCHEMES[scheme].move[letter] end)
+	if cut and Shy.HubTurn then Shy.HubTurn() end
+	b.board = scheme == "pad" and ns.MiniPad(b) or MiniBoard(b, function(letter) return Keys.SCHEMES[scheme].move[letter] end, cut)
+	if cut and Shy.HubTurn then Shy.HubTurn() end
 	b.title = UI.Text(b, Keys.SCHEMES[scheme].name, UI.TYPE.lead, true, C.head)
 	b.say = UI.Text(b, stood and words:gsub("\n", " ") or words, UI.TYPE.body, false, C.dim)
 	b.say:SetWordWrap(true)
@@ -226,12 +231,14 @@ function Says(pick, plan)
 	end
 	-- What of yours a layout would move to a free button: said before anything is done.
 	local moves = mine and Keys.Displaces(mine.addon, mine.jobs, mine.opts) or EMPTY
+	if Shy.HubTurn then Shy.HubTurn() end
 	if #moves > 0 then
 		says.notes[#says.notes + 1] = ("%s of your own move to a free button: %s. %s back where %s when you put your keys back."):format(
 			#moves == 1 and "One" or tostring(#moves), Several(moves, HOTVIEW.most), #moves == 1 and "It goes" or "They go", #moves == 1 and "it was" or "they were")
 	end
 	-- The macros a layout comes to: among the account's when the character's are full, and no layout without room.
 	local space = mine and Keys.Space(mine.addon, mine.jobs, mine.opts)
+	if Shy.HubTurn then Shy.HubTurn() end
 	if space and space.short > 0 then
 		says.block = ("Can't set them up yet. Your keys need %d macros and there's room for %d. Delete %d you don't use, on this character or the account, and they'll fit. Nothing here touches your own macros."):format(
 			space.need, space.need - space.short, space.short)
@@ -462,6 +469,7 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 	-- the right how many keys move, stay yours or wait.
 	f.step2 = Hot.StepHead(f, 2, width)
 	f.step2:SetPoint("TOPLEFT", 0, -(HOTVIEW.tall + 20))
+	if cut and Shy.HubTurn then Shy.HubTurn() end
 	f.safe = f.step2.say
 	f.tally = f.step2.side
 	local indent = HOT.step + HOT.stepGap
@@ -773,7 +781,7 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 		bar.shade:SetHeight(HOTVIEW.saveShade)
 		bar.shade:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 0)
 		bar.shade:SetPoint("BOTTOMRIGHT", bar, "TOPRIGHT", 0, 0)
-		bar.shade:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, UI.FOOT_SHADE))
+		Shy.Gradient(bar.shade, "VERTICAL", 0, 0, 0, 0, 0, 0, 0, UI.FOOT_SHADE)
 		bar.rule = UI.Groove(bar, "TOP")
 		bar.says = UI.Text(bar, "", UI.TYPE.body, false, C.text)
 		bar.says:SetJustifyH("LEFT")
@@ -794,6 +802,7 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 		bar:Inset(0, 0)
 		bar:Hide()
 		f.bar = bar
+		if cut and Shy.HubTurn then Shy.HubTurn() end
 	end
 	-- What waits, counted as a player would say it: a key picked over twice is one change, and the three picks
 	-- a key can carry (kept, taken back, its ability's key) are the one key between them.
@@ -934,6 +943,7 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 	local function Yours(above, shown)
 		local mine = watched[1]
 		local all = shown == "shy" and mine and Hot.Yours(mine.opts) or EMPTY
+		if cut and Shy.HubTurn then Shy.HubTurn() end
 		-- (on your own hotkeys: the abilities that wait, their keys doing something else)
 		if shown == "own" and f.says and f.says.waits then
 			all = {}
@@ -1064,6 +1074,7 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 				y = y - HOTVIEW.band - (i > 1 and 10 or 0)
 			end
 			local row = YourRow(i)
+			if cut and Shy.HubTurn then Shy.HubTurn() end
 			row.entry = entry
 			local job = not entry.note and jobs[entry.key] or nil
 			local head, sub = RowSays(entry, job, on and not entry.pending)
@@ -1214,6 +1225,7 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 		end
 		local says = Hot.Said(shown, plan)   -- (said of the choice the keys are drawn for)
 		self.says = says
+		if cut and Shy.HubTurn then Shy.HubTurn() end
 		if part == "board" then return end   -- (never shown there: it only says which keys are drawn)
 		self.step2.title:SetText(shown == "shy" and "What changes for you" or shown == "own" and "What stays, and what waits"
 			or (changed and "Everything goes back" or "Nothing changes"))
@@ -1281,7 +1293,10 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 	end
 	f:SetScript("OnShow", function(self)
 		self:Fresh()
-		self:Refresh()
+		if not cut or self.dirty then
+			self.dirty = nil
+			self:Refresh()
+		end
 	end)
 	f:SetScript("OnHide", function(self)
 		self.looking = nil   -- (the choice clicked stays looked at as you go between the room's parts)
@@ -1290,19 +1305,24 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 		-- leaving it noted would have the list draw a change you never see again. (Only ever picks made on
 		-- this list: with nothing picked, self.was is nil and there is nothing of anyone's to put back.)
 		if self.was then
-			if Hot.Changed(self.was) then Hot.Unpick(self.was) end
+			if Hot.Changed(self.was) then
+				Hot.Unpick(self.was)
+				self.dirty = true
+			end
 			self.was = nil
 		end
 		Keys.Pretend(nil)
 	end)
-	if cut then Shy.HubTurn() end   -- (what each choice changes is worked out as it reads: a turn of its own)
-	f:Refresh()
+	if not (cut and (part == "changes" or part == "choose")) then
+		if cut and Shy.HubTurn then Shy.HubTurn() end
+		f:Refresh()
+	end
 	return f
 end
 -- How you play, picked: WASD, ASDF or a gamepad side by side, and a word when the game still moves you with other
 -- keys. The keyboard and the gamepad are each set up on their own: picking one here only shows it (and in setup
 -- says which of them Finish sets up, plan.keys.pad). f:Refresh() shows the pick.
-function Keys.Movement(parent, width, plan)
+function Keys.Movement(parent, width, plan, cut)
 	local f = CreateFrame("Frame", nil, parent)
 	local pads = ns.MiniPad ~= nil and Keys.PadReady()
 	local count = pads and 3 or 2
@@ -1328,12 +1348,14 @@ function Keys.Movement(parent, width, plan)
 		if plan then Shy:Fire("SHY_KEYS_SCHEME", Keys.Viewing()) end   -- (setup's other pages draw what it picks)
 	end
 	-- (two short lines: a tile of three has room for no more across)
-	choices.wasd = Choice(f, each, tall, "wasd", "W forward,\nS back.", Pick, stood)
-	choices.asdf = Choice(f, each, tall, "asdf", "S forward,\nF back.", Pick, stood)
+	choices.wasd = Choice(f, each, tall, "wasd", "W forward,\nS back.", Pick, stood, cut)
+	if cut and Shy.HubTurn then Shy.HubTurn() end
+	choices.asdf = Choice(f, each, tall, "asdf", "S forward,\nF back.", Pick, stood, cut)
 	choices.wasd:SetPoint("TOPLEFT")
 	choices.asdf:SetPoint("LEFT", choices.wasd, "RIGHT", MINI.apart, 0)
 	if pads then
-		choices.pad = Choice(f, each, tall, "pad", "Triggers pick\na row.", Pick, stood)
+		if cut and Shy.HubTurn then Shy.HubTurn() end
+		choices.pad = Choice(f, each, tall, "pad", "Triggers pick\na row.", Pick, stood, cut)
 		choices.pad:SetPoint("LEFT", choices.asdf, "RIGHT", MINI.apart, 0)
 	end
 	f.choices = choices
@@ -1341,6 +1363,7 @@ function Keys.Movement(parent, width, plan)
 	f.note:SetPoint("TOPLEFT", choices.wasd, "BOTTOMLEFT", 0, -10)
 	f.note:SetWidth(width)
 	f.note:SetJustifyH("LEFT")
+	f:SetSize(width, tall)
 	function f:Refresh(kept)
 		if Drawn(self, nil, kept) then return end
 		local pad = choices.pad ~= nil and (plan and (plan.keys and plan.keys.pad == true) or (not plan and Keys.Viewing() == "pad"))
@@ -1365,8 +1388,10 @@ function Keys.Movement(parent, width, plan)
 	Shy:On("SHY_KEYS_SCHEME", function()
 		if f:IsVisible() then f:Refresh(true) end
 	end)
-	f:SetScript("OnShow", function(self) self:Refresh(true) end)
-	f:Refresh()
+	f:SetScript("OnShow", function(self)
+		if not cut or self.drawn then self:Refresh(true) end
+	end)
+	if not cut then f:Refresh() end
 	return f
 end
 

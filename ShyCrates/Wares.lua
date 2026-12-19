@@ -8,6 +8,9 @@
 --   local foot = ns.Wares.New(band, L, kind)   L: the scan bar's measures (pad, market, button, buttonHeight)
 --   foot:Draw(width, upcoming)                  upcoming: the list's row to fill next (List's Upcoming), for "fill"
 --   foot:Tick()                                 a cast's tenth: the countdown alone
+--   foot:Least()                                the least width it takes for what it shows (after Draw)
+-- The market (its mark and words) and a chip are as wide as L.market and K.chip at the least, wider where what they
+-- say needs it.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -66,6 +69,7 @@ local function Chip(foot)
 	chip.name = Shop.Text(chip, UI.NameFont(UI.TYPE.note), C.text)
 	chip.name:SetPoint("TOPLEFT", chip.icon, "TOPRIGHT", 7, -1)
 	chip.name:SetPoint("RIGHT")
+	chip.name.shortens = true
 	chip.money = Shop.Text(chip, UI.NameFont(UI.TYPE.note), C.text)
 	chip.money:SetPoint("BOTTOMLEFT", chip.icon, "BOTTOMRIGHT", 7, 1)
 	chip:SetScript("OnEnter", function(self)
@@ -138,12 +142,50 @@ function Meta:Press()
 end
 
 -- The chips, from a little before the one up next, as many as the middle holds, in columns of one width.
+local function Wide(fs, text)
+	local was = fs:GetText()
+	fs:SetText(text or "")
+	local w = fs:GetUnboundedStringWidth()
+	fs:SetText(was)
+	return (w and not issecretvalue(w)) and math.ceil(w) or 0
+end
+
+-- A chip's words: how many of what, and what it costs (or that it's bought).
+local function Said(w, at)
+	return ("%d %s"):format(w.done and w.bought or w.count, Name(w.item)),
+		w.done and "Bought" or (w.cost and Money(w.cost, at) or "no price")
+end
+
+-- The market's width and a chip's, for what they say now.
+function Meta:Measure(wares)
+	local L = self.L
+	local words = math.max(Wide(self.title, self.title:GetText()), Wide(self.sub, self.sub:GetText()))
+	self.market = math.max(L.market, L.pad + K.emblem + 8 + words + K.gap)
+	local chip = K.chip
+	local ruler = self.chips[1] or Chip(self)
+	self.chips[1] = ruler
+	for _, w in ipairs(wares) do
+		local name, money = Said(w, ruler.money)
+		chip = math.max(chip, Slot.SIZES.medium + 7 + math.max(Wide(ruler.name, name), Wide(ruler.money, money)))
+	end
+	self.chip = chip
+end
+
+function Meta:Least()
+	local L = self.L
+	local right = self.button and (L.pad + L.button + 12) or L.pad
+	local wares = Plan.Shopping()
+	local chips = #wares == 0 and 0 or ((self.chip or K.chip) + (#wares > 1 and K.more or 0))
+	return 4 + (self.market or L.market) + chips + right
+end
+
 function Meta:DrawChips(width, wares, lit)
 	local L, band = self.L, self.band
+	local market, step = self.market or L.market, (self.chip or K.chip) + K.gap
 	local right = self.button and (L.pad + L.button + 12) or L.pad
-	local room = width - 4 - L.market - right
-	local fits = math.max(1, math.floor((room + K.gap) / (K.chip + K.gap)))
-	if fits < #wares then fits = math.max(1, math.floor((room - K.more + K.gap) / (K.chip + K.gap))) end
+	local room = width - 4 - market - right
+	local fits = math.max(1, math.floor((room + K.gap) / step))
+	if fits < #wares then fits = math.max(1, math.floor((room - K.more + K.gap) / step)) end
 	local from = math.max(1, math.min((lit or 1) - 1, #wares - fits + 1))
 	local shown = 0
 	for i = from, math.min(#wares, from + fits - 1) do
@@ -155,18 +197,15 @@ function Meta:DrawChips(width, wares, lit)
 		chip.icon:SetTexture(C_Item.GetItemIconByID(w.item) or 134400)
 		chip.slot:Quality(C_Item.GetItemQualityByID(w.item))
 		chip.slot:Dim(w.done)
-		chip.name:SetText(("%d %s"):format(w.done and w.bought or w.count, Name(w.item)))
+		local name, money = Said(w, chip.money)
+		chip.name:SetText(name)
 		UI.Ink(chip.name, w.done and C.dim or C.text)
-		if w.done then
-			chip.money:SetText("Bought")
-			UI.Ink(chip.money, C.good)
-		else
-			chip.money:SetText(w.cost and Money(w.cost, chip.money) or "no price")
-			UI.Ink(chip.money, w.cost and C.text or C.dim)
-		end
+		chip.money:SetText(money)
+		UI.Ink(chip.money, w.done and C.good or (w.cost and C.text or C.dim))
 		chip.light:SetShown(i == lit)
+		chip:SetWidth(step - K.gap)
 		chip:ClearAllPoints()
-		chip:SetPoint("LEFT", band, "LEFT", L.market + (shown - 1) * (K.chip + K.gap), 0)
+		chip:SetPoint("LEFT", band, "LEFT", market + (shown - 1) * step, 0)
 		chip:Show()
 	end
 	for i = shown + 1, #self.chips do self.chips[i]:Hide() end
@@ -174,7 +213,7 @@ function Meta:DrawChips(width, wares, lit)
 	self.more:SetShown(rest > 0)
 	if rest > 0 then
 		self.more:ClearAllPoints()
-		self.more:SetPoint("LEFT", band, "LEFT", L.market + shown * (K.chip + K.gap), 0)
+		self.more:SetPoint("LEFT", band, "LEFT", market + shown * step, 0)
 		self.more:SetText(("+%d more"):format(rest))
 	end
 end
@@ -238,6 +277,7 @@ function Meta:Draw(width, upcoming)
 		words = (#wares == 1 and "1 item" or ("%d items"):format(#wares)) .. (total and (DOT .. Money(total, self.sub)) or "")
 	end
 	self.sub:SetText(words)
+	self:Measure(wares)
 	local next, at = self:Next(wares)
 	self:DrawChips(width, wares, self.kind == "buy" and Auction() and at or nil)
 	if self.kind == "buy" then self:DrawBuy(wares, next)

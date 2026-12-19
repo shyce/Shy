@@ -202,11 +202,15 @@ function ns.ApplyNames()
 	SyncClassColors(T.db)
 end
 
--- Kit paint and written lines keep the colors they were made with. So a theme change redoes them.
+-- Kit paint and written lines keep the colors they were made with. So a theme change repaints them in turns.
 Shy:On("SHY_THEME", function()
 	if not T.db then return end
-	ns.Look.Apply()
-	if ns.Bubbles then ns.Bubbles.Apply() end
+	if ns.Look then
+		if ns.Look.OnTheme then ns.Look.OnTheme() elseif ns.Look.Apply then ns.Look.Apply() end
+	end
+	if ns.Bubbles then
+		if ns.Bubbles.OnTheme then ns.Bubbles.OnTheme() elseif ns.Bubbles.Apply then ns.Bubbles.Apply() end
+	end
 	QueueRerender()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end)

@@ -161,11 +161,35 @@ function ns.Racked()
 	return skin ~= nil and skin.Dressed ~= nil and skin:Dressed("bars") == true
 end
 
--- Another look: the gryphons take its colors, and come or go with it (Housing.Apply).
--- (Into or out of a look that keeps the game's art: the bar frame comes or goes, and everything round it with it.)
--- (Another color in the same look: what is painted is painted again, and nothing is measured or moved.)
+-- Theme changes: a color-only change in the same look only recolors visible housings and gryphons.
+-- A look change or gameArt toggle queues each subsystem update through Shy.Turns so no single frame hitches.
 local gameArt
 local worn = {}
+local themeJobs = {}
+function themeJobs.housing() ns.Housing.Apply() end
+function themeJobs.rack() ns.Rack.Apply() end
+function themeJobs.pet() if ns.PetBar then ns.PetBar.Apply() end end
+function themeJobs.cockpit() ns.Cockpit.Apply() end
+function themeJobs.swing() if ns.Swing then ns.Swing.Apply() end end
+function themeJobs.meter() if ns.Meter then ns.Meter.Soon() end end
+function themeJobs.pieces() if ns.Pieces then ns.Pieces.Apply() end end
+function themeJobs.drawers() if ns.Drawers then ns.Drawers.Apply() end end
+function themeJobs.arrangeSettings() ns.Arrange.Apply("settings") end
+function themeJobs.arrangeLook() ns.Arrange.Apply("look") end
+function themeJobs.move() ns.Move.Touch() end
+function themeJobs.options()
+	if ns.RefreshOptions then ns.RefreshOptions() end
+	if ns.Vessel and ns.Vessel.Refresh then ns.Vessel.Refresh() end
+end
+
+local function QueueTurn(fn, key, rank)
+	if Shy.Turns and Shy.Turns.Do then
+		Shy.Turns.Do(fn, key, rank)
+	else
+		fn()
+	end
+end
+
 Shy:On("SHY_THEME", function()
 	if not started then return end
 	local Theme = Shy.Theme
@@ -173,23 +197,33 @@ Shy:On("SHY_THEME", function()
 	local same = worn.look == look and worn.stamp == stamp
 	worn.look, worn.stamp = look, stamp
 	local now = Shy.UI.LookGameArt() == true
+	local RANK = Shy.Turns and Shy.Turns.RANK
+	local piece = RANK and RANK.piece
+	local late = RANK and RANK.late
 	if gameArt ~= nil and now ~= gameArt then
 		gameArt = now
-		return T:Apply()
+		if not served then return end
+		QueueTurn(themeJobs.housing, "dock.housing", piece)
+		QueueTurn(themeJobs.rack, "dock.rack", piece)
+		QueueTurn(themeJobs.pet, "dock.pet", piece)
+		QueueTurn(themeJobs.cockpit, "dock.cockpit", piece)
+		QueueTurn(themeJobs.swing, "dock.swing", piece)
+		QueueTurn(themeJobs.pieces, "dock.pieces", piece)
+		QueueTurn(themeJobs.arrangeSettings, "dock.arrange", late)
+		QueueTurn(themeJobs.drawers, "dock.drawers", late)
+		QueueTurn(themeJobs.meter, "dock.meter", late)
+		QueueTurn(themeJobs.options, "dock.options", late)
+		return
 	end
 	gameArt = now
-	-- (A plan kept unless something it reads changed: your frames' shape can change with a color too.)
 	local L = ns.Layout
 	local g = L.IsActive() and L.Plan() or false
 	local planned = g == worn.g
 	worn.g = g
 	if same and planned then return ns.Housing.Recolor() end
-	ns.Housing.Apply()
-	-- (Another plan: the look's pads round the bars changed with its art, so the pieces stand where it has them now.)
-	if not planned and g then ns.Arrange.Apply("look") end
-	-- (Your frames can change shape with the look: a round portrait hangs under their bars. In a layout by role the
-	-- tracked bars stand by your frame, so what the plan seats is seated again. They stayed where the last look had them.)
-	ns.Move.Touch()
+	QueueTurn(themeJobs.housing, "dock.housing", piece)
+	if not planned and g then QueueTurn(themeJobs.arrangeLook, "dock.lookArrange", late) end
+	QueueTurn(themeJobs.move, "dock.move", late)
 end)
 
 function T:Apply()
@@ -347,10 +381,13 @@ local LOGIN = { "Housing", "Rack", "PetBar", "Cockpit", "Deck", "Arrange", "Draw
 local login = { FIRST = 7, TURN = 4, next = 1 }
 local function Served()
 	served = true
+	worn.look, worn.stamp = Shy.Theme.Look(), Shy.Theme.LookStamp()
+	gameArt = Shy.UI.LookGameArt() == true
 	-- (A layout of ours set up before the swing row took the game's place: it does now, once.)
 	if ns.Layout.IsActive() then ns.Layout.TakeSwing() end
 	if ns.Meter then ns.Meter.Start() end
 	Shy.Clocked("ShyDock login: the screen dressed and arranged", T.Apply)(T)
+	worn.g = ns.Layout.IsActive() and ns.Layout.Plan() or false
 end
 -- how: "first" the parts up to FIRST, "all" every part left; nil as many as a turn holds (one at least). What is left
 -- waits for the next frame.

@@ -10,23 +10,31 @@ local Talents = {}
 ns.Talents = Talents
 
 local changes = {}           -- spell -> the talents (their definition's spell) that change it, or false; kept as asked
-local listed                 -- { talent, ",spells," } for each talent of the data, made on first use
 local taken                  -- talent spell -> { rank, ranks, definition }: the tree as it stands, read again on a change
+local found = {}             -- reusable scratch list for sorting matching talents
 
--- Each spell is looked for in the data as it is first asked, so the first spell hovered doesn't take
--- apart every talent's list.
+local function ByName(a, b) return a.name < b.name end
+
+-- True when comma-delimited string `text` contains exact token `want` (no substring copies).
+local function HasId(text, want)
+	local len, pos = #text, 1
+	while true do
+		local s, e = text:find(want, pos, true)
+		if not s then return false end
+		if (s == 1 or text:byte(s - 1) == 44) and (e == len or text:byte(e + 1) == 44) then return true end
+		pos = e + 1
+	end
+end
+
+-- Looks up which talents modify `spell` directly against Data/Talents.lua strings on first query.
 local function Changes(spell)
 	local list = changes[spell]
 	if list ~= nil then return list or nil end
-	if not listed then
-		listed = {}
-		for talent, about in pairs(ns.talents or {}) do listed[#listed + 1] = { talent, "," .. about[1] .. "," } end
-	end
-	local want = (",%d,"):format(spell)
-	for _, entry in ipairs(listed) do
-		if entry[2]:find(want, 1, true) then
+	local want = tostring(spell)
+	for talent, about in pairs(ns.talents or {}) do
+		if HasId(about[1], want) then
 			list = list or {}
-			list[#list + 1] = entry[1]
+			list[#list + 1] = talent
 		end
 	end
 	changes[spell] = list or false
@@ -78,7 +86,8 @@ Shy:On("SHY_SPELLS", Changed)
 function Talents.For(spell)
 	local list = type(spell) == "number" and Changes(spell)
 	if not list then return nil end
-	local mine, found = Taken(), {}
+	local mine = Taken()
+	local n = 0
 	for _, talent in ipairs(list) do
 		local have = mine[talent]
 		if have then
@@ -87,17 +96,23 @@ function Talents.For(spell)
 			local at = ns.talents[talent][1 + have.rank] or talent
 			local says = definition.overrideDescription
 			if not says or says == "" then says = C_Spell.GetSpellDescription(at) end
-			found[#found + 1] = {
-				name = definition.overrideName or C_Spell.GetSpellName(talent) or "",
-				icon = definition.overrideIcon or C_Spell.GetSpellTexture(talent),
-				rank = have.rank, ranks = have.ranks, says = says,
-			}
+			n = n + 1
+			local rec = found[n]
+			if not rec then
+				rec = {}
+				found[n] = rec
+			end
+			rec.name = definition.overrideName or C_Spell.GetSpellName(talent) or ""
+			rec.icon = definition.overrideIcon or C_Spell.GetSpellTexture(talent)
+			rec.rank, rec.ranks, rec.says = have.rank, have.ranks, says
 		end
 	end
-	if #found == 0 then return nil end
-	table.sort(found, function(a, b) return a.name < b.name end)
+	if n == 0 then return nil end
+	for i = #found, n + 1, -1 do found[i] = nil end
+	table.sort(found, ByName)
 	local rows = {}
-	for _, one in ipairs(found) do
+	for i = 1, n do
+		local one = found[i]
 		rows[#rows + 1] = { icon = one.icon, text = one.name, right = (one.ranks or 1) > 1 and (one.rank .. "/" .. one.ranks) or nil, rightColor = C.dim }
 		if one.says and one.says ~= "" then rows[#rows + 1] = { text = one.says, quiet = true, indent = 1 } end
 	end

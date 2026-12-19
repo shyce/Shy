@@ -192,6 +192,33 @@ local STAT_KEYS = { "str", "agi", "sta", "int", "spi" }
 local STAT_ID = { str = LE_UNIT_STAT_STRENGTH, agi = LE_UNIT_STAT_AGILITY, sta = LE_UNIT_STAT_STAMINA,
 	int = LE_UNIT_STAT_INTELLECT, spi = LE_UNIT_STAT_SPIRIT }
 
+-- Shared scratch tables and lookup constants kept in one table to stay within Lua 5.1 upvalue limits.
+local SCRATCH = {
+	SCHOOL_STAT = {
+		holy = "school_holy", fire = "school_fire", nature = "school_nature",
+		frost = "school_frost", shadow = "school_shadow", arcane = "school_arcane",
+	},
+	APART = { weapon = true, versus = true, skill = true, resist = true },
+	MAX_VERDICTS = 500,
+	verdictCount = 0,
+	targetCounts = {},
+	single = {},
+	axes = {},
+	rest = {},
+	places = {},
+	placeBySlot = {},
+	twoHand = { slot = INVSLOT_MAINHAND, off = { INVSLOT_MAINHAND, INVSLOT_OFFHAND } },
+	rankPool = {},
+	rankList = {},
+	wordsBuf = {},
+}
+for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do
+	SCRATCH.placeBySlot[slot] = { slot = slot, off = { slot } }
+end
+for i = 1, #AXES + 1 do
+	SCRATCH.rankPool[i] = {}
+end
+
 local function Plain(...)
 	for i = 1, select("#", ...) do
 		local v = select(i, ...)
@@ -484,6 +511,7 @@ local function Build(target)
 		apPer[stat] = math.max((apPer[stat] or 0) - (was.apOf[stat] or 0) / 100, (tal.apOf[stat] or 0) / 100)
 		rapPer[stat] = math.max((rapPer[stat] or 0) - (was.rapOf[stat] or 0) / 100, (tal.rapOf[stat] or 0) / 100)
 	end
+	local rawHealth, rawArmor, rawAp, rawPower = health, armor, ap, power
 	if was ~= tal then
 		local function Moved(kind, stat)
 			if stat then return ((tal[kind][stat] or 0) - (was[kind][stat] or 0)) / 100 end
@@ -549,19 +577,96 @@ local function Build(target)
 		twoHand = main ~= nil and main.equipLoc == "INVTYPE_2HWEAPON",
 		dualWielding = main ~= nil and off ~= nil and Dps(off) > 0,
 		dual = CanDualWield(),
+		rawStr = str, rawAgi = agi, rawSta = sta, rawInt = int,
+		rawHealth = rawHealth, rawArmor = rawArmor, rawAp = rawAp + apUp + apDown,
+		rawPower = rawPower, rawSchool = mainSchool and SCHOOL_INDEX[mainSchool] or nil,
+		rawSchoolPower = inSchool, rawForm = now,
+		rawMain = GetInventoryItemLink("player", INVSLOT_MAINHAND),
+		rawOff = GetInventoryItemLink("player", INVSLOT_OFFHAND),
+		rawRanged = GetInventoryItemLink("player", INVSLOT_RANGED),
 	}
 end
 
+-- Checks whether live character stats match a cached snapshot without allocating.
+local function SnapUnchanged(snap)
+	if ns.Class() ~= snap.class then return false end
+	local level, health = UnitLevel("player"), UnitHealthMax("player")
+	local _, armor = UnitArmor("player")
+	local ap, apUp, apDown = UnitAttackPower("player")
+	local rap, rapUp, rapDown = UnitRangedAttackPower("player")
+	local _, str = UnitStat("player", LE_UNIT_STAT_STRENGTH)
+	local _, agi = UnitStat("player", LE_UNIT_STAT_AGILITY)
+	local _, sta = UnitStat("player", LE_UNIT_STAT_STAMINA)
+	local _, int = UnitStat("player", LE_UNIT_STAT_INTELLECT)
+	local _, spi = UnitStat("player", LE_UNIT_STAT_SPIRIT)
+	local mana = UnitPowerMax("player", Enum.PowerType.Mana)
+	if not Plain(level, health, armor, ap, apUp, apDown, rap, rapUp, rapDown, str, agi, sta, int, spi, mana) then
+		return false
+	end
+	if level ~= snap.level or health ~= snap.rawHealth or armor ~= snap.rawArmor
+		or (ap + apUp + apDown) ~= snap.rawAp or (rap + rapUp + rapDown) ~= snap.rap
+		or str ~= snap.rawStr or agi ~= snap.rawAgi or sta ~= snap.rawSta
+		or int ~= snap.rawInt or spi ~= snap.spirit or mana ~= snap.mana then
+		return false
+	end
+	local crit, rangedCrit, spellCrit = GetCritChance(), GetRangedCritChance(), GetSpellCritChance()
+	local hit, rangedHit, spellHit = GetHitModifier(), GetRangedHitModifier(), GetSpellHitModifier()
+	local hitRating, rangedRating, spellRating = GetCombatRatingBonus(CR_HIT_MELEE), GetCombatRatingBonus(CR_HIT_RANGED), GetCombatRatingBonus(CR_HIT_SPELL)
+	local haste, rangedHaste, spellHaste = GetMeleeHaste(), GetRangedHaste(), GetCombatRatingBonus(CR_HASTE_SPELL)
+	local expertise = GetExpertise()
+	local dodge, parry, block = GetDodgeChance(), GetParryChance(), GetBlockChance()
+	local power, healing = GetSpellBonusDamage(SCHOOL_INDEX.holy), GetSpellBonusHealing()
+	local manaRegen, hpRegen = GetManaRegen(), GetHealthRegen()
+	if not Plain(crit, rangedCrit, spellCrit, hit, rangedHit, spellHit, hitRating, rangedRating, spellRating,
+		haste, rangedHaste, spellHaste, expertise, dodge, parry, block, power, healing, manaRegen, hpRegen) then
+		return false
+	end
+	if crit ~= snap.crit or rangedCrit ~= snap.rangedCrit or spellCrit ~= snap.spellCrit
+		or (hit + hitRating) ~= snap.hit or (rangedHit + rangedRating) ~= snap.rangedHit
+		or (spellHit + spellRating) ~= snap.spellHit
+		or haste ~= snap.haste or rangedHaste ~= snap.rangedHaste or spellHaste ~= snap.spellHaste
+		or expertise ~= snap.expertise or dodge ~= snap.dodge or parry ~= snap.parry or block ~= snap.block
+		or power ~= snap.rawPower or healing ~= snap.healing
+		or manaRegen ~= snap.manaRegen or hpRegen ~= snap.hpRegen
+		or CanDualWield() ~= snap.dual or FormNow() ~= snap.rawForm
+		or GetInventoryItemLink("player", INVSLOT_MAINHAND) ~= snap.rawMain
+		or GetInventoryItemLink("player", INVSLOT_OFFHAND) ~= snap.rawOff
+		or GetInventoryItemLink("player", INVSLOT_RANGED) ~= snap.rawRanged then
+		return false
+	end
+	if snap.rawSchool then
+		local sp = GetSpellBonusDamage(snap.rawSchool)
+		if not Plain(sp) or sp ~= snap.rawSchoolPower then return false end
+	end
+	return true
+end
+
 local function Me(target)
-	if me and GetTime() - me.at > STALE then ns.Stale() end
+	local now = GetTime()
+	if me and now - me.at > STALE then
+		if SnapUnchanged(me) then
+			me.at = now
+		else
+			ns.Stale()
+		end
+	end
 	if not target then
 		if not me then me = Build() end
 		return me
 	end
 	local snap = snapshots[target]
-	if snap and GetTime() - snap.at > STALE then
-		snap = nil
-		snapshots[target] = nil
+	if snap and now - snap.at > STALE then
+		if SnapUnchanged(snap) then
+			snap.at = now
+		else
+			snap = nil
+			snapshots[target] = nil
+			local store = targetVerdicts[target]
+			if store then
+				wipe(store)
+				SCRATCH.targetCounts[target] = 0
+			end
+		end
 	end
 	if not snap then
 		snap = Build(target)
@@ -587,23 +692,27 @@ local function Tough(health, armor, avoid)
 	return health / math.max(through * (1 - math.min(avoid, 95) / 100), 0.05)
 end
 
--- Stat and weapon deltas as percent on each axis.
-local function Axes(d)
+-- Hoisted stat-delta helpers used by Axes to avoid allocating closures per call.
+local function StatVal(d, times, key)
+	return (d[key] or 0) * (times[key] or 1)
+end
+
+local function SumOf(d, times, of)
+	local n = 0
+	for stat, pct in pairs(of) do n = n + (d[stat] or 0) * (times[stat] or 1) * pct / 100 end
+	return n
+end
+
+local function SumEach(d, times, per)
+	local n = 0
+	for stat, each in pairs(per) do n = n + (d[stat] or 0) * (times[stat] or 1) * each end
+	return n
+end
+
+-- Stat and weapon deltas as percent on each axis. Writes into `out` when provided.
+local function Axes(d, out)
 	-- A primary stat counts with what your talents add to it.
 	local times, tal = me.times, me.talents
-	local function S(key) return (d[key] or 0) * (times[key] or 1) end
-	-- Spell damage, healing or attack power your talents give as a share of stats.
-	local function From(of)
-		local n = 0
-		for stat, pct in pairs(of) do n = n + S(stat) * pct / 100 end
-		return n
-	end
-	-- Attack power from the stats: a point of each worth what `per` says.
-	local function Each(per)
-		local n = 0
-		for stat, each in pairs(per) do n = n + S(stat) * each end
-		return n
-	end
 	-- Talents' extra crit damage counts on your main kind of damage: on melee abilities, not white swings; on every
 	-- shot (Mortal Shots' spells include Auto Shot).
 	-- A crit that echoes (Ignite's burn, Divine Aegis's shield) adds a share of the whole crit again.
@@ -614,7 +723,7 @@ local function Axes(d)
 	local critHeal = CRIT_SPELL * (1 + tal.critHeal / 100 + (me.mainAxis == "heal" and more or 0))
 	if me.mainAxis == "spell" then critSpell = critSpell + (1 + critSpell) * echo end
 	if me.mainAxis == "heal" then critHeal = critHeal + (1 + critHeal) * echo end
-	local a = {}
+	local a = out or {}
 	local magic, rate = ATTACK_POWER_MAGIC_NUMBER, me.rate
 	-- Against one kind of creature: its share of your fights.
 	local apVersus, spellVersus = 0, 0
@@ -624,83 +733,85 @@ local function Axes(d)
 		if entry and entry.versus == "spell" then spellVersus = spellVersus + n * VERSUS end
 	end
 	-- Weapon skill with the weapon you hold: hit and crit with it.
-	local meleeSkill = me.mainSkill and S(me.mainSkill) * SKILL_EACH or 0
-	local rangedSkill = me.rangedSkill and S(me.rangedSkill) * SKILL_EACH or 0
+	local meleeSkill = me.mainSkill and StatVal(d, times, me.mainSkill) * SKILL_EACH or 0
+	local rangedSkill = me.rangedSkill and StatVal(d, times, me.rangedSkill) * SKILL_EACH or 0
 
 	-- Melee: weapon damage and attack power, then crit, hit, expertise and haste.
 	-- Attack power adds to each hand's hits, the off hand's at its share. Poisons are near flat damage: their
 	-- share of a build's damage (from level 20, when they're learned) gains nothing from weapons or power.
 	-- (A two-hander for two weapons loses the off hand's share; a second weapon gains it.)
 	local hands = 1 + (me.dualWielding and me.offHand or 0)
-	local handsThen = 1 + (me.offDps + S("offDps") > 0 and me.offHand or 0)
+	local handsThen = 1 + (me.offDps + StatVal(d, times, "offDps") > 0 and me.offHand or 0)
 	local base = me.mainDps + me.offDps * me.offHand + me.ap / magic * hands
-	local apMore = S("ap") + S("apMelee") + S("feral") + apVersus + Each(me.apPer)
-	local gain = S("mainDps") + S("offDps") * me.offHand + ((me.ap + apMore) * handsThen - me.ap * hands) / magic
+	local apMore = StatVal(d, times, "ap") + StatVal(d, times, "apMelee") + StatVal(d, times, "feral") + apVersus + SumEach(d, times, me.apPer)
+	local gain = StatVal(d, times, "mainDps") + StatVal(d, times, "offDps") * me.offHand + ((me.ap + apMore) * handsThen - me.ap * hands) / magic
 	local poisoned = me.level >= POISONS and me.profile.poison or 0
 	a.damage = base > 0 and gain / base * 100 * (1 - poisoned) or 0
-	a.damage = a.damage + Crits(me.crit, S("agi") * me.critPerAgi + S("crit") * rate.crit + S("critPct") + meleeSkill, critMelee)
-		+ Lands(me.hit, S("hit") * rate.hit + S("hitPct") + meleeSkill, me.dualWielding and MISS_DUAL or MISS)
-		+ Lands(me.expertise, S("expertise") * rate.expertise + S("expertisePct"), DODGED)
-		+ (S("haste") * rate.haste + S("hastePct")) / (1 + me.haste / 100) * HASTED
+	a.damage = a.damage + Crits(me.crit, StatVal(d, times, "agi") * me.critPerAgi + StatVal(d, times, "crit") * rate.crit + StatVal(d, times, "critPct") + meleeSkill, critMelee)
+		+ Lands(me.hit, StatVal(d, times, "hit") * rate.hit + StatVal(d, times, "hitPct") + meleeSkill, me.dualWielding and MISS_DUAL or MISS)
+		+ Lands(me.expertise, StatVal(d, times, "expertise") * rate.expertise + StatVal(d, times, "expertisePct"), DODGED)
+		+ (StatVal(d, times, "haste") * rate.haste + StatVal(d, times, "hastePct")) / (1 + me.haste / 100) * HASTED
 
 	-- Ranged: the same for the ranged weapon; nothing without one.
-	if me.rangedDps > 0 or S("rangedDps") > 0 then
+	if me.rangedDps > 0 or StatVal(d, times, "rangedDps") > 0 then
 		base = me.rangedDps + me.rap / magic
-		gain = S("rangedDps") + (S("rap") + S("ap") + apVersus + Each(me.rapPer)) / magic
-		a.shoot = gain / base * 100 + Crits(me.rangedCrit, S("agi") * me.critPerAgi + S("crit") * rate.critRanged
-				+ S("critRanged") * rate.critRanged + S("critPct") + rangedSkill, critRanged)
-			+ Lands(me.rangedHit, (S("hit") + S("hitRanged")) * rate.hitRanged + S("hitPct") + rangedSkill, MISS)
-			+ (S("haste") * rate.hasteRanged + S("hastePct")) / (1 + me.rangedHaste / 100) * HASTED
+		gain = StatVal(d, times, "rangedDps") + (StatVal(d, times, "rap") + StatVal(d, times, "ap") + apVersus + SumEach(d, times, me.rapPer)) / magic
+		a.shoot = gain / base * 100 + Crits(me.rangedCrit, StatVal(d, times, "agi") * me.critPerAgi + StatVal(d, times, "crit") * rate.critRanged
+				+ StatVal(d, times, "critRanged") * rate.critRanged + StatVal(d, times, "critPct") + rangedSkill, critRanged)
+			+ Lands(me.rangedHit, (StatVal(d, times, "hit") + StatVal(d, times, "hitRanged")) * rate.hitRanged + StatVal(d, times, "hitPct") + rangedSkill, MISS)
+			+ (StatVal(d, times, "haste") * rate.hasteRanged + StatVal(d, times, "hastePct")) / (1 + me.rangedHaste / 100) * HASTED
 	else
 		a.shoot = 0
 	end
 
 	-- Spells: power against a spell's base amount, crit, hit and haste. Healing never misses.
-	local spellCrit = S("int") * me.spellCritPerInt + (S("crit") + S("spellCrit")) * rate.spellCrit + S("critPct")
-	local quicker = (S("haste") * rate.spellHaste + S("hastePct")) / (1 + me.spellHaste / 100)
+	local spellCrit = StatVal(d, times, "int") * me.spellCritPerInt + (StatVal(d, times, "crit") + StatVal(d, times, "spellCrit")) * rate.spellCrit + StatVal(d, times, "critPct")
+	local quicker = (StatVal(d, times, "haste") * rate.spellHaste + StatVal(d, times, "hastePct")) / (1 + me.spellHaste / 100)
 	local schoolPower = 0
+	local schoolStat = SCRATCH.SCHOOL_STAT
 	for school, share in pairs(me.schools or EMPTY) do
-		schoolPower = schoolPower + S("school_" .. school) * share
+		local key = schoolStat[school]
+		if key then schoolPower = schoolPower + StatVal(d, times, key) * share end
 	end
-	local power = S("power") + S("spell") + schoolPower + spellVersus + S("heal") * HEAL_AS_SPELL + From(tal.spellOf)
-		+ (tal.blast and S("int") * BLAST or 0)
-		+ (S("int") * me.manaPerInt + S("mana")) * tal.manaAsSpell / 100 * WRATHED
+	local power = StatVal(d, times, "power") + StatVal(d, times, "spell") + schoolPower + spellVersus + StatVal(d, times, "heal") * HEAL_AS_SPELL + SumOf(d, times, tal.spellOf)
+		+ (tal.blast and StatVal(d, times, "int") * BLAST or 0)
+		+ (StatVal(d, times, "int") * me.manaPerInt + StatVal(d, times, "mana")) * tal.manaAsSpell / 100 * WRATHED
 	a.spell = power / (SpellBase(me.level) + me.power) * 100
-		+ Crits(me.spellCrit, spellCrit, critSpell) + Lands(me.spellHit, (S("hit") + S("spellHit")) * rate.spellHit + S("hitPct"), MISS_SPELL) + quicker
-	a.heal = (S("power") + S("heal") + From(tal.healOf) + From(tal.expiry) * EXPIRED) / (me.level * 100 / HEAL_SHARE + me.healing) * 100
+		+ Crits(me.spellCrit, spellCrit, critSpell) + Lands(me.spellHit, (StatVal(d, times, "hit") + StatVal(d, times, "spellHit")) * rate.spellHit + StatVal(d, times, "hitPct"), MISS_SPELL) + quicker
+	a.heal = (StatVal(d, times, "power") + StatVal(d, times, "heal") + SumOf(d, times, tal.healOf) + SumOf(d, times, tal.expiry) * EXPIRED) / (me.level * 100 / HEAL_SHARE + me.healing) * 100
 		+ Crits(me.spellCrit, spellCrit, critHeal) + quicker
 
 	-- Survival: health, armor, and the hits that never land (dodge, parry, block, a defense point's share of each).
-	local defense = S("defense") * rate.defense * DEFENSE_EACH
+	local defense = StatVal(d, times, "defense") * rate.defense * DEFENSE_EACH
 	local parry = me.parry > 0 and 1 or 0
 	local blockNow = me.block
 	local blockThen = me.block
 	if d.shieldOff then blockThen = 0 elseif d.shieldOn and me.canBlock then blockThen = BLOCK_BASE end
 	local blocks = blockThen > 0 and 1 or 0
 	local avoid = me.dodge + me.parry + blockNow * BLOCKED
-	local avoidThen = avoid + S("agi") * me.dodgePerAgi + S("dodge") * rate.dodge + S("dodgePct") + defense * (2 + parry)
-		+ parry * (S("parry") * rate.parry + S("parryPct"))
-		+ (blockThen - blockNow + blocks * (S("block") * rate.block + S("blockPct") + defense)) * BLOCKED
+	local avoidThen = avoid + StatVal(d, times, "agi") * me.dodgePerAgi + StatVal(d, times, "dodge") * rate.dodge + StatVal(d, times, "dodgePct") + defense * (2 + parry)
+		+ parry * (StatVal(d, times, "parry") * rate.parry + StatVal(d, times, "parryPct"))
+		+ (blockThen - blockNow + blocks * (StatVal(d, times, "block") * rate.block + StatVal(d, times, "blockPct") + defense)) * BLOCKED
 	local before = Tough(me.health, me.armor, avoid)
-	local after = Tough(me.health + S("sta") * me.hpPerSta + S("health"),
-		me.armor + S("armor") * (1 + tal.armor / 100) + S("agi") * ARMOR_PER_AGILITY + From(tal.armorOf), avoidThen)
+	local after = Tough(me.health + StatVal(d, times, "sta") * me.hpPerSta + StatVal(d, times, "health"),
+		me.armor + StatVal(d, times, "armor") * (1 + tal.armor / 100) + StatVal(d, times, "agi") * ARMOR_PER_AGILITY + SumOf(d, times, tal.armorOf), avoidThen)
 	a.tough = (after / before - 1) * 100
 
-	a.mana = me.mana > 0 and (S("int") * me.manaPerInt + S("mana")) / me.mana * 100 or 0
+	a.mana = me.mana > 0 and (StatVal(d, times, "int") * me.manaPerInt + StatVal(d, times, "mana")) / me.mana * 100 or 0
 
 	-- Regen: mana for those with mana (mana per 5 sec counts in full), health for the rest. Spirit counts in full
 	-- for the build's resting share; while casting, only for what talents and armors keep going.
 	-- Spirit Tap's extra spirit after a kill counts for the share of the time it is up.
-	local spirit = S("spi") * (1 + tal.tap / 100 * TAPPED)
+	local spirit = StatVal(d, times, "spi") * (1 + tal.tap / 100 * TAPPED)
 	if me.mana > 0 then
 		local resting = me.profile.resting or 1
 		local kept = resting + (1 - resting) * math.min(tal.casting, 100) / 100
-		a.regen = (spirit * me.manaPerSpi * kept + S("mp5") / 5) / math.max(me.manaRegen, 0.5) * 100
+		a.regen = (spirit * me.manaPerSpi * kept + StatVal(d, times, "mp5") / 5) / math.max(me.manaRegen, 0.5) * 100
 	else
-		a.regen = (spirit * me.hpPerSpi + S("hp5") / 5) / math.max(me.hpRegen, 0.5) * 100
+		a.regen = (spirit * me.hpPerSpi + StatVal(d, times, "hp5") / 5) / math.max(me.hpRegen, 0.5) * 100
 	end
 
-	local wand = S("rangedDps")
+	local wand = StatVal(d, times, "rangedDps")
 	if me.rangedDps > 0 then
 		a.wand = math.max(-100, math.min(100, wand / me.rangedDps * 100))
 	else
@@ -730,7 +841,10 @@ local function Worked(key)
 	end
 	local n = cache[key]
 	if n == nil then
-		local axes = Axes({ [key] = WORTH_STEP })
+		local single = SCRATCH.single
+		single[key] = WORTH_STEP
+		local axes = Axes(single, SCRATCH.axes)
+		single[key] = nil
 		n = 0
 		for axis, w in pairs(me.weigh) do
 			if axis ~= "own" then n = n + w * (axes[axis] or 0) end
@@ -759,41 +873,49 @@ end
 
 -- A change as percent on each axis, your own weights in place of what the stats they're for were worked out to
 -- be worth: those count on their own axis ("own"), at your weight in points of your best main stat.
-local function Weighed(d)
+local function Weighed(d, out)
 	local scale = me.scale
-	if not scale then return Axes(d) end
-	local rest, own = {}, 0
+	if not scale then return Axes(d, out) end
+	local rest = SCRATCH.rest
+	wipe(rest)
+	local own = 0
 	for key, n in pairs(d) do
 		local w = type(n) == "number" and scale[key]
 		if w then own = own + w * n else rest[key] = n end
 	end
-	local axes = Axes(rest)
+	local axes = Axes(rest, out)
 	axes.own = own * Unit()
 	return axes
 end
 
--- Slots the item could go in, with the slots it would empty.
+-- Slots the item could go in, with the slots it would empty, written into SCRATCH.places to avoid allocating.
 local function Places(item)
+	local places, n = SCRATCH.places, 0
 	local loc = item.equipLoc
 	if loc == "INVTYPE_2HWEAPON" then
 		-- A shield build keeps its shield; a dual-wield build keeps a one-hander in each hand.
-		if me.shield or (me.twin and me.dual) then return {} end
-		return { { slot = INVSLOT_MAINHAND, off = { INVSLOT_MAINHAND, INVSLOT_OFFHAND } } }
+		if not (me.shield or (me.twin and me.dual)) then
+			n = 1
+			places[1] = SCRATCH.twoHand
+		end
+		return places, n
 	end
-	local places = {}
+	local bySlot = SCRATCH.placeBySlot
 	for _, slot in ipairs(item.slots) do
 		if slot == INVSLOT_OFFHAND then
 			-- Nothing beside a two-hander; an off-hand weapon needs dual wield, and a build that keeps a
 			-- shield there never puts one in.
 			local weapon = loc == "INVTYPE_WEAPON" or loc == "INVTYPE_WEAPONOFFHAND"
 			if not me.twoHand and (not weapon or (me.dual and not me.shield)) then
-				places[#places + 1] = { slot = slot, off = { slot } }
+				n = n + 1
+				places[n] = bySlot[slot]
 			end
 		else
-			places[#places + 1] = { slot = slot, off = { slot } }
+			n = n + 1
+			places[n] = bySlot[slot]
 		end
 	end
-	return places
+	return places, n
 end
 
 -- Stat deltas with the item in that place; nil while an equipped item isn't loaded.
@@ -807,8 +929,9 @@ local function Change(item, place)
 
 	local over, shield
 	for _, slot in ipairs(place.off) do
-		if GetInventoryItemLink("player", slot) then
-			local worn = ns.Worn(slot)
+		local link = GetInventoryItemLink("player", slot)
+		if link then
+			local worn = ns.Read(link)
 			if not worn then return end
 			over = over or worn
 			shield = shield or worn.equipLoc == "INVTYPE_SHIELD"
@@ -844,6 +967,54 @@ local function WithSnap(snap, fn, ...)
 	return a, b, c
 end
 
+local function EvalItem(item)
+	local best
+	if not item.usable then
+		best = { kind = "cant", why = item.why }
+	else
+		local places, count = Places(item)
+		for i = 1, count do
+			local place = places[i]
+			local d, over = Change(item, place)
+			if not d then return false end
+			local axes = Weighed(d)
+			local score = Score(axes)
+			if not best or score > best.score then
+				if best then
+					best.score, best.axes, best.d, best.over, best.slot = score, axes, d, over, place.slot
+				else
+					best = { score = score, axes = axes, d = d, over = over, slot = place.slot }
+				end
+			end
+		end
+		if not best then return nil end   -- no slot it can go in
+		local over = best.over
+		best.light = item.weight ~= nil and me.own ~= nil and item.weight < me.own or nil
+		best.heavier = item.weight ~= nil and item.weight == me.own and over ~= nil and over.weight ~= nil
+			and over.weight < item.weight or nil
+		-- Lighter armor in place of heavier must clear more than a margin.
+		local down = best.light and over ~= nil and over.weight ~= nil and over.weight > item.weight
+		-- MARGIN applies to trades only: a pure gain or anything in an empty slot is an upgrade, a pure loss is
+		-- worse. Your own armor over lighter is an upgrade whenever it gains something and costs nothing overall.
+		local gains, loses = Sided(best.axes)
+		if best.score >= (down and DOWN or MARGIN) or (not down and best.score > 0 and (not loses or not over))
+			or (best.heavier and gains and best.score >= 0) then
+			best.kind = "upgrade"
+			if item.later and item.later > me.level then
+				best.kind, best.later, best.soon = "later", item.later, item.later - me.level <= SOON
+			end
+		elseif best.score <= -MARGIN or (best.score < 0 and not gains) then
+			best.kind = "worse"
+		else
+			best.kind = "same"
+		end
+		best.extra = item.extra or (over and over.extra) or nil
+		best.keep = best.score * (best.light and best.score > 0 and STOPGAP or 1)
+	end
+	best.item, best.snap = item, me
+	return best
+end
+
 -- origin: what to ask again with while the game still loads what it needs (a link, or an item key's table).
 local function JudgeItem(item, cacheKey, target, origin)
 	if not item or not item.slots then return end
@@ -856,52 +1027,32 @@ local function JudgeItem(item, cacheKey, target, origin)
 		if not store then
 			store = {}
 			targetVerdicts[target] = store
+			SCRATCH.targetCounts[target] = 0
 		end
 	end
 	local known = cacheKey and store[cacheKey]
 	if known then return known end
 
-	local v = WithSnap(snap, function()
-		local best
-		if not item.usable then
-			best = { kind = "cant", why = item.why }
-		else
-			for _, place in ipairs(Places(item)) do
-				local d, over = Change(item, place)
-				if not d then return false end
-				local axes = Weighed(d)
-				local score = Score(axes)
-				if not best or score > best.score then best = { score = score, axes = axes, d = d, over = over, slot = place.slot } end
-			end
-			if not best then return nil end   -- no slot it can go in
-			local over = best.over
-			best.light = item.weight ~= nil and me.own ~= nil and item.weight < me.own or nil
-			best.heavier = item.weight ~= nil and item.weight == me.own and over ~= nil and over.weight ~= nil
-				and over.weight < item.weight or nil
-			-- Lighter armor in place of heavier must clear more than a margin.
-			local down = best.light and over ~= nil and over.weight ~= nil and over.weight > item.weight
-			-- MARGIN applies to trades only: a pure gain or anything in an empty slot is an upgrade, a pure loss is
-			-- worse. Your own armor over lighter is an upgrade whenever it gains something and costs nothing overall.
-			local gains, loses = Sided(best.axes)
-			if best.score >= (down and DOWN or MARGIN) or (not down and best.score > 0 and (not loses or not over))
-				or (best.heavier and gains and best.score >= 0) then
-				best.kind = "upgrade"
-				if item.later and item.later > me.level then
-					best.kind, best.later, best.soon = "later", item.later, item.later - me.level <= SOON
-				end
-			elseif best.score <= -MARGIN or (best.score < 0 and not gains) then
-				best.kind = "worse"
-			else
-				best.kind = "same"
-			end
-			best.extra = item.extra or (over and over.extra) or nil
-			best.keep = best.score * (best.light and best.score > 0 and STOPGAP or 1)
-		end
-		best.item, best.snap = item, snap
-		return best
-	end)
+	local v = WithSnap(snap, EvalItem, item)
 	if v == false then return ns.Later(origin) end
-	if v and cacheKey then store[cacheKey] = v end
+	if v and cacheKey then
+		if target then
+			local n = SCRATCH.targetCounts[target] or 0
+			if n >= SCRATCH.MAX_VERDICTS then
+				wipe(store)
+				n = 0
+			end
+			store[cacheKey] = v
+			SCRATCH.targetCounts[target] = n + 1
+		else
+			if SCRATCH.verdictCount >= SCRATCH.MAX_VERDICTS then
+				wipe(store)
+				SCRATCH.verdictCount = 0
+			end
+			store[cacheKey] = v
+			SCRATCH.verdictCount = SCRATCH.verdictCount + 1
+		end
+	end
 	return v
 end
 
@@ -911,8 +1062,9 @@ end
 
 function ns.JudgeKey(key, target)
 	if type(key) ~= "table" or not key.itemID or issecretvalue(key.itemID) then return end
-	local tag = ("key:%d:%d:%d"):format(key.itemID, (not issecretvalue(key.itemLevel) and key.itemLevel) or 0,
-		(not issecretvalue(key.itemSuffix) and key.itemSuffix) or 0)
+	local ilvl = (not issecretvalue(key.itemLevel) and key.itemLevel) or 0
+	local suffix = (not issecretvalue(key.itemSuffix) and key.itemSuffix) or 0
+	local tag = ns.KeyTag(key.itemID, ilvl, suffix)
 	return JudgeItem(ns.ReadKey(key), tag, target, key)
 end
 
@@ -930,63 +1082,111 @@ local function Percent(n)
 	return text .. "%"
 end
 
--- The weighted axes of a change, largest weighted first: { { axis, n, weight } }.
+local function RankCmp(a, b)
+	return a.weight > b.weight
+end
+
+-- The weighted axes of a change, largest weighted first, written into SCRATCH.rankList.
 local function Ranked(axes)
-	local parts = {}
+	local list, pool, n = SCRATCH.rankList, SCRATCH.rankPool, 0
 	for i = 1, #AXES + 1 do
 		local axis = AXES[i] or "own"
-		local w, n = me.weigh[axis], axes[axis] or 0
-		if w and w * n ~= 0 then parts[#parts + 1] = { axis = axis, n = n, weight = math.abs(w * n) } end
+		local w, val = me.weigh[axis], axes[axis] or 0
+		if w and w * val ~= 0 then
+			n = n + 1
+			local slot = pool[n]
+			slot.axis, slot.n, slot.weight = axis, val, math.abs(w * val)
+			list[n] = slot
+		end
 	end
-	table.sort(parts, function(a, b) return a.weight > b.weight end)
-	return parts
+	for i = n + 1, #list do list[i] = nil end
+	if n > 1 then table.sort(list, RankCmp) end
+	return list, n
 end
 
 -- The whole of a verdict in one figure: what it comes to weighed for the build ("+6%", "-2.5%").
 function ns.Overall(v)
 	if not v or type(v.score) ~= "number" then return "" end
-	return Percent(v.score)
+	local cached = v._overall
+	if cached then return cached end
+	cached = Percent(v.score)
+	v._overall = cached
+	return cached
+end
+
+local function WordsInner(v, loss)
+	local parts, count = Ranked(v.axes)
+	local words = SCRATCH.wordsBuf
+	local shown = 0
+	-- Up to three; the first is always shown, however small.
+	for i = 1, math.min(3, count) do
+		local p = parts[i]
+		if i > 1 and p.weight < 0.25 then break end
+		local s = Percent(p.n) .. " " .. AxisName(p.axis)
+		if loss and p.n < 0 then
+			s = ("|cff%02x%02x%02x%s|r"):format(math.floor(loss[1] * 255 + 0.5), math.floor(loss[2] * 255 + 0.5), math.floor(loss[3] * 255 + 0.5), s)
+		end
+		shown = shown + 1
+		words[shown] = s
+	end
+	if shown == 0 then return "" end
+	local out = table.concat(words, ", ", 1, shown)
+	for i = 1, shown do words[i] = nil end
+	return out
 end
 
 -- "+4.2% damage, -1% survival", largest weighted change first. loss: a color what it takes away is written in.
 function ns.Words(v, loss)
 	local snap = (v and v.snap) or Me()
 	if not v or not v.axes or not snap then return "" end
-	return WithSnap(snap, function()
-		local parts = Ranked(v.axes)
-		local words = {}
-		-- Up to three; the first is always shown, however small.
-		for i = 1, math.min(3, #parts) do
-			if i > 1 and parts[i].weight < 0.25 then break end
-			words[i] = Percent(parts[i].n) .. " " .. AxisName(parts[i].axis)
-			if loss and parts[i].n < 0 then
-				words[i] = ("|cff%02x%02x%02x%s|r"):format(math.floor(loss[1] * 255 + 0.5), math.floor(loss[2] * 255 + 0.5), math.floor(loss[3] * 255 + 0.5), words[i])
-			end
-		end
-		return table.concat(words, ", ")
-	end)
+	if not loss then
+		if v._words ~= nil then return v._words end
+		local out = WithSnap(snap, WordsInner, v, nil)
+		v._words = out
+		return out
+	end
+	if v._wordsLoss ~= nil and v._lossR == loss[1] and v._lossG == loss[2] and v._lossB == loss[3] then
+		return v._wordsLoss
+	end
+	local out = WithSnap(snap, WordsInner, v, loss)
+	v._wordsLoss, v._lossR, v._lossG, v._lossB = out, loss[1], loss[2], loss[3]
+	return out
 end
 
 -- What each stat changed is worth to you, most first:
 -- { { key, n, name, worth (weighted percent), says ("+1.4% damage", "very little", "no use to you") } }.
 local SAME_AS = { mainDps = "dps", offDps = "dps", rangedDps = "dps" }
+local function PartsCmp(a, b)
+	if a.worth ~= b.worth then return a.worth > b.worth end
+	return a.name < b.name
+end
 local function Parts(d)
 	local list = {}
+	local single, scratchAxes = SCRATCH.single, SCRATCH.axes
 	for key, n in pairs(d) do
 		if type(n) == "number" and n ~= 0 then
-			local one = Weighed({ [key] = n })
-			local top = Ranked(one)[1]
+			single[key] = n
+			local one = Weighed(single, scratchAxes)
+			single[key] = nil
+			local topAxis, topN, topW
+			for i = 1, #AXES + 1 do
+				local axis = AXES[i] or "own"
+				local w, val = me.weigh[axis], one[axis] or 0
+				if w and w * val ~= 0 then
+					local aw = math.abs(w * val)
+					if not topW or aw > topW then
+						topAxis, topN, topW = axis, val, aw
+					end
+				end
+			end
 			list[#list + 1] = {
 				key = key, n = n, name = ns.StatOf(SAME_AS[key] or key), worth = Score(one),
-				says = not top and "no use to you" or top.weight < 0.05 and "very little"
-					or (Percent(top.n) .. " " .. AxisName(top.axis)),
+				says = not topAxis and "no use to you" or topW < 0.05 and "very little"
+					or (Percent(topN) .. " " .. AxisName(topAxis)),
 			}
 		end
 	end
-	table.sort(list, function(a, b)
-		if a.worth ~= b.worth then return a.worth > b.worth end
-		return a.name < b.name
-	end)
+	table.sort(list, PartsCmp)
 	return list
 end
 
@@ -1019,8 +1219,9 @@ end
 function ns.Weighs(link, wornLink)
 	local item = ns.Read(link)
 	if not item or not item.slots or not Me() then return nil end
-	for _, place in ipairs(Places(item)) do
-		for _, slot in ipairs(place.off) do
+	local places, count = Places(item)
+	for i = 1, count do
+		for _, slot in ipairs(places[i].off) do
 			if GetInventoryItemLink("player", slot) == wornLink then return true end
 		end
 	end
@@ -1243,27 +1444,39 @@ local function Capped(m, key)
 	if axis == "spell" then return { now = m.spellHit, most = MISS_SPELL } end
 end
 
-function ns.Scale(target)
+local function BuildScale(m, target, mattersOnly)
+	local unit, unitKey = Unit()
+	local rows, own = {}, 0
+	if m.scale then
+		for key in pairs(m.scale) do
+			if key ~= "feral" or (m.talents.kept and m.profile.hand) then own = own + 1 end
+		end
+	end
+	local apart = SCRATCH.APART
+	for _, entry in ipairs(ns.STATS) do
+		if (not mattersOnly or (not apart[entry.group] and entry.counted))
+			and (entry.key ~= "feral" or (m.talents.kept and m.profile.hand)) then
+			local auto = Worked(entry.key) / unit
+			local mine = m.scale and m.scale[entry.key]
+			rows[#rows + 1] = { key = entry.key, group = entry.group, name = ns.StatOf(entry.key), auto = auto,
+				own = mine, weight = mine or auto, counted = entry.counted, cap = Capped(m, entry.key),
+				top = entry.top, step = entry.step }
+		end
+	end
+	local spec = m.buildID and SpecOf(m.buildID)
+	return { target = target, name = m.buildName or ns.FOCUS_NAME[m.focus], class = m.class, unitKey = unitKey,
+		unitName = unitKey and ns.StatOf(unitKey), own = own, rows = rows, group = spec and spec.group or nil }
+end
+
+function ns.Scale(target, mattersOnly)
 	local m = Me(target)
 	if not m then return nil end
-	return WithSnap(m, function()
-		local unit, unitKey = Unit()
-		local rows, own = {}, 0
-		for _, entry in ipairs(ns.STATS) do
-			-- (Feral attack power works in a druid's forms alone.)
-			if entry.key ~= "feral" or (m.talents.kept and m.profile.hand) then
-				local auto = Worked(entry.key) / unit
-				local mine = m.scale and m.scale[entry.key]
-				if mine then own = own + 1 end
-				rows[#rows + 1] = { key = entry.key, group = entry.group, name = ns.StatOf(entry.key), auto = auto,
-					own = mine, weight = mine or auto, counted = entry.counted, cap = Capped(m, entry.key),
-					top = entry.top, step = entry.step }
-			end
-		end
-		local spec = m.buildID and SpecOf(m.buildID)
-		return { target = target, name = m.buildName or ns.FOCUS_NAME[m.focus], class = m.class, unitKey = unitKey,
-			unitName = unitKey and ns.StatOf(unitKey), own = own, rows = rows, group = spec and spec.group or nil }
-	end)
+	local slot = mattersOnly and "mattersScale" or "fullScale"
+	local cached = m[slot]
+	if cached then return cached end
+	local result = WithSnap(m, BuildScale, m, target, mattersOnly)
+	m[slot] = result
+	return result
 end
 
 -- Your weights for some stats of a build, at once: { key = n, or false for back to what it is worked out to be }.
@@ -1380,6 +1593,21 @@ function ns.Stale()
 	wipe(snapshots)
 	wipe(verdicts)
 	wipe(targetVerdicts)
+	SCRATCH.verdictCount = 0
+	wipe(SCRATCH.targetCounts)
+end
+
+if Shy.Memory and Shy.Memory.Cache then
+	Shy.Memory.Cache("verdicts", function()
+		wipe(verdicts)
+		wipe(targetVerdicts)
+		SCRATCH.verdictCount = 0
+		wipe(SCRATCH.targetCounts)
+	end, function()
+		local n = SCRATCH.verdictCount
+		for _, c in pairs(SCRATCH.targetCounts) do n = n + c end
+		return n
+	end)
 end
 
 -- Every input to a verdict as text, for /shy gear report.

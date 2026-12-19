@@ -103,8 +103,18 @@ function Travel.Boards()
 end
 
 -- The map a place is shown on when it is gone to: the zone it is in.
+local mapAtVec
 local function MapAt(continent, north, west)
-	local id = C_Map.GetMapPosFromWorldPos(continent, CreateVector2D(north, west))
+	local v = mapAtVec
+	if not v then
+		v = CreateVector2D(north, west)
+		mapAtVec = v
+	elseif v.SetXY then
+		v:SetXY(north, west)
+	else
+		v.x, v.y = north, west
+	end
+	local id = C_Map.GetMapPosFromWorldPos(continent, v)
 	while id and id > 0 do
 		local info = Shy.MapInfo(id)
 		if not info then return nil end
@@ -503,9 +513,15 @@ end
 
 -- The docks shown, each where it is or, where marks would overlap at this zoom, moved aside.
 local function StandDocks()
+	if usedDocks == 0 then return end
+	if usedDocks == 1 then
+		View.Stand(docks[1], docks[1].ax, docks[1].ay)
+		return
+	end
 	local w, h = View.Size()
-	wipe(places)
+	local need = usedDocks * 2
 	for i = 1, usedDocks do places[2 * i - 1], places[2 * i] = docks[i].ax, docks[i].ay end
+	for i = need + 1, #places do places[i] = nil end
 	if w then Apart(places, w, h, MARK * View.Grow() / View.Scale()) end
 	for i = 1, usedDocks do View.Stand(docks[i], places[2 * i - 1], places[2 * i]) end
 end

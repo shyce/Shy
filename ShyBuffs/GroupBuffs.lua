@@ -164,7 +164,7 @@ local glow
 function B.Glow()
 	if glow then return glow end
 	local _, class = UnitClass("player")
-	local color = not Secret(class) and class and C_ClassColor.GetClassColor(class)
+	local color = Shy.ClassColor(class)
 	if not color then return nil end
 	glow = { color:GetRGB() }
 	return glow
@@ -350,38 +350,72 @@ function B.Reach(unit)
 end
 
 -- Friendly players near you outside your group, through nameplates. Only works while friendly nameplates are on,
--- since the game names no one else. Maps class -> { unit = true }.
--- Read again from the plates on screen, never kept plate event by plate event: the game reuses a plate's unit, and
--- as plates are switched its removal can come after the next player's arrival on the same unit.
-local nearOf = {}
-local had = {}   -- classes near at the last read
+-- since the game names no one else. Each class holds a reused array (`nearOf[class]`) and live count (`nearN[class]`)
+-- so recounting never wipes or reallocates hash tables.
+local nearOf, nearN, nearClass = {}, {}, {}
+local had = {}   -- class -> whether any were near at the last read
+local knownUnits, knownSet, knownN, seeded = {}, {}, 0, false
+
+function B.Note(unit)
+	if type(unit) ~= "string" or knownSet[unit] or knownN >= 64 then return end
+	knownSet[unit] = true
+	knownN = knownN + 1
+	knownUnits[knownN] = unit
+end
+
+function B.Tracked(unit)
+	return unit ~= nil and nearClass[unit] ~= nil and nearClass[unit] ~= false
+end
+
+local function RecordPlate(plate)
+	local unit = not plate:IsForbidden() and plate.unitToken
+	if not unit then return end
+	local player, friend = UnitIsPlayer(unit), UnitIsFriend("player", unit)
+	local class = not Secret(player, friend) and player and friend and Class(unit)
+	if not class then return end
+	local list = nearOf[class]
+	if not list then
+		list = {}
+		nearOf[class] = list
+	end
+	local n = (nearN[class] or 0) + 1
+	nearN[class] = n
+	list[n] = unit
+	nearClass[unit] = class
+end
 
 -- Returns whether a class came or went.
 function B.Recount()
-	wipe(had)
-	for class, set in pairs(nearOf) do
-		if next(set) then had[class] = true end
-		wipe(set)
+	for class, n in pairs(nearN) do
+		had[class] = n > 0
+		nearN[class] = 0
 	end
-	for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
-		local unit = not plate:IsForbidden() and plate.unitToken
-		if unit then
-			local player, friend = UnitIsPlayer(unit), UnitIsFriend("player", unit)
-			local class = not Secret(player, friend) and player and friend and Class(unit)
-			if class then
-				nearOf[class] = nearOf[class] or {}
-				nearOf[class][unit] = true
-			end
+	for unit in pairs(nearClass) do nearClass[unit] = false end
+	-- Reuse GetNamePlateForUnit over seen tokens once seeded to avoid GetNamePlates()'s per-call table allocation.
+	if C_NamePlate and C_NamePlate.GetNamePlateForUnit and seeded and knownN > 0 then
+		for i = 1, knownN do
+			local plate = C_NamePlate.GetNamePlateForUnit(knownUnits[i])
+			if plate then RecordPlate(plate) end
 		end
+	elseif C_NamePlate and C_NamePlate.GetNamePlates then
+		local list = C_NamePlate.GetNamePlates()
+		for i = 1, #list do
+			local plate = list[i]
+			if plate and not plate:IsForbidden() and plate.unitToken then B.Note(plate.unitToken) end
+			if plate then RecordPlate(plate) end
+		end
+		seeded = true
 	end
-	for class, set in pairs(nearOf) do
-		if (next(set) ~= nil) ~= (had[class] == true) then return true end
+	for class, n in pairs(nearN) do
+		if (n > 0) ~= (had[class] == true) then return true end
 	end
 	return false
 end
 
 function B.Forget()
-	for _, set in pairs(nearOf) do wipe(set) end
+	for class in pairs(nearN) do nearN[class] = 0 end
+	for unit in pairs(nearClass) do nearClass[unit] = false end
+	seeded = false
 end
 
 local function Stranger(unit)
@@ -394,7 +428,9 @@ end
 function B.Near(class)
 	local out = {}
 	if ns.T.db.askNear == false then return out end
-	for unit in pairs(nearOf[class] or NONE) do
+	local list, n = nearOf[class], nearN[class] or 0
+	for i = 1, n do
+		local unit = list[i]
 		if Stranger(unit) then out[#out + 1] = unit end
 	end
 	return out
@@ -411,8 +447,12 @@ local function Given(buff, unit)
 	if not mine then return false end
 	local outside = B.Outside()
 	if outside and B.Can(outside, buff) and B.Reach(outside) and Good(outside) then return true end
-	for other in pairs(ns.T.db.askNear ~= false and nearOf[buff.class] or NONE) do
-		if Stranger(other) and B.Can(other, buff) and Good(other) then return true end
+	if ns.T.db.askNear ~= false then
+		local list, n = nearOf[buff.class], nearN[buff.class] or 0
+		for i = 1, n do
+			local other = list[i]
+			if Stranger(other) and B.Can(other, buff) and Good(other) then return true end
+		end
 	end
 	return false
 end
@@ -497,8 +537,12 @@ local function Unblessed(unit)
 	if not mine then return n end
 	local outside = B.Outside()
 	if outside then Try(outside) end
-	for other in pairs(ns.T.db.askNear ~= false and nearOf.PALADIN or NONE) do
-		if Stranger(other) then Try(other) end
+	if ns.T.db.askNear ~= false then
+		local list, n = nearOf.PALADIN, nearN.PALADIN or 0
+		for i = 1, n do
+			local other = list[i]
+			if Stranger(other) then Try(other) end
+		end
 	end
 	return n
 end

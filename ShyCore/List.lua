@@ -78,11 +78,11 @@ local floor, max, min = math.floor, math.max, math.min
 
 -- BAR: room kept for the scroll bar. ROWS, BUDGET: the most new rows made in one frame, and the most ms spent
 -- making them. FADE: a fresh row coming in.
-local LIST = { BAR = 14, ROWS = 4, BUDGET = 3, FADE = Shy.UI.MOTION.fade }
+local LIST = { BAR = 14, ROWS = 2, BUDGET = 1.5, FADE = Shy.UI.MOTION.fade }
 
 function UI.List(parent, width, height, opts)
 	opts = opts or {}
-	local list = { items = {}, n = 0, tall = 0, at = 0, round = 0, shown = {}, was = {}, height = height }
+	local list = { items = {}, n = 0, tall = 0, at = 0, round = 0, shown = {}, was = {}, keep = {}, height = height }
 	local scroll, view
 	local lead = opts.lead or 0
 
@@ -102,7 +102,7 @@ function UI.List(parent, width, height, opts)
 		if list.placed ~= GetTime() then list:Place() end
 	end)
 
-	function list:Place(offset)
+	function list:Place(offset, defer)
 		offset = floor((offset or self.at) + 0.5)
 		self.at = offset
 		local items, n = self.items, self.n
@@ -110,17 +110,43 @@ function UI.List(parent, width, height, opts)
 		local shown, was = self.was, self.shown
 		self.shown, self.was = shown, was
 		self.round, self.placed = self.round + 1, GetTime()
-		local round, count, waiting, new = self.round, 0, false, 0
+		local round, count, waiting, new, spent = self.round, 0, false, 0, defer == true
+		local first = Index(offset)
+		local release, wasN = opts.release, #was
+		-- Release rows leaving the viewport before drawing new ones so pooled rows can be reused immediately.
+		if release and wasN > 0 then
+			local keep = self.keep
+			wipe(keep)
+			for i = first, n do
+				local item = items[i]
+				if item.y >= foot then break end
+				if item.h > 0 and not item.blank then keep[item] = true end
+			end
+			for i = wasN, 1, -1 do
+				local frame = was[i]
+				local item = frame.listItem
+				if not (item and keep[item]) then
+					frame:Hide()
+					frame.listItem = nil
+					release(frame)
+					was[i] = was[wasN]
+					was[wasN] = nil
+					wasN = wasN - 1
+				end
+			end
+		end
 		local from = debugprofilestop()
-		for i = Index(offset), n do
+		for i = first, n do
 			local item = items[i]
 			if item.y >= foot then break end
 			if item.h > 0 and not item.blank then
-				local frame, made = opts.draw(item, new < LIST.ROWS and (new == 0 or debugprofilestop() - from < LIST.BUDGET))
+				local may = not spent and new < LIST.ROWS and ((new == 0 and count == 0) or debugprofilestop() - from < LIST.BUDGET)
+				local frame, made = opts.draw(item, may, from + LIST.BUDGET)
 				if made then new = new + 1 end
 				if frame then
 					count = count + 1
 					shown[count] = frame
+					frame.listItem = item
 					local x, y = item.x or 0, item.y - offset
 					if frame.listX ~= x or frame.listY ~= y then
 						frame.listX, frame.listY = x, y
@@ -133,12 +159,17 @@ function UI.List(parent, width, height, opts)
 					frame.listRound = round
 				else
 					waiting = true
+					if may then spent = true end
 				end
 			end
 		end
-		for i = #was, 1, -1 do
+		for i = wasN, 1, -1 do
 			local frame = was[i]
-			if frame.listRound ~= round then frame:Hide() end
+			if frame.listRound ~= round then
+				frame:Hide()
+				frame.listItem = nil
+				if release then release(frame) end
+			end
 			was[i] = nil
 		end
 		-- (Rows still to be made come in over the next frames; fresh ones fade until all are in.)
@@ -153,7 +184,7 @@ function UI.List(parent, width, height, opts)
 
 	function list:Again() self:Place() end
 
-	function list:SetItems(items, fresh)
+	function list:SetItems(items, fresh, defer)
 		self.items, self.n = items, #items
 		local y = 0
 		for i = 1, self.n do
@@ -166,7 +197,7 @@ function UI.List(parent, width, height, opts)
 		-- (The game tells the new range a frame late: what is in sight must not wait for it.)
 		local far = max(0, y - self.height)
 		if scroll:At() > far then scroll:SetVerticalScroll(far) end
-		self:Place(min(self.at, far))
+		self:Place(min(self.at, far), defer)
 		scroll:Update()
 	end
 
@@ -240,17 +271,25 @@ function UI.List(parent, width, height, opts)
 	return list
 end
 
--- The lists with a row under the mouse to tell, looked at as the mouse moves: the family's one look at the cursor.
+-- Watch cursor motion only while at least one list with hover tracking is visible.
 LIST.watched = setmetatable({}, { __mode = "k" })
 LIST.Moved = Shy.Clocked("list: the row under the mouse", function()
 	for list in pairs(LIST.watched) do
 		if list.view:IsVisible() then list:Look() end
 	end
 end)
+local function CursorMoved()
+	for list in pairs(LIST.watched) do
+		if list.view:IsVisible() then
+			LIST.Moved()
+			return
+		end
+	end
+end
 function LIST.Watch(list)
 	if not LIST.heard and Shy.Hover and Shy.Hover.OnCursor then
 		LIST.heard = true
-		Shy.Hover.OnCursor(LIST.Moved)
+		Shy.Hover.OnCursor(CursorMoved)
 	end
 	LIST.watched[list] = true
 end
@@ -410,95 +449,109 @@ local function Badge()
 end
 Shy:On("SHY_THEME", function() MARK.open = nil end)
 
-function UI.Marks(fs)
-	local host = fs:GetParent()
-	-- (A measuring string: where a word stands is the width of what comes before it.)
-	local measure = host:CreateFontString(nil, "BACKGROUND")
-	measure:Hide()
-	local marks = { plates = {} }
-	local plates = marks.plates
-	local kept   -- the shadow the line had, while badges took it away: { x, y, r, g, b, a }
-	local function Shadow(off)
-		-- (Words that wear the theme's text effect are held plain by it: it letters them again as they change.)
-		if Theme.HoldPlain(fs, off) then return end
-		if off and not kept then
-			local x, y = fs:GetShadowOffset()
-			local r, g, b, a = fs:GetShadowColor()
-			kept = { x, y, r, g, b, a }
-			fs:SetShadowOffset(0, 0)
-			fs:SetShadowColor(0, 0, 0, 0)
-		elseif not off and kept then
-			fs:SetShadowOffset(kept[1], kept[2])
-			fs:SetShadowColor(kept[3], kept[4], kept[5], kept[6])
-			kept = nil
-		end
+local markHost, markMeasure
+local function MarkMeasure()
+	if not markMeasure then
+		markHost = CreateFrame("Frame")
+		markHost:Hide()
+		markMeasure = markHost:CreateFontString(nil, "BACKGROUND")
+		markMeasure:Hide()
 	end
-	local function Wide(text)
-		measure:SetText(text)
-		return measure:GetUnboundedStringWidth() or 0
+	return markMeasure
+end
+
+local function MarksShadow(self, off)
+	local fs = self.fs
+	-- (Words that wear the theme's text effect are held plain by it: it letters them again as they change.)
+	if Theme.HoldPlain(fs, off) then return end
+	if off and not self.kept then
+		local x, y = fs:GetShadowOffset()
+		local r, g, b, a = fs:GetShadowColor()
+		self.kept = { x, y, r, g, b, a }
+		fs:SetShadowOffset(0, 0)
+		fs:SetShadowColor(0, 0, 0, 0)
+	elseif not off and self.kept then
+		local kept = self.kept
+		fs:SetShadowOffset(kept[1], kept[2])
+		fs:SetShadowColor(kept[3], kept[4], kept[5], kept[6])
+		self.kept = nil
 	end
-	-- starts: for words on several lines, where each line after the first begins in `text` (its line ends are
-	-- in it). false: the lines aren't known, so the found words are lit in your color and stand on no badge.
-	function marks:Set(text, ranges, starts)
-		local n = ranges and floor(#ranges / 2) or 0
-		if n == 0 then
-			fs:SetText(text)
-		elseif starts == false then
-			n = 0
-			Badge()
-			fs:SetText(Shy.Search.Mark(text, ranges, MARK.lit, "|r"))
-		else
-			-- The plate is your color as a face words read on; the word wears the ink for it.
-			local r, g, b, open = Badge()
-			fs:SetText(Shy.Search.Mark(text, ranges, open, "|r"))
-			local file, size, flags = fs:GetFont()
-			measure:SetFont(file, size, flags)
-			local room = fs:GetWidth() or 0
-			local lines = starts and #starts + 1 or 1
-			local tall = lines > 1 and (fs:GetStringHeight() or 0) / lines or 0
-			if tall <= 0 then tall = size + 2 end
-			for i = 1, n do
-				local from, to = ranges[i * 2 - 1], ranges[i * 2]
-				-- (Where a word stands is the width of what comes before it on its line.)
-				local line = 0
-				while lines > 1 and starts[line + 1] and starts[line + 1] <= from do line = line + 1 end
-				local word = Wide(text:sub(from, to))
-				local at = Wide(text:sub(line > 0 and starts[line] or 1, to)) - word
-				local plate = plates[i]
-				if not plate then
-					plate = host:CreateTexture(nil, "ARTWORK")
-					plate:SetSnapToPixelGrid(true)
-					plate:SetTexelSnappingBias(0)
-					plates[i] = plate
-				end
-				-- (A word past where one line is cut has no badge: it isn't there to stand on.)
-				if lines == 1 and room > 0 and at + word > room + 1 then
-					plate:Hide()
+end
+
+local MarksProto = {}
+-- starts: for words on several lines, where each line after the first begins in `text` (its line ends are
+-- in it). false: the lines aren't known, so the found words are lit in your color and stand on no badge.
+function MarksProto:Set(text, ranges, starts)
+	local fs, plates = self.fs, self.plates
+	local n = ranges and floor(#ranges / 2) or 0
+	if n == 0 then
+		fs:SetText(text)
+	elseif starts == false then
+		n = 0
+		Badge()
+		fs:SetText(Shy.Search.Mark(text, ranges, MARK.lit, "|r"))
+	else
+		-- The plate is your color as a face words read on; the word wears the ink for it.
+		local r, g, b, open = Badge()
+		fs:SetText(Shy.Search.Mark(text, ranges, open, "|r"))
+		local file, size, flags = fs:GetFont()
+		local measure = MarkMeasure()
+		measure:SetFont(file, size, flags)
+		local host = fs:GetParent()
+		local room = fs:GetWidth() or 0
+		local lines = starts and #starts + 1 or 1
+		local tall = lines > 1 and (fs:GetStringHeight() or 0) / lines or 0
+		if tall <= 0 then tall = size + 2 end
+		for i = 1, n do
+			local from, to = ranges[i * 2 - 1], ranges[i * 2]
+			-- (Where a word stands is the width of what comes before it on its line.)
+			local line = 0
+			while lines > 1 and starts[line + 1] and starts[line + 1] <= from do line = line + 1 end
+			measure:SetText(text:sub(from, to))
+			local word = measure:GetUnboundedStringWidth() or 0
+			measure:SetText(text:sub(line > 0 and starts[line] or 1, to))
+			local at = (measure:GetUnboundedStringWidth() or 0) - word
+			local plate = plates[i]
+			if not plate then
+				plate = host:CreateTexture(nil, "ARTWORK")
+				plate:SetSnapToPixelGrid(true)
+				plate:SetTexelSnappingBias(0)
+				plates[i] = plate
+			end
+			-- (A word past where one line is cut has no badge: it isn't there to stand on.)
+			if lines == 1 and room > 0 and at + word > room + 1 then
+				plate:Hide()
+			else
+				plate:SetColorTexture(r, g, b, 1)
+				plate:ClearAllPoints()
+				if lines > 1 then
+					plate:SetPoint("LEFT", fs, "TOPLEFT", at - MARK.PAD, -(line + 0.5) * tall)
 				else
-					plate:SetColorTexture(r, g, b, 1)
-					plate:ClearAllPoints()
-					if lines > 1 then
-						plate:SetPoint("LEFT", fs, "TOPLEFT", at - MARK.PAD, -(line + 0.5) * tall)
-					else
-						plate:SetPoint("LEFT", fs, "LEFT", at - MARK.PAD, 0)
-					end
-					plate:SetSize(word + MARK.PAD * 2, size + MARK.TALL)
-					plate:Show()
+					plate:SetPoint("LEFT", fs, "LEFT", at - MARK.PAD, 0)
 				end
+				plate:SetSize(word + MARK.PAD * 2, size + MARK.TALL)
+				plate:Show()
 			end
 		end
-		for i = n + 1, #plates do plates[i]:Hide() end
-		local badged = false
-		for i = 1, n do
-			if plates[i]:IsShown() then badged = true end
-		end
-		Shadow(badged)
 	end
-	function marks:Hide()
-		for i = 1, #plates do plates[i]:Hide() end
-		Shadow(false)
+	for i = n + 1, #plates do plates[i]:Hide() end
+	local badged = false
+	for i = 1, n do
+		if plates[i]:IsShown() then badged = true end
 	end
-	return marks
+	MarksShadow(self, badged)
+end
+
+function MarksProto:Hide()
+	local plates = self.plates
+	for i = 1, #plates do plates[i]:Hide() end
+	MarksShadow(self, false)
+end
+
+local MARKS_MT = { __index = MarksProto }
+
+function UI.Marks(fs)
+	return setmetatable({ fs = fs, plates = {} }, MARKS_MT)
 end
 
 -- Galleries
@@ -652,6 +705,10 @@ local folding = setmetatable({}, { __mode = "k" })
 local function FoldsKept(key, make)
 	local db = ShyCoreDB
 	if type(db) ~= "table" then return nil end
+	-- (Every category stands open unless you shut it; the ones shut before this default are opened once.)
+	if db.galleryOpened ~= 1 then
+		db.galleryOpened, db.galleryFolds = 1, nil
+	end
 	local all = db.galleryFolds
 	if type(all) ~= "table" then
 		if not make then return nil end

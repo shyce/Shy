@@ -21,7 +21,7 @@ local classes = {}   -- class token -> its color, as a table a line can hold
 local function ClassColor(class)
 	local color = classes[class]
 	if color == nil then
-		local made = C_ClassColor.GetClassColor(class)
+		local made = Shy.ClassColor(class)
 		color = made and { made:GetRGB() } or false
 		classes[class] = color
 	end

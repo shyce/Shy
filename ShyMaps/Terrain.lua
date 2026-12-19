@@ -42,8 +42,14 @@ local REACH = 9             -- a world's share of the world's map runs this far 
 local LOD = "Interface\\AddOns\\ShyMaps\\Media\\Terrain\\"
 -- New pictures laid a frame (the view's lays, which pass `most`): the nearest first. Once SHARE milliseconds
 -- are spent the rest wait for the next frame (FEW always go). Each loads a file.
-local TURN = { SHARE = 2, FEW = 4, dist = nil }
+local TURN = { SHARE = 2, FEW = 1, dist = nil, vec = nil, sharpPaths = {}, farPaths = {}, pathCount = 0 }
 function TURN.Nearer(a, b) return TURN.dist[a] < TURN.dist[b] end
+local function ForgetPaths()
+	wipe(TURN.sharpPaths)
+	wipe(TURN.farPaths)
+	TURN.pathCount = 0
+end
+if Shy.Memory then Shy.Memory.Cache("terrain: tile paths", ForgetPaths, function() return TURN.pathCount end) end
 
 local covers = {}           -- map -> true / false, for the look it was asked under
 local joined = {}           -- map -> its continents side by side / false
@@ -138,7 +144,8 @@ function Terrain.New(canvas, level)
 	local frame = CreateFrame("Frame", nil, canvas)
 	frame:SetAllPoints()
 	frame:SetFrameLevel(level)
-	return { frame = frame, canvas = canvas, laid = {}, far = {}, spare = {}, missing = {}, far2 = {} }
+	return { frame = frame, canvas = canvas, laid = {}, far = {}, spare = {}, missing = {}, far2 = {},
+		wantFar = {}, farMissing = {}, farDist = {}, wantClose = {}, laidFor = {} }
 end
 
 local function Free(p, t)
@@ -155,18 +162,56 @@ function Terrain.Clear(p)
 		p.far[key] = nil
 		Free(p, t)
 	end
-	p.map, p.world, p.laidFor = nil, nil, nil
+	p.map, p.world = nil, nil
+	if p.laidFor then p.laidFor.valid = nil end
 	if ns.Rooms then ns.Rooms.Clear(p) end
 end
 
+local function SharpPath(world, block)
+	local key = world * 4096 + block
+	local path = TURN.sharpPaths[key]
+	if not path then
+		if TURN.pathCount >= 2048 then ForgetPaths() end
+		path = LOD .. "sharp_" .. world .. "_" .. block % 64 .. "_" .. math.floor(block / 64)
+		TURN.sharpPaths[key] = path
+		TURN.pathCount = TURN.pathCount + 1
+	end
+	return path
+end
+
+local function FarPath(world, level, tx, ty)
+	local key = (world * 4 + level) * 4096 + ty * 64 + tx
+	local path = TURN.farPaths[key]
+	if not path then
+		if TURN.pathCount >= 2048 then ForgetPaths() end
+		path = LOD .. world .. "_" .. level .. "_" .. tx .. "_" .. ty
+		TURN.farPaths[key] = path
+		TURN.pathCount = TURN.pathCount + 1
+	end
+	return path
+end
+
+local function SetPath(t, path)
+	if t._path ~= path then
+		t._path = path
+		Shy.UI.Mipped(t, path)
+	end
+end
+
 local function Picture(t, world, block)
-	Shy.UI.Mipped(t, LOD .. "sharp_" .. world .. "_" .. block % 64 .. "_" .. math.floor(block / 64))
+	SetPath(t, SharpPath(world, block))
 end
 
 local function Take(p, sub)
-	local t = table.remove(p.spare) or p.frame:CreateTexture(nil, "BACKGROUND")
-	t:SetDrawLayer("BACKGROUND", sub)
-	t:SetVertexColor(1, 1, 1, 1)
+	local t = table.remove(p.spare)
+	if not t then
+		t = p.frame:CreateTexture(nil, "BACKGROUND")
+		t:SetVertexColor(1, 1, 1, 1)
+	end
+	if t._sub ~= sub then
+		t._sub = sub
+		t:SetDrawLayer("BACKGROUND", sub)
+	end
 	t:Show()
 	return t
 end
@@ -174,9 +219,21 @@ end
 -- A picture `span` blocks across stood on the painter's canvas, its top left the block x, y of its own grid.
 -- (kx, ky: art pixels a yard; n0, w0: the art's top left, yards.)
 local function Stand(p, t, x, y, span, kx, ky, n0, w0)
-	t:ClearAllPoints()
-	t:SetPoint("TOPLEFT", p.canvas, "TOPLEFT", (w0 - (32 - x * span) * BLOCK) * kx - SEAM / 2, -((n0 - (32 - y * span) * BLOCK) * ky - SEAM / 2))
-	t:SetSize(span * BLOCK * kx + SEAM, span * BLOCK * ky + SEAM)
+	local px = (w0 - (32 - x * span) * BLOCK) * kx - SEAM / 2
+	local py = -((n0 - (32 - y * span) * BLOCK) * ky - SEAM / 2)
+	local sw, sh = span * BLOCK * kx + SEAM, span * BLOCK * ky + SEAM
+	if not t._placed then
+		t._placed = true
+		t:ClearAllPoints()
+	end
+	if t._px ~= px or t._py ~= py then
+		t._px, t._py = px, py
+		t:SetPoint("TOPLEFT", p.canvas, "TOPLEFT", px, py)
+	end
+	if t._sw ~= sw or t._sh ~= sh then
+		t._sw, t._sh = sw, sh
+		t:SetSize(sw, sh)
+	end
 end
 
 -- The pictures `span` blocks across under the yards westL..westR, northT..northB: x from, to; y from, to.
@@ -216,7 +273,10 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	local northT, northB = n0 - top * (n0 - n1), n0 - bottom * (n0 - n1)
 	local each = scale and BLOCK * kx * scale or CLOSE    -- port units a block
 	-- (The capitals' rooms over the ground, Indoors.lua: they follow where you are as well as the view.)
-	if ns.Rooms then ns.Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, each / BLOCK) end
+	local roomsShort = false
+	if ns.Rooms then
+		roomsShort = ns.Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, each / BLOCK, most and from or nil, TURN.SHARE) == true
+	end
 
 	-- Ours, under the rest: level 0, 1 or 2 by the zoom, always.
 	local lod = ns.lod and ns.lod[world]
@@ -230,7 +290,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	local cx1, cx2, cy1, cy2 = 0, -1, 0, -1
 	if close then cx1, cx2, cy1, cy2 = Range(1, westL, westR, northT, northB) end
 	local was = p.laidFor
-	if was and not p.short and was.level == level and was.close == close and was.most == most
+	if was and was.valid and not p.short and not roomsShort and was.level == level and was.close == close and was.most == most
 		and was[1] == fx1 and was[2] == fx2 and was[3] == fy1 and was[4] == fy2
 		and was[5] == cx1 and was[6] == cx2 and was[7] == cy1 and was[8] == cy2 then
 		return true
@@ -241,17 +301,14 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	-- (What this lay wants, marked with its round: the painter's own sets, kept from lay to lay.)
 	local round = (p.round or 0) + 1
 	p.round = round
-	local wantFar, farShort = p.wantFar or {}, false
-	p.wantFar = wantFar
+	local wantFar, farShort = p.wantFar, false
 	if level and lod[level] then
 		local span, tiles = lod[level][2], lod[level][3]
-		local x1, x2, y1, y2 = Range(span, westL, westR, northT, northB)
-		local missing, dist, n = p.farMissing or {}, p.farDist or {}, 0
-		p.farMissing, p.farDist = missing, dist
+		local missing, dist, n = p.farMissing, p.farDist, 0
 		local mx = (32 * BLOCK - (westL + westR) / 2) / (span * BLOCK)
 		local my = (32 * BLOCK - (northT + northB) / 2) / (span * BLOCK)
-		for ty = y1, y2 do
-			for tx = x1, x2 do
+		for ty = fy1, fy2 do
+			for tx = fx1, fx2 do
 				local tile = ty * 64 + tx
 				if tiles[tile] then
 					local key = level * 4096 + tile
@@ -280,7 +337,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 			local tile = key % 4096
 			local tx, ty = tile % 64, math.floor(tile / 64)
 			local t = Take(p, -3)
-			Shy.UI.Mipped(t, LOD .. world .. "_" .. level .. "_" .. tx .. "_" .. ty)
+			SetPath(t, FarPath(world, level, tx, ty))
 			t.tx, t.ty, t.span = tx, ty, span
 			Stand(p, t, tx, ty, span, kx, ky, n0, w0)
 			p.far[key] = t
@@ -295,18 +352,16 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 
 	-- Each block's own picture, close in: at most `most` new ones (the view lays NEW a frame), those nearest
 	-- the middle first (the coarse ones are under the rest meanwhile); p.short says some are still to come.
-	local want = p.wantClose or {}
-	p.wantClose = want
+	local want = p.wantClose
 	p.short = false
-	if each >= CLOSE then
-		local x1, x2, y1, y2 = Range(1, westL, westR, northT, northB)
-		if (x2 - x1 + 1) * (y2 - y1 + 1) <= MOST then
+	if close then
+		if (cx2 - cx1 + 1) * (cy2 - cy1 + 1) <= MOST then
 			local missing = p.missing
 			local n = 0
 			local mx = (32 * BLOCK - (westL + westR) / 2) / BLOCK
 			local my = (32 * BLOCK - (northT + northB) / 2) / BLOCK
-			for by = y1, y2 do
-				for bx = x1, x2 do
+			for by = cy1, cy2 do
+				for bx = cx1, cx2 do
 					local block = by * 64 + bx
 					if blocks[block] then
 						want[block] = round
@@ -320,13 +375,13 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 			end
 			for i = n + 1, #missing do missing[i] = nil end
 			local timed = most ~= nil
-			most = most or n
-			if n > most then p.short = true end
+			local cap = most or n
+			if n > cap then p.short = true end
 			if timed and n > TURN.FEW then
 				TURN.dist = p.far2
 				table.sort(missing, TURN.Nearer)
 			end
-			for i = 1, math.min(n, most) do
+			for i = 1, math.min(n, cap) do
 				if timed and i > TURN.FEW and debugprofilestop() - from > TURN.SHARE then
 					p.short = true
 					break
@@ -347,11 +402,10 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 			Free(p, t)
 		end
 	end
-	-- (Ours still to come: laid on, a frame at a time, as the close ones are.)
-	if farShort then p.short = true end
-	local laid = p.laidFor or {}
-	p.laidFor = laid
-	laid.level, laid.close, laid.most = level, close, most
+	-- (Ours or rooms still to come: laid on, a frame at a time, as the close ones are.)
+	if farShort or roomsShort then p.short = true end
+	local laid = p.laidFor
+	laid.valid, laid.level, laid.close, laid.most = true, level, close, most
 	laid[1], laid[2], laid[3], laid[4], laid[5], laid[6], laid[7], laid[8] = fx1, fx2, fy1, fy2, cx1, cx2, cy1, cy2
 	return true
 end
@@ -360,7 +414,17 @@ end
 function Terrain.ZoneAt(id, x, y)
 	local world, n0, w0, n1, w1 = View.World(id)
 	if not world then return nil end
-	local found = C_Map.GetMapPosFromWorldPos(world, CreateVector2D(n0 + y * (n1 - n0), w0 + x * (w1 - w0)))
+	local nx, wy = n0 + y * (n1 - n0), w0 + x * (w1 - w0)
+	local v = TURN.vec
+	if not v then
+		v = CreateVector2D(nx, wy)
+		TURN.vec = v
+	elseif v.SetXY then
+		v:SetXY(nx, wy)
+	else
+		v.x, v.y = nx, wy
+	end
+	local found = C_Map.GetMapPosFromWorldPos(world, v)
 	local info = found and Shy.MapInfo(found)
 	while info and info.mapType > Enum.UIMapType.Zone do
 		info = info.parentMapID and info.parentMapID > 0 and Shy.MapInfo(info.parentMapID) or nil
@@ -424,7 +488,7 @@ end
 
 local function Gone(p)
 	Terrain.Clear(p)
-	p.alpha, p.want = 0, 0
+	p.alpha, p.want, p.boxAlpha = 0, 0, 0
 	p.box:SetAlpha(0)
 	p.box:Hide()
 end
@@ -498,8 +562,11 @@ local function Lay()
 	local scale = View.Scale()
 	for _, p in pairs(painters) do
 		if p.want > 0 or p.alpha > 0 then
-			p.box:SetAlpha(p.alpha)
-			p.box:Show()
+			if p.boxAlpha ~= p.alpha then
+				p.boxAlpha = p.alpha
+				p.box:SetAlpha(p.alpha)
+			end
+			if not p.box:IsShown() then p.box:Show() end
 			Hold(p, id, many > 1)
 			Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, p.home, NEW)
 		elseif p.box:IsShown() then
@@ -521,6 +588,7 @@ local function Tick(dt)
 			fading = true
 			local step = dt / FADE
 			p.alpha = p.want > p.alpha and math.min(p.want, p.alpha + step) or math.max(p.want, p.alpha - step)
+			p.boxAlpha = p.alpha
 			p.box:SetAlpha(p.alpha)
 			if p.alpha == 0 then
 				Gone(p)

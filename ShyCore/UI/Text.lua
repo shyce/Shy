@@ -699,6 +699,7 @@ function UI.InTurns(f, pieces, at, grew)
 		while t.at <= #pieces do
 			local seen = sight and t.y < sight and f:IsVisible()
 			if not (all or seen or (stop and (made == 0 or debugprofilestop() < stop))) then break end
+			if not later and Shy.HubTurn then Shy.HubTurn() end
 			local piece = pieces[t.at]
 			t.at, made = t.at + 1, made + 1
 			t.y = t.y + (piece.make(t.y, later) or piece.h)

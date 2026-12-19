@@ -14,7 +14,7 @@ ns.Foot = F
 -- market: the left part's width. button: the right button's width and height. A page's own foot uses these too.
 local L = { market = 200, button = 132, buttonHeight = 26, bar = 18, pad = 12 }
 F.L = L
-local foot, ticker
+local foot, ticker, lastPadText
 local Ticking
 
 local EMBLEM = { Alliance = "communities-icon-faction-alliance", Horde = "communities-icon-faction-horde" }
@@ -28,7 +28,24 @@ function F.Band(body, tall)
 end
 
 function F.Shown(on)
-	if foot then foot:SetShown(on) end
+	if not foot then return end
+	foot:SetShown(on)
+	if on and foot.button and UI.PadSkip then UI.PadSkip(foot.button, true) end
+end
+
+function F.PadText()
+	if not (foot and foot:IsVisible()) then return nil end
+	if ns.Scan.State() then return "Stop scan" end
+	if ns.Scan.CAN and ns.Scan.IsOpen() and (ns.Scan.Wait() or 0) <= 0 then return "Scan" end
+	return nil
+end
+
+function F.PadRun()
+	if not (foot and foot:IsVisible() and foot.button) then return end
+	if ns.Scan.State() or (ns.Scan.CAN and ns.Scan.IsOpen() and (ns.Scan.Wait() or 0) <= 0) then
+		foot.button:Click()
+		if UI.PadFootSoon then UI.PadFootSoon() end
+	end
 end
 
 function F.Build(body, tall)
@@ -76,6 +93,7 @@ function F.Build(body, tall)
 	end)
 	foot.button:SetHeight(L.buttonHeight)
 	foot.button:SetPoint("RIGHT", -L.pad, 0)
+	if UI.PadSkip then UI.PadSkip(foot.button, true) end
 
 	foot:SetScript("OnShow", function() F.Draw() end)
 	foot:SetScript("OnHide", function() Ticking(nil) end)
@@ -192,5 +210,10 @@ function F.Draw()
 		Say(foot.words, ("%s items priced  |cffc8c8c8just now|r"):format(Count(last.count)))
 		Say(foot.left, ("|cff66ffc7%s|r newly priced"):format(Count(last.new)))
 		Say(foot.right, ("|cff66ffc7%s|r cheaper than before"):format(Count(last.deals)))
+	end
+	local padText = F.PadText()
+	if padText ~= lastPadText then
+		lastPadText = padText
+		if UI.PadFootSoon then UI.PadFootSoon() end
 	end
 end

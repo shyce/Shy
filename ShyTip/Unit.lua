@@ -63,18 +63,23 @@ end
 -- plate says (a creature's kind, family and class, an NPC's title, a player's race, class and guild, each also as a
 -- line of its own, as this client's tooltip may write them).
 local LEVEL = TOOLTIP_UNIT_LEVEL:match("^(.-)%%s")
+local DROP_GLOBALS = { "FACTION_ALLIANCE", "FACTION_HORDE", "PVP_ENABLED", "CORPSE" }
+local dropScratch = { said = {}, whole = {}, words = {} }
 local function Plain(text)
+	if not text:find("|", 1, true) then return text end
 	return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 local function Drop(content, plate, unit, player)
-	local said = {}
-	for _, name in ipairs({ "FACTION_ALLIANCE", "FACTION_HORDE", "PVP_ENABLED", "CORPSE" }) do
+	local said = dropScratch.said
+	wipe(said)
+	for _, name in ipairs(DROP_GLOBALS) do
 		if _G[name] then said[_G[name]] = true end
 	end
 	local line = plate.line
 	if line then
-		local whole = {}
-		for _, part in ipairs(line) do whole[#whole + 1] = part.text end
+		local whole = dropScratch.whole
+		wipe(whole)
+		for i = 1, #line do whole[i] = line[i].text end
 		said[table.concat(whole)] = true
 		if #line == 1 then said[line[1].text] = true end
 	end
@@ -171,15 +176,17 @@ end
 
 -- Their raid mark, read by GUID as the plate stands, so one set from the pin's menu shows too.
 -- shown: the marker a tag already pictures.
+local function RaidSeatSet(seat)
+	if not seat.art then
+		seat.art = seat:CreateTexture(nil, "ARTWORK")
+		seat.art:SetAllPoints()
+		seat.art:SetTexture(RAID_ICONS)
+	end
+	seat.there = false
+end
+
 local function RaidSeat(guid, hint, shown)
-	return { key = "shytip-raid", guid = guid, set = function(seat)
-		if not seat.art then
-			seat.art = seat:CreateTexture(nil, "ARTWORK")
-			seat.art:SetAllPoints()
-			seat.art:SetTexture(RAID_ICONS)
-		end
-		seat.there = false
-	end, live = function(seat)
+	return { key = "shytip-raid", guid = guid, set = RaidSeatSet, live = function(seat)
 		local unit = TokenOf(guid, hint)
 		if not unit then return seat.there end
 		-- The index can be secret; the game's own function takes it as it is.
@@ -196,8 +203,7 @@ end
 -- ("Humanoid · Mage"). Every plain creature is a warrior to the game, so that class says nothing and is left out.
 local function CreatureLine(about, unit)
 	local second = about.lines[2]
-	local level = TOOLTIP_UNIT_LEVEL:match("^(.-)%%s")
-	if second and second.text ~= "" and not second.right and not (level and level ~= "" and second.text:find(level, 1, true) == 1) then
+	if second and second.text ~= "" and not second.right and not (LEVEL and LEVEL ~= "" and second.text:find(LEVEL, 1, true) == 1) then
 		return { { text = second.text, color = second.color } }
 	end
 	if not unit then return nil end
@@ -219,19 +225,61 @@ local function TipUnit(tip)
 	return Open(token)
 end
 
+-- Cached per-unit closures and target tokens so repeated hovers on "mouseover" allocate no closures or strings.
+local unitClosures = {
+	percent = {}, hurt = {}, power = {}, target = {},
+	bar = setmetatable({}, { __mode = "k" }),
+}
+
+local function PercentFn(unit)
+	local fn = unitClosures.percent[unit]
+	if not fn then
+		fn = function() return UnitHealthPercent(unit, true, CurveConstants.ScaleTo100) end
+		unitClosures.percent[unit] = fn
+	end
+	return fn
+end
+
+local function HurtFn(unit)
+	local fn = unitClosures.hurt[unit]
+	if not fn then
+		fn = function() return UnitHealthPercent(unit, true, UI.HurtCurve()) end
+		unitClosures.hurt[unit] = fn
+	end
+	return fn
+end
+
+local function PowerFn(unit)
+	local fn = unitClosures.power[unit]
+	if not fn then
+		fn = function() return UnitPower(unit), UnitPowerMax(unit), (UnitPowerType(unit)) end
+		unitClosures.power[unit] = fn
+	end
+	return fn
+end
+
+local function BarLiveFn(bar)
+	local fn = unitClosures.bar[bar]
+	if not fn then
+		fn = function() return bar:GetValue() end
+		unitClosures.bar[bar] = fn
+	end
+	return fn
+end
+
 -- The plate's level and percent; returns whether they are a player.
 local function Rank(plate, unit)
 	local level = Open(UnitLevel(unit))
 	if type(level) == "number" then plate.level = level > 0 and tostring(level) or "??" end
 	local player = Open(UnitIsPlayer(unit)) == true
 	if CurveConstants and CurveConstants.ScaleTo100 then
-		plate.percent = function() return UnitHealthPercent(unit, true, CurveConstants.ScaleTo100) end
+		plate.percent = PercentFn(unit)
 		-- The percent shows only once they are hurt.
-		plate.hurt = function() return UnitHealthPercent(unit, true, UI.HurtCurve()) end
+		plate.hurt = HurtFn(unit)
 	end
 	-- A player's resource, as their form has it now (a druid's energy in cat form, rage as a bear, mana otherwise).
 	if player then
-		plate.power = function() return UnitPower(unit), UnitPowerMax(unit), (UnitPowerType(unit)) end
+		plate.power = PowerFn(unit)
 	end
 	return player
 end
@@ -245,8 +293,12 @@ end
 local function LineFirst(content, plate)
 	local line, body = plate.line, content.body
 	if not line or #body == 0 then return end
-	local words = {}
-	for _, part in ipairs(line) do words[#words + 1] = part.color and UI.Wrap(part.color, part.text) or part.text end
+	local words = dropScratch.words
+	wipe(words)
+	for i = 1, #line do
+		local part = line[i]
+		words[i] = part.color and UI.Wrap(part.color, part.text) or part.text
+	end
 	table.insert(body, 1, { rows = { { text = table.concat(words), caption = true } } })
 	plate.line = nil
 end
@@ -263,11 +315,13 @@ end
 local function Ungather(content)
 	for at = #content.body, 1, -1 do
 		local rows = content.body[at].rows
-		for i = #(rows or {}), 1, -1 do
-			local row = rows[i]
-			if type(row.text) == "string" and not row.right and Gathering(Plain(row.text)) then
-				table.remove(rows, i)
-				if #rows == 0 and not content.body[at].title then table.remove(content.body, at) end
+		if rows then
+			for i = #rows, 1, -1 do
+				local row = rows[i]
+				if type(row.text) == "string" and not row.right and Gathering(Plain(row.text)) then
+					table.remove(rows, i)
+					if #rows == 0 and not content.body[at].title then table.remove(content.body, at) end
+				end
 			end
 		end
 	end
@@ -275,7 +329,11 @@ end
 
 -- Their target, as the card's last row.
 local function Targeting(content, unit)
-	local theirs = unit .. "target"
+	local theirs = unitClosures.target[unit]
+	if not theirs then
+		theirs = unit .. "target"
+		unitClosures.target[unit] = theirs
+	end
 	if Open(UnitExists(theirs)) ~= true then return end
 	local name = Open(UnitIsUnit(theirs, "player")) == true and "you" or Open(UnitName(theirs))
 	if type(name) ~= "string" then return end
@@ -306,7 +364,7 @@ function Unit.Plate(content, about)
 	local bar = tip.StatusBar
 	local shown = type(bar) == "table" and bar:IsShown()
 	if shown and not issecretvalue(shown) then
-		plate.health = { live = function() return bar:GetValue() end, color = color }
+		plate.health = { live = BarLiveFn(bar), color = color }
 	else
 		plate.health, plate.percent = { color = color }, nil
 	end
@@ -576,7 +634,8 @@ local NAMED = { PLAYER = true, ENEMY_PLAYER = true, PARTY = true, RAID_PLAYER = 
 -- you can attack, no wave for a creature you can), then the rest of the emotes a list away. Whisper, invite,
 -- trade, marks and the rest are the game's own rows above. `context`: the game's, { unit, which }.
 local function Extend(_, root, context)
-	if not T.db.emotes then return end
+	-- Skip adding rows while gamepad UI is active so Blizzard's MenuFooter binding stack stays untainted.
+	if not T.db.emotes or (UI.PadOn and UI.PadOn()) then return end
 	local unit = type(context) == "table" and context.unit
 	if type(unit) ~= "string" then return end
 	-- Unit functions can error on a unit the frame still names, hence the pcall.

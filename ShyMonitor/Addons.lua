@@ -272,6 +272,7 @@ end
 function view.build(frame)
 	-- The gauges.
 	gauges = { frame = Gauge(frame, "Frame"), memory = Gauge(frame, "Memory"), errors = Gauge(frame, "Errors") }
+	gauges.sparked = { gauges.frame, gauges.memory }
 	-- The addons' share of the frame: a hatch bar under the value, as long as the value's column.
 	gauges.frame.bar = CreateFrame("StatusBar", nil, gauges.frame)
 	gauges.frame.bar:SetSize(100, 5)
@@ -323,7 +324,7 @@ function view.lay(w, h)
 	-- label; nothing runs under anything else.
 	local sw = max(60, min(SPARK_W, g * 0.38))
 	local value = g - sw - IN * 3
-	for _, gauge in ipairs({ gauges.frame, gauges.memory }) do
+	for _, gauge in ipairs(gauges.sparked) do
 		gauge.spark:Lay(sw, GAUGE + VALUE_Y - 10)
 		gauge.spark:SetPoint("BOTTOMRIGHT", -IN, 10)
 		gauge.note:SetWidth(g - IN * 3 - gauge.name:GetStringWidth())

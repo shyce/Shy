@@ -695,7 +695,9 @@ local function Line(owner, line, strip)
 	local mine = lines[owner] or {}
 	lines[owner] = mine
 	mine[#mine + 1] = set
-	if owner.HookScript and owner:HasScript("OnSizeChanged") then owner:HookScript("OnSizeChanged", Sized) end
+	if owner.HookScript and owner:HasScript("OnSizeChanged") and not (Shy.IsScriptless and Shy.IsScriptless(owner)) then
+		owner:HookScript("OnSizeChanged", Sized)
+	end
 	C_Timer.After(0, Sized)
 	set.lay()
 	return { set.vine, set.vineKey, set.wreath, set.wreathKey, set.gem, set.key, set.light, set.cast }, set.lay

@@ -37,6 +37,54 @@ local HEARTHSTONE = 6948
 
 local ticked = {}                -- this visit: [id] = true / false as ticked by hand
 local sale                       -- { queue, at, done, of, value } while selling
+local NONE = {}
+
+-- Reusable scratch tables and pools for Sellout.List() so vendor open / bag updates avoid table & closure churn.
+local rowsScratch = {}
+local takenScratch = {}
+local rowPool, rowPoolN = {}, 0
+local slotPool, slotPoolN = {}, 0
+local groupBuckets = { junk = {}, outgrown = {}, plain = {}, house = {}, misc = {} }
+local groupWrappers = {
+	junk = { key = "junk", rows = groupBuckets.junk },
+	outgrown = { key = "outgrown", rows = groupBuckets.outgrown },
+	plain = { key = "plain", rows = groupBuckets.plain },
+	house = { key = "house", rows = groupBuckets.house },
+	misc = { key = "misc", rows = groupBuckets.misc },
+}
+local outScratch = { groups = {}, count = 0, value = 0 }
+
+local function CompareRows(a, b)
+	if a.value ~= b.value then return a.value > b.value end
+	return a.id < b.id
+end
+
+local function AcquireSlot(bag, slot)
+	slotPoolN = slotPoolN + 1
+	local rec = slotPool[slotPoolN]
+	if not rec then
+		rec = { bag = bag, slot = slot }
+		slotPool[slotPoolN] = rec
+	else
+		rec.bag, rec.slot = bag, slot
+	end
+	return rec
+end
+
+local function AcquireRow(id, name, quality, icon, link)
+	rowPoolN = rowPoolN + 1
+	local r = rowPool[rowPoolN]
+	if not r then
+		r = { slots = {} }
+		rowPool[rowPoolN] = r
+	else
+		wipe(r.slots)
+	end
+	r.id, r.name, r.quality, r.icon, r.link = id, name, quality, icon, link
+	r.count, r.value = 0, 0
+	r.tier, r.over, r.gear, r.house, r.best, r.why, r.checked, r.kind, r.auctionable = nil, nil, nil, nil, nil, nil, nil, nil, nil
+	return r
+end
 
 local function Level() return UnitLevel("player") or 1 end
 local function Top() return GetMaxLevelForPlayerExpansion() end
@@ -60,51 +108,56 @@ local function Verdict(link)
 end
 
 -- Makes a row for an item, or adds its stack to the row it already has.
-local function Add(rows, info, bag, slot, sell, more)
+local function Add(rows, info, bag, slot, sell, kind, gear, auctionable)
 	local id = info.itemID
 	local r = rows[id]
 	if not r then
-		r = { id = id, name = info.itemName, quality = info.quality, icon = info.iconFileID, link = info.hyperlink,
-			count = 0, value = 0, slots = {} }
-		for key, value in pairs(more) do r[key] = value end
+		r = AcquireRow(id, info.itemName, info.quality, info.iconFileID, info.hyperlink)
+		r.kind, r.gear, r.auctionable = kind, gear, auctionable
 		rows[id] = r
 	end
 	r.count = r.count + (info.stackCount or 1)
 	r.value = r.value + sell * (info.stackCount or 1)
-	r.slots[#r.slots + 1] = { bag = bag, slot = slot }
+	r.slots[#r.slots + 1] = AcquireSlot(bag, slot)
 	return r
 end
 
--- Unbound gear ShyGear calls no use to you, anywhere in your ordinary bags. Added to rows as [id] = row.
-local function LooseGear(rows)
-	for bag = BAGS[1], ORDINARY do
-		for slot = 1, C_Container.GetContainerNumSlots(bag) do
-			local info = C_Container.GetContainerItemInfo(bag, slot)
-			local id = info and info.itemID
-			if id and not issecretvalue(id) and not info.isBound and not info.hasNoValue and (info.quality or 0) >= Enum.ItemQuality.Common then
-				local _, _, _, equip, _, class = C_Item.GetItemInfoInstant(id)
-				local sell = Vendor(id)
-				if (class == CLASS.Weapon or class == CLASS.Armor) and equip and equip ~= "" and sell and sell > 0 then
-					local kind = Verdict(info.hyperlink)
-					if kind == "worse" or kind == "cant" then Add(rows, info, bag, slot, sell, { gear = kind, auctionable = true }) end
-				end
-			end
-		end
-	end
-end
-
--- Everything else a vendor buys, in every bag you carry. Added to rows as [id] = row, under misc. Never quest items.
-local function Rest(rows, taken)
+-- Single pass over carried bags for unbound gear ShyGear calls no use to you and everything else a vendor buys.
+-- Skips items already added from Room.List() (`taken`) so GetContainerItemInfo runs once per slot instead of twice.
+local function ScanRest(rows, taken)
 	for bag = BAGS[1], BAGS[2] do
-		for slot = 1, C_Container.GetContainerNumSlots(bag) do
+		local slots = C_Container.GetContainerNumSlots(bag)
+		for slot = 1, slots do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
 			local id = info and info.itemID
-			if id and not issecretvalue(id) and not taken[id] and not info.hasNoValue and id ~= HEARTHSTONE then
-				local quest = C_Container.GetContainerItemQuestInfo(bag, slot)
+			if id and not issecretvalue(id) and not taken[id] and not info.hasNoValue then
 				local sell = Vendor(id)
-				if sell and sell > 0 and not (quest and (quest.isQuestItem or quest.questID)) then
-					local r = Add(rows, info, bag, slot, sell, { kind = "misc", auctionable = (info.quality or 0) > 0 and not info.isBound })
-					r.why = r.why or select(6, C_Item.GetItemInfo(id)) or ""
+				if sell and sell > 0 then
+					local existing = rows[id]
+					if existing and existing.gear then
+						Add(rows, info, bag, slot, sell, nil, existing.gear, true)
+					elseif existing and existing.kind == "misc" then
+						Add(rows, info, bag, slot, sell, "misc", nil, existing.auctionable)
+					else
+						local addedGear = false
+						if bag <= ORDINARY and not info.isBound and (info.quality or 0) >= Enum.ItemQuality.Common then
+							local _, _, _, equip, _, class = C_Item.GetItemInfoInstant(id)
+							if (class == CLASS.Weapon or class == CLASS.Armor) and equip and equip ~= "" then
+								local kind = Verdict(info.hyperlink)
+								if kind == "worse" or kind == "cant" then
+									Add(rows, info, bag, slot, sell, nil, kind, true)
+									addedGear = true
+								end
+							end
+						end
+						if not addedGear and id ~= HEARTHSTONE then
+							local quest = C_Container.GetContainerItemQuestInfo(bag, slot)
+							if not (quest and (quest.isQuestItem or quest.questID)) then
+								local r = Add(rows, info, bag, slot, sell, "misc", nil, (info.quality or 0) > 0 and not info.isBound)
+								r.why = r.why or select(6, C_Item.GetItemInfo(id)) or ""
+							end
+						end
+					end
 				end
 			end
 		end
@@ -112,64 +165,69 @@ local function Rest(rows, taken)
 end
 
 function Sellout.List()
-	local rows = {}
+	wipe(rowsScratch)
+	wipe(takenScratch)
+	rowPoolN, slotPoolN = 0, 0
+	local rows = rowsScratch
 	-- Make room's list: junk (1), plain materials (2), outgrown bound gear (3). One row per item.
-	for _, e in ipairs(ns.Room and ns.Room.List() or {}) do
+	for _, e in ipairs(ns.Room and ns.Room.List() or NONE) do
 		local r = rows[e.id]
 		if not r then
-			r = { id = e.id, name = e.name, quality = e.quality, icon = e.icon, link = e.link, count = 0, value = 0, slots = {},
-				tier = e.tier, over = e.over, auctionable = e.tier == 2 }
+			r = AcquireRow(e.id, e.name, e.quality, e.icon, e.link)
+			r.tier, r.over, r.auctionable = e.tier, e.over, e.tier == 2
 			rows[e.id] = r
+			takenScratch[e.id] = true
 		end
 		r.count = r.count + (e.count or 1)
 		r.value = r.value + (e.value or 0)
-		r.slots[#r.slots + 1] = { bag = e.bag, slot = e.slot }
+		r.slots[#r.slots + 1] = AcquireSlot(e.bag, e.slot)
 	end
-	LooseGear(rows)
+	ScanRest(rows, takenScratch)
 	for id, r in pairs(rows) do
-		if Kept(id) then
-			r.kind, r.why = "misc", "you're keeping it"
-		elseif r.tier == 1 then
-			r.kind, r.why = "junk", r.over and "left from a finished quest" or "junk"
-		elseif r.tier == 3 then
-			local kind = Verdict(r.link)
-			r.kind, r.why = "outgrown", kind == "cant" and "you can't use it" or "worse than what you wear"
-		else
-			r.house = House(id, r.count)
-			if Price and Price.Better(r.value, r.house) == "auction" then
-				r.kind, r.why = "house", "worth listing"
-			elseif r.gear and not r.house then
-				r.kind, r.why = "house", "no auction price yet"
+		if r.kind == nil then
+			if Kept(id) then
+				r.kind, r.why = "misc", "you're keeping it"
+			elseif r.tier == 1 then
+				r.kind, r.why = "junk", r.over and "left from a finished quest" or "junk"
+			elseif r.tier == 3 then
+				local kind = Verdict(r.link)
+				r.kind, r.why = "outgrown", kind == "cant" and "you can't use it" or "worse than what you wear"
 			else
-				r.kind = "plain"
-				r.why = r.house and "the auction house pays no more"
-					or (r.gear == "cant" and "you can't use it" or r.gear and "worse than what you wear" or "no market for it")
+				r.house = House(id, r.count)
+				if Price and Price.Better(r.value, r.house) == "auction" then
+					r.kind, r.why = "house", "worth listing"
+				elseif r.gear and not r.house then
+					r.kind, r.why = "house", "no auction price yet"
+				else
+					r.kind = "plain"
+					r.why = r.house and "the auction house pays no more"
+						or (r.gear == "cant" and "you can't use it" or r.gear and "worse than what you wear" or "no market for it")
+				end
 			end
 		end
 	end
-	local taken = {}
-	for id in pairs(rows) do taken[id] = true end
-	Rest(rows, taken)
-	local groups = { junk = {}, outgrown = {}, plain = {}, house = {}, misc = {} }
+	for _, key in ipairs(GROUPS) do wipe(groupBuckets[key]) end
 	local count, value = 0, 0
 	for id, r in pairs(rows) do
 		if r.auctionable and r.house == nil then r.house = House(id, r.count) end
 		r.best = (r.auctionable and Price) and Price.Better(r.value, r.house) or "vendor"
 		local default = r.kind ~= "house" and r.kind ~= "misc"
 		if ticked[id] ~= nil then r.checked = ticked[id] else r.checked = default end
-		table.insert(groups[r.kind], r)
+		local bucket = groupBuckets[r.kind]
+		bucket[#bucket + 1] = r
 		if r.checked then count, value = count + 1, value + r.value end
 	end
-	local out = { groups = {}, count = count, value = value }
+	local outGroups = outScratch.groups
+	wipe(outGroups)
+	outScratch.count, outScratch.value = count, value
 	for _, key in ipairs(GROUPS) do
-		local list = groups[key]
-		table.sort(list, function(a, b)
-			if a.value ~= b.value then return a.value > b.value end
-			return a.id < b.id
-		end)
-		if #list > 0 then out.groups[#out.groups + 1] = { key = key, rows = list } end
+		local list = groupBuckets[key]
+		if #list > 0 then
+			table.sort(list, CompareRows)
+			outGroups[#outGroups + 1] = groupWrappers[key]
+		end
 	end
-	return out
+	return outScratch
 end
 
 -- Unticking what is checked by default keeps it (Kept). Ticking what isn't checked by default remembers nothing.

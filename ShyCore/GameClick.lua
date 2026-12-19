@@ -162,17 +162,28 @@ local function Look()
 end
 
 local looking = false
+local shownSoon, shownDue = {}, false
+local function CheckShown()
+	shownDue = false
+	for w in pairs(shownSoon) do
+		shownSoon[w] = nil
+		if w:IsVisible() and w:IsMouseMotionFocus() then Enter(w) end
+	end
+end
+local function OnWidgetShow(self)
+	shownSoon[self] = true
+	if not shownDue then
+		shownDue = true
+		C_Timer.After(0, CheckShown)
+	end
+end
 local function Watch(widget)
 	if not looking and Shy.Hover and Shy.Hover.OnCursor then
 		looking = true
 		Shy.Hover.OnCursor(Shy.Clocked("frame: a game click under the mouse", Look))
 	end
 	-- (Shown under the mouse: laid at once, the mouse needn't move.)
-	widget:HookScript("OnShow", function(self)
-		C_Timer.After(0, function()
-			if self:IsVisible() and self:IsMouseMotionFocus() then Enter(self) end
-		end)
-	end)
+	widget:HookScript("OnShow", OnWidgetShow)
 end
 
 ---------------------------------------------------------------------------

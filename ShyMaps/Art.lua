@@ -153,6 +153,8 @@ local function Overlay(p, used, width, height, x, y, files, first, columns, tw, 
 	return used
 end
 
+local NONE = {}
+local exploredScratch = {}
 function Art.Paint(p, id, fog, bare, feather)
 	local art = C_Map.GetMapArtLayers(id)
 	if not (art and art[1]) then return nil end
@@ -198,7 +200,7 @@ function Art.Paint(p, id, fog, bare, feather)
 		local list = p.tiles[index]
 		local across = math.ceil(layer.layerWidth / layer.tileWidth)
 		local down = math.ceil(layer.layerHeight / layer.tileHeight)
-		local files = C_Map.GetMapArtLayerTextures(id, index) or {}
+		local files = C_Map.GetMapArtLayerTextures(id, index) or NONE
 		local used = 0
 		for row = 1, down do
 			for col = 1, across do
@@ -219,9 +221,9 @@ function Art.Paint(p, id, fog, bare, feather)
 
 	-- Overlays: explored ones from the game, the rest from the data.
 	local tw, th = first.tileWidth, first.tileHeight
-	local used, explored = 0, {}
-	for _, piece in ipairs(C_MapExplorationInfo.GetExploredMapTextures(id) or {}) do
-		local files = piece.fileDataIDs or {}
+	local used, explored = 0, wipe(exploredScratch)
+	for _, piece in ipairs(C_MapExplorationInfo.GetExploredMapTextures(id) or NONE) do
+		local files = piece.fileDataIDs or NONE
 		if files[1] then explored[files[1]] = true end
 		used = Overlay(p, used, piece.textureWidth, piece.textureHeight, piece.offsetX, piece.offsetY, files, 1, nil, tw, th,
 			piece.isDrawOnTopLayer and 1 or 0, false)
@@ -372,7 +374,7 @@ local function Zones(continent)
 	local list = zonesOf[continent]
 	if list then return list end
 	list = {}
-	for _, child in ipairs(C_Map.GetMapChildrenInfo(continent, Enum.UIMapType.Zone) or {}) do
+	for _, child in ipairs(C_Map.GetMapChildrenInfo(continent, Enum.UIMapType.Zone) or NONE) do
 		if child.mapType == Enum.UIMapType.Zone and C_Map.GetMapArtLayers(child.mapID) then list[#list + 1] = child.mapID end
 	end
 	zonesOf[continent] = list
@@ -383,7 +385,7 @@ end
 -- middle first: as the view pans or zooms out the land in it is theirs, never the continent's art blown up.
 -- (Asked at every frame of a pan: one list and its entries, filled anew each time, and nothing made for the asking.
 -- laid: what the zones round were last laid for, the map, the fog and the zones in order; n -1: nothing.)
-local NEAR = { found = {}, pool = {}, laid = { n = -1 } }
+local NEAR = { found = {}, pool = {}, laid = { n = -1 }, want = {}, free = {}, held = {}, used = {}, order = {} }
 function NEAR.Nearer(a, b) return a.d < b.d end
 local function Near(map, continent)
 	local found, pool, count = NEAR.found, NEAR.pool, 0
@@ -437,20 +439,21 @@ local function LayRound(map, continent)
 	if same then return end
 	laid.n, laid.map, laid.fog = count, map, T.db.fog
 	for i = 1, count do laid[i] = list[i].id end
-	local want, free = {}, {}
-	for _, near in ipairs(list) do want[near.id] = true end
+	local want, free = wipe(NEAR.want), wipe(NEAR.free)
+	for i = 1, count do want[list[i].id] = true end
 	for i = 1, #round do
 		local r = round[i]
 		if not (r.painter.map and want[r.painter.map] and r.painter.fogMode == T.db.fog) then free[#free + 1] = r end
 	end
-	local held = {}
+	local held = wipe(NEAR.held)
 	for i = 1, #round do
 		local r = round[i]
 		if r.painter.map and want[r.painter.map] and r.painter.fogMode == T.db.fog then held[r.painter.map] = r end
 	end
 	roundUsed, roundMore = 0, false
-	local used, painted = {}, 0
-	for _, near in ipairs(list) do
+	local used, painted = wipe(NEAR.used), 0
+	for i = 1, count do
+		local near = list[i]
 		local r = held[near.id]
 		if not r and painted < EACH then
 			painted = painted + 1
@@ -469,15 +472,19 @@ local function LayRound(map, continent)
 	end
 	if roundMore then laid.n = -1 end
 	-- (In use first in the list, the rest put away.)
-	local order = {}
-	for _, r in ipairs(round) do if used[r] then order[#order + 1] = r end end
-	for _, r in ipairs(round) do
+	local order = wipe(NEAR.order)
+	for i = 1, #round do
+		local r = round[i]
+		if used[r] then order[#order + 1] = r end
+	end
+	for i = 1, #round do
+		local r = round[i]
 		if not used[r] then
 			order[#order + 1] = r
 			r.sheet:Hide()
 		end
 	end
-	for i, r in ipairs(order) do round[i] = r end
+	for i = 1, #order do round[i] = order[i] end
 end
 
 -- The zones drawn round the one shown: their map IDs, and each one's painter by its ID.
@@ -554,7 +561,14 @@ LayFills = function(continent)
 		return
 	end
 	local map = View.Map()
-	local zx1, zx2, zy1, zy2 = C_Map.GetMapRectOnMap(map, continent)
+	local zx1, zx2, zy1, zy2
+	if fills.rectMap == map and fills.rectCont == continent then
+		zx1, zx2, zy1, zy2 = fills.zx1, fills.zx2, fills.zy1, fills.zy2
+	else
+		zx1, zx2, zy1, zy2 = C_Map.GetMapRectOnMap(map, continent)
+		fills.rectMap, fills.rectCont = map, continent
+		fills.zx1, fills.zx2, fills.zy1, fills.zy2 = zx1, zx2, zy1, zy2
+	end
 	if not (zx1 and zx2 and zy1 and zy2) then
 		fills.sheet:Hide()
 		return
@@ -566,13 +580,16 @@ LayFills = function(continent)
 	local mx, my = (x2 - x1) * VIEW, (y2 - y1) * VIEW
 	x1, x2, y1, y2 = x1 - mx, x2 + mx, y1 - my, y2 + my
 	local aw, ah = fills.sheet:GetWidth(), fills.sheet:GetHeight()
-	for _, fill in ipairs(list) do
-		local u0, v0, u1, v1 = unpack(fill.box)
+	for i = 1, #list do
+		local fill = list[i]
+		local box = fill.box
+		local u0, v0, u1, v1 = box[1], box[2], box[3], box[4]
 		local seen = u1 > x1 and u0 < x2 and v1 > y1 and v0 < y2
 		if seen and not fill.textures then Tiles(fill, aw, ah) end
 		if fill.textures and fill.shown ~= seen then
 			fill.shown = seen
-			for _, t in ipairs(fill.textures) do t:SetShown(seen) end
+			local textures = fill.textures
+			for j = 1, #textures do textures[j]:SetShown(seen) end
 		end
 	end
 	-- (Another continent's are put away.)

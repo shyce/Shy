@@ -51,9 +51,30 @@ local MARK = {
 	hover = { 0.80, 0.72, 1.00 },
 }
 ns.MARK = MARK
--- A lighter tint of a color: `by` of the way to white.
+local EMPTY = {}
+-- Cached lighter and pressed RGB tints keyed by base color table to avoid per-call allocations.
+local lighterCache = setmetatable({}, { __mode = "k" })
+local pressCache = setmetatable({}, { __mode = "k" })
 local function Lighter(color, by)
-	return { color[1] + (1 - color[1]) * by, color[2] + (1 - color[2]) * by, color[3] + (1 - color[3]) * by }
+	local row = lighterCache[color]
+	if not row then
+		row = {}
+		lighterCache[color] = row
+	end
+	local tint = row[by]
+	if not tint then
+		tint = { color[1] + (1 - color[1]) * by, color[2] + (1 - color[2]) * by, color[3] + (1 - color[3]) * by }
+		row[by] = tint
+	end
+	return tint
+end
+local function Pressed(color)
+	local tint = pressCache[color]
+	if not tint then
+		tint = { color[1] * UI.PRESS, color[2] * UI.PRESS, color[3] * UI.PRESS }
+		pressCache[color] = tint
+	end
+	return tint
 end
 
 -- What an objective asks for, each kind with a color: its mark wears it wherever the mark stands, and
@@ -102,13 +123,12 @@ end
 -- The kind of what one goal token asks for (Data.lua, goals), or nil. An item is looted where a creature
 -- drops it, else gathered where an object holds it, else got from someone (as Route.lua's GoalPlaces).
 local RANK = { loot = 3, gather = 2, buy = 1, talk = 1 }
-local function TokenKind(token)
-	if token.kind == "c" or token.kind == "k" then return "kill" end
-	if token.kind == "o" then return "gather" end
-	if token.kind ~= "i" then return nil end
-	local item = D.Item(token.id)
+local function TokenKindBy(tokenKind, id)
+	if tokenKind == "c" or tokenKind == "k" then return "kill" end
+	if tokenKind == "o" then return "gather" end
+	if tokenKind ~= "i" then return nil end
+	local item = D.Item(id)
 	if not item then return nil end
-	-- (Bought at auction: Route.lua, R.Bought.)
 	if item.hands and ns.Route and ns.Route.Bought and ns.Route.Bought(item.id) then return "buy" end
 	local kind = item.more and item.more[1] and "loot" or nil
 	for _, source in ipairs(item.sources) do
@@ -117,23 +137,22 @@ local function TokenKind(token)
 			each = "gather"
 		elseif source.kind == "n" then
 			local npc = D.Npc(source.id)
-			-- No drop chance, and they give or take quests: they hand it over.
 			if source.chance or not (npc and (npc.gives or npc.takes)) then each = "loot" end
 		end
 		if not kind or RANK[each] > RANK[kind] then kind = each end
 	end
 	return kind
 end
+local function TokenKind(token)
+	return TokenKindBy(token.kind, token.id)
+end
 
--- The kind of a quest's objective `objective`, or of the first one not finished. A quest with nothing
--- to count is "escort" where someone is walked somewhere, "go" where there is a place to reach. nil
--- when the data doesn't say.
+-- The kind of a quest's objective `objective`, or of the first one not finished.
 function ns.QuestKind(id, objective)
 	local quest = D.Quest(id)
 	local tokens
 	if L.Has(id) then
-		-- (A quest the log holds may still have no objectives.)
-		local goals = L.Goals(id) or {}
+		local goals = L.Goals(id) or EMPTY
 		local goal = objective and goals[objective]
 		if not goal then
 			for _, each in ipairs(goals) do
@@ -145,7 +164,7 @@ function ns.QuestKind(id, objective)
 		end
 		tokens = goal and goal.tokens
 	end
-	for _, token in ipairs(tokens or quest and quest.goals or {}) do
+	for _, token in ipairs(tokens or (quest and quest.goals) or EMPTY) do
 		local kind = TokenKind(token)
 		if kind then return kind end
 	end
@@ -155,16 +174,13 @@ end
 
 -- The same for one item: what gets it.
 function ns.ItemKind(id)
-	return TokenKind({ kind = "i", id = id })
+	return TokenKindBy("i", id)
 end
 
--- The kind of the objective a stop is for (a merged stop: its first member's), nil for any other stop.
--- The stop's own source says it where the route chose one: a vendor in reach is someone to talk to.
--- A quest's stop in a mood of its own (MOOD, mark:SetMood): every quest of it skipped and set aside (Route.lua's
--- R.Skip), else every one too low to give XP; nil for the rest, and for any other stop.
+-- Mood of a pickup or turnin stop: "aside" if all actions are skipped, "trivial" if all are low level.
 function ns.StopMood(stop)
 	if not stop or (stop.kind ~= "pickup" and stop.kind ~= "turnin") then return nil end
-	local actions = stop.actions or {}
+	local actions = stop.actions or EMPTY
 	if #actions == 0 then return nil end
 	local aside, low = true, true
 	for _, action in ipairs(actions) do
@@ -182,9 +198,9 @@ function ns.StopTone(stop)
 	return action and action.id and ns.QuestKind(action.id, stop.objective) or nil
 end
 
--- The kind of what a tie has a creature, object or item do for its quest (Index.lua).
+-- The kind of what a tie has a creature, object or item do for its quest.
 function ns.TieTone(tie)
-	return TIED[tie.kind] or (tie.item and TokenKind({ kind = "i", id = tie.item.id })) or ns.QuestKind(tie.id, tie.index)
+	return TIED[tie.kind] or (tie.item and TokenKindBy("i", tie.item.id)) or ns.QuestKind(tie.id, tie.index)
 end
 
 -- The kind of what a guide's line has you do: the objective of a "complete" line, the item of a "collect".
@@ -280,6 +296,20 @@ local UNDER_ART = ns.MEDIA .. "Under"
 ns.UNDER_ART = UNDER_ART
 local UNDER_HEAD = 0.63
 
+local function LetterSet(self, one, done)
+	self:SetShown(one ~= nil)
+	if not one then return end
+	local at = (LETTERS:find(one.letter, 1, true) or 1) - 1
+	if self.at ~= at then
+		self.at = at
+		LetterCell(self.face, at, 0)
+	end
+	local shade = done and DONE_SHADE or one.shade
+	self.face:SetVertexColor(shade[1], shade[2], shade[3], 1)
+	self.case:SetVertexColor(shade[1] * LETTER_DEEP, shade[2] * LETTER_DEEP, shade[3] * LETTER_DEEP, 1)
+	self:SetAlpha(done and 0.6 or 1)
+end
+
 function ns.CreateLetter(parent, size)
 	local disc = CreateFrame("Frame", nil, parent)
 	disc:SetSize(size, size)
@@ -290,20 +320,7 @@ function ns.CreateLetter(parent, size)
 	disc.face = disc:CreateTexture(nil, "ARTWORK", nil, 2)
 	disc.face:SetAllPoints()
 	UI.Mipped(disc.face, LETTER_ART)
-	-- one: an objective (ns.Objective's), or nil to hide. done: finished, so grey and quiet.
-	function disc:Set(one, done)
-		self:SetShown(one ~= nil)
-		if not one then return end
-		local at = (LETTERS:find(one.letter, 1, true) or 1) - 1
-		if self.at ~= at then
-			self.at = at
-			LetterCell(self.face, at, 0)
-		end
-		local shade = done and DONE_SHADE or one.shade
-		self.face:SetVertexColor(shade[1], shade[2], shade[3], 1)
-		self.case:SetVertexColor(shade[1] * LETTER_DEEP, shade[2] * LETTER_DEEP, shade[3] * LETTER_DEEP, 1)
-		self:SetAlpha(done and 0.6 or 1)
-	end
+	disc.Set = LetterSet
 	disc:Hide()
 	return disc
 end
@@ -423,7 +440,7 @@ end
 local function Layers(kind, color, lit)
 	if kind == "turnin" then
 		local gold = MARK.gold
-		return gold, lit and Lighter(gold, LIT_BEZEL) or { gold[1] * UI.PRESS, gold[2] * UI.PRESS, gold[3] * UI.PRESS },
+		return gold, lit and Lighter(gold, LIT_BEZEL) or Pressed(gold),
 			lit and Lighter(gold, LIT_BLOOM) or nil, MARK.onGold
 	elseif lit and color == MARK.route then
 		return Theme.Accent, ACCENT_BEZEL, ACCENT_BLOOM, C.onAccent
@@ -433,19 +450,16 @@ local function Layers(kind, color, lit)
 	return nil, color == MARK.route and MARK.steel or color, nil, color
 end
 
--- A quest's mark in a mood of its own (mark:SetMood), its shape the same: what is on offer, set apart from what is
--- worth your while. The game grays a quest too low to give XP; a quest you set aside rests in a burnished bronze, a
--- gold gone quiet, so the two never read alike, nor either as a quest worth taking. Both stand a little back
--- (alpha); lit (hovered, clicked), they wear their own color as a lit mark does.
+-- Quest mood styling for low-level ("trivial") and skipped ("aside") quests.
 local MOOD = {
-	trivial = { color = { 0.58, 0.58, 0.60 }, alpha = 0.8 },   -- pewter: too low to give XP
-	aside = { color = { 0.70, 0.47, 0.25 }, alpha = 0.9 },     -- bronze: you set it aside
+	trivial = { color = { 0.58, 0.58, 0.60 }, alpha = 0.8 },
+	aside = { color = { 0.70, 0.47, 0.25 }, alpha = 0.9 },
 }
 ns.MOOD = MOOD
 local function MoodLayers(kind, mood, lit)
 	local c = mood.color
 	if kind == "turnin" then
-		return c, lit and Lighter(c, LIT_BEZEL) or { c[1] * UI.PRESS, c[2] * UI.PRESS, c[3] * UI.PRESS }, lit and Lighter(c, LIT_BLOOM) or nil, MARK.graphite
+		return c, lit and Lighter(c, LIT_BEZEL) or Pressed(c), lit and Lighter(c, LIT_BLOOM) or nil, MARK.graphite
 	end
 	if lit then return c, Lighter(c, LIT_BEZEL), Lighter(c, LIT_BLOOM), MARK.graphite end
 	return nil, c, nil, c
@@ -460,10 +474,17 @@ end
 -- takes a tag: its painted picture alone, in its own colors, the same in a square home (`flat`: the compartment of
 -- a nameplate's housing).
 local WHOLE = { 0, 1, 0, 1 }
+local markTags = {}
 function ns.MarkTag(kind, tone)
 	local _, glyph = Look(kind, tone)
 	local file = PAINT.file[kind == "turnin" and CELL["?"] or glyph]
-	return { texture = file, coords = WHOLE, color = WHITE, flat = { texture = file, coords = WHOLE, color = WHITE } }
+	local key = file or false
+	local tag = markTags[key]
+	if not tag then
+		tag = { texture = file, coords = WHOLE, color = WHITE, flat = { texture = file, coords = WHOLE, color = WHITE } }
+		markTags[key] = tag
+	end
+	return tag
 end
 
 -- The cell each of a mark's textures shows, so a mark laid again as it was asks nothing of the game.
@@ -503,8 +524,14 @@ function ns.SetEmblem(texture, name)
 end
 
 -- The same as a hover's picture (Shy.Hover's art).
+local emblemArts = {}
 function ns.EmblemArt(name)
-	return { (ns.EmblemFile(name)) }
+	local art = emblemArts[name]
+	if not art then
+		art = { (ns.EmblemFile(name)) }
+		emblemArts[name] = art
+	end
+	return art
 end
 
 -- A picture of this sheet as a sign ShyCore's marks wear (Shy.Maps.Mark, a trip's mark), naming its painted
@@ -535,20 +562,26 @@ local COMMAND_SIGN = { train = "train", fp = "flight", hs = "home", home = "home
 	dungeon = "dungeon" }
 -- ... and a line that has you use something or find a creature is an objective of that kind.
 local COMMAND_TONE = { use = "gather", mob = "kill", target = "kill", unitscan = "kill" }
+local function ViewSign(view)
+	for _, line in ipairs(view.lines) do
+		if not line.done and not line.soft then
+			if line.mark then return line.mark, line.mark == "goal" and ns.LineTone(line) or nil end
+			if line.command == "collect" and line.id then return "goal", ns.LineTone(line) end
+			if COMMAND_SIGN[line.command] then return COMMAND_SIGN[line.command] end
+			if COMMAND_TONE[line.command] then return "goal", COMMAND_TONE[line.command] end
+		end
+	end
+end
 function ns.StopSign(stop)
 	if stop.view then
-		for _, view in ipairs(stop.views or { stop.view }) do
-			for _, line in ipairs(view.lines) do
-				if not line.done and not line.soft then
-					if line.mark then return line.mark, line.mark == "goal" and ns.LineTone(line) or nil end
-					-- No quest's line, but with a mark of its own: an item to get is an objective of the kind
-					-- that gets it; a trainer, a flight point, the inn, a vendor, a skill and a dungeon have
-					-- their errands' signs; something to use or a creature to find, an objective's kind.
-					if line.command == "collect" and line.id then return "goal", ns.LineTone(line) end
-					if COMMAND_SIGN[line.command] then return COMMAND_SIGN[line.command] end
-					if COMMAND_TONE[line.command] then return "goal", COMMAND_TONE[line.command] end
-				end
+		local views = stop.views
+		if views then
+			for _, view in ipairs(views) do
+				local sign, tone = ViewSign(view)
+				if sign then return sign, tone end
 			end
+		else
+			return ViewSign(stop.view)
 		end
 		return nil
 	end
@@ -599,21 +632,44 @@ function ns.MarkSeat(kind, lead, inner, tone)
 	end }
 end
 
--- A frame's pictures, and its children's, off the screen's pixel grid: on a sliding plate a snapped one
--- moves a whole pixel at a time, where the trail beside it (Shy.Maps lines) glides.
-function ns.Unsnap(frame)
-	for _, region in ipairs({ frame:GetRegions() }) do
+-- Disable pixel-grid snapping on all textures of a frame and its descendants without allocating tables.
+local function UnsnapRegions(...)
+	for i = 1, select("#", ...) do
+		local region = select(i, ...)
 		if region.SetSnapToPixelGrid then
 			region:SetSnapToPixelGrid(false)
 			region:SetTexelSnappingBias(0)
 		end
 	end
-	for _, child in ipairs({ frame:GetChildren() }) do ns.Unsnap(child) end
+end
+local function UnsnapChildren(...)
+	for i = 1, select("#", ...) do
+		ns.Unsnap(select(i, ...))
+	end
+end
+function ns.Unsnap(frame)
+	UnsnapRegions(frame:GetRegions())
+	UnsnapChildren(frame:GetChildren())
 end
 
--- A badge: what a stop is for, small, over a numbered pin (mark:SetBadge) or the card's dial. badge:Wear(sign, tone,
--- subject): a mark of `sign` (ns.StopBadge's; tone: an objective's kind), or the family's picture of `subject` (the
--- town service the stop stands at, Shy.Art). loose: off the pixel grid, as a map's pins are.
+local function BadgeWear(self, sign, tone, subject)
+	local level = self:GetFrameLevel()
+	if self.mark:GetFrameLevel() ~= level then self.mark:SetFrameLevel(level) end
+	if subject then
+		if self.subject ~= subject then
+			self.subject = subject
+			Shy.Art.Set(self.art, subject)
+		end
+		self.mark:Hide()
+		self.art:Show()
+	else
+		self.mark:Set(sign, false, nil, tone)
+		self.art:Hide()
+		self.mark:Show()
+	end
+end
+
+-- Create a small badge frame displaying a mark sign or town service art over a numbered pin.
 function ns.CreateBadge(parent, side, loose)
 	local badge = CreateFrame("Frame", nil, parent)
 	badge:SetSize(side, side)
@@ -626,31 +682,334 @@ function ns.CreateBadge(parent, side, loose)
 		badge.mark:Loosen()
 		ns.Unsnap(badge)
 	end
-	function badge:Wear(sign, tone, subject)
-		local level = self:GetFrameLevel()
-		if self.mark:GetFrameLevel() ~= level then self.mark:SetFrameLevel(level) end
-		if subject then
-			if self.subject ~= subject then
-				self.subject = subject
-				Shy.Art.Set(self.art, subject)
-			end
-			self.mark:Hide()
-			self.art:Show()
-		else
-			self.mark:Set(sign, false, nil, tone)
-			self.art:Hide()
-			self.mark:Show()
-		end
-	end
+	badge.Wear = BadgeWear
 	return badge
 end
 
--- tipped: the mark is on a map, so a pin's point is at the mark's middle with its head above.
--- Otherwise a pin is centered. mark.pointed: it stands as such a pin now. mark.badged: its badge's sign or subject.
+-- Shared mark methods (avoids per-instance closures across pooled world/minimap pins).
+local MarkProto = {}
+
+local function MarkShape(self, isPin)
+	if self._shaped == isPin then return end
+	self._shaped = isPin
+	local size, tipped = self._size, self._tipped
+	local lift = (isPin and tipped) and PIN_TIP or 0
+	self._lift = lift
+	self._head = isPin and PIN_HEAD or 0
+	self.pointed = lift > 0
+	local plate, bloom = self._plate, self._bloom
+	plate:ClearAllPoints()
+	plate:SetPoint("CENTER", self, "CENTER", 0, lift * size)
+	plate:SetSize(size, size)
+	bloom:ClearAllPoints()
+	bloom:SetPoint("CENTER", plate, "CENTER", 0, 0)
+	bloom:SetSize(size * BLOOM_SCALE, size * BLOOM_SCALE)
+	if tipped then
+		local up = lift * size
+		self:SetHitRectInsets(isPin and PIN_SIDE * size or 0, isPin and PIN_SIDE * size or 0, -up, up)
+	end
+end
+
+local function MarkPainted(self, texture, file, side, layer, sub)
+	if not texture then
+		texture = self:CreateTexture(nil, layer, nil, sub)
+		if self._loose then
+			texture:SetSnapToPixelGrid(false)
+			texture:SetTexelSnappingBias(0)
+		end
+	end
+	if texture.file ~= file then
+		texture.file = file
+		UI.Mipped(texture, file)
+	end
+	texture:ClearAllPoints()
+	texture:SetPoint("CENTER", self, "CENTER", 0, (self._lift + self._head) * self._size)
+	texture:SetSize(side, side)
+	texture:Show()
+	return texture
+end
+
+local function MarkPaint(self, file, share, fade, pale, glow, strength)
+	local size = self._size
+	local pic = MarkPainted(self, self._pic, file, size * share, "ARTWORK", 0)
+	self._pic = pic
+	self.painting = pic
+	pic:SetDesaturated(pale)
+	pic:SetAlpha(fade)
+	local lit = glow and PAINT.lit[file]
+	if lit then
+		local halo = MarkPainted(self, self._halo, lit, size * share / PAINT.glowSize, "ARTWORK", -2)
+		self._halo = halo
+		self.glow = halo
+		UI.Tint(halo, glow, fade * strength)
+	elseif self._halo then
+		self._halo:Hide()
+	end
+end
+
+local function MarkGlyph(self, i, cell, color, share, offset, fade)
+	local glyph = i == 1 and self._g1 or self._g2
+	local size = self._size
+	glyph:ClearAllPoints()
+	glyph:SetPoint("CENTER", self, "CENTER", (offset or 0) * size, (self._lift + self._head) * size)
+	glyph:SetSize(size * (share or 1), size * (share or 1))
+	UI.Tint(glyph, color, fade or 1)
+	Show(glyph, cell)
+end
+
+local function MarkPlate(self, faceColor, bezelColor, bloomColor, fade)
+	fade = fade or 1
+	local plate, face, bezel, bloom = self._plate, self._face, self._bezel, self._bloom
+	UI.Tint(plate, WHITE, fade)
+	Show(plate, CELL.badge)
+	if faceColor then
+		UI.Tint(face, faceColor, fade)
+		Show(face, CELL.lit)
+	else
+		face:Hide()
+	end
+	UI.Tint(bezel, bezelColor, fade)
+	Show(bezel, CELL.ring)
+	if bloomColor then
+		UI.Tint(bloom, bloomColor, fade)
+		Show(bloom, CELL.bloom)
+	else
+		bloom:Hide()
+	end
+end
+
+local TIPPED_OPT, FLAT_OPT = { tipped = true }, { tipped = false }
+local function MarkApply(self)
+	local lit = self._picked or self._hovered or self._chosen
+	local kind, color = self._lookKind, self._lookColor
+	local size, tipped = self._size, self._tipped
+	self._g1:Hide()
+	self._g2:Hide()
+	if self._bodyArt then self._bodyArt:Hide() end
+	if self._pic then self._pic:Hide() end
+	if self._halo then self._halo:Hide() end
+	if kind == "step" or kind == "zone" then
+		self._plate:Hide()
+		self._face:Hide()
+		self._bezel:Hide()
+		self._bloom:Hide()
+		local numbered = self._numbered
+		if not numbered then
+			numbered = UI.NumberMark(self, size, tipped and TIPPED_OPT or FLAT_OPT)
+			numbered:SetPoint("CENTER")
+			if self._loose then ns.Unsnap(numbered) end
+			self._numbered = numbered
+		end
+		numbered:Show()
+		numbered:Set(self._lookCount, lit, MARK.route, MARK.graphite)
+	else
+		if self._numbered then self._numbered:Hide() end
+		local faceColor, bezelColor, bloomColor, ink = Layers(kind, color, lit)
+		local mood = (kind == "pickup" or kind == "turnin") and MOOD[self._lookMood] or nil
+		if mood then faceColor, bezelColor, bloomColor, ink = MoodLayers(kind, mood, lit) end
+		local fade = mood and not lit and mood.alpha or 1
+		local cell = kind == "turnin" and CELL["?"] or self._lookGlyph
+		local bare = tipped and kind == "goal" and self._lookTone and BARE[self._lookTone] or nil
+		local painted = self._painted
+		local file = painted and not (bare and bare.skull) and (kind == "fly" and PAINT.fly or PAINT.file[cell])
+		if file then
+			self._plate:Hide()
+			self._face:Hide()
+			self._bezel:Hide()
+			self._bloom:Hide()
+			MarkPaint(self, file, painted[PAINT.class[kind] or "glyph"], fade, self._lookMood == "trivial", lit and bloomColor or nil, 1)
+		elseif bare then
+			self._plate:Hide()
+			self._face:Hide()
+			self._bezel:Hide()
+			if lit and not bare.skull then
+				UI.Tint(self._bloom, Lighter(color, LIT_BLOOM), fade)
+				Show(self._bloom, CELL.bloom)
+			else
+				self._bloom:Hide()
+			end
+			if bare.skull then
+				local art = self._bodyArt
+				if not art then
+					art = Shy.Maps.Body(self, size * BARE_LOOK.skull)
+					if self._loose then ns.Unsnap(art) end
+					self._bodyArt = art
+				end
+				art:ClearAllPoints()
+				art:SetPoint("CENTER", self, "CENTER", 0, (self._lift + self._head) * size)
+				art:SetAlpha(fade)
+				art:Show()
+			else
+				MarkGlyph(self, 2, cell, BARE_LOOK.ink, BARE_LOOK.share * BARE_LOOK.halo, nil, BARE_LOOK.haloAlpha * fade)
+				MarkGlyph(self, 1, cell, lit and Lighter(color, LIT_BEZEL) or color, BARE_LOOK.share, nil, fade)
+			end
+		elseif self._flat then
+			self._plate:Hide()
+			self._face:Hide()
+			self._bezel:Hide()
+			self._bloom:Hide()
+			local tint = mood and mood.color or (kind == "turnin" or kind == "pickup") and MARK.gold or color or ink
+			local colored = type(tint) == "table"
+			MarkGlyph(self, 1, cell, lit and colored and Lighter(tint, LIT_BEZEL) or tint, FLAT_SHARE, nil, fade)
+			if tipped then
+				MarkGlyph(self, 2, cell, BARE_LOOK.ink, FLAT_SHARE * BARE_LOOK.halo, nil, BARE_LOOK.haloAlpha * fade)
+				if lit and colored then
+					UI.Tint(self._bloom, Lighter(tint, LIT_BLOOM), fade)
+					Show(self._bloom, CELL.bloom)
+				end
+			end
+		else
+			MarkPlate(self, faceColor, bezelColor, bloomColor, fade)
+			MarkGlyph(self, 1, cell, ink, nil, nil, fade)
+		end
+	end
+end
+
+function MarkProto:Set(kind, singled, count, tone)
+	singled = singled and true or false
+	if self._wasSet and self._wasKind == kind and self._wasSingled == singled and self._wasCount == count
+		and self._wasTone == tone then
+		return
+	end
+	self._wasSet, self._wasKind, self._wasSingled, self._wasCount, self._wasTone = true, kind, singled, count, tone
+	self._chosen = singled
+	self.singled = singled
+	if kind == "guide" and count then kind = "step" end
+	MarkShape(self, kind == "step" or kind == "zone")
+	self._lookKind, self._lookCount = kind, count
+	local color, glyph = Look(kind, tone)
+	self._lookColor, self._lookGlyph = color, glyph
+	self._lookTone = (color and not SIGN[kind] and not PLAIN[kind] and kind ~= "pickup") and tone or nil
+	MarkApply(self)
+end
+
+function MarkProto:SetEmblem(name)
+	local cell = CELL[name] or (self._lookTone and CELL[ns.ToneSign(self._lookTone)]) or self._lookGlyph
+	if cell == self._lookGlyph then return end
+	self._lookGlyph = cell
+	self._wasSet = nil
+	MarkApply(self)
+end
+
+function MarkProto:SetFlat(on)
+	on = on and true or false
+	if on == self._flat then return end
+	self._flat = on
+	if self._lookKind then MarkApply(self) end
+end
+
+function MarkProto:SetPainted(shares)
+	if shares == self._painted then return end
+	self._painted = shares
+	if self._lookKind then MarkApply(self) end
+end
+
+function MarkProto:SetMood(mood)
+	mood = MOOD[mood] and mood or nil
+	if mood == self._lookMood then return end
+	self._lookMood = mood
+	MarkApply(self)
+end
+
+function MarkProto:SetHovered(on)
+	on = on and true or false
+	if on == self._hovered then return end
+	self._hovered = on
+	MarkApply(self)
+end
+
+function MarkProto:SetPicked(on)
+	on = on and true or false
+	if on == self._picked then return end
+	self._picked = on
+	MarkApply(self)
+end
+
+function MarkProto:SetLetter(one)
+	if not one and not self.letter then return end
+	if not self.letter then
+		local size = self._size
+		self.letter = ns.CreateLetter(self, LETTER_ON_MARK * size)
+		self.letter:SetPoint("CENTER", self._plate, "CENTER", LETTER_AT * size, -LETTER_AT * size)
+		self.letter:SetFrameLevel(self:GetFrameLevel() + 2)
+		if self._loose then ns.Unsnap(self.letter) end
+	end
+	self.letter:Set(one)
+end
+
+function MarkProto:SetBadge(sign, tone, subject, least)
+	local badge = self.badge
+	if not (sign or subject) then
+		if badge and badge:IsShown() then badge:Hide() end
+		self.badged = nil
+		return
+	end
+	local size = self._size
+	local side = TAG.size * size
+	if not badge then
+		badge = ns.CreateBadge(self, side, self._loose)
+		self.badge = badge
+	end
+	local grow = least and least > side and least / side or 1
+	if badge.grow ~= grow then
+		badge.grow = grow
+		badge:SetScale(grow)
+		badge:ClearAllPoints()
+		badge:SetPoint("CENTER", self._plate, "CENTER", TAG.x * size / grow, -TAG.y * size / grow)
+	end
+	local level = self:GetFrameLevel() + 2
+	if badge:GetFrameLevel() ~= level then badge:SetFrameLevel(level) end
+	badge:Wear(sign, tone, subject)
+	self.badged = subject or sign
+	if not badge:IsShown() then badge:Show() end
+end
+
+function MarkProto:SetUnder(on)
+	on = on and true or false
+	local numbered = self._numbered
+	local headed = numbered ~= nil and numbered:IsShown()
+	local pic = self._pic
+	local by = self._painted and pic and pic:IsShown() and pic or nil
+	local side = by and by:GetWidth() or nil
+	if on == (self.underOn or false) and (not on or headed == self.underHeaded and side == self.underSide) then return end
+	self.underOn = on
+	if not self.under then
+		if not on then return end
+		local holder = CreateFrame("Frame", nil, self)
+		holder:SetFrameLevel(self:GetFrameLevel() + 4)
+		local art = holder:CreateTexture(nil, "ARTWORK")
+		art:SetAllPoints()
+		holder.art = art
+		if self._loose then ns.Unsnap(holder) end
+		self.under = holder
+	end
+	if on and (headed ~= self.underHeaded or side ~= self.underSide) then
+		self.underHeaded, self.underSide = headed, side
+		local under = self.under
+		under:ClearAllPoints()
+		if by then
+			under:SetSize(side * PAINT.under, side * PAINT.under)
+			under:SetPoint("CENTER", by, "CENTER", -PAINT.underAt * side, -PAINT.underAt * side)
+			UI.Mipped(under.art, PAINT.underFile)
+		else
+			local size = self._size
+			under:SetSize(LETTER_ON_MARK * size, LETTER_ON_MARK * size)
+			under:SetPoint("CENTER", self._plate, "CENTER", -LETTER_AT * size, ((headed and UNDER_HEAD or 0) - LETTER_AT) * size)
+			UI.Mipped(under.art, UNDER_ART)
+		end
+	end
+	self.under:SetShown(on)
+end
+
+function MarkProto:Loosen()
+	self._loose = true
+	ns.Unsnap(self)
+end
+
+-- Create a mark frame. tipped: pin tip at frame center with head above (for map pins).
 function ns.CreateMark(parent, size, tipped)
 	local mark = CreateFrame("Frame", nil, parent)
 	mark:SetSize(size, size)
-	-- The bloom behind, the glass, a lit face over it, the bezel, the glyphs.
 	local bloom = mark:CreateTexture(nil, "BACKGROUND")
 	local plate = mark:CreateTexture(nil, "BORDER")
 	plate:SetAllPoints()
@@ -658,374 +1017,31 @@ function ns.CreateMark(parent, size, tipped)
 	face:SetAllPoints(plate)
 	local bezel = mark:CreateTexture(nil, "BORDER", nil, 2)
 	bezel:SetAllPoints(plate)
-	-- (Its ring, its round bloom and its painted picture, for whatever measures the mark: mark.ring, mark.disc,
-	-- mark.painting.)
+	local g1 = mark:CreateTexture(nil, "ARTWORK")
+	local g2 = mark:CreateTexture(nil, "ARTWORK")
+	g2:SetDrawLayer("ARTWORK", -1)
+	UI.Mipped(bloom, SHEET)
+	UI.Mipped(plate, SHEET)
+	UI.Mipped(face, SHEET)
+	UI.Mipped(bezel, SHEET)
+	UI.Mipped(g1, SHEET)
+	UI.Mipped(g2, SHEET)
 	mark.ring, mark.disc = bezel, bloom
-	-- lift: the picture's middle above the mark's, in sizes (so a tipped pin's point is on the place).
-	-- head: the pin head's middle above that.
-	local lift, head = 0, 0
-	local shaped                 -- whether the mark is shaped as a pin now (nil: not shaped yet)
-	local function Shape(isPin)
-		if shaped == isPin then return end
-		shaped = isPin
-		lift = (isPin and tipped) and PIN_TIP or 0
-		head = isPin and PIN_HEAD or 0
-		-- (Read by the maps: a pin with a point stands on a picture at its spot.)
-		mark.pointed = lift > 0
-		plate:ClearAllPoints()
-		plate:SetPoint("CENTER", mark, "CENTER", 0, lift * size)
-		plate:SetSize(size, size)
-		bloom:ClearAllPoints()
-		bloom:SetPoint("CENTER", plate, "CENTER", 0, 0)
-		bloom:SetSize(size * BLOOM_SCALE, size * BLOOM_SCALE)
-		-- A tipped pin is drawn above the mark's frame: move the hit rect onto the picture, from the
-		-- point to the top of the head and as wide as the head.
-		if tipped then
-			local up = lift * size
-			mark:SetHitRectInsets(isPin and PIN_SIDE * size or 0, isPin and PIN_SIDE * size or 0, -up, up)
-		end
-	end
-	local glyphs = {}
-	for i = 1, 2 do
-		glyphs[i] = mark:CreateTexture(nil, "ARTWORK")
-	end
-	for _, region in ipairs({ bloom, plate, face, bezel, glyphs[1], glyphs[2] }) do
-		UI.Mipped(region, SHEET)
-	end
-	-- (The second glyph is only ever a bare emblem's halo: under the first.)
-	glyphs[2]:SetDrawLayer("ARTWORK", -1)
-	local art                    -- the skull your body wears (BARE), made the first time a mark is one
-	local hovered, chosen, picked = false, false, false
-	local numbered               -- ShyCore's numbered mark, while the mark is a pin with a number (step, zone)
-	local flat                   -- its emblem alone, in its color: no glass, no ring, no bloom (mark:SetFlat)
-	-- Its painted picture where its thing has one: in a row, as big as the mark (PAINT.rows); on a map, as big
-	-- as its class says (mark:SetPainted).
-	local painted = PAINT.rows
-	local pic, halo              -- that picture and its glow, made the first time a mark wears them
-	local loose                  -- off the pixel grid (mark:Loosen): so is what it makes later
-
-	-- A texture of the painted picture's, `side` across, on the picture's middle.
-	local function Painted(texture, file, side, layer, sub)
-		if not texture then
-			texture = mark:CreateTexture(nil, layer, nil, sub)
-			if loose then
-				texture:SetSnapToPixelGrid(false)
-				texture:SetTexelSnappingBias(0)
-			end
-		end
-		if texture.file ~= file then
-			texture.file = file
-			UI.Mipped(texture, file)
-		end
-		texture:ClearAllPoints()
-		texture:SetPoint("CENTER", mark, "CENTER", 0, (lift + head) * size)
-		texture:SetSize(side, side)
-		texture:Show()
-		return texture
-	end
-
-	-- The painted picture of `file`, its side `share` of the mark's size, in its own colors (pale: grayed). glow: the
-	-- color of its glow under it (nil: none), at `strength`.
-	local function Paint(file, share, fade, pale, glow, strength)
-		pic = Painted(pic, file, size * share, "ARTWORK", 0)
-		mark.painting = pic
-		pic:SetDesaturated(pale)
-		pic:SetAlpha(fade)
-		local lit = glow and PAINT.lit[file]
-		if lit then
-			halo = Painted(halo, lit, size * share / PAINT.glowSize, "ARTWORK", -2)
-			mark.glow = halo
-			UI.Tint(halo, glow, fade * strength)
-		elseif halo then
-			halo:Hide()
-		end
-	end
-
-	-- A glyph on the picture's middle (or a pin's head), `offset` sizes to the side.
-	local function Glyph(i, cell, color, share, offset, fade)
-		local glyph = glyphs[i]
-		glyph:ClearAllPoints()
-		glyph:SetPoint("CENTER", mark, "CENTER", (offset or 0) * size, (lift + head) * size)
-		glyph:SetSize(size * (share or 1), size * (share or 1))
-		UI.Tint(glyph, color, fade or 1)
-		Show(glyph, cell)
-	end
-
-	-- What the mark is of: kind, color, glyph, count (Set); drawn by Apply in the mark's state.
-	local look = {}
-
-	-- A round plate: the glass under everything, a lit `faceColor` over it or none, the bezel, and the
-	-- bloom round a lit plate.
-	local function Plate(faceColor, bezelColor, bloomColor, fade)
-		fade = fade or 1
-		UI.Tint(plate, WHITE, fade)
-		Show(plate, CELL.badge)
-		if faceColor then
-			UI.Tint(face, faceColor, fade)
-			Show(face, CELL.lit)
-		else
-			face:Hide()
-		end
-		UI.Tint(bezel, bezelColor, fade)
-		Show(bezel, CELL.ring)
-		if bloomColor then
-			UI.Tint(bloom, bloomColor, fade)
-			Show(bloom, CELL.bloom)
-		else
-			bloom:Hide()
-		end
-	end
-
-	-- Draw the mark in its state (Layers).
-	local function Apply()
-		local lit = picked or hovered or chosen
-		local kind, color = look.kind, look.color
-		glyphs[1]:Hide()
-		glyphs[2]:Hide()
-		if art then art:Hide() end
-		if pic then pic:Hide() end
-		if halo then halo:Hide() end
-		if kind == "step" or kind == "zone" then
-			-- A map pin with a number: ShyCore's numbered mark (UI.NumberMark), slate with a white number; lit, the
-			-- route's white with a graphite one. Made the first time a mark is one, laid over this mark's own place.
-			plate:Hide()
-			face:Hide()
-			bezel:Hide()
-			bloom:Hide()
-			if not numbered then
-				numbered = UI.NumberMark(mark, size, { tipped = tipped })
-				numbered:SetPoint("CENTER")
-				if loose then ns.Unsnap(numbered) end
-			end
-			numbered:Show()
-			numbered:Set(look.count, lit, MARK.route, MARK.graphite)
-		else
-			if numbered then numbered:Hide() end
-			local faceColor, bezelColor, bloomColor, ink = Layers(kind, color, lit)
-			-- (A quest in a mood of its own: MOOD.)
-			local mood = (kind == "pickup" or kind == "turnin") and MOOD[look.mood] or nil
-			if mood then faceColor, bezelColor, bloomColor, ink = MoodLayers(kind, mood, lit) end
-			local fade = mood and not lit and mood.alpha or 1
-			local cell = kind == "turnin" and CELL["?"] or look.glyph
-			local bare = tipped and kind == "goal" and look.tone and BARE[look.tone] or nil
-			local file = painted and not (bare and bare.skull) and (kind == "fly" and PAINT.fly or PAINT.file[cell])
-			if file then
-				-- Its picture alone, in its own colors. Lit, a glow of its own shape in its color under it (your
-				-- color for a white mark). Unlit, nothing glows: an errand's picture says it all, as in a row.
-				plate:Hide()
-				face:Hide()
-				bezel:Hide()
-				bloom:Hide()
-				Paint(file, painted[PAINT.class[kind] or "glyph"], fade, look.mood == "trivial", lit and bloomColor or nil, 1)
-			elseif bare then
-				plate:Hide()
-				face:Hide()
-				bezel:Hide()
-				if lit and not bare.skull then
-					UI.Tint(bloom, Lighter(color, LIT_BLOOM), fade)
-					Show(bloom, CELL.bloom)
-				else
-					bloom:Hide()
-				end
-				if bare.skull then
-					if not art then
-						art = Shy.Maps.Body(mark, size * BARE_LOOK.skull)
-						if loose then ns.Unsnap(art) end
-					end
-					art:ClearAllPoints()
-					art:SetPoint("CENTER", mark, "CENTER", 0, (lift + head) * size)
-					art:SetAlpha(fade)
-					art:Show()
-				else
-					Glyph(2, cell, BARE_LOOK.ink, BARE_LOOK.share * BARE_LOOK.halo, nil, BARE_LOOK.haloAlpha * fade)
-					Glyph(1, cell, lit and Lighter(color, LIT_BEZEL) or color, BARE_LOOK.share, nil, fade)
-				end
-			elseif flat then
-				-- (The emblem in the color its plate would wear: gold for a quest, an objective's own, a mood's.)
-				plate:Hide()
-				face:Hide()
-				bezel:Hide()
-				bloom:Hide()
-				local tint = mood and mood.color or (kind == "turnin" or kind == "pickup") and MARK.gold or color or ink
-				local colored = type(tint) == "table"
-				Glyph(1, cell, lit and colored and Lighter(tint, LIT_BEZEL) or tint, FLAT_SHARE, nil, fade)
-				-- On a map, as a bare emblem: a dark halo of itself so it reads on any ground, and lit,
-				-- a bloom of its color under it.
-				if tipped then
-					Glyph(2, cell, BARE_LOOK.ink, FLAT_SHARE * BARE_LOOK.halo, nil, BARE_LOOK.haloAlpha * fade)
-					if lit and colored then
-						UI.Tint(bloom, Lighter(tint, LIT_BLOOM), fade)
-						Show(bloom, CELL.bloom)
-					end
-				end
-			else
-				Plate(faceColor, bezelColor, bloomColor, fade)
-				Glyph(1, cell, ink, nil, nil, fade)
-			end
-		end
-	end
-
-	-- kind: turnin | pickup | goal | guide | fly | errand | step | zone | a sign (SIGN).
-	-- singled: chosen by the player (for a step: the live one); the mark is lit.
-	-- count: a step's number or a zone's quest count; a "guide" mark with a count is drawn as a step.
-	-- tone: an objective's kind (KIND): its emblem and its color.
-	-- (Set as it was last: it is drawn as it is.)
-	local was = {}
-	function mark:Set(kind, singled, count, tone)
-		singled = singled and true or false
-		if was.set and was.kind == kind and was.singled == singled and was.count == count
-			and was.tone == tone then
-			return
-		end
-		was.set, was.kind, was.singled, was.count, was.tone = true, kind, singled, count, tone
-		chosen = singled
-		self.singled = chosen     -- read by callers
-		if kind == "guide" and count then kind = "step" end
-		Shape(kind == "step" or kind == "zone")
-		local mood = look.mood   -- (kept across: SetMood's)
-		wipe(look)
-		look.mood = mood
-		look.kind, look.count = kind, count
-		look.color, look.glyph = Look(kind, tone)
-		if look.color and not SIGN[kind] and not PLAIN[kind] and kind ~= "pickup" then look.tone = tone end
-		Apply()
-	end
-
-	-- Another picture on the same mark, until the next Set: the escort's face as the walk goes
-	-- ("escortLate" past its time, "escortDone" at its end). nil puts the kind's own back.
-	function mark:SetEmblem(name)
-		local cell = CELL[name] or (look.tone and CELL[ns.ToneSign(look.tone)]) or look.glyph
-		if cell == look.glyph then return end
-		look.glyph = cell
-		-- (The next Set draws the kind's own again, even as it was.)
-		was.set = nil
-		Apply()
-	end
-
-	-- A quest's mood (MOOD): "trivial" (too low to give XP), "aside" (you set it aside), or nil.
-	-- Its emblem alone, flat (a list's row: the plate is the map's), or the whole mark again.
-	function mark:SetFlat(on)
-		on = on and true or false
-		if on == flat then return end
-		flat = on
-		-- (Before its first Set it has nothing to draw: that Set draws it flat.)
-		if look.kind then Apply() end
-	end
-
-	-- On a map: its painted picture where its thing has one (PAINT), else as it is. shares: { class = the picture's
-	-- side, of the mark's size } for each size class (Shy.Maps.MARKER's); nil: never painted.
-	function mark:SetPainted(shares)
-		if shares == painted then return end
-		painted = shares
-		if look.kind then Apply() end
-	end
-
-	function mark:SetMood(mood)
-		mood = MOOD[mood] and mood or nil
-		if mood == look.mood then return end
-		look.mood = mood
-		Apply()
-	end
-
-	function mark:SetHovered(on)
-		on = on and true or false
-		if on == hovered then return end
-		hovered = on
-		Apply()
-	end
-
-	function mark:SetPicked(on)
-		on = on and true or false
-		if on == picked then return end
-		picked = on
-		Apply()
-	end
-
-	-- The letter of the objective the mark is for, in a quest of several (ns.Objective's; nil for none):
-	-- its disc over the plate's lower right, as a numbered place's mark stands over its pin's.
-	function mark:SetLetter(one)
-		if not one and not self.letter then return end
-		if not self.letter then
-			self.letter = ns.CreateLetter(self, LETTER_ON_MARK * size)
-			self.letter:SetPoint("CENTER", plate, "CENTER", LETTER_AT * size, -LETTER_AT * size)
-			self.letter:SetFrameLevel(self:GetFrameLevel() + 2)
-			if loose then ns.Unsnap(self.letter) end
-		end
-		self.letter:Set(one)
-	end
-
-	-- A numbered pin's badge (ns.CreateBadge), over its head's lower right (TAG), the point showing under it. least:
-	-- the side it is never drawn under, in the mark's own units (a small pin's badge would not read). Made the first
-	-- time it's wanted.
-	function mark:SetBadge(sign, tone, subject, least)
-		local badge = self.badge
-		if not (sign or subject) then
-			if badge and badge:IsShown() then badge:Hide() end
-			self.badged = nil
-			return
-		end
-		local side = TAG.size * size
-		if not badge then
-			badge = ns.CreateBadge(self, side, loose)
-			self.badge = badge
-		end
-		-- (Grown to `least` from its seat's middle: the seat stays where it is.)
-		local grow = least and least > side and least / side or 1
-		if badge.grow ~= grow then
-			badge.grow = grow
-			badge:SetScale(grow)
-			badge:ClearAllPoints()
-			badge:SetPoint("CENTER", plate, "CENTER", TAG.x * size / grow, -TAG.y * size / grow)
-		end
-		local level = self:GetFrameLevel() + 2
-		if badge:GetFrameLevel() ~= level then badge:SetFrameLevel(level) end
-		badge:Wear(sign, tone, subject)
-		self.badged = subject or sign
-		if not badge:IsShown() then badge:Show() end
-	end
-
-	-- Whether what the mark stands for is under the ground: its down mark over the plate's lower left. Made the
-	-- first time it's wanted; set only when it changes.
-	function mark:SetUnder(on)
-		on = on and true or false
-		local headed = numbered ~= nil and numbered:IsShown()
-		-- (By a painted picture: the painted down mark at its lower left, as large as the picture says.)
-		local by = painted and pic and pic:IsShown() and pic or nil
-		local side = by and by:GetWidth() or nil
-		if on == (self.underOn or false) and (not on or headed == self.underHeaded and side == self.underSide) then return end
-		self.underOn = on
-		if not self.under then
-			if not on then return end
-			local holder = CreateFrame("Frame", nil, self)
-			holder:SetFrameLevel(self:GetFrameLevel() + 4)
-			local art = holder:CreateTexture(nil, "ARTWORK")
-			art:SetAllPoints()
-			holder.art = art
-			if loose then ns.Unsnap(holder) end
-			self.under = holder
-		end
-		if on and (headed ~= self.underHeaded or side ~= self.underSide) then
-			self.underHeaded, self.underSide = headed, side
-			local under = self.under
-			under:ClearAllPoints()
-			if by then
-				under:SetSize(side * PAINT.under, side * PAINT.under)
-				under:SetPoint("CENTER", by, "CENTER", -PAINT.underAt * side, -PAINT.underAt * side)
-				UI.Mipped(under.art, PAINT.underFile)
-			else
-				under:SetSize(LETTER_ON_MARK * size, LETTER_ON_MARK * size)
-				under:SetPoint("CENTER", plate, "CENTER", -LETTER_AT * size, ((headed and UNDER_HEAD or 0) - LETTER_AT) * size)
-				UI.Mipped(under.art, UNDER_ART)
-			end
-		end
-		self.under:SetShown(on)
-	end
-
-	-- Off the pixel grid, the number and letter it makes later too: a mark riding a sliding plate (a map's pins).
-	function mark:Loosen()
-		loose = true
-		ns.Unsnap(self)
-	end
-
+	mark._size, mark._tipped = size, tipped
+	mark._bloom, mark._plate, mark._face, mark._bezel, mark._g1, mark._g2 = bloom, plate, face, bezel, g1, g2
+	mark._lift, mark._head = 0, 0
+	mark._hovered, mark._chosen, mark._picked = false, false, false
+	mark._painted = PAINT.rows
+	mark.Set = MarkProto.Set
+	mark.SetEmblem = MarkProto.SetEmblem
+	mark.SetFlat = MarkProto.SetFlat
+	mark.SetPainted = MarkProto.SetPainted
+	mark.SetMood = MarkProto.SetMood
+	mark.SetHovered = MarkProto.SetHovered
+	mark.SetPicked = MarkProto.SetPicked
+	mark.SetLetter = MarkProto.SetLetter
+	mark.SetBadge = MarkProto.SetBadge
+	mark.SetUnder = MarkProto.SetUnder
+	mark.Loosen = MarkProto.Loosen
 	return mark
 end

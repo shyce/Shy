@@ -40,6 +40,7 @@ local G = {
 
 local holds = {}       -- key -> true while it holds the grid up
 local root             -- the grid, once built
+local rootOn = false   -- avoids root:IsShown() widget calls on every cursor step
 local lines, lens, ticks = {}, {}, {}
 local laid             -- "step width height" it was laid at, in the color `tint`
 -- The lines to lay, kept between turns: plan.vertical[i], plan.along[i], plan.strong[i]; plan.done laid so far
@@ -229,31 +230,38 @@ local function Toward(from, to, elapsed)
 	return max(to, from - elapsed / G.OUT)
 end
 
+-- Moves the bright lens mask to the cursor (screen pixels). Called on show, during fades/preview,
+-- and by drag/resize drivers while the mouse moves so the grid driver can rest once faded in.
+function Grid.Cursor(x, y)
+	if not rootOn then return end
+	if not x then x, y = GetCursorPosition() end
+	local s = plan.scale or UIParent:GetEffectiveScale()
+	x, y = x / s, y / s
+	if x ~= root.lensX or y ~= root.lensY then
+		root.lensX, root.lensY = x, y
+		root.lens:SetPoint("CENTER", root, "BOTTOMLEFT", x, y)
+	end
+end
+
 local Run
 
 local function Step(_, elapsed)
-	if root and root:IsShown() then
-		local x, y = GetCursorPosition()
-		local s = UIParent:GetEffectiveScale()
-		x, y = x / s, y / s
-		-- (Placed again only when the mouse moved.)
-		if x ~= root.lensX or y ~= root.lensY then
-			root.lensX, root.lensY = x, y
-			root.lens:SetPoint("CENTER", root, "BOTTOMLEFT", x, y)
-		end
+	if rootOn then
+		if level ~= target or holds.preview then Grid.Cursor() end
 		if level ~= target then
 			level = Toward(level, target, elapsed)
 			root:SetAlpha(level)
 		end
-		-- (Out, though it may never have come up: let go of in the frame it was taken.)
-		if level == 0 and target == 0 then root:Hide() end
+		if level == 0 and target == 0 then
+			rootOn = false
+			root:Hide()
+		end
 	end
 	for frame, w in pairs(seen) do
 		local now = frame:GetAlpha()
 		if issecretvalue(now) or abs(now - w.set) > 0.01 then
-			seen[frame] = nil   -- something else sets its alpha now: it is theirs
+			seen[frame] = nil   -- alpha changed externally; stop controlling it
 		elseif w.level ~= w.target or w.target == 0 then
-			-- (Set only while it fades.)
 			w.level = Toward(w.level, w.target, elapsed)
 			if w.level == 0 and w.target == 0 then
 				frame:SetAlpha(w.base)
@@ -268,11 +276,19 @@ local function Step(_, elapsed)
 end
 local clocked = Shy.Clocked("grid: fading and following the mouse", Step)
 
--- What the grid aims for now, and whether anything needs the clock.
+-- Updates target alpha and enables OnUpdate only while a fade or preview is active.
 function Run()
 	local up = next(holds) ~= nil
 	target = up and 1 or 0
-	local busy = next(seen) ~= nil or (root ~= nil and root:IsShown())
+	local busy = rootOn and (level ~= target or (level == 0 and target == 0) or holds.preview == true)
+	if not busy then
+		for _, w in pairs(seen) do
+			if w.level ~= w.target or w.target == 0 then
+				busy = true
+				break
+			end
+		end
+	end
 	if busy then
 		if not driver.on then
 			driver.on = true
@@ -292,13 +308,15 @@ end
 function Grid.Show(key)
 	if key ~= "drag" and key ~= "preview" then return end
 	Theirs(key == "drag")
-	if theirs.on then return end   -- (Edit Mode draws its own)
+	if theirs.on then return end   -- Edit Mode draws its own grid
 	local d = Db()
 	if G.MOVING[key] and d and d.shown == false then return end
 	holds[key] = true
 	if not root then Build() end
 	Lay()
+	rootOn = true
 	root:Show()
+	Grid.Cursor()
 	Run()
 end
 
@@ -369,8 +387,8 @@ driver:SetScript("OnEvent", function(_, event)
 	if event == "MODIFIER_STATE_CHANGED" then
 		Run()
 	else
-		laid, plan.at = nil, nil
-		if root and root:IsShown() then Lay() end
+		laid, plan.at, plan.scale = nil, nil, nil
+		if rootOn then Lay() end
 	end
 end)
 driver:RegisterEvent("UI_SCALE_CHANGED")

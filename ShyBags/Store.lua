@@ -25,6 +25,7 @@ local me, myGuid       -- this character
 local newer = false
 local fresh = {}       -- itemID -> base name, once the client has loaded it
 local asked = {}       -- itemID -> load requested
+local byName = {}      -- base name -> itemID, built lazily from db.items
 
 -- Cached by link: a bag or bank read asks for every slot, and the same links come up again and again.
 local strung = { by = {}, n = 0, MOST = 512 }
@@ -88,6 +89,22 @@ end
 
 function Store.Learn(id, quality, level, bind, name)
 	db.items[id] = (quality or "") .. ";" .. (level or "") .. ";" .. (bind or "") .. ";" .. (name or "")
+	if name and name ~= "" then byName[name] = id end
+end
+
+-- Returns an itemID whose cached base name matches `name`, or nil.
+function Store.FindByName(name)
+	if not name or name == "" then return nil end
+	local id = byName[name]
+	if id and db.items[id] then return id end
+	for itemID, s in pairs(db.items) do
+		local _, _, _, itemName = s:match("^(%d*);(%d*);(%d*);(.*)$")
+		if itemName and itemName ~= "" then
+			byName[itemName] = itemID
+			if itemName == name then id = itemID end
+		end
+	end
+	return id
 end
 
 -- Returns quality, required level, bind, name; nil where unknown.
@@ -247,6 +264,7 @@ function Store.Open()
 		db.version = VERSION
 	end
 	db.chars, db.items, db.checks = db.chars or {}, db.items or {}, db.checks or {}
+	wipe(byName)
 end
 
 -- Your realm's name, once the game gives it. Early in a session it may still be empty, and an empty one never

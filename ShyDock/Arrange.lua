@@ -523,6 +523,12 @@ local function OnPanel(now, left, right)
 	return panel
 end
 
+local function RelRect(rect, right, top, into)
+	into = into or {}
+	into[1], into[2], into[3], into[4] = rect[1] - right, rect[2] - top, rect[3] - right, rect[4] - top
+	return into
+end
+
 local function Rows(now, under)
 	local menu = HUD.Find(MENU)
 	local rows, boxes = wipe(rowsHeld.rows), wipe(rowsHeld.boxes)
@@ -549,24 +555,19 @@ local function Rows(now, under)
 		HUD.Resize(menu, right - column.tray[1], tall)
 		Home(menu, nil, "TOPRIGHT", "TOPRIGHT", right - half, top - H)
 	end
-	local function Rel(rect, into)
-		into = into or {}
-		into[1], into[2], into[3], into[4] = rect[1] - right, rect[2] - top, rect[3] - right, rect[4] - top
-		return into
-	end
-	-- (One table kept for the menu, written afresh: a pass that changes nothing makes nothing, and the box is told
-	-- only as it comes.)
+	-- One table kept for the menu, updated in place so an unchanged pass allocates nothing.
 	local had = A.menu
 	local held = rowsHeld.menu
 	held.box, held.placed = menu, Placed(menu)
-	held.pull = column.pull and Rel(column.pull, rowsHeld.pull) or nil
+	held.pull = column.pull and RelRect(column.pull, right, top, rowsHeld.pull) or nil
 	A.menu = held
 	if not had or not menu:IsShown() then HUD.Update(menu) end
 	-- The rows in the box as it stands: their homes follow it; while it is dragged they hang on it.
 	local k = menu:GetScale()
+	local uiW, uiH = UIParent:GetWidth(), UIParent:GetHeight()
 	wipe(A.rowFit)
 	for key, box in pairs(boxes) do
-		local rel = Rel(column[key], rowsHeld.rel)
+		local rel = RelRect(column[key], right, top, rowsHeld.rel)
 		local fit = column.scale[key] * k
 		A.rowFit[box] = math.abs(fit - 1) > ns.Console.EPS and fit or false
 		local scale = parked and PARKED or (math.abs(fit - 1) > ns.Console.EPS and fit or nil)
@@ -577,11 +578,11 @@ local function Rows(now, under)
 			local own = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
 			HUD.Attach(box, menu, "TOPRIGHT", "TOPRIGHT", rel[3] * k / own, rel[4] * k / own)
 		else
-			local point = { "TOPRIGHT", "TOPRIGHT", r - UIParent:GetWidth(), t - UIParent:GetHeight() }
+			local px, py = r - uiW, t - uiH
 			local was = box.given
-			if not (was and was[1] == point[1] and math.abs(was[3] - point[3]) < ns.Console.SAME and math.abs(was[4] - point[4]) < ns.Console.SAME)
+			if not (was and was[1] == "TOPRIGHT" and math.abs(was[3] - px) < ns.Console.SAME and math.abs(was[4] - py) < ns.Console.SAME)
 				or box.givenScale ~= scale then
-				HUD.SetHome(box, point, scale)
+				HUD.SetHome(box, { "TOPRIGHT", "TOPRIGHT", px, py }, scale)
 			else
 				HUD.Apply(box)   -- off the box it hung on while dragged, back on its home
 			end
@@ -589,7 +590,7 @@ local function Rows(now, under)
 		HUD.SetCarried(box, true)   -- the menu's mover moves it
 		rowsGiven[box] = true
 	end
-	held.bay = Rel(column.tray, rowsHeld.bay)
+	held.bay = RelRect(column.tray, right, top, rowsHeld.bay)
 	local kept = rowsHeld.kept
 	wipe(kept)
 	for _, box in pairs(boxes) do kept[box] = true end
@@ -668,7 +669,7 @@ end
 -- minimap's panel, and the side bars' racks (Rack.lua) round them, so nothing is cut by the screen. One you placed yourself stays; in Edit Mode they go
 -- back to the game's anchors, to be moved as it has them, and step in again once it closes.
 -- near: a side bar this close to the edge is one of its stack; least: a step any smaller isn't taken
-local MARGIN = { bars = { "MultiBarRight", "MultiBarLeft" }, near = 60, least = 0.5 }
+local MARGIN = { bars = { "MultiBarRight", "MultiBarLeft" }, near = 60, least = 0.5, list = {} }
 local marginGiven = setmetatable({}, { __mode = "k" })   -- box -> stepped in here
 local function MarginsBack()
 	local moved = false
@@ -738,19 +739,21 @@ local function Margins()
 	end
 	-- The side bars at the right edge, together: as far in as the outermost needs, its rack's reach with it.
 	local reach = ns.Racked() and ns.Console.PAD or 0
-	local edge, near = nil, {}
+	local edge, near, n = nil, MARGIN.list, 0
 	for _, name in ipairs(MARGIN.bars) do
 		local bar = _G[name]
 		local _, _, right = bar and ns.Console.Rect(bar)
 		if right then right = right + FromHome(bar) end
 		if right and right > sw - MARGIN.near then
-			near[#near + 1] = bar
+			n = n + 1
+			near[n] = bar
 			edge = math.max(edge or right, right)
 		end
 	end
+	for i = #near, n + 1, -1 do near[i] = nil end
 	if edge then
 		local dx = math.min(0, sw - inset - (edge + reach))
-		for _, bar in ipairs(near) do Step(bar, dx, 0) end
+		for i = 1, n do Step(near[i], dx, 0) end
 		if math.abs(dx) >= MARGIN.least then ns.Rack.Touch() end
 	end
 end
@@ -926,13 +929,14 @@ end
 
 -- A layout with something standing on chat's roof (your frames, the group, the threat meter): what stacks over
 -- chat's outer end starts a seam over the highest of them there. y: the stack's floor; left: its left edge.
+local ROOF_KEYS = { "player", "pet", "focus", "group", "partyAt", "threat" }
 local function OverRoof(g, now, y, left)
 	local role = g.role
 	local roofed = role and (role.frames == "roofs" or role.group.over == "chat" or role.threat.over == "chat")
 	if not roofed then return y end
 	local plan = ns.Parts.Role(g, now, ns.Layout.Fighting(now), ns.Parts.ThreatPiece())
 	local right = left + ns.Console.DECK
-	for _, key in ipairs({ "player", "pet", "focus", "group", "partyAt", "threat" }) do
+	for _, key in ipairs(ROOF_KEYS) do
 		local r = plan[key]
 		if r and r[1] < right and r[3] > left then y = math.max(y, r[4] + GAP) end
 	end
@@ -945,6 +949,7 @@ end
 -- from ManageFramePositions, in combat too. So the height set here is kept in
 -- `room` and re-applied after each UpdateHeight (KeepRoom, hooked in A.Start).
 local TRACKER_MIN = 120
+local ZERO_REACH = { 0, 0, 0, 0 }
 
 local function KeepRoom(frame)
 	local height = frame:GetHeight()
@@ -974,7 +979,7 @@ local function Tracker(right, y, floor)
 		Clamp(tracker, true)
 		-- Its home in the column is kept all the same: let go of within reach of it, it is the column's again.
 		if not Held(tracker) then
-			local reach = Shy.wings.tracker or { 0, 0, 0, 0 }
+			local reach = Shy.wings.tracker or ZERO_REACH
 			local x, top = right - reach[3] - UIParent:GetWidth(), y + reach[2] - UIParent:GetHeight()
 			local was = tracker.given
 			if not (was and math.abs(was[3] - x) < ns.Console.SAME and math.abs(was[4] - top) < ns.Console.SAME) then
@@ -985,7 +990,7 @@ local function Tracker(right, y, floor)
 	end
 	if Held(tracker) then return end
 	if not room then theirs = tracker:GetHeight() end
-	local reach = Shy.wings.tracker or { 0, 0, 0, 0 }
+	local reach = Shy.wings.tracker or ZERO_REACH
 	local height = math.max(TRACKER_MIN, y - floor - reach[2] - reach[4])
 	room = height
 	Clamp(tracker, false)
@@ -1565,10 +1570,11 @@ function T:UnitHomes()
 	if gen and answers.Same(answers.homes, g, now, plan, gen) then return answers.homes.out end
 	return answers.Keep(answers.homes, A.UnitHomes(plan), g, now, plan, gen or false)
 end
+local UNIT_KEYS = { "player", "target", "targettarget", "focus", "pet" }
 function A.UnitHomes(plan)
 	local G = plan.partyAt
 	local homes = { partyShape = plan.party, partyWidth = G[3] - G[1] }
-	for _, key in ipairs({ "player", "target", "targettarget", "focus", "pet" }) do
+	for _, key in ipairs(UNIT_KEYS) do
 		local r = plan[key]
 		homes[key] = { "BOTTOM", "BOTTOM", (r[1] + r[3]) / 2, r[2] }
 	end
@@ -1672,28 +1678,49 @@ function A.Apply(why)
 	Log.Put(why, plan, collectgarbage("count") - kb, debugprofilestop() - ms)
 end
 
--- While a piece is in your hand nothing is arranged round it: what asks waits, and the screen is arranged once as you
--- let go (HUD.InHand). -> true while it waits.
--- (A.owed: what asked first, until an arrange with nothing in hand. A.AfterDrop(fn): fn once, as you let go; true
--- while it waits.)
-local drop = { fns = {} }
--- (What waited is arranged as you let go, gliding: what moves for the drop moves as the drop's own pieces do.)
+-- Defer arrangement while a piece is in hand (HUD.InHand). Wakes on SHY_HUD_MOVED, SHY_HUD_RESIZED, or
+-- GLOBAL_MOUSE_UP with a 0.5 s fallback timer rather than polling every frame.
+local drop = { fns = {}, waiting = false, due = false }
 function drop.Owed() A.Apply(A.owed) end
+function drop.Stop()
+	drop.waiting = false
+	if drop.events then drop.events:UnregisterEvent("GLOBAL_MOUSE_UP") end
+	if drop.driver then drop.driver:Rest() end
+end
+function drop.Flush()
+	if HUD.InHand() then return true end
+	drop.Stop()
+	if A.owed then
+		if HUD.Glide then HUD.Glide(drop.Owed) else drop.Owed() end
+	end
+	local fns = drop.fns
+	for i = 1, #fns do
+		local fn = fns[i]
+		fns[i] = nil
+		fn()
+	end
+	return false
+end
+drop.Run = Shy.Clocked("ShyDock arrange: waits for the drop", function()
+	drop.due = false
+	if not drop.waiting then return end
+	drop.Flush()
+end)
+function drop.Check()
+	if not drop.waiting or drop.due then return end
+	drop.due = true
+	C_Timer.After(0, drop.Run)
+end
 local function Wait()
 	if not drop.driver then
-		drop.driver = Shy.Driver(CreateFrame("Frame"), "ShyDock arrange: waits for the drop", function()
-			if HUD.InHand() then return true end
-			if A.owed then
-				if HUD.Glide then HUD.Glide(drop.Owed) else drop.Owed() end
-			end
-			local fns = drop.fns
-			for i = 1, #fns do
-				local fn = fns[i]
-				fns[i] = nil
-				fn()
-			end
-			return false
-		end)
+		local frame = CreateFrame("Frame")
+		drop.events = frame
+		frame:SetScript("OnEvent", drop.Check)
+		drop.driver = Shy.Driver(frame, "ShyDock arrange: waits for the drop", drop.Flush, false, 0.5)
+	end
+	if not drop.waiting then
+		drop.waiting = true
+		drop.events:RegisterEvent("GLOBAL_MOUSE_UP")
 	end
 	drop.driver:Wake()
 	return true
@@ -1945,6 +1972,7 @@ function A.Start()
 	-- Whatever it was, what stands with it is arranged again, in the same frame.
 	-- (A window stands in nothing of the console: its moves and its coming are its own.)
 	Shy:On("SHY_HUD_MOVED", function(box)
+		drop.Check()
 		lowMap.held = nil
 		if box and box.window then return end
 		-- (Once more a frame on: heard inside a pass, or for a frame of the game's, once the game has stood what it
@@ -1955,7 +1983,10 @@ function A.Start()
 		Now("piece let go")
 	end)
 	EventRegistry:RegisterCallback("EditMode.SavedLayouts", Log.Asks("Edit Mode saved"), A)
-	Shy:On("SHY_HUD_RESIZED", Resized)
+	Shy:On("SHY_HUD_RESIZED", function(box)
+		drop.Check()
+		return Resized(box)
+	end)
 	-- (A stacked piece came to the map's foot, left it, showed or hid: the column under it is arranged again.)
 	Shy:On("SHY_HUD_STACK", function() A.Soon("stack under the map") end)
 	-- (A bar tried in a seat while you carry it, or let go of from there: the screen is arranged for it now, inside

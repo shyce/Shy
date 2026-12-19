@@ -74,38 +74,89 @@ function F.Pace()
 	return math.min(K.slowest, math.max(K.quickest, seconds / kills)), true
 end
 
--- Asking which creatures drop an item reads the data's text, never every record whole: a plain search finds the few
--- that name it, and its chance is read out of just those (Data/Loot.lua's format: Worth.lua reads the same).
+-- Asking which creatures drop an item reads the data's text directly without substring copies
+-- (Data/Loot.lua format: "coin^respawn^drops^rolls", where drops/rolls hold "id:chance[:count]" entries).
 local SCALE = 10000                 -- the data's chances are in hundredths of a percent
-local DROPS = "^[^^]*%^[^^]*%^([^^]*)"
-local ROLLS = "^[^^]*%^[^^]*%^[^^]*%^([^^]*)"
+local byte, sfind = string.byte, string.find
+local B_COLON, B_COMMA, B_ZERO, B_NINE = 58, 44, 48, 57
 
--- How many of `id` one go of a list gives ("id:chance[:count]" entries; whole: a count as it is, else in tenths).
-local function Rate(list, id, whole)
-	if not list or list == "" then return 0 end
-	local chance, count = ("," .. list):match("," .. id .. ":(%d+):?(%d*)")
-	if not chance then return 0 end
-	local n = tonumber(count)
-	return tonumber(chance) / SCALE * (n and (whole and n or n / 10) or 1)
+-- Returns the byte range of field `field` (3 = drops, 4 = rolls) in a "^"-separated creature string.
+local function FieldSpan(text, field)
+	local len = #text
+	local s1 = sfind(text, "^", 1, true)
+	if not s1 then return 1, 0 end
+	local s2 = sfind(text, "^", s1 + 1, true)
+	if not s2 then return 1, 0 end
+	local s3 = sfind(text, "^", s2 + 1, true)
+	if field == 3 then return s2 + 1, (s3 and s3 - 1 or len) end
+	if not s3 then return 1, 0 end
+	return s3 + 1, len
 end
 
--- Which creatures roll each shared table: { [table] = { npc, ... } }, read once.
+-- Scans "id:chance[:count]" entries in `text[pos..stop]` for `want` without allocating substrings.
+local function RateIn(text, pos, stop, want, whole)
+	if pos > stop then return 0 end
+	local p = pos
+	while p <= stop do
+		local id, start = 0, p
+		while p <= stop do
+			local b = byte(text, p)
+			if b < B_ZERO or b > B_NINE then break end
+			id, p = id * 10 + (b - B_ZERO), p + 1
+		end
+		if p == start or p > stop or byte(text, p) ~= B_COLON then return 0 end
+		p = p + 1
+		if id == want then
+			local chance = 0
+			while p <= stop do
+				local b = byte(text, p)
+				if b < B_ZERO or b > B_NINE then break end
+				chance, p = chance * 10 + (b - B_ZERO), p + 1
+			end
+			local mult = 1
+			if p <= stop and byte(text, p) == B_COLON then
+				p = p + 1
+				local cnt, cstart = 0, p
+				while p <= stop do
+					local b = byte(text, p)
+					if b < B_ZERO or b > B_NINE then break end
+					cnt, p = cnt * 10 + (b - B_ZERO), p + 1
+				end
+				if p > cstart then mult = whole and cnt or (cnt / 10) end
+			end
+			return (chance / SCALE) * mult
+		end
+		local c = sfind(text, ",", p, true)
+		if not c or c > stop then return 0 end
+		p = c + 1
+	end
+	return 0
+end
+
+-- Which creatures roll each shared table: { [table] = { npc, ... } }, read once without gmatch allocations.
 local rollers
 local function Rollers()
 	if rollers then return rollers end
 	rollers = {}
 	for npc, text in pairs(ns.loot.creatures) do
-		local rolls = text:match(ROLLS)
-		if rolls and rolls ~= "" then
-			for text in rolls:gmatch("(%d+):%d+") do
-				local id = tonumber(text)
-				local who = rollers[id]
-				if not who then
-					who = {}
-					rollers[id] = who
-				end
-				who[#who + 1] = npc
+		local p, stop = FieldSpan(text, 4)
+		while p <= stop do
+			local id, start = 0, p
+			while p <= stop do
+				local b = byte(text, p)
+				if b < B_ZERO or b > B_NINE then break end
+				id, p = id * 10 + (b - B_ZERO), p + 1
 			end
+			if p == start or p > stop or byte(text, p) ~= B_COLON then break end
+			local who = rollers[id]
+			if not who then
+				who = {}
+				rollers[id] = who
+			end
+			who[#who + 1] = npc
+			local c = sfind(text, ",", p + 1, true)
+			if not c or c > stop then break end
+			p = c + 1
 		end
 	end
 	return rollers
@@ -118,18 +169,26 @@ local function Droppers(want)
 	local first, after, opens = want .. ":", "," .. want .. ":", "^" .. want .. ":"
 	-- Its own drop: a creature whose drops name it.
 	for npc, text in pairs(loot.creatures) do
-		if text:find(after, 1, true) or text:find(opens, 1, true) then
-			local per = Rate(text:match(DROPS), want)
+		if sfind(text, after, 1, true) or sfind(text, opens, 1, true) then
+			local p, stop = FieldSpan(text, 3)
+			local per = RateIn(text, p, stop, want, false)
 			if per > 0 then out[npc] = per end
 		end
 	end
 	-- Through a shared table that holds it: every creature that rolls it.
 	for id, text in pairs(loot.tables) do
-		if text:find(after, 1, true) or text:sub(1, #first) == first then
-			local each = Rate(text, want)
-			for _, npc in ipairs(each > 0 and Rollers()[id] or {}) do
-				local roll = Rate(loot.creatures[npc]:match(ROLLS), id, true)
-				if roll > 0 then out[npc] = (out[npc] or 0) + roll * each end
+		if sfind(text, after, 1, true) or sfind(text, first, 1, true) == 1 then
+			local each = RateIn(text, 1, #text, want, false)
+			if each > 0 then
+				local list = Rollers()[id]
+				if list then
+					for i = 1, #list do
+						local npc = list[i]
+						local p, stop = FieldSpan(loot.creatures[npc], 4)
+						local roll = RateIn(loot.creatures[npc], p, stop, id, true)
+						if roll > 0 then out[npc] = (out[npc] or 0) + roll * each end
+					end
+				end
 			end
 		end
 	end
@@ -154,50 +213,70 @@ function F.Farmable(want)
 	return F.Most(want) >= K.viable
 end
 
--- The camps you'd farm a creature at: those on your continent (ShyQuest's straight yards say which: nil off it),
--- thickest first, each with how far it is; else every camp, and the farm is away (another continent). Second: away.
-local function Home(quest, camps)
-	local home = {}
-	for _, camp in ipairs(camps) do
-		local yards = quest.Yards and quest:Yards(camp.map, camp.x, camp.y)
-		if yards then
-			camp.yards = yards
-			home[#home + 1] = camp
+-- Filters camps already measured by Weighed to those on the player's continent (`camp.yards ~= nil`);
+-- reuses `buf` when given to avoid transient camp list allocations.
+local function Home(camps, buf)
+	local home, n
+	for i = 1, #camps do
+		local camp = camps[i]
+		if camp.yards then
+			if not home then
+				home = buf or {}
+				n = 0
+			end
+			n = n + 1
+			home[n] = camp
 		end
 	end
-	if #home > 0 then return home, false end
+	if home then
+		for i = #home, n + 1, -1 do home[i] = nil end
+		return home, false
+	end
 	return camps, true
 end
 
--- What ShyQuest's data says of a creature that could be a farm at some level (no title, no quests, levels that don't
--- span the zone's): { name, low, high }; false for one that never could. Asked once a creature: a weighing goes
--- through them all, and most never could.
-local fit, fits = {}, 0
+-- Cached per-creature farm eligibility from ShyQuest in two flat tables (levels packed into low*256 + high).
+-- fitName[npc] == false marks creatures that can never be farms (titled, quest givers, or wide level spread).
+local fitName, fitLvl, fits = {}, {}, 0
 local function Fit(quest, npc)
-	local kept = fit[npc]
-	if kept == nil then
-		local who = quest:Npc(npc)
-		if not who or who.title or who.quests or (who.maxLevel or 0) - (who.minLevel or 0) > K.spread then
-			kept = false
+	local name = fitName[npc]
+	if name == nil then
+		local qName, low, high, title, quests
+		if quest.NpcBrief then
+			qName, low, high, _, title, quests = quest:NpcBrief(npc)
 		else
-			kept = { name = who.name, low = who.minLevel, high = who.maxLevel }
+			local who = quest:Npc(npc)
+			if who then
+				qName, low, high, title, quests = who.name, who.minLevel, who.maxLevel, who.title, who.quests
+			end
 		end
-		fit[npc], fits = kept, fits + 1
+		if not qName or title or quests or (high or 0) - (low or 0) > K.spread then
+			fitName[npc] = false
+			name = false
+		else
+			name = qName
+			fitName[npc] = name
+			fitLvl[npc] = (low or 0) * 256 + (high or 0)
+		end
+		fits = fits + 1
 	end
-	return kept
+	if not name then return nil end
+	local packed = fitLvl[npc]
+	local low = math.floor(packed / 256)
+	return name, low, packed - low * 256
 end
 if Shy.Memory and Shy.Memory.Cache then
 	Shy.Memory.Cache("farm: creatures that could be farms", function()
-		wipe(fit)
+		wipe(fitName)
+		wipe(fitLvl)
 		fits = 0
 	end, function() return fits end)
 end
 
--- Someone you could farm at your level, or nil.
+-- True when creature `npc` is eligible to farm at `level`.
 local function Farmer(quest, npc, level)
-	local who = Fit(quest, npc)
-	if not who or (who.low or 0) > level + K.above then return nil end
-	return who
+	local name, low = Fit(quest, npc)
+	return name ~= nil and (low or 0) <= level + K.above
 end
 
 -- A farm at one of its camps: kills an hour as fast as you fight or as its spawns stand again, whichever is slower.
@@ -210,18 +289,62 @@ function F.Camp(farm, camp)
 	if farm.chance then farm.items = farm.kills * farm.chance * share end
 end
 
+-- Cached Way.Place handles per camp (weak-keyed so camps GC with ShyQuest's cache) and completed travel times
+-- while standing near the same origin with unchanged terrain knowledge.
+local campPlace = setmetatable({}, { __mode = "k" })
+local tripCache = { by = {}, n = 0, known = -1, stale = -1 }
+
+local function ClearTrips()
+	if tripCache.n > 0 then
+		wipe(tripCache.by)
+		tripCache.n = 0
+	end
+	tripCache.continent, tripCache.north, tripCache.west = nil, nil, nil
+end
+
+local function SyncTripOrigin(facts)
+	local stale = W.StaleCount and W.StaleCount() or 0
+	if not facts or facts.continent == nil then
+		ClearTrips()
+		return false
+	end
+	if tripCache.known == known and tripCache.stale == stale and tripCache.continent == facts.continent
+		and tripCache.north ~= nil and ((tripCache.north - facts.north) ^ 2 + (tripCache.west - facts.west) ^ 2) <= 10000 then
+		return true
+	end
+	ClearTrips()
+	tripCache.known, tripCache.stale = known, stale
+	tripCache.continent, tripCache.north, tripCache.west = facts.continent, facts.north, facts.west
+	return true
+end
+
+if Shy.Memory and Shy.Memory.Cache then
+	Shy.Memory.Cache("farm: cached trips", ClearTrips, function() return tripCache.n end)
+end
+
 -- The way to a farm's thicker camps by every ride you know: the quickest of them, its time taken out of an hour.
-local function Trip(farm)
+-- `here` is fetched once per turn by the caller to avoid redundant Way.Here() allocations.
+local function Trip(farm, here)
 	local Way = Shy.Way
 	if Way.missing then return end
-	local here = Way.Here()
+	local cached = tripCache.by[farm.npc]
+	if cached then
+		farm.trip, farm.known, farm.going, farm.paused = cached.trip, true, nil, nil
+		F.Camp(farm, cached.camp or farm.camp)
+		return
+	end
+	if not here then here = Way.Here() end
 	if not here then return end
 	if not farm.places then
 		farm.places, farm.of = {}, {}
 		local least = farm.camps[1].supply * K.near
 		for _, camp in ipairs(farm.camps) do
 			if camp.supply >= least then
-				local place = Way.Place(camp.continent, camp.north, camp.west)
+				local place = campPlace[camp]
+				if not place then
+					place = Way.Place(camp.continent, camp.north, camp.west)
+					campPlace[camp] = place
+				end
 				farm.places[#farm.places + 1] = place
 				farm.of[place] = camp
 			end
@@ -232,8 +355,18 @@ local function Trip(farm)
 	local journey, going, paused = Way.Journey(here, farm.places)
 	farm.going, farm.paused = going, going == "working" and paused or nil
 	if journey then
+		local chosen = farm.of[journey.goal] or farm.camp
 		farm.trip, farm.known = journey.seconds, true
-		F.Camp(farm, farm.of[journey.goal] or farm.camp)
+		F.Camp(farm, chosen)
+		if going ~= "working" and tripCache.continent ~= nil then
+			local rec = tripCache.by[farm.npc]
+			if not rec then
+				rec = {}
+				tripCache.by[farm.npc] = rec
+				tripCache.n = tripCache.n + 1
+			end
+			rec.trip, rec.camp = journey.seconds, chosen
+		end
 	end
 end
 
@@ -296,47 +429,53 @@ local function Beaten(job, one)
 	return #near >= K.ask and not Order(one, near[K.ask])
 end
 
--- Candidates by their bound (what each could make at most), in a max-heap ordered by Order. The weighing pushes every
--- creature you could farm as its worth is known, then pops the best first and reads camps only for those: once one
--- can't make the list, none after it can, so the rest are never read. Records are pooled across weighings.
-local heap, pool = {}, {}
+-- Candidates by their bound (what each could make at most), in a flat parallel max-heap ordered by Order.
+-- Avoids allocating 1,500+ per-creature record tables on cold weighings.
+local heapNpc, heapNet, heapItems = {}, {}, {}
+local popped = {}
+
+local function HeapBetter(a, b)
+	local ia, ib = heapItems[a], heapItems[b]
+	if ia and ib and ia ~= ib then return ia > ib end
+	local na, nb = heapNet[a], heapNet[b]
+	if na ~= nb then return na > nb end
+	return heapNpc[a] < heapNpc[b]
+end
 
 local function Push(job, npc, net, items)
 	local n = job.n + 1
 	job.n = n
-	local rec = pool[n]
-	if not rec then
-		rec = {}
-		pool[n] = rec
-	end
-	rec.npc, rec.net, rec.items = npc, net, items
+	heapNpc[n], heapNet[n], heapItems[n] = npc, net, items
 	local i = n
-	heap[i] = rec
 	while i > 1 do
 		local up = math.floor(i / 2)
-		if not Order(heap[i], heap[up]) then break end
-		heap[i], heap[up] = heap[up], heap[i]
+		if not HeapBetter(i, up) then break end
+		heapNpc[i], heapNpc[up] = heapNpc[up], heapNpc[i]
+		heapNet[i], heapNet[up] = heapNet[up], heapNet[i]
+		heapItems[i], heapItems[up] = heapItems[up], heapItems[i]
 		i = up
 	end
 end
 
 local function Pop(job)
 	local n = job.n
-	local top = heap[1]
-	heap[1] = heap[n]
-	heap[n] = nil
+	popped.npc, popped.net, popped.items = heapNpc[1], heapNet[1], heapItems[1]
+	heapNpc[1], heapNet[1], heapItems[1] = heapNpc[n], heapNet[n], heapItems[n]
+	heapNpc[n], heapNet[n], heapItems[n] = nil, nil, nil
 	n = n - 1
 	job.n = n
 	local i = 1
 	while true do
 		local l, r, best = i * 2, i * 2 + 1, i
-		if l <= n and Order(heap[l], heap[best]) then best = l end
-		if r <= n and Order(heap[r], heap[best]) then best = r end
+		if l <= n and HeapBetter(l, best) then best = l end
+		if r <= n and HeapBetter(r, best) then best = r end
 		if best == i then break end
-		heap[i], heap[best] = heap[best], heap[i]
+		heapNpc[i], heapNpc[best] = heapNpc[best], heapNpc[i]
+		heapNet[i], heapNet[best] = heapNet[best], heapNet[i]
+		heapItems[i], heapItems[best] = heapItems[best], heapItems[i]
 		i = best
 	end
-	return top
+	return popped
 end
 
 -- What a creature could make at most, at your pace with its spawns never short: net, items; nil when it brings nothing.
@@ -348,55 +487,58 @@ local function Bound(job, npc)
 	return most * worth, chance and most * chance or nil
 end
 
--- One creature popped from the heap, weighed at its thickest camp on your continent into job.one (a table used again),
--- or nil: nowhere to stand or nothing to gain. The bound was checked against those kept before.
+-- Evaluates one creature popped from the heap at its thickest camp on the player's continent into `job.one`.
 local function Weighed(quest, npc, job)
-	local who = Fit(quest, npc)
-	local worth = who and W.Worth(npc)
+	local name, low, high = Fit(quest, npc)
+	local worth = name and W.Worth(npc)
 	if not worth or worth <= 0 then return nil end
 	local all = quest:CampsOf(npc)
 	if not all[1] then return nil end
 	local first
 	for _, camp in ipairs(all) do
 		local yards = quest.Yards and quest:Yards(camp.map, camp.x, camp.y)
-		if yards then
-			camp.yards = yards
-			first = first or camp
-		end
+		camp.yards = yards
+		if yards and not first then first = camp end
 	end
 	local one = job.one
-	one.npc, one.who, one.worth, one.pace, one.chance = npc, who, worth, job.pace, job.droppers and job.droppers[npc]
-	one.respawn, one.away, one.trip, one.items = W.Creature(npc).respawn, first == nil, nil, nil
+	one.npc, one.name, one.low, one.high, one.all = npc, name, low, high, all
+	one.worth, one.pace, one.chance = worth, job.pace, job.droppers and job.droppers[npc]
+	one.respawn, one.away, one.trip, one.items = W.Respawn(npc), first == nil, nil, nil
 	F.Camp(one, first or all[1])
 	return one
 end
 
--- A weighed creature kept: a farm of its own.
-local function Make(quest, one)
-	local who = one.who
-	local camps, away = Home(quest, quest:CampsOf(one.npc))
-	local farm = { npc = one.npc, name = who.name, low = who.low, high = who.high, worth = one.worth,
-		respawn = one.respawn, camps = camps, away = away, pace = one.pace, chance = one.chance }
+-- Copies a kept candidate into a farm record, reusing an evicted candidate table when available.
+local function Make(one, reuse)
+	local campBuf = reuse and not reuse.away and reuse.camps or nil
+	local camps, away = Home(one.all, campBuf)
+	local farm = reuse or {}
+	farm.npc, farm.name, farm.low, farm.high, farm.worth = one.npc, one.name, one.low, one.high, one.worth
+	farm.respawn, farm.camps, farm.away, farm.pace, farm.chance = one.respawn, camps, away, one.pace, one.chance
+	farm.trip, farm.items, farm.known, farm.going, farm.paused, farm.cut, farm.places, farm.of = nil, nil, nil, nil, nil, nil, nil, nil
 	F.Camp(farm, camps[1])
 	return farm
 end
 
-local function Keep(quest, job, one)
+local function Keep(job, one)
 	if one.away and #job.near >= K.ask then return end
 	local best = one.away and job.away or job.near
 	local at = #best + 1
 	while at > 1 and Order(one, best[at - 1]) do at = at - 1 end
 	if at > K.ask then return end
-	table.insert(best, at, Make(quest, one))
-	best[K.ask + 1] = nil
+	local evicted = best[K.ask]
+	if evicted then best[K.ask] = nil end
+	table.insert(best, at, Make(one, evicted))
 end
+local jobScratch = { away = {}, one = {}, known = {} }
 local function Cut(job)
 	local farms = job.near
 	for _, farm in ipairs(job.away) do
 		if #farms >= K.ask then break end
 		farms[#farms + 1] = farm
 	end
-	job.known = {}
+	wipe(jobScratch.known)
+	job.known = jobScratch.known
 	return farms
 end
 
@@ -438,11 +580,13 @@ end
 -- read for, only once new ways came to light. Said once every way is in; at rest while only the ground is awaited.
 local function Settle()
 	local farms = settling.farms
+	local Way = Shy.Way
+	local here = (Way and not Way.missing) and Way.Here() or nil
 	while settling.at <= #farms do
 		local farm = farms[settling.at]
 		if farm.going == "working" and (farm.paused or settling.due) then
 			if Over() then return end
-			Trip(farm)
+			Trip(farm, here)
 		end
 		settling.at = settling.at + 1
 	end
@@ -493,6 +637,7 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 		end
 		-- Then the best bounds first, camps read only for those. A worth that moved since the bounds were taken is
 		-- bounded again as it is popped, and the order no longer proves the rest beaten: they are each looked at.
+		if job.n > 0 and Over() then return end
 		while job.n > 0 do
 			local top = Pop(job)
 			local npc, fresh = top.npc, W.Stamp() == job.stamp
@@ -506,7 +651,7 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 					if fresh then job.n = 0 end
 				else
 					local one = Weighed(quest, npc, job)
-					if one then Keep(quest, job, one) end
+					if one then Keep(job, one) end
 				end
 			end
 			if Over() then return end
@@ -515,13 +660,18 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 		return
 	end
 	local ways = job.ways
+	SyncTripOrigin(job.facts)
+	local Way = Shy.Way
+	local here
 	while job.w <= #ways do
+		if Over() then return end
 		local farm = ways[job.w]
 		job.w = job.w + 1
 		if Outdone(job, farm) then
 			farm.cut = true
 		else
-			Trip(farm)
+			if not tripCache.by[farm.npc] and not here and Way and not Way.missing then here = Way.Here() end
+			Trip(farm, here)
 			if farm.known and farm.going ~= "working" then Known(job, farm) end
 		end
 		if Over() then return end
@@ -529,6 +679,7 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 	local facts = job.facts
 	job = nil
 	Finish(ways, facts)
+	if Over() then return end
 	Settle()
 end))
 
@@ -581,8 +732,10 @@ function F.Rank(want, level)
 		end
 		table.sort(pick)
 	end
-	job = { i = 1, n = 0, stamp = W.Stamp(), keys = pick, level = level, pace = pace, near = {}, away = {}, one = {},
-		droppers = droppers, facts = facts }
+	wipe(jobScratch.away)
+	wipe(jobScratch.one)
+	job = { i = 1, n = 0, stamp = W.Stamp(), keys = pick, level = level, pace = pace, near = {}, away = jobScratch.away,
+		one = jobScratch.one, droppers = droppers, facts = facts }
 	state = "working"
 	driver:Show()
 	ns.Changed("farms")
@@ -599,12 +752,12 @@ end
 -- (A level gained: the farms you could farm are others, every answer kept is old. New ways: the trips worked out.)
 Shy:On("SHY_TERRAIN", function()
 	known = known + 1
+	ClearTrips()
 	F.Terrain()
 end)
--- (The auction house saw a price: what holds that thing is reckoned again if its value moved. A whole scan: each
--- value looked at again the same way.)
+-- (The auction house saw a price or scan: queued lazily in O(1) so AH bursts never stall the frame.)
 Shy:On("SHY_AUCTION", function(why, item)
-	if why == "price" and item then W.Priced(item) elseif why == "scan" or why == "price" then W.Recheck() end
+	if why == "price" and item then W.Defer(item) elseif why == "scan" or why == "price" then W.Defer() end
 end)
 -- (ShyQuest back: a weighing that couldn't start is done now.)
 Shy:On("SHY_JOINED", function()
@@ -615,5 +768,6 @@ events:RegisterEvent("PLAYER_LEVEL_UP")
 events:SetScript("OnEvent", Shy.Clocked("farm: a level gained", function(_, _, level)
 	wipe(weighed)
 	wipe(asOf)
+	ClearTrips()
 	if state == "done" then F.Rank(item, level) end
 end))

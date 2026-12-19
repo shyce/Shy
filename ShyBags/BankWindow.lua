@@ -33,21 +33,45 @@ local JOB = { tall = 17, gap = 3, pad = 5, pin = 14, seat = 12, between = 2 }   
 local box, win
 local P = {}
 local jobs = {}        -- from T:RegisterBankJob, in order
-local wanted = false   -- opened from the bags window (away from a banker)
+local wanted = false   -- opened from the bags window (away from a banker), kept while they're closed
 local building = false
+local NONE = {}
+local WARM_SLOTS, WARM_MS = 8, 2   -- live bank buttons created per turn on first open, so frames stay smooth
+local warmDue, syncSlots = false, false
+local WarmBank
+WarmBank = Shy.Clocked("bags: bank slots ahead", function()
+	warmDue = false
+	if not (win and P.live and Bank.IsLive()) or InCombatLockdown() then return end
+	local done, made = P.live:Ahead(Bank.Tabs(), WARM_SLOTS, debugprofilestop() + WARM_MS)
+	if done and (made or 0) == 0 then
+		BankWindow.Refresh()
+	else
+		warmDue = true
+		C_Timer.After(0, WarmBank)
+	end
+end)
 
 local function Coins(copper)
 	return UI.Money(copper, false, 11)
 end
 
--- The bank's lists of remembered slots, tab by tab.
+-- The bank's lists of remembered slots, tab by tab (reused scratch key table).
+local listKeys = {}
 local function Lists(c)
-	local keys, lists = {}, {}
-	for key in pairs(c.bank or {}) do
-		if type(key) == "number" then keys[#keys + 1] = key end
+	local bank = c.bank
+	if not bank then return NONE end
+	local n = 0
+	for key in pairs(bank) do
+		if type(key) == "number" then
+			n = n + 1
+			listKeys[n] = key
+		end
 	end
-	table.sort(keys)
-	for index, key in ipairs(keys) do lists[index] = c.bank[key] end
+	for i = n + 1, #listKeys do listKeys[i] = nil end
+	if n == 0 then return NONE end
+	table.sort(listKeys)
+	local lists = {}
+	for index = 1, n do lists[index] = bank[listKeys[index]] end
 	return lists
 end
 
@@ -105,6 +129,9 @@ local function Socket(index)
 	e.mark = e.button:CreateTexture(nil, "OVERLAY")
 	e.mark:SetSize(12, 12)
 	e.mark:SetPoint("CENTER")
+	UI.Mipped(e.mark, Skin.GLYPH.lock)
+	UI.Tint(e.mark, SC.idle)
+	e.mark:SetAlpha(0.6)
 	local button = e.button
 	-- Picks up, puts in or swaps the bag. Out of combat only.
 	button:RegisterForDrag("LeftButton")
@@ -175,20 +202,17 @@ local function PaintSocket(e, socket)
 	e.light:SetShown(ns.Empty.Bag() == e.bag)   -- lit while it's being emptied
 	-- Locked until the one before it is bought.
 	e.mark:SetShown(not socket.bought)
-	UI.Mipped(e.mark, Skin.GLYPH.lock)
-	UI.Tint(e.mark, SC.idle)
-	e.mark:SetAlpha(0.6)
 	e.button:SetAlpha(socket.bought and 1 or 0.7)
 end
 
 -- The game's purchase button. It opens its own prompt with the price.
-local function PaintBuy(at)
+local function PaintBuy(bx, by)
 	local cost, can = Bank.Next()
 	local b = P.buy
-	b.button:SetShown(at ~= nil and cost ~= nil)
-	if not (at and cost) then return end
+	b.button:SetShown(bx ~= nil and cost ~= nil)
+	if not (bx and cost) then return end
 	b.button:ClearAllPoints()
-	b.button:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", at[1], -at[2])
+	b.button:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", bx, -by)
 	b.button:SetEnabled(can == true)
 	UI.Tint(b.mark, can and GOLD or C.dim)
 	b.mark:SetAlpha(can and 1 or 0.6)
@@ -208,12 +232,12 @@ end
 -- Lays out the column at x: the bag slots bought, the one to buy, then the locked ones. Returns its height (0: none).
 local function Sockets(x)
 	local list = Bank.Sockets()
-	local buyAt
+	local buyX, buyY
 	local y = TOP
 	for index, socket in ipairs(list) do
 		local e = Socket(index)
-		local next = not socket.bought and not buyAt
-		if next then buyAt = { x, y } end
+		local next = not socket.bought and not buyX
+		if next then buyX, buyY = x, y end
 		e.button:SetShown(not next)
 		if not next then
 			PaintSocket(e, socket)
@@ -223,7 +247,7 @@ local function Sockets(x)
 		y = y + SIZE + GAP
 	end
 	for index = #list + 1, #P.sockets do P.sockets[index].button:Hide() end
-	PaintBuy(buyAt)
+	PaintBuy(buyX, buyY)
 	P.rule:SetShown(#list > 0)
 	if #list == 0 then return 0 end
 	P.rule:ClearAllPoints()
@@ -249,7 +273,11 @@ local function Foot(width, tall, free, right)
 	P.foot:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", EDGE, -(TOP + tall))
 	P.foot:SetSize(width, FOOT)
 	P.free:SetText(Window.Room(free))
-	UI.Ink(P.free, free == 0 and C.bad or C.text)
+	local tone = free == 0 and C.bad or C.text
+	if P.freeTone ~= tone then
+		P.freeTone = tone
+		UI.Ink(P.free, tone)
+	end
 	P.right:SetText(right or "")
 end
 
@@ -288,7 +316,7 @@ end
 -- Returns the height they take under the footer (0: none).
 local function Work(live, width, top)
 	local shown, x, line = 0, 0, 0
-	for _, job in ipairs(live and jobs or {}) do
+	for _, job in ipairs(live and jobs or NONE) do
 		local ok, words, says = pcall(job.look)
 		if not ok then
 			geterrorhandler()(words)
@@ -355,13 +383,33 @@ local function Lay()
 	end
 
 	local live = mode == "live"
+	local tabs = live and Bank.Tabs() or nil
+	if live and not P.live:IsVisible() and not syncSlots and not InCombatLockdown() then
+		if warmDue or not P.live:IsWarm(tabs) then
+			if not warmDue then
+				warmDue = true
+				C_Timer.After(0, WarmBank)
+			end
+			live = false
+		end
+	end
 	local grid = live and P.live or P.mem
-	P.live:SetShown(live)
-	P.mem:SetShown(not live)
+	local prevTest = grid.test
 	grid.prefer = Prefer()
 	grid.apart = T.db.apart == true   -- special bags' slots separate or mixed in, as in your bags
-	if live then grid:SetBags(Bank.Tabs()) else grid:SetLists(Lists(c), guid, "bank") end
-	grid:Filter(ns.Views.test)
+	grid.test = ns.Views.test
+	if live then
+		local wasShown = P.live:IsVisible()
+		grid:SetBags(tabs)
+		P.live:SetShown(true)
+		P.mem:SetShown(false)
+		if wasShown and prevTest ~= ns.Views.test then grid:Filter(ns.Views.test) end
+	else
+		P.live:SetShown(false)
+		P.mem:SetShown(true)
+		grid:SetLists(Lists(c), guid, "bank")
+		if prevTest ~= ns.Views.test then grid:Filter(ns.Views.test) end
+	end
 	local columns, rows = grid:Shape()
 	if columns == 0 then columns, rows = 4, 4 end
 	local gridH = rows * STEP + grid.gap   -- plus the height of the names over the separate runs
@@ -597,12 +645,23 @@ local function Made()
 		geterrorhandler()(err)
 		return
 	end
+	-- The remembered bank goes with your bags and comes back with them. Only its × puts it away.
+	-- When bags open, Window.Refresh already refreshes the bank window; only refresh directly on close.
 	Takeover.OnChange(function(visible)
-		if not visible then wanted = false end
-		BankWindow.Refresh()
+		if not visible then BankWindow.Refresh() end
 	end)
-	Bank.OnChange(BankWindow.Refresh)
-	Bank.OnSlots(BankWindow.Refresh)
+	Bank.OnChange(function(isLive, justOpened)
+		if not (isLive and justOpened) then BankWindow.Refresh() end
+	end)
+	Bank.OnSlots(function(tabsChanged)
+		if tabsChanged then
+			syncSlots = true
+			BankWindow.Refresh()
+			syncSlots = false
+		else
+			BankWindow.Refresh()
+		end
+	end)
 	ns.Empty.OnChange(BankWindow.Refresh)
 	-- The marks changed, so the jobs' work may have too.
 	ns.Marks.OnRefresh(function()

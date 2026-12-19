@@ -63,48 +63,64 @@ local function Hangs(box, mbox)
 	return false
 end
 
--- What stands on the screen now, as rects.
-local function Taken(meter)
-	local out = {}
-	local mbox = HUD.Adopted(meter)
-	local function Add(frame)
-		if frame == meter or not Visible(frame) then return end
-		local l, b, r, t = Edges(frame)
-		if l then out[#out + 1] = { l, b, r, t } end
+-- Collect occupied screen rectangles into a reused pool to avoid per-call allocations.
+local taken = { list = {}, pool = {}, n = 0, meter = nil, mbox = nil }
+local function TakenAdd(l, b, r, t)
+	if not l then return end
+	local n = taken.n + 1
+	taken.n = n
+	local slot = taken.pool[n]
+	if not slot then
+		slot = {}
+		taken.pool[n] = slot
 	end
-	for _, name in ipairs(GAME) do Add(rawget(_G, name)) end
-	HUD.Each(function(box)
-		if not box.foreign and not box.window and Visible(box) and not (mbox and Hangs(box, mbox)) then
-			local l, b, r, t = Rect(HUD.Face(box))
-			if l then out[#out + 1] = { l, b, r, t } end
-		end
-	end)
-	-- The gamepad's bars and what hangs from them, shown yet or not.
+	slot[1], slot[2], slot[3], slot[4] = l, b, r, t
+	taken.list[n] = slot
+end
+local function TakenFrame(frame)
+	if frame == taken.meter or not Visible(frame) then return end
+	TakenAdd(Edges(frame))
+end
+local function TakenBox(box)
+	if not box.foreign and not box.window and Visible(box) and not (taken.mbox and Hangs(box, taken.mbox)) then
+		TakenAdd(Rect(HUD.Face(box)))
+	end
+end
+local function Taken(meter)
+	taken.n, taken.meter, taken.mbox = 0, meter, HUD.Adopted(meter)
+	for _, name in ipairs(GAME) do TakenFrame(rawget(_G, name)) end
+	HUD.Each(TakenBox)
 	local pad = ns.Layout.PadBlock()
 	if pad then
 		local half = UIParent:GetWidth() / 2
-		out[#out + 1] = { pad[1] + half, pad[2], pad[3] + half, pad[4] }
+		TakenAdd(pad[1] + half, pad[2], pad[3] + half, pad[4])
 	end
-	return out
+	for i = #taken.list, taken.n + 1, -1 do taken.list[i] = nil end
+	taken.meter, taken.mbox = nil, nil
+	return taken.list
 end
 
 -- The first rect in `taken` that `l, b, r, t` comes within a seam of, or nil.
-local function Hit(taken, l, b, r, t)
+local function Hit(rects, l, b, r, t)
 	local seam = ns.Console.SEAM
-	for _, o in ipairs(taken) do
+	for i = 1, taken.n do
+		local o = rects[i]
 		if l < o[3] + seam and o[1] < r + seam and b < o[4] + seam and o[2] < t + seam then return o end
 	end
 end
 
 -- Moved or changed in Edit Mode, in the layout in use: Edit Mode's to place.
+local METER_SYS, CHAT_SYS
 local function Yours()
-	return ns.Layout.AsShipped({ { Enum.EditModeSystem.DamageMeter } }) == false
+	if not METER_SYS then METER_SYS = { { Enum.EditModeSystem.DamageMeter } } end
+	return ns.Layout.AsShipped(METER_SYS) == false
 end
 
 -- How far in from the screen's corner chat stands: where it is, or where the game puts it once you moved it.
 local function Inset(l, b)
+	if not CHAT_SYS then CHAT_SYS = { { Enum.EditModeSystem.ChatFrame } } end
 	local chat = HUD.Adopted(ChatFrame1)
-	local moved = (chat ~= nil and ns.Placed(chat)) or ns.Layout.AsShipped({ { Enum.EditModeSystem.ChatFrame } }) == false
+	local moved = (chat ~= nil and ns.Placed(chat)) or ns.Layout.AsShipped(CHAT_SYS) == false
 	if not moved then return l, b end
 	local a = ns.Layout.ShippedAnchor(Enum.EditModeSystem.ChatFrame)
 	if a and a.point == "BOTTOMLEFT" and a.relativePoint == "BOTTOMLEFT" and type(a.offsetX) == "number" and type(a.offsetY) == "number" then
@@ -183,38 +199,53 @@ function M.Apply()
 	-- (The home is in UIParent's units; the size in the frame's own.)
 	local s = meter:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	if not l or issecretvalue(s) or s <= 0 then return Away(box) end
-	local came = not homed
-	homed = true
-	HUD.Sized(meter)
-	HUD.SetHome(box, { "BOTTOMLEFT", "BOTTOMLEFT", l, b }, nil, { (r - l) / s, (t - b) / s })
-	Told(l, b, r - l, t - b)
-	if came then Shy:Fire("SHY_METER_HOMED", true) end
+	local w, h = (r - l) / s, (t - b) / s
+	local was, wasSize = box.given, box.givenSize
+	local same = homed and was and was[1] == "BOTTOMLEFT" and was[2] == "BOTTOMLEFT"
+		and math.abs(was[3] - l) < 0.05 and math.abs(was[4] - b) < 0.05
+		and wasSize and math.abs(wasSize[1] - w) < 0.05 and math.abs(wasSize[2] - h) < 0.05
+	if not same then
+		local came = not homed
+		homed = true
+		HUD.Sized(meter)
+		HUD.SetHome(box, { "BOTTOMLEFT", "BOTTOMLEFT", l, b }, nil, { w, h })
+		Told(l, b, r - l, t - b)
+		if came then Shy:Fire("SHY_METER_HOMED", true) end
+	end
 end
 
 local soon = false
 local function Soon()
 	soon = false
-	-- (A piece in your hand: placed once you let go of it.)
+	if not homed and (ns.Left() or ns.Layout.IsActive() or not Ours()) then return end
 	local A = ns.Arrange
 	if A and A.AfterDrop and A.AfterDrop(M.Apply) then return end
 	M.Apply()
 end
 function M.Soon()
 	if soon then return end
+	if not homed and (ns.Left() or ns.Layout.IsActive() or not Ours()) then return end
 	soon = true
 	C_Timer.After(0, Soon)
+end
+
+local function PieceChanged(box)
+	if box and box.window then return end
+	M.Soon()
 end
 
 -- Chat or a piece moved or sized, another layout in use, the screen's size, the wings, gamepad mode turned, one of its
 -- pieces shown or its layout's homes given: placed again. And once the screen has settled after you come in.
 M.SETTLE = 2   -- seconds
 function M.Start()
-	-- (Setup starting: whether you had the meter on before it.)
 	if ns.char.meterHad == nil and not Shy.Setup.Done() then
 		ns.char.meterHad = C_CVar.GetCVarBool("damageMeterEnabled") == true
 	end
-	for _, event in ipairs({ "SHY_HUD_MOVED", "SHY_HUD_RESIZED", "SHY_SCREEN", "SHY_WINGS", "SHY_PAD_SCREEN", "SHY_PAD_SHOWN",
-		"SHY_PAD_HOMES" }) do Shy:On(event, M.Soon) end
+	Shy:On("SHY_HUD_MOVED", PieceChanged)
+	Shy:On("SHY_HUD_RESIZED", PieceChanged)
+	for _, event in ipairs({ "SHY_SCREEN", "SHY_WINGS", "SHY_PAD_SCREEN", "SHY_PAD_SHOWN", "SHY_PAD_HOMES" }) do
+		Shy:On(event, M.Soon)
+	end
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")

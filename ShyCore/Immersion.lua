@@ -332,7 +332,7 @@ local alpha, faded = 1, false
 local last, since, cx, cy = 0, 0, nil, nil   -- last: when something last wanted the HUD up
 local active = 0                              -- when you were last heard from: last, or the character moving
 local casting, broken = false, false
-local calm = { on = false, held = 0, EVERY = 0.1 }   -- nothing to do but wait for stillness (Update): looked at EVERY seconds
+local calm = { on = false, planned = false, at = 0, EVERY = 0.5 }   -- nothing to do but wait for stillness (Update): looked at EVERY seconds
 local holds, quiets, stills = {}, {}, {}
 
 local function Set(a)
@@ -377,6 +377,9 @@ local function Windows()
 	end
 	for _, name in ipairs(WINDOWS) do
 		if Visible(_G[name]) then return true end
+	end
+	for _, frame in ipairs(UI.EscFrames) do
+		if Visible(frame) then return true end
 	end
 	return Shy.HUD.AnyWindow() or StaticPopup_IsAnyDialogShown() or IsAnyBagOpen()
 end
@@ -573,6 +576,7 @@ local function Lifts()
 	end
 	for _, name in ipairs(BAGS) do Lift(_G[name]) end
 	for _, name in ipairs(UISpecialFrames) do Lift(_G[name]) end
+	for _, frame in ipairs(UI.EscFrames) do Lift(frame) end
 	-- The game's questions (dropping an item, abandoning a quest) are answered over the dialog, so they stay seen.
 	StaticPopup_ForEachShownDialog(Lift)
 	Shy.HUD.Each(function(box)
@@ -887,6 +891,7 @@ local function Want()
 end
 
 local function Update(self, dt)
+	local wasCalm = calm.on
 	local now = GetTime()
 	-- (The family's one look at the cursor this frame: faded, this runs every frame.)
 	local x, y = Shy.Hover.Cursor()
@@ -924,10 +929,11 @@ local function Update(self, dt)
 	if not quiet and next(quiets) and InCombatLockdown() then Release() end
 	local want = Want()
 	local soft = next(quiets) ~= nil and not InCombatLockdown()
+	local fadeDt = wasCalm and 0 or dt
 	if want > alpha then
-		Set(min(want, alpha + dt / (soft and SOFT_IN or BACK)))
+		Set(min(want, alpha + fadeDt / (soft and SOFT_IN or BACK)))
 	elseif want < alpha then
-		Set(max(want, alpha - dt / (soft and SOFT_OUT or OUT)))
+		Set(max(want, alpha - fadeDt / (soft and SOFT_OUT or OUT)))
 	end
 	Pieces(dt, quiet)
 	if next(kept) then
@@ -950,14 +956,41 @@ calm.Frame = Shy.Clocked("immersion: frame", function(self, dt)
 	self:Hide()
 	geterrorhandler()(err)
 end)
-driver:SetScript("OnUpdate", function(self, dt)
-	if calm.on then
-		calm.held = calm.held + dt
-		if calm.held < calm.EVERY then return end
-		dt, calm.held = calm.held, 0
+function calm.Next(now)
+	local left = IDLE - (now - last)
+	return (left > 0 and left < calm.EVERY) and max(0.05, left) or calm.EVERY
+end
+function calm.Beat()
+	calm.planned = false
+	if not calm.on or not driver:IsShown() then return end
+	local now = GetTime()
+	local dt = now - calm.at
+	calm.at = now
+	calm.Frame(driver, dt)
+	if calm.on and driver:IsShown() then
+		calm.planned = true
+		C_Timer.After(calm.Next(now), calm.Beat)
+	elseif driver:IsShown() then
+		driver:SetScript("OnUpdate", calm.OnUpdate)
 	end
+end
+function calm.OnUpdate(self, dt)
 	calm.Frame(self, dt)
-end)
+	if calm.on and self:IsShown() then
+		self:SetScript("OnUpdate", nil)
+		local now = GetTime()
+		calm.at = now
+		if not calm.planned then
+			calm.planned = true
+			C_Timer.After(calm.Next(now), calm.Beat)
+		end
+	end
+end
+function calm.Fast()
+	calm.on = false
+	driver:SetScript("OnUpdate", calm.OnUpdate)
+end
+driver:SetScript("OnUpdate", calm.OnUpdate)
 
 local function Poke()
 	last = GetTime()
@@ -1008,7 +1041,7 @@ end)
 
 -- Starts or stops the driver and its events after any change.
 local function Wake()
-	calm.on = false   -- (looked at on the next frame, whatever it waited for)
+	calm.Fast()   -- (looked at on the next frame, whatever it waited for)
 	if Active() then
 		if not listen.on then
 			listen.on = true
@@ -1138,7 +1171,7 @@ Shy.Command("away", nil, function()
 	local now = GetTime()
 	last = now - IDLE - AWAY
 	active = last
-	calm.on = false
+	calm.Fast()
 	driver:Show()
 	core:Print("away: keep the mouse still. Clear your target and close your windows.")
 end)
@@ -1382,6 +1415,7 @@ function I.Section(parent, width, plan, at, part)
 		local each = (width - (per - 1) * GAP) / per
 		local tiles = {}
 		for i, entry in ipairs(list) do
+			if i > 1 and Shy.HubTurn then Shy.HubTurn() end
 			local tile = S.Tile(f, each, nil, entry.name, function()
 				choose(entry.value)
 				f:Refresh()
@@ -1482,6 +1516,7 @@ function I.Section(parent, width, plan, at, part)
 			end)
 			f.voice:SetPoint("TOPLEFT", 0, -y)
 			if both then
+				if Shy.HubTurn then Shy.HubTurn() end
 				f.greeting = S.Row(f, wide, GREETING, function() return get.greetings() and true or false end, function(v)
 					set.greetings(v)
 					f:Refresh()
@@ -1523,6 +1558,7 @@ function I.Section(parent, width, plan, at, part)
 			local after = i + 1 < #items and 6 or 0   -- (none under the last line)
 			Piece(ROW + after, function(y)
 				for k = i, math.min(i + 1, #items) do
+					if k > i and Shy.HubTurn then Shy.HubTurn() end
 					local entry = items[k]
 					local row = S.Row(f, half, entry.item, function() return entry.get() and true or false end, function(v)
 						entry.set(v)
@@ -1705,9 +1741,11 @@ end
 local function Part(part, text, order, Say)
 	Shy.HubSection("play", function(page, top)
 		local head, holder = Shy.HubFold(page, top, text, { open = true })
+		if Shy.HubTurn then Shy.HubTurn() end
 		local section = I.Section(holder, page.width, nil,
 			{ page = page, gap = (top == page.origin and 2 or 18) + head:GetHeight() + UI.FOLD_HEAD.under }, part)
 		head:Hold(section)
+		if Shy.HubTurn then Shy.HubTurn() end
 		head:Lay(head.open, Say(), 0)
 		return holder, function()
 			local voice, greetings = I.ReadAloud(), I.Greetings()

@@ -142,12 +142,24 @@ local drag, vx, vy = nil, 0, 0
 local touched = 0              -- when the player last moved the view
 local astray = false           -- the player moved the view: it stays where they left it until they walk out of sight or ask for themselves
 local stood                    -- { map, x, y }: where you stood when the view was moved by hand (how far you have walked since)
--- (The tables behind stood and anchor, kept: a zoom notch or a drag makes none.)
-local HELD = { stood = {}, anchor = {} }
+-- (The tables behind stood, anchor, drag, right and vectors, kept: a zoom notch or a drag makes none.)
+local HELD = { stood = {}, anchor = {}, drag = {}, right = {}, vec = nil, frameMap = nil, frameX = nil, frameY = nil }
 function HELD.Stood(on, x, y)
 	local t = HELD.stood
 	t.map, t.x, t.y = on, x, y
 	return t
+end
+function HELD.Vec(x, y)
+	local v = HELD.vec
+	if not v then
+		v = CreateVector2D(x, y)
+		HELD.vec = v
+	elseif v.SetXY then
+		v:SetXY(x, y)
+	else
+		v.x, v.y = x, y
+	end
+	return v
 end
 local chasing = false          -- `want` is where you are: the view is following you
 local lastClick = 0
@@ -184,15 +196,28 @@ local wake = {
 	moved = nil,               -- when you last moved with it running
 	stirred = nil,             -- when the view last moved, eased or came in
 	over = false,              -- the mouse was over it at its last move
+	wasMoving = false,         -- whether you were moving on the last frame
 }
+-- Clear per-layer Tick deadlines (`fresh` on open also drops elapsed-time tracking).
+function wake.Reset(fresh)
+	for i = 1, #ticking do
+		local layer = ticking[i]
+		layer.tickAt = nil
+		if fresh then layer.lastTick, layer.skipped = nil, nil end
+	end
+end
+function wake.Driver(seconds)
+	if wake.driver then wake.driver:Wake(seconds) end
+end
 -- Something the view reads changed: it runs from the next frame (for at least `seconds`).
 function View.Wake(seconds)
-	if wake.driver then wake.driver:Wake(seconds) end
+	wake.Reset()
+	wake.Driver(seconds)
 end
 function wake.Run()
 	if wake.at and GetTime() >= wake.at - 0.005 then
 		wake.at = nil
-		View.Wake()
+		wake.Driver()
 	end
 end
 -- A look asked for `seconds` on: the earliest asked stands.
@@ -204,9 +229,19 @@ function wake.In(seconds)
 	C_Timer.After(seconds, wake.Run)
 end
 
+-- (A size is a change of zoom to the layers.)
+local HANDLER = { map = "Map", scale = "Scale", size = "Scale", pan = "Pan", open = "Open", close = "Close", use = "Use" }
+local byWhy = { map = {}, scale = {}, size = {}, pan = {}, open = {}, close = {}, use = {} }
+
 function ns.Layer(def)
 	layers[#layers + 1] = def
 	if def.Tick then ticking[#ticking + 1] = def end
+	for why, field in pairs(HANDLER) do
+		if def[field] then
+			local list = byWhy[why]
+			list[#list + 1] = def
+		end
+	end
 	return def
 end
 
@@ -229,18 +264,17 @@ end
 
 local OTHERS = { id = "other addons" }   -- the watchers, timed as one
 
--- A layer's clock for what it was told, without making its name again each time.
-local layerClocks = setmetatable({}, { __mode = "k" })
+-- A layer's clock for what it was told, cached directly on the layer.
 local function LayerClock(layer, why)
-	local byWhy = layerClocks[layer]
-	if not byWhy then
-		byWhy = {}
-		layerClocks[layer] = byWhy
+	local byWhyClock = layer._clocks
+	if not byWhyClock then
+		byWhyClock = {}
+		layer._clocks = byWhyClock
 	end
-	local clock = byWhy[why]
+	local clock = byWhyClock[why]
 	if not clock then
 		clock = Shy.Clock((layer.id or "?") .. " " .. why)
-		byWhy[why] = clock
+		byWhyClock[why] = clock
 	end
 	return clock
 end
@@ -271,10 +305,8 @@ local LOAD = {
 	SAME = 1e-6,            -- zooms this near are the same (a share)
 	s = nil,                -- the zoom every layer was last stood at
 	coming = false,         -- layers still to come in after a change of map, the opening over
+	state = {},             -- reused table for `loading`
 }
-
--- (A size is a change of zoom to the layers.)
-local HANDLER = { map = "Map", scale = "Scale", size = "Scale", pan = "Pan", open = "Open", close = "Close", use = "Use" }
 
 -- A layer told; what its handler answered.
 local function TellLayer(layer, why)
@@ -342,8 +374,8 @@ end
 
 local function TellWatchers(why)
 	local from = debugprofilestop()
-	for _, fn in ipairs(watchers) do
-		local ok, err = pcall(fn, why)
+	for i = 1, #watchers do
+		local ok, err = pcall(watchers[i], why)
 		if not ok then geterrorhandler()(err) end
 	end
 	if #watchers > 0 then LayerClock(OTHERS, why):Lap(debugprofilestop() - from) end
@@ -358,28 +390,48 @@ local function Clear(layer)
 end
 
 local function Tell(why)
-	-- (What a layer is told may set it easing: its Tick has a frame.)
-	View.Wake()
+	-- (What a layer is told may set it easing: its Tick has a frame. A pan wakes the driver without
+	-- clearing another layer's timed delay.)
+	if why == "pan" then wake.Driver() else View.Wake() end
 	if why == "map" then
 		-- What it takes to see the map has the new one at once, and the layers marked `later` while the frame's
-		-- share lasts. The rest are cleared now and come in over the next frames (Serve): told of the opening
-		-- then if it is still under way and they weren't yet, else only laid.
+		-- share lasts (stepping multi-part layers under the same budget). The rest are cleared now and come in
+		-- over the next frames (Serve).
 		local from
-		for _, layer in ipairs(layers) do
+		for i = 1, #layers do
+			local layer = layers[i]
 			local unopened = layer.wait ~= nil and layer.wait ~= "again"
-			if layer.later and open then from = from or debugprofilestop() end
-			if not (layer.later and open) or debugprofilestop() - from < LOAD.BUDGET then
+			if not (layer.later and open) then
 				layer.wait = nil
 				LayNow(layer)
 				if unopened then TellLayer(layer, "open") end
 			else
-				Clear(layer)
-				layer.wait = unopened and "map" or "again"
-				LOAD.coming = true
+				from = from or debugprofilestop()
+				if debugprofilestop() - from < LOAD.BUDGET then
+					if Begin(layer) then
+						while layer.more and debugprofilestop() - from < LOAD.BUDGET do
+							layer.more = Part(layer, layer.more)
+						end
+					end
+					if layer.more then
+						layer.wait = unopened and "map" or "again"
+						LOAD.coming = true
+					else
+						layer.wait = nil
+						if unopened then TellLayer(layer, "open") end
+					end
+				else
+					Clear(layer)
+					layer.wait = unopened and "map" or "again"
+					LOAD.coming = true
+				end
 			end
 		end
 	else
-		for _, layer in ipairs(layers) do TellLayer(layer, why) end
+		local list = byWhy[why]
+		if list then
+			for i = 1, #list do TellLayer(list[i], why) end
+		end
 	end
 	if why == "map" or why == "scale" or why == "size" then LOAD.s = s end
 	-- (What watches the view is told of the opening once, last: it then lays everything as it is.)
@@ -450,7 +502,12 @@ local function Follows() return T.db.follow == true or laid.on end
 -- give back as the port goes home). A protected frame is left alone in a fight.
 local hushed = setmetatable({}, { __mode = "k" })   -- frame -> { click, motion, wheel } it had
 
-local function Hush(frame, fight)
+local Hush
+local function HushAll(fight, ...)
+	for i = 1, select("#", ...) do Hush(select(i, ...), fight) end
+end
+
+Hush = function(frame, fight)
 	local skip = false
 	if fight then
 		local protected = frame:IsProtected()
@@ -466,7 +523,7 @@ local function Hush(frame, fight)
 		end
 	end
 	if frame:GetNumChildren() > 0 then
-		for _, child in ipairs({ frame:GetChildren() }) do Hush(child, fight) end
+		HushAll(fight, frame:GetChildren())
 	end
 end
 
@@ -556,11 +613,24 @@ end
 local function Lay()
 	local pw, ph = Room()
 	local left, top = pw / 2 - cx * w * s, ph / 2 - cy * h * s
-	canvas:SetScale(s)
-	canvas:ClearAllPoints()
-	canvas:SetPoint("TOPLEFT", port, "TOPLEFT", left / s, -top / s)
+	local sx, sy = left / s, -top / s
+	if canvas._s ~= s then
+		canvas._s = s
+		canvas:SetScale(s)
+	end
+	if not canvas._laid then
+		canvas._laid = true
+		canvas:ClearAllPoints()
+	end
+	if canvas._sx ~= sx or canvas._sy ~= sy then
+		canvas._sx, canvas._sy = sx, sy
+		canvas:SetPoint("TOPLEFT", port, "TOPLEFT", sx, sy)
+	end
 	-- (On the overlay what stands on the map is off the canvas, over it: the canvas's scale is its own to take.)
-	if laid.on then marks:SetScale(s) end
+	if laid.on and marks._s ~= s then
+		marks._s = s
+		marks:SetScale(s)
+	end
 end
 
 local function CursorPort()
@@ -570,9 +640,16 @@ local function CursorPort()
 end
 
 -- loose: past the art's edge too. Never on the overlay, which the mouse passes through.
-function View.Cursor(loose)
+-- Optional mx, my: screen cursor coordinates already read this frame (avoids a duplicate GetCursorPosition call).
+function View.Cursor(loose, mx, my)
 	if laid.on or not (map and port:IsVisible()) then return nil end
-	local px, py = CursorPort()
+	local px, py
+	if mx then
+		local e = port:GetEffectiveScale()
+		px, py = mx / e - port:GetLeft(), port:GetTop() - my / e
+	else
+		px, py = CursorPort()
+	end
 	local pw, ph = Room()
 	local x, y = cx + (px - pw / 2) / (w * s), cy + (py - ph / 2) / (h * s)
 	if not loose and (x < 0 or x > 1 or y < 0 or y > 1) then return nil end
@@ -627,32 +704,27 @@ function View.Level(name)
 	return LEVEL + (LEVELS[name] or LEVELS.PIN_FRAME_LEVEL_ACTIVE_QUEST)
 end
 
--- A frame View.Place stands is its alone: its one point and its scale are kept, and a step that changes
--- neither (the player standing still, a pan, which moves the canvas under it) sets nothing. Whatever
--- anchors such a frame otherwise lets go of it first with View.Unplace(frame).
-local placed = setmetatable({}, { __mode = "k" })   -- frame -> { scale, x, y, canvas } it was given
-
+-- A frame View.Place stands is its alone: its one point and its scale are kept directly on the frame,
+-- and a step that changes neither sets nothing. Whatever anchors such a frame otherwise lets go of it first
+-- with View.Unplace(frame).
 function View.Place(frame, x, y, size)
 	local scale = (size or 1) * View.Grow() / s
 	local px, py = x * w / scale, -y * h / scale
-	local at = placed[frame]
-	if not at then
-		at = {}
-		placed[frame] = at
+	if frame._vCanvas == nil then
 		frame:ClearAllPoints()
 	end
-	if at.scale ~= scale then
-		at.scale = scale
+	if frame._vScale ~= scale then
+		frame._vScale = scale
 		frame:SetScale(scale)
 	end
-	if at.x ~= px or at.y ~= py or at.canvas ~= canvas then
-		at.x, at.y, at.canvas = px, py, canvas
+	if frame._vX ~= px or frame._vY ~= py or frame._vCanvas ~= canvas then
+		frame._vX, frame._vY, frame._vCanvas = px, py, canvas
 		frame:SetPoint("CENTER", canvas, "TOPLEFT", px, py)
 	end
 end
 
 function View.Unplace(frame)
-	placed[frame] = nil
+	frame._vCanvas, frame._vScale, frame._vX, frame._vY = nil, nil, nil, nil
 end
 
 -- A pin on the canvas: a button (or a plain frame with no `tip`) `size` units square at any zoom, with
@@ -717,7 +789,12 @@ end
 -- yours: what is drawn where you are asks loosely, what goes by whether you are on the map does not.
 function View.PlayerAt(on, loose)
 	if not on then return nil end
-	local x, y = Shy.Maps.You(on)
+	local x, y
+	if on == HELD.frameMap then
+		x, y = HELD.frameX, HELD.frameY
+	else
+		x, y = Shy.Maps.You(on)
+	end
 	if not x then return nil end
 	if not loose and (x < 0 or x > 1 or y < 0 or y > 1) then return nil end
 	return x, y
@@ -728,14 +805,32 @@ function View.Busy()
 	return drag ~= nil or not settled
 end
 
--- The map's art: its size and its deepest zoom.
+-- The map's art: its size and its deepest zoom (static per map ID, cached to avoid per-frame GetMapArtLayers tables).
+local artW, artH, artDeep = {}, {}, {}
+if Shy.Memory then
+	Shy.Memory.Cache("maps: art layer sizes", function()
+		wipe(artW)
+		wipe(artH)
+		wipe(artDeep)
+	end)
+end
 local function Art(id)
+	local aw = artW[id]
+	if aw ~= nil then
+		if aw == false then return nil end
+		return aw, artH[id], artDeep[id]
+	end
 	local art = C_Map.GetMapArtLayers(id)
 	local first = art and art[1]
-	if not first then return nil end
+	if not first then
+		artW[id] = false
+		return nil
+	end
 	local deepest = 1
-	for _, layer in ipairs(art) do deepest = math.max(deepest, layer.maxScale or 1) end
-	return first.layerWidth, first.layerHeight, deepest
+	for i = 1, #art do deepest = math.max(deepest, art[i].maxScale or 1) end
+	aw = first.layerWidth
+	artW[id], artH[id], artDeep[id] = aw, first.layerHeight, deepest
+	return aw, artH[id], deepest
 end
 
 -- The rect of map `inner` on map `outer`, in shares of the outer one.
@@ -781,7 +876,13 @@ local function HoldWant()
 	local pw, ph = Room()
 	want.s = math.max(Least(), math.min(deep, want.s))
 	if want.x then
-		meX, meY = View.PlayerAt(map)
+		local lx, ly = Shy.Maps.You(map)
+	HELD.frameMap, HELD.frameX, HELD.frameY = map, lx, ly
+	if lx and lx >= 0 and lx <= 1 and ly >= 0 and ly <= 1 then
+		meX, meY = lx, ly
+	else
+		meX, meY = nil, nil
+	end
 		want.x = Hold(want.x, w * want.s, "x", meX)
 		want.y = Hold(want.y, h * want.s, "y", meY)
 	end
@@ -1058,8 +1159,8 @@ local worlds = {}
 function View.World(id)
 	local known = worlds[id]
 	if known == nil then
-		local world, top = C_Map.GetWorldPosFromMapPos(id, CreateVector2D(0, 0))
-		local _, bottom = C_Map.GetWorldPosFromMapPos(id, CreateVector2D(1, 1))
+		local world, top = C_Map.GetWorldPosFromMapPos(id, HELD.Vec(0, 0))
+		local _, bottom = C_Map.GetWorldPosFromMapPos(id, HELD.Vec(1, 1))
 		known = false
 		if world and top and bottom then
 			local n0, w0 = top:GetXY()
@@ -1081,7 +1182,7 @@ local function Sampled(id, world)
 	for i = 1, SAMPLES do
 		for j = 1, SAMPLES do
 			local x, y = (i - 0.5) / SAMPLES, (j - 0.5) / SAMPLES
-			local there, at = C_Map.GetWorldPosFromMapPos(id, CreateVector2D(x, y))
+			local there, at = C_Map.GetWorldPosFromMapPos(id, HELD.Vec(x, y))
 			if there == world and at then
 				local north, west = at:GetXY()
 				if not lo or x + y < lo[1] + lo[2] then lo = { x, y, north, west } end
@@ -1118,7 +1219,7 @@ end
 local corners = {}
 local function Corners(id, world)
 	if not (id and world) then return nil end
-	local key = id .. ":" .. world
+	local key = id * 65536 + world
 	local known = corners[key]
 	if known == nil then
 		known = false
@@ -1202,10 +1303,23 @@ function View.LaySheet(frame, id)
 	if not (world and world == world2 and aw) then return false end
 	local k = s * (w / (w0 - w1)) * ((W0 - W1) / aw)    -- port units a pixel of its art
 	local px, py = View.ToPort((W0 - w0) / (w1 - w0), (N0 - n0) / (n1 - n0))
-	frame:SetSize(aw, ah)
-	frame:SetScale(k)
-	frame:ClearAllPoints()
-	frame:SetPoint("TOPLEFT", port, "TOPLEFT", px / k, -py / k)
+	local sx, sy = px / k, -py / k
+	if frame._lsW ~= aw or frame._lsH ~= ah then
+		frame._lsW, frame._lsH = aw, ah
+		frame:SetSize(aw, ah)
+	end
+	if frame._lsK ~= k then
+		frame._lsK = k
+		frame:SetScale(k)
+	end
+	if not frame._lsInit then
+		frame._lsInit = true
+		frame:ClearAllPoints()
+	end
+	if frame._lsX ~= sx or frame._lsY ~= sy then
+		frame._lsX, frame._lsY = sx, sy
+		frame:SetPoint("TOPLEFT", port, "TOPLEFT", sx, sy)
+	end
 	return true
 end
 
@@ -1413,7 +1527,8 @@ end
 -- The layers still to come in, in turns until the frame's share is used. True when it served any.
 local function Serve()
 	local from, served = debugprofilestop(), false
-	for _, layer in ipairs(layers) do
+	for i = 1, #layers do
+		local layer = layers[i]
 		while layer.wait do
 			if served and debugprofilestop() - from >= LOAD.BUDGET then return true end
 			served = true
@@ -1562,8 +1677,9 @@ local Step
 -- (True: run again next frame.)
 local function Tick(dt)
 	roomW, roomH = math.max(port:GetWidth(), 1), math.max(port:GetHeight(), 1)
+	HELD.frameMap = nil
 	local ok, more = pcall(Step, dt)
-	roomW, roomH = nil, nil
+	roomW, roomH, HELD.frameMap = nil, nil, nil
 	if not ok then
 		geterrorhandler()(more)
 		return false
@@ -1595,20 +1711,39 @@ local function Moves()
 	return false
 end
 
--- Each layer's frame: the soonest look they asked for (0: the next frame).
+-- Each layer's frame: the soonest look they asked for (0: the next frame). A layer that returned a numeric
+-- delay at least wake.SOON is skipped until its deadline (or a view wake) and receives the elapsed time on wake.
 local function Ticks(dt)
 	-- (Each layer timed apart only while the task manager looks closely: one clock for them all otherwise.)
 	local detail = Shy.ClockDetail()
 	local from = debugprofilestop()
+	local now = GetTime()
+	local moving = Shy.Moving()
+	if moving and not wake.wasMoving then wake.Reset() end
+	wake.wasMoving = moving
 	local soonest
 	for i = 1, #ticking do
 		local layer = ticking[i]
-		local ok, more = pcall(layer.Tick, dt)
-		if ok then soonest = Asked(more, soonest) else geterrorhandler()(more) end
-		if detail then
-			local now = debugprofilestop()
-			LayerClock(layer, "each frame"):Lap(now - from)
-			from = now
+		if layer.tickAt and now < layer.tickAt then
+			layer.skipped = true
+			soonest = Asked(layer.tickAt - now, soonest)
+		else
+			local stepDt = layer.skipped and layer.lastTick and math.max(dt, now - layer.lastTick) or dt
+			layer.tickAt, layer.skipped, layer.lastTick = nil, nil, now
+			local ok, more = pcall(layer.Tick, stepDt)
+			if ok then
+				soonest = Asked(more, soonest)
+				if type(more) == "number" and more >= wake.SOON then
+					layer.tickAt = now + more
+				end
+			else
+				geterrorhandler()(more)
+			end
+			if detail then
+				local at = debugprofilestop()
+				LayerClock(layer, "each frame"):Lap(at - from)
+				from = at
+			end
 		end
 	end
 	if not detail then Clock("layers each frame", debugprofilestop() - from) end
@@ -1648,7 +1783,13 @@ function Step(dt)
 	local pw, ph = Room()
 	local moved, scaled = false, false
 	local landed
-	meX, meY = View.PlayerAt(map)
+	local lx, ly = Shy.Maps.You(map)
+	HELD.frameMap, HELD.frameX, HELD.frameY = map, lx, ly
+	if lx and lx >= 0 and lx <= 1 and ly >= 0 and ly <= 1 then
+		meX, meY = lx, ly
+	else
+		meX, meY = nil, nil
+	end
 
 	if laid.on and OverlayStep(dt) then return true end
 
@@ -1845,12 +1986,11 @@ local function Build()
 	local all = veil:CreateTexture(nil, "BACKGROUND")
 	all:SetAllPoints()
 	all:SetColorTexture(0, 0, 0, FOCUS.DIM)
-	local dark, clear = CreateColor(0, 0, 0, FOCUS.EDGE), CreateColor(0, 0, 0, 0)
-	for _, edge in ipairs({ { "LEFT", "HORIZONTAL", dark, clear }, { "RIGHT", "HORIZONTAL", clear, dark },
-		{ "BOTTOM", "VERTICAL", dark, clear }, { "TOP", "VERTICAL", clear, dark } }) do
+	for _, edge in ipairs({ { "LEFT", "HORIZONTAL", FOCUS.EDGE, 0 }, { "RIGHT", "HORIZONTAL", 0, FOCUS.EDGE },
+		{ "BOTTOM", "VERTICAL", FOCUS.EDGE, 0 }, { "TOP", "VERTICAL", 0, FOCUS.EDGE } }) do
 		local band = veil:CreateTexture(nil, "BORDER")
 		band:SetColorTexture(1, 1, 1, 1)
-		band:SetGradient(edge[2], edge[3], edge[4])
+		Shy.Gradient(band, edge[2], 0, 0, 0, edge[3], 0, 0, 0, edge[4])
 		band:SetPoint(edge[1])
 		if edge[2] == "HORIZONTAL" then
 			band:SetPoint("TOP")
@@ -1908,7 +2048,7 @@ local function Build()
 	status:SetAlpha(0)
 	status:Hide()
 
-	-- (Our own share of each frame the view is up: what the game spends drawing it is the counters'.)
+	-- (Our own share of each frame the view is up.)
 	wake.driver = Shy.Driver(port, "view: each frame", Tick, true)
 	port:SetScript("OnMouseDown", function(_, button)
 		if not map then return end
@@ -1917,12 +2057,16 @@ local function Build()
 			pen("down")
 		elseif button == "LeftButton" or (button == "RightButton" and pen) then
 			local px, py = CursorPort()
-			drag = { px = px, py = py, cx = cx, cy = cy, moved = false, right = button == "RightButton" }
+			local d = HELD.drag
+			d.px, d.py, d.cx, d.cy, d.moved, d.right = px, py, cx, cy, false, button == "RightButton"
+			drag = d
 			vx, vy, anchor, travel, flight, seek, chasing = 0, 0, nil, false, nil, 0, false
 			want.x, want.y = nil, nil
 			want.s = s
 		elseif button == "RightButton" then
-			View.right = { CursorPort() }
+			local rx, ry = CursorPort()
+			HELD.right[1], HELD.right[2] = rx, ry
+			View.right = HELD.right
 		end
 	end)
 	port:SetScript("OnMouseUp", function(_, button)
@@ -1932,12 +2076,15 @@ local function Build()
 	port:SetScript("OnMouseWheel", function(_, delta) View.ZoomAt(WHEEL ^ delta) end)
 	port:SetScript("OnSizeChanged", function()
 		if not map then return end
+		local pw, ph = Room()
+		if HELD.sizeW == pw and HELD.sizeH == ph then return end
+		HELD.sizeW, HELD.sizeH = pw, ph
 		local zoom, goal = s / fit, (want.s or s) / fit
 		Limits()
 		s, want.s = zoom * fit, goal * fit
 		HoldWant()
 		Lay()
-		Tell("size")
+		if open then Tell("size") end
 	end)
 end
 
@@ -1978,16 +2125,23 @@ local function Opened()
 	if not shown then View.Show(zone, "home") end
 	local from = debugprofilestop()
 	-- (Still closed: what a layer kept for another map, or of what has changed since, goes before it is seen.)
-	for _, layer in ipairs(layers) do
+	for i = 1, #layers do
+		local layer = layers[i]
 		if layer.later and layer.on ~= nil and not Kept(layer) then LayNow(layer) end
 	end
+	HELD.sizeW, HELD.sizeH = Room()
+	wake.Reset(true)
 	open = true
 	touched = 0
 	seen.since = 0
 	wipe(seen.after)
 	-- At once, what it takes to see the map; the rest comes in over the next frames (Load).
-	loading = { told = false, at = GetTime(), zoomed = not (LOAD.s and math.abs(LOAD.s - s) <= LOAD.s * LOAD.SAME) }
-	for _, layer in ipairs(layers) do
+	loading = LOAD.state
+	loading.told = false
+	loading.at = GetTime()
+	loading.zoomed = not (LOAD.s and math.abs(LOAD.s - s) <= LOAD.s * LOAD.SAME)
+	for i = 1, #layers do
+		local layer = layers[i]
 		if layer.later then
 			layer.wait = layer.on ~= nil and "open" or "map"
 		else
@@ -2007,7 +2161,13 @@ end
 local function Closed()
 	if map and open then
 		Save()
-		T.db.last[ns.Me()] = { map = map, zone = MapUtil.GetDisplayableMapForPlayer(), astray = astray }
+		local me = ns.Me()
+		local kept = T.db.last[me]
+		if kept then
+			kept.map, kept.zone, kept.astray = map, MapUtil.GetDisplayableMapForPlayer(), astray
+		else
+			T.db.last[me] = { map = map, zone = MapUtil.GetDisplayableMapForPlayer(), astray = astray }
+		end
 	end
 	open, drag, vx, vy, anchor, flight = false, nil, 0, 0, nil, nil
 	focus.on = false
@@ -2018,7 +2178,8 @@ local function Closed()
 	Tell("close")
 	-- What comes in after the map goes with it, so the next opening never shows it as it was; but what a
 	-- layer keeps, laid whole.
-	for _, layer in ipairs(layers) do
+	for i = 1, #layers do
+		local layer = layers[i]
 		local kept = layer.keep and layer.on ~= nil and not layer.more and not layer.wait
 		layer.wait = nil
 		if layer.later and not kept then LayNow(layer) end
@@ -2043,8 +2204,8 @@ local function Chrome()
 	chrome:SetAllPoints(own and own.well or rest)
 	chrome:SetFrameStrata(window:GetFrameStrata())
 	chrome:SetFrameLevel(LEVEL)
-	for _, fn in ipairs(hosts) do
-		local ok, err = pcall(fn, own ~= nil)
+	for i = 1, #hosts do
+		local ok, err = pcall(hosts[i], own ~= nil)
 		if not ok then geterrorhandler()(err) end
 	end
 end
@@ -2066,7 +2227,8 @@ local function Lodge(on)
 	marks:SetParent(on and laid.over or canvas)
 	marks:ClearAllPoints()
 	marks:SetAllPoints(canvas)
-	marks:SetScale(on and s or 1)
+	marks._s = on and s or 1
+	marks:SetScale(marks._s)
 	marks:SetFrameStrata(home:GetFrameStrata())
 	marks:SetFrameLevel(LEVEL + 1)
 	-- (The ground past the map's edge is the game itself.)
@@ -2173,11 +2335,12 @@ end)
 
 -- The mouse moved over the view, or off it: what it points at is looked at again.
 Shy.Hover.OnCursor(function()
-	if not (using and open and port) or laid.on then return end
 	local over = port:IsMouseOver()
 	if not (over or wake.over) then return end
 	wake.over = over
-	View.Wake(wake.CURSOR)
+	wake.Driver(wake.CURSOR)
+end, function()
+	return using and open and port ~= nil and not laid.on
 end)
 
 -- As the game's map canvas answers (Shy.addons.Maps:View()).

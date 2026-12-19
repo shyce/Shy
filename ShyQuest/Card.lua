@@ -877,7 +877,7 @@ end
 -- and says the rest on its hover. The countdown's plate stands
 -- between the stop's own lines and these (Fill). Each added to `out`, which is returned.
 function ZONE.Notes(stop, out)
-	for _, note in ipairs(not stop.sample and ns.cardNotes or {}) do
+	for _, note in ipairs(not stop.sample and ns.cardNotes or ZONE.lines.NONE) do
 		local text, color, sign = note(stop)
 		local entry = type(text) == "table" and text or text and { text = text, color = color, sign = sign }
 		if entry then
@@ -917,6 +917,29 @@ function ZONE.lines.Counts(stop, into)
 	for _, line in ipairs(stop.view and stop.view.lines or none) do ZONE.lines.Quest(into, line.id) end
 	for i = into.n + 1, #into do into[i] = nil end
 	return into.differs
+end
+ZONE.lines.check = { n = 0 }
+ZONE.lines.noteCheck = {}
+function ZONE.lines.CountsChanged(stop, was)
+	local cur = ZONE.lines.check
+	ZONE.lines.Counts(stop, cur)
+	if cur.n ~= was.n then return true end
+	for i = 1, cur.n do
+		if cur[i] ~= was[i] then return true end
+	end
+	return false
+end
+function ZONE.lines.NotesChanged(stop, k)
+	local base = k.lines and #k.lines or 0
+	local had = #k.out - base
+	local fresh = wipe(ZONE.lines.noteCheck)
+	ZONE.Notes(stop, fresh)
+	if #fresh ~= had then return true end
+	for i = 1, had do
+		local a, b = fresh[i], k.out[base + i]
+		if not b or a.text ~= b.text or a.right ~= b.right or a.sign ~= b.sign then return true end
+	end
+	return false
 end
 
 -- What a guide's step says on a row, as Lines reads it: written over `into` like the counts (ZONE.lines.Counts).
@@ -1270,6 +1293,11 @@ function ZONE.Fit(line, room, text)
 	line:SetWordWrap(true)
 	line:SetMaxLines(0)
 	line:SetWidth(room)
+	-- (The words are set again under the new wrap and width, and counted afresh: counted before the game laid them
+	-- out so, a wrapped line was read as one and the text under it drew over its second line.)
+	line:SetText("")
+	line:SetText(text)
+	line.linesText = nil
 	return ZONE.More(line, ZONE.wrap.line)
 end
 
@@ -1279,12 +1307,22 @@ local Writing
 local function Write(row, i, entry, y, width, wrap)
 	local line = Line(row, i)
 	Print(entry, i, y, width, wrap)
-	if line.said == true and written.Same(line.was) then return line.tall end
+	-- (Its words as the game lays them out must be as tall as when it was written: laid out late or otherwise than
+	-- counted, a line is written again. Looked at once, on the first fill after it was written; once it stands as it
+	-- was written it is trusted, so a fill with nothing changed measures nothing.)
+	if line.said == true and written.Same(line.was) then
+		if line.settled then return line.tall end
+		if line:GetStringHeight() == line.paintH then
+			line.settled = true
+			return line.tall
+		end
+	end
 	-- (Kept before it is written: Writing may write another line, which fills written.now again.)
 	written.Keep(line)
 	Blank(line)
 	local tall = Writing(row, line, i, entry, y, width, wrap)
 	line.said, line.tall = true, tall
+	line.paintH, line.settled = line:GetStringHeight(), false
 	return tall
 end
 function Writing(row, line, i, entry, y, width, wrap)
@@ -1389,7 +1427,11 @@ function Writing(row, line, i, entry, y, width, wrap)
 		line.sub:ClearAllPoints()
 		line.sub:SetPoint("TOPLEFT", x, -y - LINE - more)
 		line.sub:Show()
-		return LINE + more + math.floor(line.sub:GetStringHeight() + 0.5) + 2
+		-- (Under the words as they stand drawn, whatever count they were given.)
+		local drawn = math.max(LINE + more, math.ceil(line:GetStringHeight()) + 1)
+		line.sub:ClearAllPoints()
+		line.sub:SetPoint("TOPLEFT", x, -y - drawn)
+		return drawn + math.floor(line.sub:GetStringHeight() + 0.5) + 2
 	end
 	if entry.need or not wrap then return LINE + more end
 	local height = math.max(13 + more, line:GetStringHeight()) + 1
@@ -1925,7 +1967,7 @@ function ns.CreateCard(parent, onResize)
 		self.kind = kind
 		local look = LOOKS[kind]
 		local r, g, b = look.color[1], look.color[2], look.color[3]
-		self.wash:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.16), CreateColor(r, g, b, 0.03))
+		Shy.Gradient(self.wash, "HORIZONTAL", r, g, b, 0.16, r, g, b, 0.03)
 		UI.Paint(self.fill, look.color, 1)
 		UI.Ink(self.left, look.color)
 		self.mark:SetShown(look.mark ~= nil)
@@ -3401,7 +3443,7 @@ function ns.CreateCard(parent, onResize)
 			local place = byStop[after] or (after.kind == "guide" and byStep[after.view.step.index]) or nil
 			local tall = Stop(self, row, after, place, y, above, i == railEnds)
 			row.layOf, row.layY, row.layAbove, row.layEnds, row.layTall, row.laySaid = self.lays, y, above, i == railEnds, tall, text
-			row.layAt, row.layBare = i, nil
+			row.layAt, row.layBare, row.layPlace = i, nil, place
 			row.layNumber, row.layLit = place and place.number, place and place.lit
 			y = y + tall
 			Tally(self, y)
@@ -3514,6 +3556,43 @@ function ns.CreateCard(parent, onResize)
 		self:SetHeight(height)
 		if onResize then onResize(width, height) end
 		self:Lit()
+	end
+
+	-- Updates only displayed rows whose quest counts changed, avoiding a full Fill on every kill tick.
+	function card:Recount()
+		local shown = self.layShown
+		if not shown or not self.stops or self.filter ~= nil or self.layWidth ~= width or self.layEpoch ~= written.epoch then
+			return self:Fill(self.all)
+		end
+		local lead = self.stops[1]
+		if lead then
+			local k = ZONE.lines.lead
+			if k.stop ~= lead or ZONE.lines.CountsChanged(lead, k.counts)
+				or (k.readsXP and (UnitXP("player") ~= k.xp or ZONE.lines.Worth(k.readsXP) ~= k.worth))
+				or ZONE.lines.NotesChanged(lead, k) then
+				return self:Fill(self.all)
+			end
+		end
+		for i = 2, #self.rows do
+			local row = self.rows[i]
+			local stop = row and row.stop
+			if stop and row:IsShown() and not row.bare then
+				local k = ZONE.lines.kept[stop] or (stop.version == nil and stop.view and stop.view.step and ZONE.lines.ahead[stop.view.step.index])
+				if not (k and k.counts) then
+					if (stop.actions and #stop.actions > 0) or (stop.view and stop.view.lines and #stop.view.lines > 0) then
+						return self:Fill(self.all)
+					end
+				elseif ZONE.lines.CountsChanged(stop, k.counts) then
+					if i <= shown and row.layOf == self.lays then
+						if Stop(self, row, stop, row.layPlace, row.layY, row.layAbove, row.layEnds, row.layBare) ~= row.layTall then
+							return self:Fill(self.all)
+						end
+					else
+						return self:Fill(self.all)
+					end
+				end
+			end
+		end
 	end
 
 	-- A new route where only a few later stops changed (R.changes): each one's row is written again where it stands,
@@ -4903,15 +4982,16 @@ function ns.SetupCard()
 	-- A quest's count moved and the route did not (a kill, a drop that is not the last). The rows are
 	-- written again from the log; the stops are not chosen again.
 	-- (Once a frame however many ask: a kill's count, its XP and its loot come in the same frame.)
+	local function RunRecount()
+		ns.recountSoon = false
+		for card in pairs(ns.cards) do
+			if card.all then card:Recount() end
+		end
+	end
 	function ns.Recount()
 		if ns.recountSoon then return end
 		ns.recountSoon = true
-		C_Timer.After(0, function()
-			ns.recountSoon = false
-			for card in pairs(ns.cards) do
-				if card.all then card:Fill(card.all) end
-			end
-		end)
+		C_Timer.After(0, RunRecount)
 	end
 
 	ns.OnRoute(function(rebuilt, measuredOrChanges)

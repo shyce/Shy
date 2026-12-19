@@ -25,6 +25,9 @@ end
 
 function P.Auction(item)
 	local house = Shy.addons.Auction
+	if house and house.MarketPrice then
+		return house:MarketPrice(item)
+	end
 	if house and house.Price then
 		local price = house:Price(item)
 		if price and price.market then return price.market, price.at end

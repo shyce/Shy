@@ -388,7 +388,12 @@ end
 
 function Events.Refresh(button)
 	if button == nil then return Every() end
-	if not S[button] then return end
+	local st = S[button]
+	if not st then return end
+	if not st.seen then
+		stale[button] = true
+		return
+	end
 	dirty[button] = true
 	Wake()
 end

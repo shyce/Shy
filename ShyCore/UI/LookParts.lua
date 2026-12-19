@@ -618,6 +618,7 @@ end
 function UI.HeadBand(house)
 	if type(house) ~= "table" then return nil end
 	local h = house.shyLook or house
+	if h.owed then P.Due(h) end
 	local kind = type(h.look) == "string" and KINDS[h.look]
 	if not (kind and kind.band) then return nil end
 	return kind.band(h)
@@ -627,6 +628,7 @@ end
 -- look's middle), else its head's title.
 function UI.TitleWords(box)
 	local h = box and box.shyLook
+	if h and h.owed then P.Due(h) end
 	local kind = h and type(h.look) == "string" and KINDS[h.look]
 	local own = kind and kind.titleText and kind.titleText(h)
 	if own then return own end
@@ -1152,9 +1154,13 @@ function UI.LineOver(line, over)
 	line.shyOver = over
 	line:SetParent(over)
 	if line.shyTrim then line.shyTrim:SetParent(over) end
-	for _, t in ipairs(line.shyFlare or {}) do t:SetParent(over) end
-	for _, regions in pairs(line.shyKinds or {}) do
-		for _, t in ipairs(regions) do if t.SetParent and not t.shyUnder then t:SetParent(over) end end
+	if line.shyFlare then
+		for _, t in ipairs(line.shyFlare) do t:SetParent(over) end
+	end
+	if line.shyKinds then
+		for _, regions in pairs(line.shyKinds) do
+			for _, t in ipairs(regions) do if t.SetParent and not t.shyUnder then t:SetParent(over) end end
+		end
 	end
 end
 
@@ -1168,7 +1174,7 @@ function UI.HeadCast(strip, tall, shade)
 	t:SetPoint("TOPRIGHT", strip, "BOTTOMRIGHT")
 	t:SetHeight(tall)
 	t:SetColorTexture(1, 1, 1, 1)
-	t:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, shade))
+	Shy.Gradient(t, "VERTICAL", 0, 0, 0, 0, 0, 0, 0, shade)
 	return t
 end
 
@@ -1381,9 +1387,6 @@ function UI.LookDress(h, look, p)
 	local kind = KINDS[h.look]
 	if kind then Kin.Kindled(h, h.look, kind) end
 	Kin.Unkindle(h, kind and h.look or nil)
-	-- Every part's art as it should be (UI.LookWear), before what goes by size lays its coordinates on it: the parts
-	-- the look worn shows (another kind's stay put away, and take theirs as that kind is worn).
-	Kin.AgainWorn(h)
 	-- The core's shared regions, as the look's `parts` show them; the forged make's own, where it wears that make.
 	-- (One it hides is hidden only if it was ever made.)
 	for _, region in ipairs(p.forged) do region:SetShown(UI.LookSays("forged", h.look) == true) end
@@ -1419,6 +1422,8 @@ function UI.LookDress(h, look, p)
 	if plateSheen then Theme.Tint(plateSheen, Kin.Tones(h).sheen) end
 	if lit then Theme.Tint(lit, Kin.Tones(h).lit) end
 	h.dressing = nil
+	-- Restore art on shown parts and the active look's regions before kind.dress and LookFit lay coordinates on them.
+	Kin.AgainWorn(h)
 	-- The title strip: its gloss where the look has one (UI.LookStrip); its line by look (UI.LookLine).
 	if p.gloss then p.gloss:SetShown((select(5, UI.LookStrip(look, 0, 0, 0, 1)))) end
 	if p.line then UI.LookLine(h.owner, p.line, look, p.strip) end

@@ -189,16 +189,30 @@ end
 -- The door
 ---------------------------------------------------------------------------
 -- Every dungeon's entrance, as the game's own zone maps have them, by the name each gives.
-function Sides.Door(dungeon)
+-- Indexed incrementally ahead of first map open (ns.Ahead), or finished on demand if asked earlier.
+local doorScan = { zones = nil, at = 0, done = false, EACH = 6 }
+local function ScanDoors(limit)
+	if doorScan.done then return false end
+	local J = ns.Dungeons
+	if not (J and C_EncounterJournal and C_EncounterJournal.GetDungeonEntrancesForMap and C_Map.GetFallbackWorldMapID
+		and C_Map.GetMapChildrenInfo) then
+		doorScan.done = true
+		return false
+	end
 	if not doors then
 		doors = {}
-		local J = ns.Dungeons
-		if not (J and C_EncounterJournal and C_EncounterJournal.GetDungeonEntrancesForMap and C_Map.GetFallbackWorldMapID
-			and C_Map.GetMapChildrenInfo) then
-			return nil
-		end
-		for _, zone in ipairs(C_Map.GetMapChildrenInfo(C_Map.GetFallbackWorldMapID(), Enum.UIMapType.Zone, true) or {}) do
-			for _, door in ipairs(C_EncounterJournal.GetDungeonEntrancesForMap(zone.mapID) or {}) do
+		doorScan.zones = C_Map.GetMapChildrenInfo(C_Map.GetFallbackWorldMapID(), Enum.UIMapType.Zone, true) or {}
+		doorScan.at = 0
+	end
+	local zones = doorScan.zones
+	local count = 0
+	while doorScan.at < #zones do
+		doorScan.at = doorScan.at + 1
+		local zone = zones[doorScan.at]
+		local list = C_EncounterJournal.GetDungeonEntrancesForMap(zone.mapID)
+		if list then
+			for i = 1, #list do
+				local door = list[i]
 				local map = J.ByName(door.name)
 				if map and not doors[map] then
 					local x, y = door.position:GetXY()
@@ -206,8 +220,20 @@ function Sides.Door(dungeon)
 				end
 			end
 		end
+		count = count + 1
+		if limit and count >= limit then return doorScan.at < #zones end
 	end
-	return doors[dungeon]
+	doorScan.zones, doorScan.done = nil, true
+	return false
+end
+
+if ns.Ahead then
+	ns.Ahead(function() return ScanDoors(doorScan.EACH) end)
+end
+
+function Sides.Door(dungeon)
+	if not doorScan.done then ScanDoors(nil) end
+	return doors and doors[dungeon] or nil
 end
 
 -- The view to a door on the map it shows or another: there in one move, then in close.

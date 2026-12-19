@@ -148,10 +148,10 @@ end
 local function Wake()
 	if trying then return end
 	if Fighting() then
-		driver:Show()
+		if driver then driver:Wake() end
 		Look()
 	else
-		driver:Hide()
+		if driver then driver:Rest() end
 		margin, mode, want.a = nil, nil, 0
 		ns.Openings.Aggro(false)
 	end
@@ -161,7 +161,7 @@ end
 function Th.Try()
 	trying, flashed = GetTime(), false
 	ns.Light.Shown(true)
-	driver:Show()
+	if driver then driver:Wake() end
 end
 
 local function Trying()
@@ -186,23 +186,23 @@ local function Trying()
 	end
 end
 
+local function Tick()
+	if trying then
+		Trying()
+		ns.Light.Shown(true)
+		return trying ~= nil or Fighting()
+	end
+	if not Fighting() then return false end
+	Look()
+	return true
+end
+
 function ns.SetupThreat()
 	ns.Light.Setup(Animate)
 
-	driver = CreateFrame("Frame")
-	driver:Hide()
-	local wait = 0
-	driver:SetScript("OnUpdate", Shy.Clocked("threat light: a look in a fight", function(_, dt)
-		wait = wait - dt
-		if wait > 0 then return end
-		wait = EVERY
-		if trying then
-			Trying()
-			ns.Light.Shown(true)
-			return
-		end
-		Look()
-	end))
+	local host = CreateFrame("Frame")
+	driver = Shy.Driver(host, "threat light: a look in a fight", Tick, false, EVERY)
+	if not Fighting() and not trying then driver:Rest() end
 
 	local events = CreateFrame("Frame")
 	for _, event in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE",

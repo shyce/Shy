@@ -60,6 +60,7 @@ local MODULES = {
 
 local STRIP = UI.HEAD.piece.line - 2                          -- title strip height, inside the panel's edge
 local GROUND = { left = 18, top = 5, right = 4, bottom = 8 }  -- the panel's reach past the tracker
+local WINGS = { GROUND.left, GROUND.top, GROUND.right, GROUND.bottom }
 -- A header's words: this far in from the panel's left edge (the game stands them 7 in from its own header art, which
 -- starts where the panel's reach past the tracker does not).
 local HEAD_IN = 8
@@ -103,13 +104,15 @@ local function Fonts()
 		ObjectiveTrackerLineFont:SetFontObject("ObjectiveTrackerFont" .. size)
 		ObjectiveTrackerHeaderFont:SetFontObject("ObjectiveTrackerFont" .. (size + 2))
 	end
-	-- A font object brings its own alignment and shadow: restore those of Blizzard_ObjectiveTrackerFonts.xml.
-	for _, font in ipairs({ ObjectiveTrackerLineFont, ObjectiveTrackerHeaderFont }) do
-		font:SetJustifyH("LEFT")
-		font:SetJustifyV("TOP")
-		font:SetShadowOffset(1, -1)
-		font:SetShadowColor(0, 0, 0, 1)
-	end
+	-- Restore alignment and shadow from Blizzard_ObjectiveTrackerFonts.xml.
+	ObjectiveTrackerLineFont:SetJustifyH("LEFT")
+	ObjectiveTrackerLineFont:SetJustifyV("TOP")
+	ObjectiveTrackerLineFont:SetShadowOffset(1, -1)
+	ObjectiveTrackerLineFont:SetShadowColor(0, 0, 0, 1)
+	ObjectiveTrackerHeaderFont:SetJustifyH("LEFT")
+	ObjectiveTrackerHeaderFont:SetJustifyV("TOP")
+	ObjectiveTrackerHeaderFont:SetShadowOffset(1, -1)
+	ObjectiveTrackerHeaderFont:SetShadowColor(0, 0, 0, 1)
 	if not on then ObjectiveTrackerHeaderFont:SetTextColor(NORMAL_FONT_COLOR:GetRGB()) end
 end
 
@@ -232,20 +235,22 @@ local function OwnMarker(block, wanted)
 	mark:Show()
 end
 
--- The card's leading quest (from Tracker.lua): its marker takes the focus color.
+local function RepaintQuestMarker(quest)
+	local block = quest and QuestObjectiveTracker and QuestObjectiveTracker:GetExistingBlock(quest)
+	if type(block) == "table" and block:IsShown() then
+		if block.poiButton then PaintMarker(block.poiButton) end
+		OwnMarker(block, block.poiButton == nil)
+	end
+end
+
+-- Repaint markers directly for the old and new leading quest.
 function L.SetLead(id)
 	if id == lead then return end
 	local was = lead
 	lead = id
 	if not on then return end
-	-- Repaint the markers directly: PaintBlock skips a marker it has painted. pairs, since `was` may be nil.
-	for _, quest in pairs({ was, id }) do
-		local block = QuestObjectiveTracker and QuestObjectiveTracker:GetExistingBlock(quest)
-		if type(block) == "table" and block:IsShown() then
-			if block.poiButton then PaintMarker(block.poiButton) end
-			OwnMarker(block, block.poiButton == nil)
-		end
-	end
+	RepaintQuestMarker(was)
+	RepaintQuestMarker(id)
 end
 
 function PaintBlock(block)
@@ -357,15 +362,20 @@ end
 
 local barColors = setmetatable({}, { __mode = "k" })   -- bar -> Blizzard's color
 
+local function HideBarRegions(fill, track, ...)
+	for i = 1, select("#", ...) do
+		local region = select(i, ...)
+		if region ~= fill and region ~= track and region:IsObjectType("Texture") then kit:Hide(region) end
+	end
+end
+
 -- ObjectiveTrackerProgressBarTemplate and ObjectiveTrackerTimerBarTemplate.
 function PaintBar(frame)
 	local bar = frame.Bar
 	if kit:Has(bar) then return end
 	local track = kit:Bar(bar).track
 	local fill = bar:GetStatusBarTexture()
-	for _, region in ipairs({ bar:GetRegions() }) do
-		if region ~= fill and region ~= track and region:IsObjectType("Texture") then kit:Hide(region) end
-	end
+	HideBarRegions(fill, track, bar:GetRegions())
 	kit:Plate(bar, { x = -1, y = -1, fill = CLEAR })
 	if not barColors[bar] then barColors[bar] = { bar:GetStatusBarColor() } end
 	bar:SetStatusBarColor(Shy.Theme.Accent())
@@ -579,7 +589,7 @@ function L.Apply(atLogin)
 	-- same whatever the Background setting, as chat's: the minimap and the column stay put as it is dragged.
 	-- Said when it comes or goes (the minimap is as wide as this panel); at login whoever reads it reads it after.
 	local had = Shy.wings.tracker ~= nil
-	Shy.wings.tracker = on and { GROUND.left, GROUND.top, GROUND.right, GROUND.bottom } or nil
+	Shy.wings.tracker = on and WINGS or nil
 	if had ~= (on and true or false) and atLogin ~= true then Shy:Fire("SHY_WINGS") end
 end
 ns.ApplyLook = function() L.Apply() end

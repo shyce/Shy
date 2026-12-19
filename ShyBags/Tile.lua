@@ -30,12 +30,15 @@ Tile.GOLD = GOLD
 
 -- One table for every slot. Set reads it and keeps nothing.
 local dress = { glazed = true, bag = true }
-local function Dress(s)
+local function FillDress(s)
 	dress.icon, dress.flat, dress.hover = s.icon, not s.live and not s.gold, s.live
 	dress.style = s.gold and GOLD.finish or nil
 	dress.color = s.steel or (s.gold and GOLD.frame or nil)
 	dress.fill = s.well or (s.gold and GOLD.well or nil)
-	s.slot:Set(dress)
+	return dress
+end
+local function Dress(s)
+	s.slot:Set(FillDress(s))
 end
 
 -- A count set while its slot is being made is laid out before the slot has a position. The game redraws it only
@@ -54,13 +57,10 @@ local function LayCounts()
 end
 
 local function Make(tile, grid, live, icon, count)
-	local s = { grid = grid, live = live, icon = icon, count = count, marks = {}, gold = grid.gold == true }
+	local s = { grid = grid, live = live, icon = icon, count = count, marks = {}, gold = grid.gold == true, unlaid = true }
 	tiles[tile] = s
-	if #unlaid == 0 then C_Timer.After(0, LayCounts) end
-	unlaid[#unlaid + 1] = s
 	-- Forever's well and frame are the game's bags' own.
-	s.slot = Slot.New(tile, { icon = icon, flat = not live and not s.gold, hover = live, glazed = true, bag = true })
-	Dress(s)
+	s.slot = Slot.New(tile, FillDress(s))
 	s.slot:Count(count)
 	return s
 end
@@ -82,6 +82,30 @@ local function Holder(grid, bag)
 	return holder
 end
 
+local function NoItemContext()
+	local result = ItemButtonUtil and ItemButtonUtil.ItemContextMatchResult
+	return result and result.DoesNotApply
+end
+
+local function PlainEnter(self)
+	local item = tiles[self].item
+	if not item then return end
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetHyperlink(Store.Link(item.item))
+	GameTooltip:Show()
+end
+
+local function PlainLeave()
+	GameTooltip:Hide()
+end
+
+local function PlainMouseUp(self)
+	local item = tiles[self].item
+	if not (item and IsModifiedClick("CHATLINK")) then return end
+	local _, link = C_Item.GetItemInfo(Store.Link(item.item))
+	if link then ChatFrameUtil.InsertLink(link) end
+end
+
 function Tile.Live(parent)
 	local tile = CreateFrame("ItemButton", nil, parent, "ContainerFrameItemButtonTemplate")
 	tile:GetNormalTexture():SetAlpha(0)
@@ -93,10 +117,7 @@ function Tile.Live(parent)
 	-- takes part.
 	local cover = rawget(tile, "ItemContextOverlay")
 	if cover then cover:Hide() end
-	tile.GetItemContextMatchResult = function()
-		local result = ItemButtonUtil and ItemButtonUtil.ItemContextMatchResult
-		return result and result.DoesNotApply
-	end
+	tile.GetItemContextMatchResult = NoItemContext
 	local s = Make(tile, parent, true, tile.icon, tile.Count)
 	s.lift = tile:GetFrameLevel() - parent:GetFrameLevel()   -- how far above the grid the template draws it
 	s.slot:Light(tile:GetPushedTexture(), C.lit)
@@ -112,22 +133,11 @@ function Tile.Plain(parent)
 	local count = tile:CreateFontString(nil, "ARTWORK")
 	Make(tile, parent, false, icon, count)
 	tile:EnableMouse(true)
-	tile:SetScript("OnEnter", function(self)
-		local item = tiles[self].item
-		if not item then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetHyperlink(Store.Link(item.item))
-		GameTooltip:Show()
-	end)
-	tile:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	tile:SetScript("OnEnter", PlainEnter)
+	tile:SetScript("OnLeave", PlainLeave)
 	-- Its own click handler: shift puts its link in the chat you're typing, as a live slot's does. It also makes the
 	-- slot a stop for the game's gamepad navigation, so you can look over a remembered bag on a pad.
-	tile:SetScript("OnMouseUp", function(self)
-		local item = tiles[self].item
-		if not (item and IsModifiedClick("CHATLINK")) then return end
-		local _, link = C_Item.GetItemInfo(Store.Link(item.item))
-		if link then ChatFrameUtil.InsertLink(link) end
-	end)
+	tile:SetScript("OnMouseUp", PlainMouseUp)
 	return tile
 end
 
@@ -240,6 +250,11 @@ local function Fill(tile, s, item, texture)
 	local count = item and item.count or 0
 	s.count:SetText(count > 1 and count or "")
 	s.count:SetShown(count > 1)
+	if count > 1 and s.unlaid then
+		s.unlaid = nil
+		if #unlaid == 0 then C_Timer.After(0, LayCounts) end
+		unlaid[#unlaid + 1] = s
+	end
 	Draw(tile, s, item)
 	Settle(s)
 end

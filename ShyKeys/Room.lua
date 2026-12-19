@@ -61,7 +61,7 @@ local ROOM_PARTS = {
 		build = function(page, cut) return Keys.Panel(page, page.width, nil, "choose", cut) end },
 	{ label = "How you play", ask = "How do you play?", order = 20,
 		lead = "Your keys are laid out around the hand you move with. A gamepad gets a layout of its own.",
-		build = function(page) return Keys.Movement(page, page.width) end },
+		build = function(page, cut) return Keys.Movement(page, page.width, nil, cut) end },
 	-- (the room's own heading says Keys and the column over the plates says KEY: this one says what the list
 	-- is for, not the same word a third time)
 	{ label = "What changes", ask = "What changes", order = 30,
@@ -76,16 +76,17 @@ local ROOM_PARTS = {
 		build = function(page, cut) return Keys.Panel(page, page.width, nil, "board", cut) end },
 	{ label = "How to play", ask = "How to play", order = 50,
 		lead = "What to press and when, at the level the keys show.",
-		build = function(page)
+		build = function(page, cut)
 			-- (in a plain frame of its own: the guide's Show draws it at a level, and the room shows a part by its frame)
 			local holder = CreateFrame("Frame", nil, page)
-			holder.guide = Keys.Guide(holder, page.width)
+			holder:SetSize(page.width, 24)
+			holder.guide = Keys.Guide(holder, page.width, cut)
 			holder.guide:SetPoint("TOPLEFT")
 			function holder:Refresh(kept)
-				self.guide:Show(self.guide.level, kept)
+				self.guide:Show(self.guide.level, kept, cut)
 				self:SetSize(page.width, math.max(1, self.guide:GetHeight()))
 			end
-			holder:Refresh()
+			if not cut then holder:Refresh() end
 			return holder
 		end },
 }
@@ -443,6 +444,7 @@ function Keys.Ask(parent, width, plan, room, own)
 	f.yes = UI.Button(f, ASK.yes, K.least, function() Answer(true) end)
 	f.no = UI.Button(f, ASK.no, K.least, function() Answer(false) end)
 	for _, b in ipairs({ f.yes, f.no }) do UI.KeyWords(b, Fits) end   -- (in another font too: sized again, not cut)
+	if Shy.HubTurn then Shy.HubTurn() end
 	-- Everything under the warning, laid top down as tall as its words are.
 	function f:Fit(height)
 		self.room = height or self.room
@@ -509,6 +511,7 @@ function Keys.Ask(parent, width, plan, room, own)
 		local rows, blocked = ASK.kept, false
 		if not laid then rows, blocked = Facts(plan) end
 		for i, fact in ipairs(rows) do
+			local existed = self.rows[i] ~= nil
 			local row = RowAt(i)
 			-- (a sign and a color are set only where they change)
 			if row.art ~= fact.glyph then
@@ -524,6 +527,7 @@ function Keys.Ask(parent, width, plan, room, own)
 			row.head:SetText(fact.head)
 			row.sub:SetText(fact.sub)
 			row:Show()
+			if not existed and Shy.HubTurn then Shy.HubTurn() end
 		end
 		for i = #rows + 1, #self.rows do self.rows[i]:Hide() end
 		self.shown = #rows
@@ -851,15 +855,18 @@ local function First(page, cut)
 		if self.walk then self.walk:SetShown(walking) end
 		local tall
 		if laid then
+			if cut and Shy.HubTurn then Shy.HubTurn() end
 			self.choose:Refresh(kept)
 			tall = self.choose:GetHeight()
 		else
 			Question()
+			if cut and Shy.HubTurn then Shy.HubTurn() end
 			self.ask:Refresh(kept)
 			tall = self.ask:GetHeight()
 			if walking then
 				self.walk:ClearAllPoints()
 				self.walk:SetPoint("TOPLEFT", self.ask, "BOTTOMLEFT", 0, -ROOMED.GAP)
+				if cut and Shy.HubTurn then Shy.HubTurn() end
 				self.walk:Refresh()
 				tall = tall + ROOMED.GAP + self.walk:GetHeight()
 			end
@@ -875,7 +882,7 @@ local function First(page, cut)
 		Fresh()
 		if f.ask then f.ask:Refresh() end
 	end)
-	f:Refresh()
+	if not cut then f:Refresh() end
 	return f
 end
 ROOM_PARTS[1].build = First
@@ -887,6 +894,7 @@ for i, def in ipairs(ROOM_PARTS) do
 		-- (cut: made in the window's turns, it may stop between its parts: Shy.HubTurn)
 		local piece = def.build(page, true)
 		piece:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -12)
+		if Shy.HubSized then Shy.HubSized(piece) end
 		if i > 1 then
 			local rest = built[page].rest
 			rest[#rest + 1], rest[#rest + 2] = head, piece

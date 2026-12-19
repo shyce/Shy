@@ -13,10 +13,12 @@ L.entries = {}     -- by quest ID: { id, title, level, complete, failed, header 
                    --   ends, time (timed quests: deadline by GetTime, and the total allowed) }
 L.order = {}       -- the same entries, in quest log order
 
-local me = { level = 1, side = "", race = 0, class = 0, trivial = 0, maps = {} }
+local me = { level = 1, side = "", race = 0, raceTag = "/0/", class = 0, trivial = 0, maps = {} }
+local NO_LINKS = {}
 local MEAGRE = 0.4   -- a quest giving less than this share of its XP (L.Share) is outgrown
 local starts = {}  -- map -> available quests there (cache)
-local known        -- level and log contents when the cache was built
+local knownLevel, knownIds = -1, {}
+local scanIds = {}
 
 -- Incremented when available quests may have changed (Zones.lua caches on it).
 L.version = 0
@@ -37,6 +39,7 @@ function L.ReadPlayer()
 	local _, _, race = UnitRace("player")
 	local _, _, class = UnitClass("player")
 	me.race, me.class = race or 0, class or 0
+	me.raceTag = "/" .. me.race .. "/"
 	me.trivial = UnitQuestTrivialLevelRange("player") or 0
 	-- (Who the character is came to be known, or changed: what a map may ever offer them is read again.)
 	local who = me.side .. ":" .. me.race .. ":" .. me.class
@@ -81,15 +84,27 @@ local function Tell(kind, entry, goal, index)
 end
 
 -- Sets entry.goals = { { text, have, need, finished }, ... } and reports changes.
-local function Compare()
-	local now = {}
+-- Reuses `work.now` and `work.goals` across unchanged scans; promotes to `before` only when changed.
+local scanWork = { entries = {}, now = {} }
+local function Compare(work)
+	local now = wipe(work.now)
 	for _, entry in ipairs(L.order) do
-		local goals = {}
-		for i, objective in ipairs(C_QuestLog.GetQuestObjectives(entry.id) or {}) do
-			goals[i] = { text = objective.text, have = objective.numFulfilled or 0, need = objective.numRequired or 0,
-				finished = objective.finished and true or false }
+		local goals = entry.goals
+		if not goals then
+			goals = {}
+			entry.goals = goals
 		end
-		entry.goals = goals
+		local list = C_QuestLog.GetQuestObjectives(entry.id) or NO_LINKS
+		for i, objective in ipairs(list) do
+			local g = goals[i]
+			if not g then
+				g = {}
+				goals[i] = g
+			end
+			g.text, g.have, g.need, g.finished = objective.text, objective.numFulfilled or 0, objective.numRequired or 0,
+				objective.finished and true or false
+		end
+		for i = #list + 1, #goals do goals[i] = nil end
 		now[entry.id] = entry
 	end
 	-- What this scan changed, for a loot that only moves a count or finishes a drop: the route can keep
@@ -119,7 +134,7 @@ local function Compare()
 						delta = "changed"
 					end
 				end
-				local oldGoals = old.goals or {}
+				local oldGoals = old.goals or NO_LINKS
 				if #entry.goals ~= #oldGoals then
 					delta = "changed"
 				else
@@ -181,7 +196,7 @@ local function SameScan(was, order)
 		if old.id ~= entry.id or old.title ~= entry.title or old.level ~= entry.level or old.complete ~= entry.complete
 			or old.failed ~= entry.failed or old.header ~= entry.header or old.time ~= entry.time
 			or (old.ends == nil) ~= (entry.ends == nil) or (old.ends and math.abs(old.ends - entry.ends) >= 1)
-			or not SameGoals(entry.goals, old.goals or {}) then
+			or not SameGoals(entry.goals, old.goals or NO_LINKS) then
 			return false
 		end
 	end
@@ -194,41 +209,58 @@ local scanned = {}   -- the log's entries as the last scan read them, in its ord
 function L.Scan()
 	wipe(L.entries)
 	wipe(L.order)
-	local header
+	local work = scanWork
+	local pool = work.entries
+	local header, count = nil, 0
 	for index = 1, C_QuestLog.GetNumQuestLogEntries() do
 		local info = C_QuestLog.GetInfo(index)
 		if info and info.isHeader then
 			header = info.title
 		elseif info and not info.isHidden and not info.isTask and not info.isBounty then
 			local id = info.questID
-			local entry = {
-				id = id,
-				title = info.title,
-				level = info.level,
-				complete = (C_QuestLog.IsComplete(id) or C_QuestLog.ReadyForTurnIn(id)) and true or false,
-				failed = C_QuestLog.IsFailed(id) and true or false,
-				header = header,
-			}
-			if not entry.failed then entry.ends, entry.time = Deadline(id) end
+			count = count + 1
+			local entry = pool[count]
+			if not entry then
+				entry = {}
+				pool[count] = entry
+			end
+			entry.id = id
+			entry.title = info.title
+			entry.level = info.level
+			entry.complete = (C_QuestLog.IsComplete(id) or C_QuestLog.ReadyForTurnIn(id)) and true or false
+			entry.failed = C_QuestLog.IsFailed(id) and true or false
+			entry.header = header
+			if not entry.failed then
+				entry.ends, entry.time = Deadline(id)
+			else
+				entry.ends, entry.time = nil, nil
+			end
 			L.entries[id] = entry
-			L.order[#L.order + 1] = entry
+			L.order[count] = entry
 		end
 	end
 	-- Quests held (including hidden ones the game counts) and the log's capacity.
 	local _, held = C_QuestLog.GetNumQuestLogEntries()
 	L.held, L.most = held or #L.order, C_QuestLog.GetMaxNumQuestsCanAccept()
 	-- Available quests only change when the log's contents or the level do.
-	local ids = {}
-	for i, entry in ipairs(L.order) do ids[i] = entry.id end
-	table.sort(ids)
-	local now = me.level .. ":" .. table.concat(ids, ",")
-	if now ~= known then
-		known = now
+	wipe(scanIds)
+	for i = 1, count do scanIds[i] = L.order[i].id end
+	table.sort(scanIds)
+	local sameIds = me.level == knownLevel and #scanIds == #knownIds
+	if sameIds then
+		for i = 1, count do
+			if scanIds[i] ~= knownIds[i] then sameIds = false break end
+		end
+	end
+	if not sameIds then
+		knownLevel = me.level
+		wipe(knownIds)
+		for i = 1, count do knownIds[i] = scanIds[i] end
 		L.ForgetOffers()
 	end
 	local first = before == nil
 	local was = before
-	Compare()
+	Compare(work)
 	if not first and SameScan(scanned, L.order) then
 		-- (Nothing new: the last scan's tables stand, and so does everything kept by L.stamp.)
 		wipe(L.entries)
@@ -241,7 +273,9 @@ function L.Scan()
 	end
 	L.stamp = L.stamp + 1
 	wipe(scanned)
-	for i, entry in ipairs(L.order) do scanned[i] = entry end
+	for i = 1, count do scanned[i] = L.order[i] end
+	-- Promote this working buffer to live storage and allocate a fresh scratch buffer for next scan.
+	scanWork = { entries = {}, now = {} }
 end
 
 function L.Full()
@@ -373,7 +407,7 @@ end
 local function Unhad(id)
 	local quest = D.Quest(id)
 	local had = Had()
-	for _, token in ipairs(quest and quest.goals or {}) do
+	for _, token in ipairs(quest and quest.goals or NO_LINKS) do
 		if token.kind == "s" and had[token.id] then
 			had[token.id] = nil
 			L.stamp = L.stamp + 1
@@ -401,11 +435,11 @@ function L.Dropped(id) return ns.char.dropped[id] == true end
 -- Whether the data says where an item is had: something out in the world drops, holds or sells it.
 local function Sourced(id)
 	local item = D.Item(id)
-	for _, source in ipairs(item and item.sources or {}) do
+	for _, source in ipairs(item and item.sources or NO_LINKS) do
 		local thing = D.Thing(source.kind, source.id)
 		if thing and #thing.places > 0 and (source.kind ~= "v" or L.Friendly(thing)) then return true end
 	end
-	for _, npc in ipairs(item and item.more or {}) do
+	for _, npc in ipairs(item and item.more or NO_LINKS) do
 		local thing = D.Npc(npc)
 		if thing and #thing.places > 0 then return true end
 	end
@@ -415,6 +449,8 @@ end
 -- An objective's line past the dash and the count the game may lead it with: the game's own strings
 -- put the count first ("- 3/8 Goretusk Liver", "3/15 Defias Trapper slain"), the quest log after.
 local function Unled(text)
+	local b = text:byte(1)
+	if b and ((b >= 65 and b <= 90) or (b >= 97 and b <= 122)) then return text end
 	return (text:gsub("^[%s%-]+", ""):gsub("^%d+/%d+%s+", ""))
 end
 
@@ -652,13 +688,13 @@ end
 function L.Next(after)
 	local id = after.id
 	return not after.flags:find("h", 1, true) and not L.Has(id) and not L.Done(id)
-		and (after.side == "" or after.side == me.side or ("/" .. after.side .. "/"):find("/" .. me.race .. "/", 1, true) ~= nil)
+		and (after.side == "" or after.side == me.side or ("/" .. after.side .. "/"):find(me.raceTag, 1, true) ~= nil)
 end
 
 -- The worthwhile quest this one unlocks (directly or up to three links on), if any. Worthwhile means it pays
 -- its full XP: one that pays less is behind you too, its fights worth little or nothing, and no reason to go.
 function L.Opens(quest, depth)
-	for _, id in ipairs(quest.opens or {}) do
+	for _, id in ipairs(quest.opens or NO_LINKS) do
 		local after = D.Quest(id)
 		if after and L.Next(after)
 			and (L.Share(after.level) >= 1 or ((depth or 1) < 3 and L.Opens(after, (depth or 1) + 1))) then
@@ -706,7 +742,7 @@ end
 local function Unmet(quest, before)
 	if L.Done(before) then return false end
 	local other = not (quest.strict and quest.strict[before]) and D.Quest(before)
-	for _, alternative in ipairs(other and other.exclusive or {}) do
+	for _, alternative in ipairs(other and other.exclusive or NO_LINKS) do
 		if L.Done(alternative) then return false end
 	end
 	return true
@@ -725,7 +761,7 @@ end
 -- The ID of an unmet prerequisite, or nil. preSingle needs any one done, preGroup all.
 function L.Before(quest)
 	if NoneOf(quest) then return quest.preSingle[1] end
-	for _, before in ipairs(quest.preGroup or {}) do
+	for _, before in ipairs(quest.preGroup or NO_LINKS) do
 		if Unmet(quest, before) then return before end
 	end
 end
@@ -755,7 +791,7 @@ local function Mine(quest, out)
 		end
 	elseif side ~= "" then
 		-- Race IDs: "1/3/95".
-		if not ("/" .. side .. "/"):find("/" .. me.race .. "/", 1, true) then
+		if not ("/" .. side .. "/"):find(me.raceTag, 1, true) then
 			fits = false
 			if not Miss(out, "race", nil, side) then return false end
 		end
@@ -831,11 +867,11 @@ end
 -- gives the Purified Kor Gem for The Test of Righteousness. It's part of that quest, so the setting doesn't hide it.
 function L.Hands(quest)
 	local offer = D.Offer(quest.id)
-	for _, each in ipairs(offer and offer.items or {}) do
+	for _, each in ipairs(offer and offer.items or NO_LINKS) do
 		local item = D.Item(each.item)
-		for _, way in ipairs(item and item.given or {}) do
+		for _, way in ipairs(item and item.given or NO_LINKS) do
 			if way == quest.id then
-				for _, asker in ipairs(item.asks or {}) do
+				for _, asker in ipairs(item.asks or NO_LINKS) do
 					local index = L.Has(asker) and L.GoalOf(asker, "i", item.id)
 					local goal = index and L.Goals(asker)[index]
 					if goal and not goal.finished then return true end
@@ -875,16 +911,16 @@ local function Rules(quest, inHand, byData, out, gray)
 	end
 
 	if NoneOf(quest) and not Miss(out, "oneOf", nil, quest.preSingle) then return false end
-	for _, before in ipairs(quest.preGroup or {}) do
+	for _, before in ipairs(quest.preGroup or NO_LINKS) do
 		if Unmet(quest, before) and not Miss(out, "before", before) then return false end
 	end
-	for _, other in ipairs(quest.exclusive or {}) do
+	for _, other in ipairs(quest.exclusive or NO_LINKS) do
 		if Started(other) and not Miss(out, "instead", other) then return false end
 	end
 	if quest.next and Started(quest.next) and not Miss(out, "past", quest.next) then return false end
 	if quest.breadcrumbFor and Started(quest.breadcrumbFor) and not Miss(out, "led", quest.breadcrumbFor) then return false end
 	-- A breadcrumb to this quest is in the log: it is turned in first.
-	for _, crumb in ipairs(quest.breadcrumbs or {}) do
+	for _, crumb in ipairs(quest.breadcrumbs or NO_LINKS) do
 		if L.Has(crumb) and not Miss(out, "crumb", crumb) then return false end
 	end
 	if quest.parent and not L.Has(quest.parent) and not Miss(out, "parent", quest.parent) then return false end
@@ -978,13 +1014,13 @@ local CHAIN_DEEP = 25        -- links followed back: no chain is longer
 local FOR_GOOD = { maxLevel = true, instead = true, past = true, led = true, ["until"] = true, hidden = true,
 	outgrown = true, gray = true, unoffered = true, learned = true }
 local LOW = { outgrown = true, gray = true }   -- (what a dungeon run asks for all the same)
-local chains = { key = nil, lost = {}, kept = {}, links = {}, owed = {} }
-local NO_LINKS = {}
+local chains = { version = -1, level = -1, trivial = nil, key = nil, lost = {}, kept = {}, links = {}, owed = {} }
 
 local function Chains()
-	local key = L.version .. ":" .. me.level .. ":" .. tostring(C_Minimap.IsFilteredOut(Enum.MinimapTrackingFilter.TrivialQuests))
-	if chains.key ~= key then
-		chains.key = key
+	local trivial = C_Minimap.IsFilteredOut(Enum.MinimapTrackingFilter.TrivialQuests) and true or false
+	if chains.version ~= L.version or chains.level ~= me.level or chains.trivial ~= trivial then
+		chains.version, chains.level, chains.trivial = L.version, me.level, trivial
+		chains.key = nil
 		wipe(chains.lost)
 		wipe(chains.kept)
 		wipe(chains.links)
@@ -1036,7 +1072,11 @@ function Link(id, depth)
 end
 
 -- What the chains were worked out for: what is kept of them elsewhere is kept by it.
-function L.ChainsKey() return Chains().key end
+function L.ChainsKey()
+	local c = Chains()
+	if not c.key then c.key = c.version .. ":" .. c.level .. ":" .. tostring(c.trivial) end
+	return c.key
+end
 
 function L.Lost(id, gray)
 	if L.Has(id) or L.Done(id) then return nil end

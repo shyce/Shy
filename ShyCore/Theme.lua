@@ -3133,7 +3133,7 @@ function Theme.ClassRGB(class)
 	if class == nil or issecretvalue(class) then return nil end
 	local c = classRGB[class]
 	if c then return c[1], c[2], c[3] end
-	local color = C_ClassColor.GetClassColor(class)
+	local color = Shy.ClassColor(class)
 	if not color then return nil end
 	local r, g, b = color:GetRGB()
 	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) then return nil end
@@ -3218,7 +3218,7 @@ function Theme.Picks()
 	local list = { { value = "class", text = "Class color (" .. (UnitClass("player") or "yours") .. ")" } }
 	local names = LOCALIZED_CLASS_NAMES_MALE or {}
 	for _, file in ipairs(CLASS_SORT_ORDER or {}) do
-		if names[file] and C_ClassColor.GetClassColor(file) then list[#list + 1] = { value = "class:" .. file, text = names[file] } end
+		if names[file] and Shy.ClassColor(file) then list[#list + 1] = { value = "class:" .. file, text = names[file] } end
 	end
 	for _, c in ipairs(Theme.CURATED) do list[#list + 1] = { value = c.key, text = c.name } end
 	list[#list + 1] = { value = "gradient", text = "Gradient" }
@@ -3901,15 +3901,20 @@ end
 -- For the theme's font on screen at `size` (its pair under its `least`), or for the face of `file` (the rounded one
 -- for names and numbers). A face not measured is taken as Lilita One.
 local LINE_KNOWN = { base = 0.923 / (0.923 + 0.220), cap = 0.701 }
+local fontLineByFile = {}
 function Theme.FontLine(size, file)
 	if not file then
 		local f = FONT[Theme.FontShown()] or FONT[Theme.FONT]
 		if size and f.least and size < f.least then f = FONT[f.pair or Theme.FONT] end
 		file = f.file
 	end
+	local cached = fontLineByFile[file]
+	if cached then return cached[1], cached[2] end
 	local m = Shy.Faces and type(file) == "string" and Shy.Faces[(file:lower():match("[^\\/]+$"))]
 	if not m then return LINE_KNOWN.base, LINE_KNOWN.cap end
-	return m.up / (m.up + m.down), m.cap / 1000
+	local base, cap = m.up / (m.up + m.down), m.cap / 1000
+	fontLineByFile[file] = { base, cap }
+	return base, cap
 end
 
 -- A font's files by alphabet ({ roman, russian }) and the key of the face they are; nil: the one on screen. With a
@@ -3917,7 +3922,12 @@ end
 function Theme.FontFiles(key, size)
 	local f = FONT[key or Theme.FontShown()] or FONT[Theme.FONT]
 	if size and f.least and size < f.least then f = FONT[f.pair or Theme.FONT] end
-	return { roman = f.file, russian = f.russian or Shy.FONT_ROUNDED }, f.key
+	local files = f.files
+	if not files then
+		files = { roman = f.file, russian = f.russian or Shy.FONT_ROUNDED }
+		f.files = files
+	end
+	return files, f.key
 end
 
 -- Every font string set in the theme's font: font string -> { size, flags, the font object it was given }.
@@ -4244,54 +4254,148 @@ function Effect.Apply(fs)
 	if not ok then geterrorhandler()(err) end
 end
 
--- Words out of sight wait for their frame, all together: one wait a frame (Shy.WhenSeen), not one a string, so a
--- page of hidden rows costs a list rather than a wait for every word on it. Effect.Unseen(fs, l) -> true while it
--- waits; false: its frame is in sight.
-Effect.unseen = setmetatable({}, { __mode = "k" })   -- frame -> the strings on it that wait for it to show
+-- Words out of sight wait for their nearest hidden ancestor, all together: one wait per hidden window or tab
+-- (Shy.WhenSeen), not one per string or row, so a page of hidden rows costs a single list.
+-- Effect.Unseen(fs, l, mode) -> true while it waits; false: its frame is in sight.
+Effect.unseen = setmetatable({}, { __mode = "k" })   -- hidden ancestor -> weak-value list of waiting strings
 Effect.lists = {}       -- emptied lists, used again
 Effect.LISTS = 64       -- emptied lists kept at the most
+Effect.LIST_MT = { __mode = "v" }
+Effect.visAt = nil
+Effect.vis = setmetatable({}, { __mode = "k" })
+Effect.shut = setmetatable({}, { __mode = "k" })
+local function HiddenAncestor(frame, hidden)
+	local cached = Effect.shut[frame]
+	if cached ~= nil then return cached or nil end
+	local f = frame
+	local found = nil
+	while f do
+		local shown
+		if hidden then
+			local ok, s = pcall(f.IsShown, f)
+			if not ok then break end
+			shown = s
+		else
+			shown = f:IsShown()
+		end
+		if issecretvalue(shown) then break end
+		if not shown then
+			found = f
+			break
+		end
+		if hidden then
+			local ok, up = pcall(f.GetParent, f)
+			if not ok then break end
+			f = up
+		else
+			f = f:GetParent()
+		end
+	end
+	Effect.shut[frame] = found or false
+	return found
+end
 function Effect.SeenOn(frame)
 	local list = Effect.unseen[frame]
 	if not list then return end
 	Effect.unseen[frame] = nil
+	Effect.visAt = nil
 	local lettered = Effect.lettered
 	for i = 1, #list do
 		local fs = list[i]
 		list[i] = nil
-		local l = lettered[fs]
-		if l and l.waits then
-			l.waits = false
-			Effect.Apply(fs)
+		local l = fs and lettered[fs]
+		if l and l.waits and l.waitOn == frame then
+			local mode = l.waits
+			l.waits, l.waitOn = nil, nil
+			if not Effect.Unseen(fs, l, mode) then
+				if mode == "again" then Effect.Again(fs) else Effect.Apply(fs) end
+			end
 		end
 	end
 	if #Effect.lists < Effect.LISTS then Effect.lists[#Effect.lists + 1] = list end
 end
-function Effect.Unseen(fs, l)
+function Effect.Unseen(fs, l, mode)
+	local hidden = C_Secrets.ShouldAurasBeSecret()
+	local was = l.waitOn
+	if was and l.waits then
+		local ok, shown = true, nil
+		if hidden then ok, shown = pcall(was.IsShown, was) else shown = was:IsShown() end
+		if ok and not issecretvalue(shown) and not shown then
+			if mode == "all" then l.waits = "all" end
+			return true
+		end
+		l.waits, l.waitOn = nil, nil
+	end
+	-- Font objects (like ObjectiveTrackerHeaderFont) have no GetParent or visibility; apply immediately.
+	if type(fs.GetParent) ~= "function" then return false end
 	-- (A string of a frame the game shuts to us may refuse even this: it waits on its own, as Shy.WhenSeen says.)
-	local ok, frame = pcall(fs.GetParent, fs)
-	if not (ok and frame) then return Shy.WhenSeen(fs, fs, Effect.Apply) end
-	if not Shy.WhenSeen(frame, frame, Effect.SeenOn) then
-		-- (In sight: any of its strings still listed are lettered now too. This one is lettered by the caller.)
-		l.waits = false
+	local frame
+	if hidden then
+		local ok, parent = pcall(fs.GetParent, fs)
+		if ok then frame = parent end
+	else
+		frame = fs:GetParent()
+	end
+	if not frame then return Shy.WhenSeen(fs, fs, mode == "again" and Effect.Again or Effect.Apply) end
+	local now = GetTime()
+	if Effect.visAt ~= now then
+		Effect.visAt = now
+		wipe(Effect.vis)
+		wipe(Effect.shut)
+	end
+	local vis = Effect.vis[frame]
+	if vis == nil then
+		local isVisible = frame.IsVisible
+		if type(isVisible) ~= "function" then
+			vis = true
+		elseif hidden then
+			local ok, v = pcall(isVisible, frame)
+			if not ok then
+				vis = "sealed"
+			else
+				vis = (issecretvalue(v) or v) and true or false
+			end
+		else
+			local v = isVisible(frame)
+			vis = (issecretvalue(v) or v) and true or false
+		end
+		Effect.vis[frame] = vis
+	end
+	if vis == "sealed" then return Shy.WhenSeen(fs, fs, mode == "again" and Effect.Again or Effect.Apply) end
+	if vis then
+		l.waits, l.waitOn = nil, nil
 		if Effect.unseen[frame] then Effect.SeenOn(frame) end
 		return false
 	end
-	if l.waits then return true end
-	local list = Effect.unseen[frame]
+	local shut = HiddenAncestor(frame, hidden) or frame
+	if not Shy.WhenSeen(shut, shut, Effect.SeenOn) then
+		l.waits, l.waitOn = nil, nil
+		if Effect.unseen[shut] then Effect.SeenOn(shut) end
+		return false
+	end
+	mode = mode or "all"
+	if l.waits and l.waitOn == shut then
+		if mode == "all" then l.waits = "all" end
+		return true
+	end
+	local list = Effect.unseen[shut]
 	if not list then
 		local n = #Effect.lists
-		list = Effect.lists[n] or {}
-		Effect.lists[n] = nil
-		Effect.unseen[frame] = list
+		if n > 0 then
+			list = Effect.lists[n]
+			Effect.lists[n] = nil
+		else
+			list = setmetatable({}, Effect.LIST_MT)
+		end
+		Effect.unseen[shut] = list
 	end
 	list[#list + 1] = fs
-	l.waits = true
+	l.waits, l.waitOn = mode, shut
 	return true
 end
 
 -- (Words out of sight are lettered as they come into sight. Words in sight are lettered in turns, in the first
--- rank: the effect decides whether they read on the new ground, which changed at once. A title at once: its owner
--- may measure its outlined font.)
+-- rank: the effect decides whether they read on the new ground, which changed at once.)
 Effect.wore = {}   -- the effect, strength, look and font every string was last lettered for
 function Effect.All()
 	local w = Effect.wore
@@ -4299,11 +4403,7 @@ function Effect.All()
 	local first = Shy.Turns.RANK.first
 	for fs, l in pairs(Effect.lettered) do
 		if not (l.sealed and Effect.Shut(fs, l)) then
-			if not faced[fs] then
-				if not Effect.Unseen(fs, l) then Shy.Turns.Do(Effect.Apply, fs, first) end
-			elseif not Shy.WhenSeen(fs, fs, Effect.Apply) then
-				Effect.Apply(fs)
-			end
+			if not Effect.Unseen(fs, l, "all") then Shy.Turns.Do(Effect.Apply, fs, first) end
 		end
 	end
 end
@@ -4322,7 +4422,7 @@ Effect.Late = Shy.Clocked("theme: words lettered", function()
 		local l = lettered[fs]
 		-- (Shut to us now: lettered as auras are told.)
 		local shut = l and l.sealed and Effect.Shut(fs, l)
-		if l and not shut and (faced[fs] or not Effect.Unseen(fs, l)) then Effect.Apply(fs) end
+		if l and not shut and (faced[fs] or not Effect.Unseen(fs, l, "all")) then Effect.Apply(fs) end
 	end
 end)
 function Effect.Soon(fs)
@@ -4373,7 +4473,7 @@ end
 function Effect.Mark(fs, own)
 	local l = Effect.lettered[fs]
 	if not l then
-		l = { sealed = Held.Sealed(fs) }
+		l = { sealed = Held.Sealed(fs), least = false, waits = false, waitOn = false, own = false }
 		Effect.lettered[fs] = l
 	end
 	if own then l.own = true end
@@ -4489,7 +4589,7 @@ Shy:On("SHY_THEME", function()
 	local shades, first = Effect.shades, Shy.Turns.RANK.first
 	for fs, l in pairs(Effect.lettered) do
 		if (shades[fs] or not l.hooked) and not (l.sealed and Effect.Shut(fs, l)) then
-			Shy.Turns.Seen(fs, Effect.Again, fs, first)
+			if not Effect.Unseen(fs, l, "again") then Shy.Turns.Do(Effect.Again, fs, first) end
 		end
 	end
 end)

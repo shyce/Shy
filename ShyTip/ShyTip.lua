@@ -186,10 +186,21 @@ local function Frost(tip, l)
 		l.frost:SetPoint("BOTTOMRIGHT", -FROST_INSET, FROST_INSET)
 	end
 	if l.frosted ~= c then
-		UI.Frost(l.frost, { c[1], c[2], c[3] })
+		local fc = l.frostColor
+		if not fc then
+			fc = { 0, 0, 0 }
+			l.frostColor = fc
+		end
+		fc[1], fc[2], fc[3] = c[1], c[2], c[3]
+		UI.Frost(l.frost, fc)
 		l.frosted = c
 	end
 	l.frost:Show()
+end
+
+-- True while cards replace this tooltip and it is veiled or hidden, so restyling Blizzard's backdrop/frost is invisible.
+local function Replaced(tip)
+	return ns.Wing ~= nil and db ~= nil and db.replace == true and (tip:GetAlpha() == 0 or not tip:IsShown())
 end
 
 -- The border art is light grey, so it is tinted with Skin.colors.metal.
@@ -204,12 +215,16 @@ end
 -- Back to the base look. A tooltip never restyled is left untouched. One already in it is left as it is (l.based):
 -- the game clears a tooltip each time it writes it, five times a second while you point at a button.
 -- Whatever dresses it or puts the game's colors back clears l.based (Unbased).
-local function ResetLook(tip)
+local function ResetLook(tip, force)
 	local l = Look(tip)
-	if l.based then return end
+	if l.based and not force then return end
 	l.unit, l.health, l.class = nil, nil, nil
 	l.edge, l.wash, l.danger = nil, nil, nil   -- read by Wing.lua through ns.LookOf
 	if l.mark then l.mark:Hide() end
+	if not force and Replaced(tip) then
+		l.based = nil
+		return
+	end
 	local ours = db.shyLook or db.customBg
 	if ours or l.dressed then
 		SetBorder(tip, BaseBorder(l))
@@ -240,13 +255,13 @@ local function ReactionColor(unit)
 	return Color("friendly")
 end
 
--- A class's color as { r, g, b }, read from the game once per class (it hands a new color back each time).
+-- Class color as { r, g, b }, derived once per class from Shy.ClassColor.
 local classColors = {}
 function ns.ClassColor(class)
 	if type(class) ~= "string" or issecretvalue(class) then return nil end
 	local kept = classColors[class]
 	if kept == nil then
-		local color = C_ClassColor.GetClassColor(class)
+		local color = Shy.ClassColor(class)
 		kept = color and { color:GetRGB() } or false
 		classColors[class] = kept
 	end
@@ -448,9 +463,8 @@ local function Arm(tip, grade)
 		local r, g, b = Lit(c, 0.3)
 		for _, t in ipairs(m.brackets) do t:SetColorTexture(r, g, b) end
 		r, g, b = Lit(c, 0.6)
-		local faint, lit = CreateColor(c[1], c[2], c[3], 0), CreateColor(r, g, b, 1)
-		m.rise:SetGradient("HORIZONTAL", faint, lit)
-		m.fall:SetGradient("HORIZONTAL", lit, faint)
+		Shy.Gradient(m.rise, "HORIZONTAL", c[1], c[2], c[3], 0, r, g, b, 1)
+		Shy.Gradient(m.fall, "HORIZONTAL", r, g, b, 1, c[1], c[2], c[3], 0)
 	end
 	m.cycle, m.crossing = PACE[grade][1], PACE[grade][2]
 	-- A unit tooltip is rebuilt while hovered: only restart the light for a newly opened one.
@@ -594,7 +608,7 @@ end
 function ns.Looks()
 	for tip in pairs(looks) do
 		Unbased(tip, true)
-		ResetLook(tip)
+		ResetLook(tip, not (ns.Wing and db and db.replace))
 	end
 	-- Wing.lua may be missing until the client restarts.
 	if ns.Wing then ns.Wing.Apply() end
@@ -651,7 +665,10 @@ local Watched = Shy.Clocked("tip: tooltips at the cursor", function()
 		if tip:IsShown() then Watch(tip) end
 	end
 end)
-Shy.Hover.OnCursor(Watched)
+local function CursorMoved()
+	if next(defaultAnchored) ~= nil then Watched() end
+end
+Shy.Hover.OnCursor(CursorMoved)
 local told = CreateFrame("Frame")
 told:RegisterEvent("PLAYER_TARGET_CHANGED")
 told:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
@@ -690,7 +707,7 @@ function T:OnLoad()
 		Look(tip)  -- capture Blizzard's colors first
 		-- Blizzard may have reset the colors while hidden.
 		tip:HookScript("OnShow", function(self)
-			if not looks[self].unit then
+			if not looks[self].unit and not Replaced(self) then
 				Unbased(self)
 				ResetLook(self)
 			end
@@ -700,19 +717,26 @@ function T:OnLoad()
 	-- Blizzard restores its colors here on every hide and style change. Other tooltips are adopted here
 	-- too, unless forbidden or embedded (an embedded tooltip has no border).
 	hooksecurefunc("SharedTooltip_SetBackdropStyle", function(tip, _, embedded)
-		if not looks[tip] then
+		local l = looks[tip]
+		if not l then
 			if tip:IsForbidden() or embedded or tip.IsEmbedded or not tip.NineSlice then return end
 			Adopt(tip)
+			l = looks[tip]
+		end
+		if Replaced(tip) then
+			l.based = nil
+			if l.unit then ResetLook(tip) end
+			return
 		end
 		Unbased(tip)
 		ResetLook(tip)
 	end)
 
 	Shy.OnTip(Enum.TooltipDataType.Unit, "a unit", OnTooltipUnit)
-	GameTooltip:HookScript("OnTooltipCleared", ResetLook)
 	GameTooltip:HookScript("OnTooltipCleared", function(tip)
 		glances[tip] = nil
 		underCursor[tip] = nil
+		ResetLook(tip)
 	end)
 	-- Blizzard recolors the health bar as it updates; keep ours.
 	GameTooltip.StatusBar:HookScript("OnValueChanged", function(bar)

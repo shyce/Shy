@@ -177,22 +177,28 @@ end
 -- Ties and pickups as one list, turn-ins first.
 local ORDER = { turnin = 1, kill = 2, use = 2, drop = 3, holds = 3, collect = 3, needs = 4, sells = 5, pickup = 6 }
 -- (Stable: of one kind, ties before pickups and each in its order.)
+local function AddJoined(out, at, list)
+	if not list then return at end
+	for i = 1, #list do
+		local tie = list[i]
+		local rank, j = ORDER[tie.kind], at
+		while j >= 1 and ORDER[out[j].kind] > rank do
+			out[j + 1] = out[j]
+			j = j - 1
+		end
+		out[j + 1] = tie
+		at = at + 1
+	end
+	return at
+end
+
 local function Joined(ties, pickups, more)
 	local n = (ties and #ties or 0) + #pickups + (more and #more or 0)
 	if n == 0 then return nil end
 	local out, at = {}, 0
-	for _, list in ipairs({ ties or NONE, pickups, more or NONE }) do
-		for i = 1, #list do
-			local tie = list[i]
-			local rank, j = ORDER[tie.kind], at
-			while j >= 1 and ORDER[out[j].kind] > rank do
-				out[j + 1] = out[j]
-				j = j - 1
-			end
-			out[j + 1] = tie
-			at = at + 1
-		end
-	end
+	at = AddJoined(out, at, ties)
+	at = AddJoined(out, at, pickups)
+	AddJoined(out, at, more)
 	return out
 end
 
@@ -360,7 +366,7 @@ end
 
 -- The tie of an open objective that counts or loots this creature, or nil.
 local function Open(id)
-	for _, tie in ipairs(I.Npc(id) or {}) do
+	for _, tie in ipairs(I.Npc(id) or NONE) do
 		if not tie.done and (tie.kind == "kill" or tie.kind == "drop") then return tie end
 	end
 end
@@ -422,7 +428,7 @@ end
 -- The name of an item this vendor sells that a quest in the log still needs, or nil (Plates.lua).
 function I.Sells(id)
 	Build()
-	for _, tie in ipairs(npcs[id] or {}) do
+	for _, tie in ipairs(npcs[id] or NONE) do
 		if tie.kind == "sells" and not tie.done then return tie.item and tie.item.name or true end
 	end
 	return nil
@@ -434,7 +440,7 @@ end
 function ns.T:Wanted(itemID)
 	if type(itemID) ~= "number" then return nil end
 	Build()
-	for _, tie in ipairs(items[itemID] or {}) do
+	for _, tie in ipairs(items[itemID] or NONE) do
 		if not tie.done then
 			if tie.kind == "needs" then
 				return 1, tie.title, 0, 1

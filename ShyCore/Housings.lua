@@ -185,21 +185,31 @@ function Housing:Away()
 end
 
 -- What it holds as it is now: their own alpha, the most of them (a bar that fades takes its housing with it).
+local EMPTY_LIST = {}
 local function Alpha(h)
+	local list = h.list
+	if not list then return end
 	local a = 0
-	for _, frame in ipairs(h.list or {}) do
-		local own = frame:GetAlpha()
+	for i = 1, #list do
+		local own = list[i]:GetAlpha()
 		if own == nil or issecretvalue(own) then return end
 		a = max(a, own)
 	end
-	h.frame:SetAlpha(a)
+	if h.alpha ~= a then
+		h.alpha = a
+		h.frame:SetAlpha(a)
+	end
 end
 
 local function Frames(h)
 	local frames = h.frames
 	if type(frames) == "function" then frames = frames() end
-	frames = frames or {}
-	for _, frame in ipairs(frames) do
+	if not frames then
+		h.list = nil
+		return EMPTY_LIST
+	end
+	for i = 1, #frames do
+		local frame = frames[i]
 		if not h.hooked[frame] then
 			h.hooked[frame] = true
 			hooksecurefunc(frame, "SetAlpha", function() if h.following then Alpha(h) end end)
@@ -304,11 +314,13 @@ local function Note()
 	for _, h in ipairs(followed) do
 		if h.rect then
 			h.lead = nil
-			for _, frame in ipairs(h.list or {}) do
-				local box = Piece(frame)
-				if box then
-					h.lead = h.lead or box
-					around[box] = around[box] or h
+			if h.list then
+				for _, frame in ipairs(h.list) do
+					local box = Piece(frame)
+					if box then
+						h.lead = h.lead or box
+						around[box] = around[box] or h
+					end
 				end
 			end
 		end
@@ -402,11 +414,56 @@ function Housings.Of(key)
 	return key and keyed[key] or nil
 end
 
--- Edit Mode open or a piece in hand: every frame. Otherwise next frame and once settled.
-local driver, pending, watching
+-- Edit Mode open or a followed piece in hand: follows while active, skipping Measure when the
+-- cursor stands still during a drag and resting automatically otherwise.
+local driver, follow, pending, watching
+local followX, followY, followDirty = nil, nil, true
+
+local function FollowsBox(box)
+	if #followed == 0 then return false end
+	if type(box) ~= "table" then return true end
+	if around[box] ~= nil or rawget(box, "foreign") ~= nil then return true end
+	if next(stands) ~= nil and Housings.IsBar and Housings.IsBar(box) then return true end
+	for b in pairs(around) do
+		local up, k = b, 0
+		while up and k < 8 do
+			up = rawget(up, "dockedBy") or rawget(up, "leader")
+			if up == box then return true end
+			k = k + 1
+		end
+	end
+	return false
+end
+
+local function FollowRun()
+	if not watching or #followed == 0 then
+		watching = false
+		followX, followY, followDirty = nil, nil, false
+		return false
+	end
+	local edit = EditModeManagerFrame and EditModeManagerFrame.IsEditModeActive and EditModeManagerFrame:IsEditModeActive()
+	local held = Shy.HUD and Shy.HUD.InHand and Shy.HUD.InHand()
+	if not edit and held then
+		local x, y = GetCursorPosition()
+		if not followDirty and x == followX and y == followY then return true end
+		followX, followY, followDirty = x, y, false
+	else
+		followX, followY, followDirty = nil, nil, false
+	end
+	Housings.Measure()
+	if edit or held then return true end
+	watching = false
+	return false
+end
 local function Watch(on)
-	watching = on
-	if driver then driver:SetScript("OnUpdate", on and #followed > 0 and Housings.Measure or nil) end
+	watching = on and true or false
+	if watching then followDirty = true else followX, followY = nil, nil end
+	if not follow then return end
+	if watching and #followed > 0 then
+		follow:Wake()
+	else
+		follow:Rest()
+	end
 end
 
 local function Settled()
@@ -414,7 +471,9 @@ local function Settled()
 	Housings.Measure()
 end
 function Housings.Touch()
-	if pending or #followed == 0 then return end
+	if #followed == 0 then return end
+	followDirty = true
+	if pending then return end
 	pending = true
 	C_Timer.After(0, Housings.Measure)
 	C_Timer.After(Housings.SETTLE, Settled)
@@ -426,6 +485,8 @@ local EVENTS = { "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE
 local function Start()
 	if driver then return end
 	driver = CreateFrame("Frame")
+	follow = Shy.Driver(driver, "look: followed housings", FollowRun)
+	follow:Rest()
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
 	driver:SetScript("OnEvent", Housings.Touch)
 	if EventRegistry then
@@ -435,13 +496,18 @@ local function Start()
 			Housings.Touch()
 		end, Housings)
 	end
-	Shy:On("SHY_HUD_MOVING", function() Watch(true) end)
-	Shy:On("SHY_HUD_MOVED", function()
+	Shy:On("SHY_HUD_MOVING", function(box)
+		local edit = EditModeManagerFrame and EditModeManagerFrame.IsEditModeActive and EditModeManagerFrame:IsEditModeActive()
+		if edit or FollowsBox(box) then Watch(true) end
+	end)
+	Shy:On("SHY_HUD_MOVED", function(box)
 		local edit = EditModeManagerFrame and EditModeManagerFrame.IsEditModeActive and EditModeManagerFrame:IsEditModeActive()
 		Watch(edit == true)
-		Housings.Touch()
+		if edit or FollowsBox(box) then Housings.Touch() end
 	end)
-	Shy:On("SHY_HUD_RESIZED", Housings.Touch)
+	Shy:On("SHY_HUD_RESIZED", function(box)
+		if FollowsBox(box) then Housings.Touch() end
+	end)
 	Shy:On("SHY_HUD_LAYOUT", Housings.Touch)
 	if MultiActionBar_Update then hooksecurefunc("MultiActionBar_Update", Housings.Touch) end
 end
@@ -583,24 +649,32 @@ end
 
 -- A piece on the screen now: ours shown, a game frame shown.
 local function Up(box)
-	if box.window or box.retired or box.still or box.carried or box.leader or box.over then return false end
-	local shown = (box.foreign or box):IsShown()
+	if rawget(box, "window") or rawget(box, "retired") or rawget(box, "still") or rawget(box, "carried")
+		or rawget(box, "leader") or rawget(box, "over") then return false end
+	local foreign = rawget(box, "foreign")
+	local shown = (foreign or box):IsShown()
 	if not (Known(shown) and shown == true) then return false end
 	-- (Up for play with nothing in it: no room is kept for it. It is laid round once it has something.)
-	return not (box.emptyFn and not box.foreign and box.emptyFn() == true)
+	local emptyFn = not foreign and rawget(box, "emptyFn")
+	return not (emptyFn and emptyFn() == true)
 end
 
 -- A group wears a housing: as you set it for its host, else when its host is an action bar (the console's housing
 -- is the bars' look; a window wears its own).
 -- (A bar of Shy.Bars is the piece whose id is its rule: "shybars.bar1", "game.PetActionBar". A piece's own `bars`
 -- says only that stack pieces dock over and under it: the map, chat and the meter have it too.)
+G.findBar = { id = nil, foreign = nil, found = false }
+function G.findBar.Each(bar)
+	local fb = G.findBar
+	if not fb.found and (bar.rule == fb.id or (fb.foreign and bar.frame == fb.foreign)) then fb.found = true end
+end
 local function Bar(box)
-	local found = false
-	if box and Shy.Bars then
-		local id = box.id
-		Shy.Bars.Each(nil, function(bar) if bar.rule == id or (box.foreign and bar.frame == box.foreign) then found = true end end)
-	end
-	return found
+	if not (box and Shy.Bars) then return false end
+	local fb = G.findBar
+	fb.id, fb.foreign, fb.found = rawget(box, "id"), rawget(box, "foreign"), false
+	Shy.Bars.Each(nil, fb.Each)
+	fb.foreign = nil
+	return fb.found
 end
 
 -- An action bar: one of ours, or the game's (the pet and stance bars), or a piece made to be housed as one
@@ -940,8 +1014,10 @@ local function Hook(box)
 		if h and h.members then Fade(h) end
 	end
 	if box.foreign then
-		box.foreign:HookScript("OnShow", Follow)
-		box.foreign:HookScript("OnHide", Follow)
+		if not (Shy.IsScriptless and Shy.IsScriptless(box.foreign)) then
+			box.foreign:HookScript("OnShow", Follow)
+			box.foreign:HookScript("OnHide", Follow)
+		end
 	else
 		hooksecurefunc(box, "SetAlpha", Follow)
 	end
@@ -1270,7 +1346,9 @@ local function Stand(h, members, def, flyouts)
 		and abs((at[4] - at[2]) - (ot - ob)) < 0.01 then
 		ol, ob, or_, ot = rl + at[1], rb + at[2], rl + at[3], rb + at[4]
 	end
-	Lines(h, members, flyouts, per, ol, ob, or_, ot)
+	if #members > 1 or flyouts[members[1]] or (h.lines and #h.lines > 0) then
+		Lines(h, members, flyouts, per, ol, ob, or_, ot)
+	end
 	-- (What it holds stands this far in from its edges: a look with a well sinks it there.)
 	local keep = h.keep or {}
 	h.keep = keep
@@ -1533,15 +1611,30 @@ end
 
 -- What moves pieces, docks them, sizes them or changes the look lays the groups again, a frame on.
 do
+	local function AffectsGroups(box)
+		if not G.said or type(box) ~= "table" then return true end
+		if G.of[box] ~= nil or G.byRoot[rawget(box, "id")] ~= nil or HostOf(box) ~= nil then return true end
+		if rawget(box, "housed") or IsBar(box) then return true end
+		for _, h in pairs(G.byRoot) do
+			if h.root == box or (h.root and HostOf(h.root) == box) then return true end
+		end
+		return false
+	end
 	local function Soon() G.Soon() end
+	local function Moved(box)
+		if AffectsGroups(box) then G.Soon() end
+	end
 	-- (A piece in hand, or one that sized itself: told on only if a housing changed. Both come many times a second.)
-	local function Quiet() G.Soon(true) end
+	local function Quiet(box)
+		if AffectsGroups(box) then G.Soon(true) end
+	end
 	-- (A bar sized, scaled or laid anew may keep another gap between its buttons: read again.)
 	local function Fresh()
 		wipe(G.gaps)
 		G.Soon()
 	end
-	local function Resized()
+	local function Resized(box)
+		if not AffectsGroups(box) then return end
 		wipe(G.gaps)
 		G.Soon(true)
 	end
@@ -1555,7 +1648,8 @@ do
 	Shy:On("SHY_SWITCH", Bars)
 	Shy:On("SHY_HUD_MOVING", Quiet)
 	Shy:On("SHY_HUD_RESIZED", Resized)
-	for _, event in ipairs({ "SHY_HUD_MOVED", "SHY_HUD_PLACES", "SHY_HUD_FOLDED", "SHY_THEME" }) do
+	Shy:On("SHY_HUD_MOVED", Moved)
+	for _, event in ipairs({ "SHY_HUD_PLACES", "SHY_HUD_FOLDED", "SHY_THEME" }) do
 		Shy:On(event, Soon)
 	end
 	for _, event in ipairs({ "SHY_HUD_LAYOUT", "SHY_HUD_SCALED" }) do

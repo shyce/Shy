@@ -511,6 +511,17 @@ end
 
 local WHITE = { 1, 1, 1 }
 local LIT = { "bind", "new", "hint" }
+local function EnsureEquipped(button, p)
+	if p.equipped then return p.equipped end
+	local eq = button:CreateTexture(nil, "ARTWORK", nil, 6)
+	Slot.Follow(eq, "border", button)
+	eq:SetVertexColor(BT.equipped[1], BT.equipped[2], BT.equipped[3], BT.equipped[4])
+	eq:Hide()
+	eq.shyOn = false
+	p.equipped = eq
+	return eq
+end
+
 -- The game's button art: its lights are its own art (the checked one added, as the game has it), and the icon wears
 -- its mask.
 local function GameLights(p)
@@ -518,7 +529,16 @@ local function GameLights(p)
 	if p.gameLit == game then return game end
 	p.gameLit = game
 	p.checked:SetBlendMode(game and "ADD" or "BLEND")
-	if game then p.icon:AddMaskTexture(p.mask) else p.icon:RemoveMaskTexture(p.mask) end
+	if game then
+		if not p.mask then
+			p.mask = p.button:CreateMaskTexture()
+			Slot.Follow(p.mask, "iconMask", p.button)
+		end
+		p.icon:AddMaskTexture(p.mask)
+		EnsureEquipped(p.button, p)
+	elseif p.mask then
+		p.icon:RemoveMaskTexture(p.mask)
+	end
 	return game
 end
 
@@ -529,7 +549,7 @@ local function Paint(button)
 	if game then lit, on, bad = WHITE, WHITE, WHITE end
 	Hue(p.pushed, lit)
 	Hue(p.checked, on)
-	Hue(p.flash, bad)
+	if p.flash then Hue(p.flash, bad) end
 	-- (Lights made as they are first needed: the Quick Keybind one, a new spell's, the spellbook's.)
 	for _, key in ipairs(LIT) do
 		local light = p[key]
@@ -815,10 +835,10 @@ ns.Safe("shybars.quickbind", function()
 	if QuickKeybindFrame then header:SetFrameRef("quickbind", QuickKeybindFrame) end
 end)
 
-function Button.New(bar, index)
+function Button.New(bar, index, size)
 	if InCombatLockdown() then error("ShyBars: a button can't be made in a fight", 2) end
 	local button = CreateFrame("CheckButton", "ShyBars" .. bar.key .. "Button" .. index, bar.frame, "SecureActionButtonTemplate")
-	local size = Slot.SIZES.button
+	size = size or Slot.SIZES.button
 	button:SetSize(size, size)
 	button:SetAttribute("type", "action")
 	button:SetAttribute("typerelease", "actionrelease")
@@ -829,20 +849,25 @@ function Button.New(bar, index)
 	button:RegisterForClicks("AnyUp", "AnyDown")
 	button:RegisterForDrag("LeftButton", "RightButton")
 
-	local p = { size = size, o = {}, button = button }
+	local slim = Slim(ns.T.db or NONE)
+	local p = { size = size, slim = slim, framed = size, o = {}, button = button }
 	P[button] = p
 	p.icon = button:CreateTexture(nil, "BACKGROUND")
 	p.icon:SetAllPoints(button)
 	p.icon:SetTexCoord(BT.crop, 1 - BT.crop, BT.crop, 1 - BT.crop)
-	-- (Made slim or full as the setting stands, so the slot and the lights that follow it are laid once.)
-	p.slot = Slot.New(button, { size = size, slim = Slim(ns.T.db or NONE) or nil, button = true, row = bar.row or nil })
+	-- Build the slot at its bar's actual size and frame style so Lay/Apply does not rebuild it.
+	p.slot = Slot.New(button, { size = size, slim = slim or nil, button = true, row = bar.row or nil })
 	p.row = bar.row or nil
-	-- A soft highlight across the top of the picture, inside the frame (Gloss).
+	-- Soft highlight across the top of the picture, inside the frame (anchored once at initial Rim).
 	p.gloss = button:CreateTexture(nil, "ARTWORK", nil, 0)
 	UI.Mipped(p.gloss, UI.GLOSS)
+	local rim = Rim(p)
+	p.gloss:SetPoint("TOPLEFT", button, "TOPLEFT", rim, -rim)
+	p.gloss:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -rim, rim)
 	p.gloss:SetAlpha(BT.gloss)
-	p.gloss:Hide()
-	p.gloss.shyOn = false
+	local glossy = (ns.T.db or NONE).gloss == true
+	p.gloss:SetShown(glossy)
+	p.gloss.shyOn = glossy
 
 	-- (The recharge's and loss of control's sweeps are made when first needed: Sweep.)
 	p.cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
@@ -861,26 +886,25 @@ function Button.New(bar, index)
 	p.count = words:CreateFontString(nil, "OVERLAY")
 	p.slot:Count(p.count)
 
-	p.pushed = Light(button, "ARTWORK", 5, C.lit, "pushed")
+	local game = p.slot:GameArt() ~= nil
+	p.gameLit = game
+	local lit, on, bad = C.lit, C.on, UI.colors.bad
+	if game then lit, on, bad = WHITE, WHITE, WHITE end
+	p.pushed = Light(button, "ARTWORK", 5, lit, "pushed")
 	button:SetPushedTexture(p.pushed)
-	p.checked = Light(button, "ARTWORK", 5, C.on, "checked")
+	p.checked = Light(button, "ARTWORK", 5, on, "checked")
+	if game then p.checked:SetBlendMode("ADD") end
 	button:SetCheckedTexture(p.checked)
-	p.flash = Light(button, "ARTWORK", 4, UI.colors.bad, "flash")
-	p.flash:Hide()
-	-- (The game's mask for the icon, put on it while the slot wears the game's button art.)
-	p.mask = button:CreateMaskTexture()
-	Slot.Follow(p.mask, "iconMask", button)
-	p.equipped = button:CreateTexture(nil, "ARTWORK", nil, 6)
-	Slot.Follow(p.equipped, "border", button)
-	p.equipped:SetVertexColor(BT.equipped[1], BT.equipped[2], BT.equipped[3], BT.equipped[4])
-	p.equipped:Hide()
-	p.equipped.shyOn = false
-	-- Out of range: a red light round the slot, over its frame. Its red is set here and at each theme, never worn
-	-- through the theme: a ramp lays its own alpha on what it wears, and the ring's alpha says whether you're in range.
+	if game then
+		p.mask = button:CreateMaskTexture()
+		Slot.Follow(p.mask, "iconMask", button)
+		p.icon:AddMaskTexture(p.mask)
+		EnsureEquipped(button, p)
+	end
+	-- Out of range: red ring around the slot. Rare textures (flash, equipped, mask) are created on first need.
 	p.ring = button:CreateTexture(nil, "OVERLAY", nil, 1)
 	Slot.Follow(p.ring, "glow", button)
-	local bad = UI.colors.bad
-	p.ring:SetVertexColor(bad[1], bad[2], bad[3])
+	p.ring:SetVertexColor(bad[1], bad[2], bad[3], 0)
 	p.ring:SetAlpha(0)
 	p.ring.shyAlpha = 0
 
@@ -895,7 +919,6 @@ function Button.New(bar, index)
 	SecureHandlerWrapScript(button, "OnDragStart", header, DRAG)
 	SecureHandlerWrapScript(button, "OnReceiveDrag", header, DROP)
 
-	Paint(button)
 	Events().Add(button)
 	return button
 end
@@ -907,8 +930,9 @@ end
 function Button.SetSlot(button, slot)
 	ns.Safe(button, function()
 		if button:GetAttribute("action") ~= slot then button:SetAttribute("action", slot) end
-		-- (The game says so through OnAttributeChanged; said here too, for one that is the same.)
-		Events().Moved(button)
+		-- OnAttributeChanged calls Events().Moved; only call it directly if the attribute was unchanged or did not fire.
+		local st = Events().S[button]
+		if not st or st.action ~= slot then Events().Moved(button) end
 	end)
 end
 
@@ -951,15 +975,17 @@ local function Frames(button, p)
 	Shown(p.gloss, p.o.gloss and true or false)
 end
 
-function Button.Size(button, size)
+function Button.Size(button, size, deferReword)
 	local p = P[button]
-	if not p then return end
+	if not p or p.size == size then return false end
+	local resized = false
 	ns.Safe(p, function()
 		button:SetSize(size, size)
 		if p.size == size then return end
 		p.size = size
+		resized = true
 		Frames(button, p)
-		Skin.Reword()
+		if not deferReword then Skin.Reword() end
 		Countdown(p)
 		if p.proc then
 			p.proc:SetSize(size * BT.proc, size * BT.proc)
@@ -971,6 +997,7 @@ function Button.Size(button, size)
 		if p.cast then p.cast:Size(size) end
 		Events().Refresh(button)
 	end)
+	return resized
 end
 
 -- Whether its bar has no bar art (Bar.Art): the slot wears the game's add-row art then, where it wears the game's.
@@ -1028,8 +1055,8 @@ function Button.Relock(button, lock, pickup)
 end
 
 -- What a button is made of and was last given (icon, gloss, ring, cooldown, charge, lost, count, key, name, pushed,
--- checked, flash, equipped, proc, caret, armed, afford; has, kind, id, cost, power, charged, slim): read it, don't
--- change it. charge, lost, proc, caret, armed and afford are nil until first needed.
+-- checked, flash, equipped, mask, proc, caret, armed, afford; has, kind, id, cost, power, charged, slim): read it,
+-- don't change it. charge, lost, flash, equipped, mask, proc, caret, armed and afford are nil until first needed.
 function Button.Parts(button) return P[button] end
 
 function Button.Ranged(button)
@@ -1209,8 +1236,13 @@ local function State(button, p, action)
 	if p.armed then p.armed:Lit(on and gold) end
 	if p.blink ~= blink then
 		p.blink = blink
-		p.flash:SetShown(blink)
-		if not blink then Alpha(p.flash, 0) end
+		if blink and not p.flash then
+			p.flash = Light(button, "ARTWORK", 4, p.gameLit and WHITE or UI.colors.bad, "flash")
+		end
+		if p.flash then
+			p.flash:SetShown(blink)
+			if not blink then Alpha(p.flash, 0) end
+		end
 		Events().Flashing(button, blink)
 	end
 end
@@ -1218,7 +1250,11 @@ end
 local function Equipped(button, p, action)
 	local worn = p.has and C_ActionBar.IsEquippedAction(action)
 	if issecretvalue(worn) then return end
-	Shown(p.equipped, worn and true or false)
+	if worn then
+		Shown(EnsureEquipped(button, p), true)
+	elseif p.equipped then
+		Shown(p.equipped, false)
+	end
 end
 
 -- An empty button shows while it may take something: always ("show"), or while the game shows every slot.
@@ -1389,7 +1425,7 @@ end
 -- The auto-attack blink, as the game's: lit, then dark.
 function Button.Blink(button, lit)
 	local p = P[button]
-	if p then Alpha(p.flash, lit and 1 or 0) end
+	if p and p.flash then Alpha(p.flash, lit and 1 or 0) end
 end
 
 function Button.Holds(button, spell)
@@ -1478,6 +1514,10 @@ end
 function Button.Draw(button)
 	local p = P[button]
 	if not p then return end
+	if p.themeDirty then
+		p.themeDirty, p.inked, p.keyFar = nil, nil, nil
+		Paint(button)
+	end
 	local action = Action(button)
 	local has = false
 	if action ~= nil then
@@ -1529,23 +1569,25 @@ function Button.Draw(button)
 	Casting(button, p, action)
 end
 
--- A theme swap recolors what shows now; a button out of sight is drawn whole as it shows.
+-- A theme swap recolors what shows now; a button out of sight defers repainting until it shows.
 Shy:On("SHY_THEME", Shy.Clocked("ShyBars: the theme", function()
 	local S = Events().S
 	for button, p in pairs(P) do
 		if button.TextOverlayContainer then
-			Paint(button)
-			p.inked, p.keyFar = nil, nil
-			CountdownInk(p)
 			local st = S[button]
 			if st and st.seen then
-				Keys(button, p)
+				p.themeDirty = nil
+				Paint(button)
+				p.inked, p.keyFar = nil, nil
+				CountdownInk(p)
+				if p.key and p.key:IsShown() then Keys(button, p) end
 				if p.caret and p.caret:IsShown() then
 					local lit = C.lit
 					p.caret:SetVertexColor(lit[1], lit[2], lit[3])
 				end
 				if p.filling then Afford(button, p) end
 			else
+				p.themeDirty = true
 				Events().Refresh(button)
 			end
 		end

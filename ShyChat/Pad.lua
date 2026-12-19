@@ -456,6 +456,20 @@ local function Off(box)
 	Pad.Hint(box, false)
 end
 
+-- The region the gamepad footer anchors around: the enclosing restyled chat housing when shown (clearing both
+-- the tab header on top and the typing row on the bottom), or the chat window itself.
+function Pad.Anchor(box)
+	local frame = windowOf[box]
+	if not frame then return box end
+	local housing = Shy.HUD and Shy.HUD.HousingOf
+	if housing then
+		local owner = (frame.isDocked or frame == DEFAULT_CHAT_FRAME) and DEFAULT_CHAT_FRAME or frame
+		local region = housing(owner)
+		if region then return region end
+	end
+	return frame
+end
+
 -- Sets up every chat window's edit box. Runs again for windows opened later, like a whisper's.
 local told = setmetatable({}, { __mode = "k" })
 local KEYS = { "A", "B", "X", "Y", "LB", "RB", "BACK" }
@@ -469,7 +483,7 @@ function Pad.Tell()
 			for _, key in ipairs(KEYS) do UI.PadAction(box, key, Pad[key]) end
 			-- The window is the panel the game focuses. So after a tab press the new window's footer is ours from the
 			-- start, before the game puts the pad on the line.
-			UI.PadHost(box, { align = "LEFT", on = On, off = Off, panel = frame })
+			UI.PadHost(box, { align = "LEFT", on = On, off = Off, panel = frame, anchor = Pad.Anchor })
 		end
 	end
 end

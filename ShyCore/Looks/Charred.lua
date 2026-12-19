@@ -96,9 +96,9 @@ end
 -- A ramp of alpha over a texture: a0 at its top (or left) to a1 at its foot (or right).
 local function Ramp(t, r, g, b, a0, a1, across)
 	if across then
-		t:SetGradient("HORIZONTAL", CreateColor(r, g, b, a0), CreateColor(r, g, b, a1))
+		Shy.Gradient(t, "HORIZONTAL", r, g, b, a0, r, g, b, a1)
 	else
-		t:SetGradient("VERTICAL", CreateColor(r, g, b, a1), CreateColor(r, g, b, a0))
+		Shy.Gradient(t, "VERTICAL", r, g, b, a1, r, g, b, a0)
 	end
 end
 
@@ -326,7 +326,8 @@ local function Seam(owner, line, strip)
 	end
 	groove.charTile = Tile   -- laid again with the housing (its art may have been given back since)
 	-- (A game frame that is protected can't take a hook in a fight: its seam keeps the width it was laid at.)
-	if owner.HookScript and owner:HasScript("OnSizeChanged") and not (InCombatLockdown() and owner:IsProtected()) then
+	if owner.HookScript and owner:HasScript("OnSizeChanged") and not (InCombatLockdown() and owner:IsProtected())
+		and not (Shy.IsScriptless and Shy.IsScriptless(owner)) then
 		owner:HookScript("OnSizeChanged", Tile)
 	end
 	Tile()
@@ -385,7 +386,9 @@ local function KeyBuild(f)
 		t:SetPoint("BOTTOMRIGHT", -KEY_IN, KEY_IN)
 		t:SetHeight(KEY_EMBER)
 	end
-	if not (InCombatLockdown() and f:IsProtected()) then f:HookScript("OnSizeChanged", KeyLay) end
+	if not (InCombatLockdown() and f:IsProtected()) and not (Shy.IsScriptless and Shy.IsScriptless(f)) then
+		f:HookScript("OnSizeChanged", KeyLay)
+	end
 	KeyLay(f)
 	return { s.plank, s.grain, s.ember, s.core }
 end
@@ -398,7 +401,7 @@ local function KeyMark(f, lit, down, primary)
 		local r, g, b = plankColor()
 		local a = (primary and PLANK.primary or PLANK.rest) * (down and PLANK.held or 1)
 		local top, foot = PLANK.top, PLANK.foot
-		s.plank:SetGradient("VERTICAL", CreateColor(r * foot, g * foot, b * foot, a), CreateColor(min(1, r * top), min(1, g * top), min(1, b * top), a))
+		Shy.Gradient(s.plank, "VERTICAL", r * foot, g * foot, b * foot, a, min(1, r * top), min(1, g * top), min(1, b * top), a)
 	end
 	s.grain:SetVertexColor(1, 1, 1, primary and 0.3 or CH.plain)
 	-- The primary smoulders at rest, softer than under the mouse; any other plated one barely.

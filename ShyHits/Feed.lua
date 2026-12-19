@@ -192,7 +192,7 @@ local function Label(entry, name)
 	-- A secret name can't be compared with the player's own, so it is skipped.
 	if Secret(name) or type(name) ~= "string" or name == "" or Is("player", name) then return end
 	local class = Class(name)
-	local color = class and C_ClassColor.GetClassColor(class)
+	local color = class and Shy.ClassColor(class)
 	if color then
 		Stage.Tail(entry, color.r, color.g, color.b, "%s", name)
 	else
@@ -598,8 +598,8 @@ function F.Sample(pair, line)
 	end
 	local entry, heal = F.Tell(pair, line[2], line[3], line[4], line[5], line[6], F.PLAY)
 	if entry and heal and line.healer and T.db.healer then
-		local color = C_ClassColor.GetClassColor(line.healer[2])
-		Stage.Tail(entry, color.r, color.g, color.b, "%s", line.healer[1])
+		local color = Shy.ClassColor(line.healer[2])
+		if color then Stage.Tail(entry, color.r, color.g, color.b, "%s", line.healer[1]) end
 	end
 	if entry and line.kill then
 		Stage.Final(pair.hurt, pair.crit)

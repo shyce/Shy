@@ -61,9 +61,17 @@ end
 UI.CLOSE_GLYPH = Shy.MEDIA .. "GlyphClose"
 
 -- A secure one (`secure` = its name) presses the button its attributes name, in a fight too: the caller sets them.
+-- Hidden in GamepadUI mode (B closes windows, matching Blizzard's own frames), and shown again on MKB.
+local closes = setmetatable({}, { __mode = "k" })
+local padCloseOwed = false
 function UI.Close(parent, size, glyph, onClick, secure)
-	return UI.GlyphButton(parent, UI.CLOSE_GLYPH, size, onClick, { glyph = glyph, fill = C.bg, cross = true,
+	local b = UI.GlyphButton(parent, UI.CLOSE_GLYPH, size, onClick, { glyph = glyph, fill = C.bg, cross = true,
 		secure = secure ~= nil, name = secure })
+	closes[b] = true
+	if InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled() then
+		if b:IsProtected() and InCombatLockdown() then padCloseOwed = true else b:Hide() end
+	end
+	return b
 end
 
 -- Custom headers stand their × once; a look option (Heritage Frame) moves the inner edge, so they
@@ -102,8 +110,10 @@ local function PlaceHead(head)
 			head.close:ClearAllPoints()
 			head.close:SetPoint("RIGHT", head, "TOPRIGHT", -right, mid)
 		end
-		right = right + size.control + apart
-		any = true
+		if head.close:IsShown() then
+			right = right + size.control + apart
+			any = true
+		end
 	end
 	for i, b in ipairs(head.buttons or {}) do
 		local def = opts.buttons[i]
@@ -164,13 +174,57 @@ local function Replace(head)
 	PlaceHead(head)
 	PlaceTabs(head)
 end
+local lastHeadLook, lastHeadStamp, lastHeadFont
 Shy:On("SHY_THEME", function()
+	local look, stamp, font = Theme.Look(), Theme.LookStamp(), Theme.FontShown()
+	if look == lastHeadLook and stamp == lastHeadStamp and font == lastHeadFont then return end
+	lastHeadLook, lastHeadStamp, lastHeadFont = look, stamp, font
+	local turns = Shy.Turns
+	local rank = turns and turns.RANK.piece
 	for head in pairs(heads) do
-		if not Shy.WhenSeen(head, head, Replace) then Replace(head) end
+		if turns then
+			turns.Seen(head, Replace, head, rank)
+		elseif not Shy.WhenSeen(head, head, Replace) then
+			Replace(head)
+		end
 	end
 end)
 Shy:On("SHY_FONT", function()
-	for head in pairs(heads) do PlaceTabs(head) end
+	local turns = Shy.Turns
+	local rank = turns and turns.RANK.piece
+	for head in pairs(heads) do
+		if head.tabs then
+			if turns then
+				turns.Seen(head, PlaceTabs, head, rank)
+			elseif not Shy.WhenSeen(head, head, PlaceTabs) then
+				PlaceTabs(head)
+			end
+		end
+	end
+end)
+
+local function SyncCloses()
+	local hide = InputUtil ~= nil and InputUtil.IsGamepadUIEnabled ~= nil and InputUtil.IsGamepadUIEnabled() == true
+	local fight = InCombatLockdown()
+	padCloseOwed = false
+	for b in pairs(closes) do
+		if b:IsProtected() and fight then
+			padCloseOwed = true
+		else
+			b:SetShown(not hide)
+		end
+	end
+	for head in pairs(heads) do
+		if head.close then
+			if not Shy.WhenSeen(head, head, Replace) then Replace(head) end
+		end
+	end
+end
+local padWatch = CreateFrame("Frame")
+padWatch:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
+padWatch:RegisterEvent("PLAYER_REGEN_ENABLED")
+padWatch:SetScript("OnEvent", function(_, event)
+	if event == "INPUT_DEVICE_INTERFACE_TRANSITION" or padCloseOwed then SyncCloses() end
 end)
 
 -- A header: the title strip, the accent line and what stands in the strip, in one of the three
@@ -316,10 +370,30 @@ function UI.Head(f, opts)
 	return head
 end
 
+-- A pin in a header's top left corner, where an icon stands: make the head with `icon = Shy.Skin.GLYPH.unpinned` (that
+-- keeps the room), then UI.PinHead(head, get, toggle). The tack is a button of its own over it, drawn above the
+-- header's art; bright while pinned (get() true), dim while not. Returns the button; b.Paint() draws the state.
+function UI.PinHead(head, get, toggle, words)
+	local size = head.size
+	if head.icon then head.icon:Hide() end
+	local b = UI.GlyphButton(head, Shy.Skin.GLYPH.unpinned, size.control, toggle,
+		{ glyph = size.icon + 2, fill = C.bg })
+	b:SetFrameLevel(head:GetFrameLevel() + 8)
+	if head.icon then b:SetPoint("CENTER", head.icon, "CENTER") else b:SetPoint("LEFT", head, "TOPLEFT", size.pad, -head.mid) end
+	function b.Paint()
+		local on = get() == true
+		UI.Mipped(b.glyph, on and Shy.Skin.GLYPH.pinned or Shy.Skin.GLYPH.unpinned)
+		b.glyph:SetAlpha(on and 1 or 0.55)
+		UI.Help(b, on and "Pinned" or "Pin", on and "Stays up when you close what opened it. Click to unpin." or (words or "Keeps it up when you close what opened it."))
+	end
+	b.Paint()
+	return b
+end
+
 -- A window: a Shy.HUD box (window = true) on a panel with a header, over what is under it,
 -- closed by Esc. opts are Shy.HUD.Create's (id, title, width, height, point, shown, secure, inCombat, hang, free, grip:
 -- every corner and side scales a window unless `grip` says it flows) and:
---   name      a global name for the box, so Esc closes it (UISpecialFrames)
+--   name      a global name for the box, so Esc closes it (UI.EscClose)
 --   strata    frame strata
 --   onClose   called when the window is hidden by Esc, its × or its own Hide, never by a parent's
 --   close     what the × does (hides the window, unless told; a hide runs onClose)
@@ -525,6 +599,52 @@ function UI.HeadBusy(box, on)
 	if UI.OnWindowTitle then UI.OnWindowTitle(box) end
 end
 
+-- Esc closes a window of ours: the newest one up. Not by UISpecialFrames: the game's CloseSpecialWindows reads
+-- each name and its global, so the read ran as ours, and everything after it in that Esc (the game menu opening, the
+-- gamepad bars' interact target) was refused as tainted (taint.log: reading global ShyMapsWindow). So Esc is bound to a
+-- plain button of ours while one is up, and given back as the last goes. (A fight keeps the bindings as they were.)
+--   UI.EscClose(frame)             frame closes on Esc (Hide), once it is up
+UI.EscFrames = {}
+local ESC = { open = {}, owner = CreateFrame("Frame") }
+function ESC.Sync()
+	if InCombatLockdown() then ESC.owner:RegisterEvent("PLAYER_REGEN_ENABLED") return end
+	ESC.owner:UnregisterEvent("PLAYER_REGEN_ENABLED")
+	local want = false
+	for frame in pairs(ESC.open) do
+		if frame:IsShown() then want = true break end
+	end
+	if want == ESC.bound then return end
+	ESC.bound = want
+	if want then
+		SetOverrideBindingClick(ESC.owner, true, "ESCAPE", "ShyEscClose", "LeftButton")
+	else
+		ClearOverrideBindings(ESC.owner)
+	end
+end
+ESC.owner:SetScript("OnEvent", ESC.Sync)
+local escButton = CreateFrame("Button", "ShyEscClose", UIParent)
+escButton:RegisterForClicks("AnyUp", "AnyDown")
+escButton:SetScript("OnClick", function(_, _, down)
+	if down then return end
+	local top, level
+	for frame in pairs(ESC.open) do
+		if frame:IsShown() then
+			local at = frame:GetFrameLevel()
+			if not top or at >= level then top, level = frame, at end
+		end
+	end
+	if top then top:Hide() end
+	ESC.Sync()
+end)
+function UI.EscClose(frame)
+	if not frame or ESC.open[frame] ~= nil then return end
+	ESC.open[frame] = true
+	UI.EscFrames[#UI.EscFrames + 1] = frame
+	frame:HookScript("OnShow", ESC.Sync)
+	frame:HookScript("OnHide", ESC.Sync)
+	ESC.Sync()
+end
+
 function UI.Window(opts)
 	local box
 	box = Shy.HUD.Create({
@@ -538,7 +658,7 @@ function UI.Window(opts)
 	if opts.strata then box:SetFrameStrata(opts.strata) end
 	if opts.name then
 		_G[opts.name] = box
-		table.insert(UISpecialFrames, opts.name)
+		UI.EscClose(box)
 	end
 	if opts.onClose or opts.secure then
 		-- OnHide also fires when a parent hides; only the window's own hide counts as closing.
@@ -554,7 +674,12 @@ function UI.Window(opts)
 	local head = opts.head or {}
 	head.size = head.size or "main"
 	head.drag = box
-	if head.close == nil then head.close = opts.close or function() box:Hide() end end
+	if head.close == nil then
+		head.close = opts.close or function()
+			UI.PadLetGo(box)
+			box:Hide()
+		end
+	end
 	-- (a flow of its own lays the window out for a size; `true` is the HUD's own: it is only resized)
 	box.shyFlow = opts.grip and type(opts.grip.flow) == "function" and opts.grip.flow or nil
 	if opts.maximize then

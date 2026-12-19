@@ -93,15 +93,17 @@ local function SpecRow(tip, v, name, icon, other, lit)
 end
 
 -- Under the rows, dim, only what changes how to take it: the slot was empty, lighter armor, effects not counted.
+local notesBuf = {}
+
 local function Notes(v, tip)
 	if not Better(v) then return end
 	local C = UI.colors
-	local notes = {}
-	if not v.over then notes[#notes + 1] = "Fills an empty slot." end
+	local n = 0
+	if not v.over then n = n + 1; notesBuf[n] = "Fills an empty slot." end
 	local light, own = ns.Stopgap(v)
-	if light and own then notes[#notes + 1] = ("%s is a stopgap until you find %s."):format(light, own) end
-	if v.extra then notes[#notes + 1] = "Its effects aren't counted." end
-	if #notes > 0 then Add(tip, table.concat(notes, " "), C.dim) end
+	if light and own then n = n + 1; notesBuf[n] = ("%s is a stopgap until you find %s."):format(light, own) end
+	if v.extra then n = n + 1; notesBuf[n] = "Its effects aren't counted." end
+	if n > 0 then Add(tip, table.concat(notesBuf, " ", 1, n), C.dim) end
 end
 
 local function OnItem(about, tip)

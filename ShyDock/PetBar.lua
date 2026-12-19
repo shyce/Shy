@@ -203,6 +203,9 @@ function B.Apply()
 end
 
 function B.Start()
+	local function SafeHook(frame, method, fn)
+		if frame and type(frame[method]) == "function" then hooksecurefunc(frame, method, fn) end
+	end
 	for _, def in ipairs(BARS) do
 		-- LOW, like the housing and the racks: under the bar's buttons.
 		local piece = CreateFrame("Frame", def.name, UIParent)
@@ -211,21 +214,36 @@ function B.Start()
 		piece:EnableMouse(false)
 		piece:Hide()
 		def.piece = piece
-		-- The game shows and hides the bar itself, in a fight too: the housing goes with it.
+		-- Follow protected game bars via safe method post-hooks and events, never HookScript.
 		local bar = _G[def.bar]
-		bar:HookScript("OnShow", B.Touch)
-		bar:HookScript("OnHide", function() piece:Hide() end)
+		local function OnHide() piece:Hide() end
+		local function OnSetShown(_, shown)
+			if issecretvalue(shown) then
+				B.Touch()
+			elseif shown then
+				B.Touch()
+			else
+				piece:Hide()
+			end
+		end
+		SafeHook(bar, "Show", B.Touch)
+		SafeHook(bar, "Hide", OnHide)
+		SafeHook(bar, "SetShown", OnSetShown)
 	end
-	-- (The deck goes out and back with the pet bar at once, in a fight too.)
-	PetActionBar:HookScript("OnShow", function() Open() end)
-	PetActionBar:HookScript("OnHide", function() Open() end)
+	local function PetOpen() Open() end
+	SafeHook(PetActionBar, "Show", PetOpen)
+	SafeHook(PetActionBar, "Hide", PetOpen)
+	SafeHook(PetActionBar, "SetShown", PetOpen)
 	B.frame, B.stances = BARS[1].piece, BARS[2].piece
 
 	driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
 	Shy.Entered(driver)
 	driver:RegisterUnitEvent("UNIT_PET", "player")
-	driver:SetScript("OnEvent", B.Touch)
+	driver:SetScript("OnEvent", function(_, event)
+		if event == "UNIT_PET" or event == "PET_BAR_UPDATE" then Open() end
+		B.Touch()
+	end)
 	EventRegistry:RegisterCallback("EditMode.SavedLayouts", B.Touch, B)
 	EventRegistry:RegisterCallback("EditMode.Enter", function()
 		driver:SetScript("OnUpdate", function() B.Measure(true) end)

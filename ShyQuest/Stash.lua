@@ -177,20 +177,25 @@ end
 -- What a step asks to be in the bags: add(item, quest, count) for each. A quest's hand-in asks for all it
 -- counts or carries; an objective for what it counts and what the quest carries; a collect line for its item.
 local READ = { collect = true, complete = true, turnin = true }
-local function Read(step, add)
+local function AddFact(fact, item, quest, count)
+	local n = #fact
+	fact[n + 1], fact[n + 2], fact[n + 3] = item, quest or false, count or false
+end
+
+local function Read(step, fact)
 	for _, element in ipairs(step.elements) do
 		local command = element.command
 		if READ[command] and (not element.cond or Applies(element.cond)) then
 			local ids = Ids(element)
 			if command == "collect" then
-				if ids[1] and ids[1] > 0 then add(ids[1], ids[3] and ids[3] > 0 and ids[3] or nil, ids[2]) end
+				if ids[1] and ids[1] > 0 then AddFact(fact, ids[1], ids[3] and ids[3] > 0 and ids[3] or nil, ids[2]) end
 			elseif ids[1] and ids[1] > 0 then
 				local quest = ids[1]
 				local counts = command == "complete" and element.counts
-				if counts and counts.kind == "i" then add(counts.id, quest) end
+				if counts and counts.kind == "i" then AddFact(fact, counts.id, quest) end
 				local data = D.Quest(quest)
 				for _, token in ipairs(data and data.goals or NONE) do
-					if token.kind == "s" or (token.kind == "i" and command == "turnin") then add(token.id, quest) end
+					if token.kind == "s" or (token.kind == "i" and command == "turnin") then AddFact(fact, token.id, quest) end
 				end
 			end
 		end
@@ -211,10 +216,7 @@ local function Facts(step, key)
 	fact = { key = key, wanted = Wanted(step) }
 	if fact.wanted then
 		fact.side = Side(step) and true or false
-		Read(step, function(item, quest, count)
-			local n = #fact
-			fact[n + 1], fact[n + 2], fact[n + 3] = item, quest or false, count or false
-		end)
+		Read(step, fact)
 		-- (The quests it hands in: what one of them gave to carry is named by no objective.)
 		for _, element in ipairs(step.elements) do
 			local quest = element.command == "turnin" and (not element.cond or Applies(element.cond)) and Ids(element)[1]
@@ -243,56 +245,78 @@ end
 -- turnins = quest -> how many steps on the way hands it in }.
 -- nil with no guide followed. Read again when the guide's place, the log's quests, the character's level
 -- or a setting changes (a walk over what Facts keeps of each step); its needs are never changed after.
-local way
-local function Way()
+local way, wayJob
+-- Builds the upcoming guide needs. When `over` is given (build warming), yields across turns and returns
+-- false while still in progress.
+local function Way(over)
 	local guide, main = G.current, G.active and G.active[1]
 	if not (ns.Following() and guide and main and not main.side and Side and Following) then
-		way = nil
+		way, wayJob = nil, nil
 		return nil
 	end
 	local saved = Saved(guide)
 	local from = main.first and saved.floor or main.step.index
 	if way and way.guide == guide and way.from == from and way.version == L.version and way.applied == applied then return way end
-	way = { guide = guide, from = from, version = L.version, applied = applied, needs = {}, hands = {}, turnins = {} }
-	local needs, turnins, key = way.needs, way.turnins, Key()
-	local done, dropped = saved.done, saved.dropped
-	local ordinal, left, hops = 0, false, 0
-	while guide and ordinal < LOOK do
-		for index = from, #guide.raw do
-			local step = Step(guide, index)
+	local job = wayJob
+	if not (job and job.guide0 == guide and job.from0 == from and job.version == L.version and job.applied == applied) then
+		job = {
+			guide0 = guide, from0 = from, version = L.version, applied = applied,
+			guide = guide, index = from, done = saved.done, dropped = saved.dropped,
+			ordinal = 0, left = false, hops = 0, key = Key(),
+			out = { guide = guide, from = from, version = L.version, applied = applied, needs = {}, hands = {}, turnins = {} },
+		}
+		wayJob = job
+	end
+	local out = job.out
+	local needs, turnins, key = out.needs, out.turnins, job.key
+	local checked = 0
+	while job.guide and job.ordinal < LOOK do
+		local cur = job.guide
+		local raw = cur.raw
+		while job.index <= #raw do
+			if over and checked >= 8 then
+				checked = 0
+				if over() then return false end
+			end
+			checked = checked + 1
+			local index = job.index
+			job.index = index + 1
+			local step = Step(cur, index)
 			local fact = step and Facts(step, key)
-			if fact and fact.wanted and not (done and done[index]) then
+			if fact and fact.wanted and not (job.done and job.done[index]) then
 				if not fact.side then
 					-- (By a bank again once the way has left one: the bank the player may stand at now is no "next".)
 					local where = Stands(step)
 					if where == AWAY then
-						left = true
-					elseif where == BY and left and not way.bank then
-						way.bank = ordinal
+						job.left = true
+					elseif where == BY and job.left and not out.bank then
+						out.bank = job.ordinal
 					end
 				end
 				for i = 1, #fact, 3 do
 					local item, quest = fact[i], fact[i + 1]
 					-- (The first step that asks for it says when; not for a quest handed in, or let go of in this guide.)
-					if not needs[item] and not (quest and (L.Done(quest) or (dropped and dropped[quest]))) then
-						needs[item] = { item = item, at = ordinal, quest = quest or nil, count = fact[i + 2] or nil,
+					if not needs[item] and not (quest and (L.Done(quest) or (job.dropped and job.dropped[quest]))) then
+						needs[item] = { item = item, at = job.ordinal, quest = quest or nil, count = fact[i + 2] or nil,
 							quests = quest and { [quest] = true } or NONE }
 					end
 				end
 				for _, quest in ipairs(fact.hands or NONE) do
-					turnins[quest] = turnins[quest] or ordinal
+					turnins[quest] = turnins[quest] or job.ordinal
 				end
 				if not fact.side then
-					ordinal = ordinal + 1
-					if ordinal >= LOOK then break end
+					job.ordinal = job.ordinal + 1
+					if job.ordinal >= LOOK then break end
 				end
 			end
 		end
-		hops = hops + 1
-		guide = hops <= HOPS and Following(guide) or nil
-		done, dropped, from = nil, nil, 1
+		if job.ordinal >= LOOK then break end
+		job.hops = job.hops + 1
+		job.guide = job.hops <= HOPS and Following(cur) or nil
+		job.done, job.dropped, job.index = nil, nil, 1
 	end
-	way.steps = ordinal
+	out.steps = job.ordinal
+	way, wayJob = out, nil
 	return way
 end
 
@@ -390,10 +414,18 @@ local function Given()
 	return given
 end
 
+local function SameCounts(a, b)
+	if a == b then return true end
+	a, b = a or NONE, b or NONE
+	for k, v in pairs(a) do if b[k] ~= v then return false end end
+	for k, v in pairs(b) do if a[k] ~= v then return false end end
+	return true
+end
+
 -- The inbox as it stands, while the mailbox is open: the quest items in its letters, kept for the character.
--- Not what a letter asks gold for.
+-- Not what a letter asks gold for. Returns whether quest-item counts changed and whether any were found.
 local function ReadMail()
-	local kept = {}
+	local kept, any = {}, false
 	for index = 1, GetInboxNumItems() or 0 do
 		local _, _, _, _, _, cod, _, count = GetInboxHeaderInfo(index)
 		if count and count > 0 and not (cod and cod > 0) then
@@ -401,12 +433,18 @@ local function ReadMail()
 				local _, id, _, stack = GetInboxItem(index, slot)
 				if id and not issecretvalue(id) then
 					local item = D.Item(id)
-					if item and (item.asks or item.begins) then kept[id] = (kept[id] or 0) + (stack or 1) end
+					if item and (item.asks or item.begins) then
+						kept[id] = (kept[id] or 0) + (stack or 1)
+						any = true
+					end
 				end
 			end
 		end
 	end
-	ns.char.mailed = kept
+	local had = ns.char.mailed
+	local changed = had == nil or not SameCounts(kept, had)
+	if changed then ns.char.mailed = kept end
+	return changed, any
 end
 
 -- What first aid is made of stays in the bags (Aid.lua weighs it).
@@ -1296,6 +1334,31 @@ function Stash.BankJobs()
 end
 
 local mailOpen, mailSaid = false, false   -- at a mailbox; and what it holds for a quest was said this visit
+local mailVisit, mailTimer, mailPending = 0, 0, false
+
+local function ScanMail()
+	if not ns.char then return end
+	local changed, any = ReadMail()
+	if changed then
+		wipe(mails)
+		bankEpoch = bankEpoch + 1
+	end
+	if (any or next(Seen("Mailed")) ~= nil) and not mailSaid and T.db.stash.take then
+		local post = Plan().post
+		if #post > 0 then
+			mailSaid = true
+			T:Print(("your mailbox has |cffffffff%s|r for %s."):format(Listed(post, 4), For(post) or "your guide"))
+		end
+	end
+	if changed then ns.RefreshErrands() end
+end
+
+local function FlushMail()
+	mailTimer = 0
+	if not mailPending then return end
+	mailPending = false
+	if mailOpen then ScanMail() end
+end
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED", "BANKFRAME_OPENED",
@@ -1303,32 +1366,36 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "PLAYERB
 	events:RegisterEvent(event)
 end
 Shy.Entered(events)
-events:SetScript("OnEvent", function(_, event)
+events:SetScript("OnEvent", Shy.Clocked("stash: bank and mail", function(_, event)
 	if not ns.char then return end
-	if event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
-		mailOpen, mailSaid = event == "MAIL_SHOW", false
-		if mailOpen then wipe(off) end
+	if event == "MAIL_SHOW" then
+		mailVisit = mailVisit + 1
+		mailOpen, mailSaid, mailPending = true, false, false
+		wipe(off)
 		return
-	elseif event == "MAIL_INBOX_UPDATE" and not mailOpen then
+	elseif event == "MAIL_CLOSED" then
+		if mailPending then
+			mailPending = false
+			ScanMail()
+		end
+		mailOpen, mailSaid = false, false
+		return
+	elseif event == "MAIL_INBOX_UPDATE" then
+		if not mailOpen then return end
+		if mailTimer == mailVisit then
+			mailPending = true
+			return
+		end
+		ScanMail()
+		mailTimer = mailVisit
+		C_Timer.After(0.25, FlushMail)
 		return
 	end
 	bagEpoch = bagEpoch + 1
 	-- (The bags alone, the bank shut: what the bank holds stands. ShyQuest.lua builds the errands again for it.)
 	if event == "BAG_UPDATE_DELAYED" and not open then return end
 	wipe(banks)
-	wipe(mails)
 	bankEpoch = bankEpoch + 1
-	if event == "MAIL_INBOX_UPDATE" then
-		-- The inbox as it now is; what of it your quests need with you is said once a visit.
-		ReadMail()
-		local post = Plan().post
-		if #post > 0 and not mailSaid and T.db.stash.take then
-			mailSaid = true
-			T:Print(("your mailbox has |cffffffff%s|r for %s."):format(Listed(post, 4), For(post) or "your guide"))
-		end
-		ns.RefreshErrands()
-		return
-	end
 	if event == "BANKFRAME_OPENED" then
 		open = true
 		wipe(off)
@@ -1345,7 +1412,7 @@ events:SetScript("OnEvent", function(_, event)
 	-- (The bank window may have asked its jobs before this was heard: it asks again.)
 	local shy = Shy.addons.Bags
 	if shy and shy.RefreshBank then shy:RefreshBank() end
-end)
+end))
 
 ns.OnApply(function()
 	applied = applied + 1
@@ -1356,9 +1423,14 @@ end)
 Shy:On("SHY_BAGS_SCANNED", function(guid, source)
 	if not ns.char or guid ~= UnitGUID("player") then return end
 	-- (Its bank only until the bank has been read here: after that the bank's own events say all of it.)
-	if source ~= "mail" and source ~= "sent" and not (source == "bank" and not ns.char.banked) then return end
-	wipe(banks)
-	wipe(mails)
+	if source == "mail" or source == "sent" then
+		if next(Seen("Mailed")) == nil and next(mails) == nil then return end
+		wipe(mails)
+	elseif source == "bank" and not ns.char.banked then
+		wipe(banks)
+	else
+		return
+	end
 	bankEpoch = bankEpoch + 1
 	ns.RefreshErrands()
 end)
@@ -1414,3 +1486,7 @@ end, true)
 
 R.AddErrand("bank", Find, "Quest items in your bank")
 R.AddErrand("mailbox", FindMail, "Quest items in your mailbox")
+R.AddWarm(function(over)
+	if not ns.char or not (T.db.stash.take or T.db.stash.away) then return true end
+	return Way(over) ~= false
+end)

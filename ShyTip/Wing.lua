@@ -122,6 +122,80 @@ end
 
 local function Near(a, b) return math.abs(a - b) < 0.02 end
 
+-- Shared scratch tables, color caches, and bounded table pools for card building (keeps upvalue count low).
+local rec = {
+	content = {}, sec = {}, arr = {}, row = {},
+	owned = setmetatable({}, { __mode = "k" }),
+	hosted = setmetatable({}, { __mode = "k" }),
+	shoppingOwner = setmetatable({}, { __mode = "k" }),
+	markSig = setmetatable({}, { __mode = "k" }),
+	compareArg = {}, plateArg = {}, quality = {},
+	MOST_CONTENT = 8, MOST_SEC = 32, MOST_ARR = 32, MOST_ROW = 128,
+}
+local Recycle   -- defined below after cards.ring and sides
+
+local function LeadingSpaces(text)
+	if text:byte(1) ~= 32 then return 0 end
+	local i, len = 2, #text
+	while i <= len and text:byte(i) == 32 do i = i + 1 end
+	return i - 1
+end
+
+local function AcquireContent()
+	local n = #rec.content
+	if n > 0 then
+		local c = rec.content[n]
+		rec.content[n] = nil
+		local b = c.body
+		wipe(c)
+		wipe(b)
+		c.card, c.fixed, c.body = true, true, b
+		return c
+	end
+	local c = { card = true, fixed = true, body = {} }
+	rec.owned[c] = "c"
+	return c
+end
+
+local function AcquireSection()
+	local n = #rec.sec
+	if n > 0 then
+		local s = rec.sec[n]
+		rec.sec[n] = nil
+		wipe(s)
+		return s
+	end
+	local s = {}
+	rec.owned[s] = "s"
+	return s
+end
+
+local function AcquireArray()
+	local n = #rec.arr
+	if n > 0 then
+		local a = rec.arr[n]
+		rec.arr[n] = nil
+		wipe(a)
+		return a
+	end
+	local a = {}
+	rec.owned[a] = "a"
+	return a
+end
+
+local function AcquireRow()
+	local n = #rec.row
+	if n > 0 then
+		local r = rec.row[n]
+		rec.row[n] = nil
+		wipe(r)
+		return r
+	end
+	local r = {}
+	rec.owned[r] = "r"
+	return r
+end
+
 -- A line's color when it isn't one of the two default text colors; second return is true for gold.
 -- One table a color, kept: a tooltip has few, written again five times a second. Read it, never change it.
 local inks = { n = 0, MOST = 64, by = {} }
@@ -147,9 +221,34 @@ ns.Inked = Inked
 local function Meaning(r, g, b)
 	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) or type(r) ~= "number" then return nil end
 	if Near(r, 1) and Near(g, 1) and Near(b, 1) then return nil end
-	local nr, ng, nb = NORMAL_FONT_COLOR:GetRGB()
+	local nr, ng, nb = rec.nr, rec.ng, rec.nb
+	if not nr then
+		nr, ng, nb = NORMAL_FONT_COLOR:GetRGB()
+		rec.nr, rec.ng, rec.nb = nr, ng, nb
+		rec.gold = Inked(nr, ng, nb)
+	end
 	if Near(r, nr) and Near(g, ng) and Near(b, nb) then return nil, true end
 	return Inked(r, g, b)
+end
+
+local function GoldInk()
+	if not rec.gold then
+		local nr, ng, nb = NORMAL_FONT_COLOR:GetRGB()
+		rec.nr, rec.ng, rec.nb = nr, ng, nb
+		rec.gold = Inked(nr, ng, nb)
+	end
+	return rec.gold
+end
+
+function ns.QualityInk(quality)
+	if type(quality) ~= "number" or issecretvalue(quality) then return nil end
+	local kept = rec.quality[quality]
+	if kept == nil then
+		local about = ColorManager.GetColorDataForItemQuality(quality)
+		kept = about and Inked(about.color:GetRGB()) or false
+		rec.quality[quality] = kept
+	end
+	return kept or nil
 end
 
 -- A line's text without the line breaks the game writes at its ends (a recipe's made item and reagents
@@ -309,22 +408,48 @@ end
 --   worn   you have it on: a tick on the picture's corner
 -- Kept by picture, mark and tick, so a card written again holds the very seat it had.
 local TICK, TICK_SHADE = 11, 20
-local seats = { n = 0, MOST = 64, by = {} }
+local seats = { n = 0, MOST = 256, plain = {}, by = {} }
 
 local function IconSeat(file, mark, worn)
-	local marks = seats.by[file]
-	local ticks = marks and marks[mark or false]
-	local kept = ticks and ticks[worn == true]
+	local isWorn = worn == true
+	if not mark and not isWorn then
+		local kept = seats.plain[file]
+		if kept then return kept end
+		if seats.n >= seats.MOST then
+			wipe(seats.plain)
+			wipe(seats.by)
+			seats.n = 0
+		end
+		local sig = "icon:" .. tostring(file)
+		kept = { key = "shytip-icon", sig = sig, set = function(seat)
+			if not seat.picture then
+				seat.picture = seat:CreateTexture(nil, "ARTWORK")
+				seat.picture:SetAllPoints()
+				seat.slot = Shy.Slot.New(seat, { icon = seat.picture, hover = false })
+			end
+			seat.picture:SetTexture(file)
+			seat.slot:Mark()
+			if seat.badge then seat.badge:SetShown(false) end
+		end }
+		seats.plain[file], seats.n = kept, seats.n + 1
+		return kept
+	end
+	local msig = ""
+	if mark then
+		msig = rec.markSig[mark]
+		if not msig then
+			msig = (":%.2f,%.2f,%.2f"):format(mark[1], mark[2], mark[3])
+			rec.markSig[mark] = msig
+		end
+	end
+	local sig = "icon:" .. tostring(file) .. msig .. (isWorn and ":worn" or "")
+	local kept = seats.by[sig]
 	if kept then return kept end
 	if seats.n >= seats.MOST then
+		wipe(seats.plain)
 		wipe(seats.by)
 		seats.n = 0
 	end
-	marks = seats.by[file] or {}
-	seats.by[file] = marks
-	ticks = marks[mark or false] or {}
-	marks[mark or false] = ticks
-	local sig = "icon:" .. tostring(file) .. (mark and (":%.2f,%.2f,%.2f"):format(mark[1], mark[2], mark[3]) or "") .. (worn and ":worn" or "")
 	kept = { key = "shytip-icon", sig = sig, set = function(seat)
 		if not seat.picture then
 			seat.picture = seat:CreateTexture(nil, "ARTWORK")
@@ -333,7 +458,7 @@ local function IconSeat(file, mark, worn)
 		end
 		seat.picture:SetTexture(file)
 		if mark then seat.slot:Mark(mark[1], mark[2], mark[3]) else seat.slot:Mark() end
-		if worn and not seat.badge then
+		if isWorn and not seat.badge then
 			-- Over the slot's own layers: a white tick on a soft dark spot, readable on any picture.
 			local badge = CreateFrame("Frame", nil, seat)
 			badge:SetSize(TICK, TICK)
@@ -349,9 +474,9 @@ local function IconSeat(file, mark, worn)
 			Shy.Hover.Glyph(tick, "check", TICK)
 			seat.badge = badge
 		end
-		if seat.badge then seat.badge:SetShown(worn == true) end
+		if seat.badge then seat.badge:SetShown(isWorn) end
 	end }
-	ticks[worn == true], seats.n = kept, seats.n + 1
+	seats.by[sig], seats.n = kept, seats.n + 1
 	return kept
 end
 
@@ -418,6 +543,7 @@ end
 
 -- How many characters of a line are seen: color, picture and link codes take no room.
 local function Seen(text)
+	if not text:find("|", 1, true) then return #text end
 	return #UI.PlainText(text)
 end
 
@@ -435,33 +561,37 @@ local function Quality(data)
 	if type(id) ~= "number" then return nil end
 	local quality = Open(C_Item.GetItemQualityByID(id))
 	if type(quality) ~= "number" or quality < Enum.ItemQuality.Uncommon then return nil end
-	local about = ColorManager.GetColorDataForItemQuality(quality)
-	return about and Inked(about.color:GetRGB()) or nil
+	return ns.QualityInk(quality)
 end
 
--- A spell's school mask from the client's tables (Data/Schools.lua): physical where it isn't listed.
--- nil without the data. Each spell is looked for in the lines as it is first asked and kept, so the
--- first spell hovered doesn't take apart every line of the data.
-local schools = {}           -- spell -> mask, as asked
-local listed                 -- { mask, ",line," } for each line of the data, made on first use
+-- True when comma-delimited string `text` contains exact token `want` (no substring copies).
+local function HasId(text, want)
+	local len, pos = #text, 1
+	while true do
+		local s, e = text:find(want, pos, true)
+		if not s then return false end
+		if (s == 1 or text:byte(s - 1) == 44) and (e == len or text:byte(e + 1) == 44) then return true end
+		pos = e + 1
+	end
+end
+
+-- Spell school mask from Data/Schools.lua (physical = 1 when unlisted), scanned in place and cached per spell ID.
+local schools = {}
 local function School(id)
 	local data = ns.schools
 	if not data then return nil end
 	local mask = schools[id]
 	if mask then return mask end
-	if not listed then
-		listed = {}
-		for each, lines in pairs(data) do
-			for _, line in ipairs(lines) do listed[#listed + 1] = { each, "," .. line .. "," } end
-		end
-	end
-	local want = (",%d,"):format(id)
+	local want = tostring(id)
 	mask = 1
-	for _, entry in ipairs(listed) do
-		if entry[2]:find(want, 1, true) then
-			mask = entry[1]
-			break
+	for each, lines in pairs(data) do
+		for i = 1, #lines do
+			if HasId(lines[i], want) then
+				mask = each
+				break
+			end
 		end
+		if mask ~= 1 then break end
 	end
 	schools[id] = mask
 	return mask
@@ -523,19 +653,27 @@ local function Worn(item)
 	local written, id = Open(data.lines), Open(data.id)
 	if type(written) ~= "table" or type(id) ~= "number" then return nil end
 	local L = Enum.TooltipDataLineType
-	local GOLD = Inked(NORMAL_FONT_COLOR:GetRGB())
-	local content = { card = true, fixed = true, tab = EQUIPPED, light = C.dim, about = "Worn:" .. id, least = LEAST, body = {} }
+	local GOLD = GoldInk()
+	local content = AcquireContent()
+	content.tab, content.light, content.about, content.least = EQUIPPED, C.dim, "Worn:" .. id, LEAST
+	local body = content.body
 	local rows
 	for _, line in ipairs(written) do
 		local what, text, right = line.type, line.leftText, line.rightText
-		if issecretvalue(what) or issecretvalue(text) or issecretvalue(right) then return nil end
+		if issecretvalue(what) or issecretvalue(text) or issecretvalue(right) then
+			Recycle(content)
+			return nil
+		end
 		if type(text) ~= "string" then text = "" end
 		if type(right) ~= "string" or right == "" then right = nil end
 		local gap
 		text, gap = Unbroken(text)
 		if gap then rows = nil end
 		if not content.title then
-			if text == "" then return nil end
+			if text == "" then
+				Recycle(content)
+				return nil
+			end
 			content.title, content.titleColor = text, Ink(line.leftColor)
 		elseif what == L.SellPrice then
 			-- What it would sell for is no part of a comparison.
@@ -543,16 +681,26 @@ local function Worn(item)
 			rows = nil
 		else
 			if not rows then
-				rows = {}
-				content.body[#content.body + 1] = { rows = rows }
+				rows = AcquireArray()
+				local sec = AcquireSection()
+				sec.rows = rows
+				body[#body + 1] = sec
 			end
-			local blanks = #text:match("^ *")
+			local blanks = LeadingSpaces(text)
 			local color, gold = Ink(line.leftColor)
-			rows[#rows + 1] = { text = text:sub(blanks + 1), indent = math.floor(blanks / 3), color = color or (gold and GOLD) or nil,
-				right = right, rightColor = right and (Ink(line.rightColor)) or nil }
+			local row = AcquireRow()
+			row.text = blanks == 0 and text or text:sub(blanks + 1)
+			row.indent = math.floor(blanks / 3)
+			row.color = color or (gold and GOLD) or nil
+			row.right = right
+			row.rightColor = right and Ink(line.rightColor) or nil
+			rows[#rows + 1] = row
 		end
 	end
-	if not content.title then return nil end
+	if not content.title then
+		Recycle(content)
+		return nil
+	end
 	ns.Await(id)
 	local icon = Open(C_Item.GetItemIconByID(id))
 	if icon then content.seat = IconSeat(icon, content.titleColor, true) end
@@ -593,6 +741,7 @@ if Shy.Memory and Shy.Memory.Cache then
 		inks.n = 0
 	end, function() return inks.n end)
 	Shy.Memory.Cache("tip: item pictures", function()
+		wipe(seats.plain)
 		wipe(seats.by)
 		seats.n = 0
 	end, function() return seats.n end)
@@ -609,39 +758,66 @@ local function Price(words, range)
 	end
 	-- (A plain find at the first letter: no piece of the row is cut out to compare.)
 	local sold = priced[1]
-	if words:find(sold, 1, true) == 1 then return SELL_PRICE, strtrim(words:sub(#sold + 1)) end
+	if words:find(sold, 1, true) == 1 then return SELL_PRICE, words:match("^%s*(.-)%s*$", #sold + 1) end
 	if not range then return nil end
 	for i = 2, #priced, 2 do
 		local label, colon = priced[i], priced[i + 1]
-		if words:find(colon, 1, true) == 1 then return label, strtrim(words:sub(#colon + 1)) end
+		if words:find(colon, 1, true) == 1 then return label, words:match("^%s*(.-)%s*$", #colon + 1) end
 	end
 end
 
--- What an item stands against, kept by its GUID or link while `beyond` holds (what you wear, your build, ShyGear's
--- say, a name coming in) and ShyGear is the same: the game writes an item's tooltip again five times a second.
---   Compared(key)                      { bands, worn, quiet } kept, or nil
---   Compared(key, bands, worn, quiet)  keeps them. quiet: ShyGear was on but said nothing (Unsaid asks again)
-local compared = { by = {}, n = 0, at = -1, MOST = 16, quiet = false }
+-- What an item stands against, kept by its GUID or link in a 16-slot ring while `beyond` holds and ShyGear is the same.
+-- Evicted bands/worn arrays are recycled back into Compare.lua once no active host or card references them.
+local compared = { bands = {}, worn = {}, unsaid = {}, order = {}, atIdx = 0, n = 0, at = -1, MOST = 16, quiet = false }
+local RecycleCompared -- defined below after hosts and cards.ring
+
 local function Compared(key, bands, worn, quiet)
 	if type(key) ~= "string" or key == "" then return nil end
 	local gear = ns.GearSays() or false
 	if compared.at ~= beyond or compared.gear ~= gear then
-		wipe(compared.by)
-		compared.n, compared.at, compared.gear, compared.quiet = 0, beyond, gear, false
+		for k, b in pairs(compared.bands) do
+			if RecycleCompared then RecycleCompared(b, compared.worn[k]) end
+		end
+		wipe(compared.bands)
+		wipe(compared.worn)
+		wipe(compared.unsaid)
+		wipe(compared.order)
+		compared.n, compared.atIdx, compared.at, compared.gear, compared.quiet = 0, 0, beyond, gear, false
 	end
-	if not bands then return compared.by[key] end
-	if compared.n >= compared.MOST then
-		wipe(compared.by)
-		compared.n, compared.quiet = 0, false
+	if not bands then
+		local b = compared.bands[key]
+		if not b then return nil end
+		return b, compared.worn[key], compared.unsaid[key]
 	end
-	if not compared.by[key] then compared.n = compared.n + 1 end
-	compared.by[key] = { bands, worn, quiet and true or false }
+	local oldB = compared.bands[key]
+	if not oldB then
+		compared.atIdx = compared.atIdx % compared.MOST + 1
+		local evictKey = compared.order[compared.atIdx]
+		if evictKey ~= nil then
+			local eb, ew = compared.bands[evictKey], compared.worn[evictKey]
+			compared.bands[evictKey], compared.worn[evictKey], compared.unsaid[evictKey] = nil, nil, nil
+			if eb then
+				if RecycleCompared then RecycleCompared(eb, ew) end
+			else
+				compared.n = compared.n + 1
+			end
+		else
+			compared.n = compared.n + 1
+		end
+		compared.order[compared.atIdx] = key
+	elseif oldB ~= bands and RecycleCompared then
+		RecycleCompared(oldB, compared.worn[key])
+	end
+	compared.bands[key], compared.worn[key], compared.unsaid[key] = bands, worn, quiet and true or false
 	if quiet then compared.quiet = true end
 end
 if Shy.Memory and Shy.Memory.Cache then
 	Shy.Memory.Cache("tip: what an item stands against", function()
-		wipe(compared.by)
-		compared.n, compared.quiet = 0, false
+		wipe(compared.bands)
+		wipe(compared.worn)
+		wipe(compared.unsaid)
+		wipe(compared.order)
+		compared.n, compared.atIdx, compared.quiet = 0, 0, false
 	end, function() return compared.n end)
 end
 -- Cards said with a comparison ShyGear said nothing in (weak: a card lives as long as it is kept).
@@ -649,12 +825,14 @@ local quietCards = setmetatable({}, { __mode = "k" })
 
 -- What an item would replace, for a card being said: its bands, the worn items on content.worn. Kept by `key`.
 local function Against(content, key, info, data, side)
-	local kept = Compared(key)
-	local bands, quiet
-	if kept then
-		bands, content.worn, quiet = kept[1], kept[2], kept[3]
+	local bands, keptWorn, quiet = Compared(key)
+	if bands then
+		content.worn = keptWorn
 	else
-		local ok, read, worn, unsaid = pcall(ns.Compare.Read, { info = info, data = data, side = side })
+		local arg = rec.compareArg
+		arg.info, arg.data, arg.side = info, data, side
+		local ok, read, worn, unsaid = pcall(ns.Compare.Read, arg)
+		arg.info, arg.data, arg.side = nil, nil, nil
 		if ok then
 			bands, content.worn, quiet = read, worn, read ~= nil and unsaid
 			if read then Compared(key, read, worn, unsaid) end
@@ -681,8 +859,9 @@ end
 -- Builds a tooltip's card content; nil when it can't be shown faithfully.
 --   label   the comparison header ("Equipped")
 --   open    show everything at once (a clicked link)
+--   guess   assume the game is about to compare this tooltip (e.g. merchant rows)
 -- Every line is kept as a row in tooltip order, so other addons' lines survive.
-local function Say(tip, label, open)
+local function Say(tip, label, open, guess)
 	if tip:IsForbidden() or Formless(tip) or Unplaceable(tip) then return nil end
 	local lines = Lines(tip)
 	if not lines then return nil end
@@ -695,15 +874,15 @@ local function Say(tip, label, open)
 	end
 	pcall(Pictures, tip, lines)
 
-	-- (A card is never changed once said: one said again is a new one.)
-	local content = { card = true, fixed = true, body = {} }
+	-- Cards are built into pooled tables and recycled once no longer referenced by any host or cache entry.
+	local content = AcquireContent()
 	local body = content.body
 	local word, icon, unit
 	if data then word, icon, unit = Kind(tip, info, data) end
 	local from = 2
 	-- An item keeps the game's own lines, order and colors; only how it stands against yours is added.
 	local item = word == "Item"
-	local GOLD = item and Inked(NORMAL_FONT_COLOR:GetRGB()) or nil
+	local GOLD = item and GoldInk() or nil
 	if word then
 		content.title, content.titleColor = first.text, first.color
 		-- (The game's comparison header stands on a tab over the card: "Equipped", "If equipped together".)
@@ -736,11 +915,14 @@ local function Say(tip, label, open)
 		end
 	end
 
-	-- What an item would replace: a band on this card for each (below), and a card each beside it (Sides).
+	-- Compute comparison bands only when comparison will actually be shown (Shift, always-compare, comparing tooltips, Gear stats mode, or predicted unasked compare).
+	local gear = ns.GearSays()
+	local wantCompare = label == nil and (guess == true or (gear ~= nil and gear.db.detail == "stats") or Comparing(tip) or TooltipUtil.ShouldDoItemComparison(tip))
+	rec.lastCompared = item and wantCompare or false
 	local bands
-	if item and ns.Compare then
-		local key = label == nil and (Open(data.guid) or Open(data.hyperlink)) or nil
-		bands = Against(content, key, info, data, label ~= nil)
+	if item and ns.Compare and wantCompare then
+		local key = Open(data.guid) or Open(data.hyperlink)
+		bands = Against(content, key, info, data, false)
 	end
 
 	local L = Enum.TooltipDataLineType
@@ -759,15 +941,19 @@ local function Say(tip, label, open)
 			rows = nil
 		elseif record == nil and not line.right and Shy.Hover.Headed(text) then
 			-- A heading an addon wrote over its own lines: they stand under it, as a section's rows.
-			rows = {}
-			body[#body + 1] = { title = text, rows = rows }
+			rows = AcquireArray()
+			local sec = AcquireSection()
+			sec.title, sec.rows = text, rows
+			body[#body + 1] = sec
 		elseif what ~= nil and what == L.QuestTitle and not line.right then
 			-- A quest's name heads what it wants of this.
-			rows = {}
-			body[#body + 1] = { title = text:match("^ *(.-)$"), rows = rows }
+			rows = AcquireArray()
+			local sec = AcquireSection()
+			sec.title, sec.rows = text:match("^ *(.-)$"), rows
+			body[#body + 1] = sec
 		else
-			local blanks = #text:match("^ *")
-			local words = text:sub(blanks + 1)
+			local blanks = LeadingSpaces(text)
+			local words = blanks == 0 and text or text:sub(blanks + 1)
 			-- A picture another addon wrote before its words becomes the row's lead.
 			local mark, rest = Shy.Hover.Lead(words)
 			if mark then words = rest end
@@ -776,14 +962,21 @@ local function Say(tip, label, open)
 			local flavor = not item and not line.right and ((what ~= nil and what == L.FlavorText) or (line.gold and words:match('^".*"$') ~= nil))
 			if long or flavor then
 				rows = nil
-				body[#body + 1] = { text = words, color = flavor and C.hot or line.color }
+				local sec = AcquireSection()
+				sec.text, sec.color = words, flavor and C.hot or line.color
+				body[#body + 1] = sec
 			else
 				if not rows then
-					rows = {}
-					body[#body + 1] = { rows = rows }
+					rows = AcquireArray()
+					local sec = AcquireSection()
+					sec.rows = rows
+					body[#body + 1] = sec
 				end
-				local row = { text = words, indent = math.floor(blanks / 3), color = line.color or (item and line.gold and GOLD) or nil,
-					right = line.right, rightColor = line.rightColor }
+				local row = AcquireRow()
+				row.text = words
+				row.indent = math.floor(blanks / 3)
+				row.color = line.color or (item and line.gold and GOLD) or nil
+				row.right, row.rightColor = line.right, line.rightColor
 				local named, price
 				if item and not line.right then named, price = Price(words, ranged) end
 				ranged = named ~= nil and (price == "" or named ~= SELL_PRICE)
@@ -819,7 +1012,10 @@ local function Say(tip, label, open)
 	if unit then
 		local look = ns.LookOf(tip)
 		if ns.Unit then
-			ns.Unit.Plate(content, { tip = tip, name = first.text, look = look, lines = lines, kinds = kinds, data = data, open = open })
+			local pa = rec.plateArg
+			pa.tip, pa.name, pa.look, pa.lines, pa.kinds, pa.data, pa.open = tip, first.text, look, lines, kinds, data, open
+			ns.Unit.Plate(content, pa)
+			pa.tip, pa.name, pa.look, pa.lines, pa.kinds, pa.data, pa.open = nil, nil, nil, nil, nil, nil, nil
 		else
 			if look then
 				if look.danger then
@@ -853,14 +1049,14 @@ local function Say(tip, label, open)
 		end
 	end
 
-	-- Bands go after every tooltip line. They come when the game compares (Shift, or always compare), as its own
-	-- tooltip does, or always where Gear's tooltip detail asks for every stat.
-	local gear = ns.GearSays()
-	local always = gear ~= nil and gear.db.detail == "stats"
-	if not always and not Comparing(tip) and not TooltipUtil.ShouldDoItemComparison(tip) then bands, content.worn = nil, nil end
-	for _, band in ipairs(bands or {}) do
-		body[#body + 1] = { band = band }
-		content.banded = true
+	-- Bands go after every tooltip line.
+	if bands then
+		for i = 1, #bands do
+			local sec = AcquireSection()
+			sec.band = bands[i]
+			body[#body + 1] = sec
+			content.banded = true
+		end
 	end
 	-- A spell or an effect: the talents of yours that change it.
 	if word and not item and not unit and ns.Talents then
@@ -868,7 +1064,9 @@ local function Say(tip, label, open)
 		if not ok then
 			Tell(changed)
 		elseif changed then
-			body[#body + 1] = { title = "Modified by", rows = changed }
+			local sec = AcquireSection()
+			sec.title, sec.rows = "Modified by", changed
+			body[#body + 1] = sec
 		end
 	end
 
@@ -1000,20 +1198,25 @@ end
 -- Closes the card and shows the default tooltip again.
 local function Down(host)
 	local Hover = Shy.Hover
+	local oldSaid = host.said
 	host.was = Hover and Mine(host) or nil
 	if host.up and Hover then
 		if host.stay then Hover.Stay(host.stay, nil) else Hover.Hide(host.holder, true) end
 	end
-	host.up, host.said, host.leaving = false, nil, nil
+	local wasGuessed = host.guessed
+	host.up, host.said, host.content, host.leaving, host.guessed, host.comparedTried = false, nil, nil, nil, nil, nil
+	if wasGuessed then host.unaskedGetter = nil end
 	Ungrip(host)
 	Unveil(host.tip)
 	if Hover then Sides(host) end
 	host.was = nil
+	if oldSaid then Recycle(oldSaid) end
 end
 
 local function Stand(host)
 	local Hover = Shy.Hover
 	local tip = host.tip
+	local oldSaid = host.said
 	local from, heap = debugprofilestop(), Heap()
 	local content, taken, guessed, found = Recall(host)
 	host.unguessed = nil
@@ -1035,9 +1238,11 @@ local function Stand(host)
 	local same = host.said ~= nil and (content == host.said or Same(content, host.said))
 	if same and content ~= host.said then
 		-- (The same card said anew: the one up stands, and is the one kept.)
-		StandsFor(content, host.said)
+		local dup = content
+		StandsFor(dup, host.said)
 		content = host.said
 		host.content = content
+		Recycle(dup)
 	end
 	if not frame or not same or host.at ~= corner or host.scaled ~= scaled then
 		-- (The hover keeps these as its own: one table a host, as only one card of a host is up.)
@@ -1057,6 +1262,7 @@ local function Stand(host)
 	if host.leaving and not frame.rising then frame:SetAlpha(1) end
 	host.said, host.at, host.scaled, host.leaving = content, corner, scaled, nil
 	if host.stay then Grip(host, frame) end
+	if oldSaid and oldSaid ~= content then Recycle(oldSaid) end
 	return true
 end
 
@@ -1125,54 +1331,66 @@ end
 
 local TAG_LAYERS = { "back", "face", "over" }   -- a tag's textures besides its picture (ShyPlates' :Tag)
 
+local function PackRGB(r, g, b)
+	return math.floor(r * 255 + 0.5) * 65536 + math.floor(g * 255 + 0.5) * 256 + math.floor(b * 255 + 0.5)
+end
+
 local function Shows(host)
 	local tip = host.tip
 	local n = tip:NumLines()
 	if Secret(n) or type(n) ~= "number" then error(SECRET, 0) end
 	held[1] = n
 	local k = 1
-	-- The lines, written straight in: they are most of it.
+	-- Compact line snapshot: held[2] is always line 1's text (used by Fresh's fast-reject),
+	-- RGB is packed into one integer, and hidden right lines take 1 slot instead of 6.
 	for i = 1, n do
 		local left, right = tip:GetLeftLine(i), tip:GetRightLine(i)
 		if type(left) ~= "table" then error(SECRET, 0) end
 		local text, wraps = left:GetText(), left:GetNumLines()
 		local r, g, b = left:GetTextColor()
 		if Secret(text) or Secret(wraps) or Secret(r) or Secret(g) or Secret(b) then error(SECRET, 0) end
-		held[k + 1], held[k + 2], held[k + 3], held[k + 4], held[k + 5], held[k + 6] = left, text, wraps, r, g, b
-		local shown, said, sr, sg, sb = false, false, false, false, false
+		held[k + 1], held[k + 2], held[k + 3] = text, wraps, PackRGB(r, g, b)
+		k = k + 3
+		local shown = false
 		if type(right) == "table" then
 			shown = right:IsShown()
 			if Secret(shown) then error(SECRET, 0) end
-			if shown then
-				said = right:GetText()
-				sr, sg, sb = right:GetTextColor()
-				if Secret(said) or Secret(sr) or Secret(sg) or Secret(sb) then error(SECRET, 0) end
-			end
 		end
-		held[k + 7], held[k + 8], held[k + 9], held[k + 10], held[k + 11], held[k + 12] = right, shown, said, sr, sg, sb
-		k = k + 12
+		if shown then
+			local said = right:GetText()
+			local sr, sg, sb = right:GetTextColor()
+			if Secret(said) or Secret(sr) or Secret(sg) or Secret(sb) then error(SECRET, 0) end
+			held[k + 1], held[k + 2], held[k + 3] = true, said, PackRGB(sr, sg, sb)
+			k = k + 3
+		else
+			k = k + 1
+			held[k] = false
+		end
 	end
 	count = k
 	local name = tip:GetName()
 	if type(name) == "string" then
 		local art = LineArt(tip, name)
+		local texCount = 0
 		for i = 1, TEXTURES do
 			local texture = art[i]
 			if texture then
 				local shown = texture:IsShown()
-				Put(shown)
+				if Secret(shown) then error(SECRET, 0) end
 				if shown then
+					texCount = texCount + 1
 					local _, to = texture:GetPoint(1)
 					local r, g, b = texture:GetVertexColor()
+					if Secret(r) or Secret(g) or Secret(b) then error(SECRET, 0) end
+					Put(i)
 					Put(to)
 					Put(texture:GetAtlas())
 					Put(texture:GetTexture())
-					Put(r)
-					Put(g)
-					Put(b)
+					Put(PackRGB(r, g, b))
 				end
 			end
 		end
+		Put(texCount)
 	end
 	local list = tip.infoList
 	local first   -- the tooltip's own data, for what addons add to it
@@ -1205,8 +1423,11 @@ local function Shows(host)
 	local _, unit = tip:GetUnit()
 	local restricted, secret = tip:IsAnchoringRestricted(), tip:IsAnchoringSecret()
 	local bar = tip.StatusBar
+	local owner = tip:GetOwner()
 	Put(unit)
-	Put(tip:GetOwner())
+	Put(owner)
+	Put(type(owner) == "table" and not owner:IsForbidden() and owner.action or false)
+	Put(Shy.Keys ~= nil and Shy.addons.Keys ~= nil)
 	Put(tip:GetAnchorType())
 	Put(tip:GetEffectiveScale())
 	Put(restricted)
@@ -1299,7 +1520,9 @@ local sides = setmetatable({}, { __mode = "k" })   -- comparing tooltip -> { tip
 
 local function Forget()
 	for _, entry in ipairs(cards.ring) do entry.key, entry.content = nil, nil end
-	for _, kept in pairs(sides) do kept.entry.content = nil end
+	for _, kept in pairs(sides) do
+		for _, entry in ipairs(kept.ring) do entry.content = nil end
+	end
 end
 
 -- A verdict came in with ShyGear's stamp unchanged: the comparisons kept while it said nothing are let go, and so are
@@ -1307,8 +1530,11 @@ end
 -- stays.
 Unsaid = function()
 	if compared.quiet then
-		for key, kept in pairs(compared.by) do
-			if kept[3] then compared.by[key], compared.n = nil, compared.n - 1 end
+		for key, unsaid in pairs(compared.unsaid) do
+			if unsaid then
+				compared.bands[key], compared.worn[key], compared.unsaid[key] = nil, nil, nil
+				compared.n = compared.n - 1
+			end
 		end
 		compared.quiet = false
 	end
@@ -1345,8 +1571,128 @@ local function Note(entry, content)
 	entry.n, entry.content = count, content
 end
 
--- What a card is kept by, from the tooltip's own data: an item's GUID or link (and its id), or a unit's GUID (and
--- true). A secret GUID is no key: that card is said anew each time.
+-- Returns whether `c` is still referenced by any active host, hover frame, or cache entry.
+local function InUse(c)
+	for i = 1, #hosts do
+		local h = hosts[i]
+		if h.said == c or h.content == c then return true end
+	end
+	for i = 1, #cards.ring do
+		if cards.ring[i].content == c then return true end
+	end
+	for _, kept in pairs(sides) do
+		for i = 1, #kept.ring do
+			if kept.ring[i].content == c then return true end
+		end
+	end
+	for _, w in pairs(wear.cards) do
+		if w == c then return true end
+	end
+	for _, s in pairs(sideSaid) do
+		if s == c then return true end
+	end
+	local Hover = Shy.Hover
+	if Hover then
+		local f = Hover.Frame()
+		if f and f.content == c then return true end
+		for i = 1, 2 do
+			local b = Hover.Frame(i)
+			if b and b.content == c then return true end
+		end
+	end
+	return false
+end
+
+-- Recycles evicted Compare.Read tables only when no active host, hover frame, or cached card still holds them.
+local function CardHoldsBand(c, band, worn)
+	if not c then return false end
+	if worn and c.worn == worn then return true end
+	if band and type(c.body) == "table" then
+		for i = 1, #c.body do
+			if c.body[i].band == band then return true end
+		end
+	end
+	return false
+end
+
+-- Checks whether a band or worn array is still referenced by the `compared` cache.
+local function ComparedHoldsBand(band)
+	for _, list in pairs(compared.bands) do
+		for i = 1, #list do
+			if list[i] == band then return true end
+		end
+	end
+	return false
+end
+
+local function ComparedHoldsWorn(worn)
+	for _, w in pairs(compared.worn) do
+		if w == worn then return true end
+	end
+	return false
+end
+
+local function AnyCardHolds(band, worn)
+	for i = 1, #hosts do
+		local h = hosts[i]
+		if CardHoldsBand(h.said, band, worn) or CardHoldsBand(h.content, band, worn) then return true end
+	end
+	for i = 1, #cards.ring do
+		if CardHoldsBand(cards.ring[i].content, band, worn) then return true end
+	end
+	local Hover = Shy.Hover
+	if Hover then
+		local f = Hover.Frame()
+		if f and CardHoldsBand(f.content, band, worn) then return true end
+	end
+	return false
+end
+
+RecycleCompared = function(bands, worn)
+	if not ns.Compare then return end
+	-- Outer `bands` wrapper array is never stored on card content, so it can always be recycled immediately.
+	if bands and ns.Compare.RecycleBandsList then ns.Compare.RecycleBandsList(bands) end
+	if AnyCardHolds(bands and bands[1], worn) then return end
+	if bands and ns.Compare.RecycleBand then
+		for i = 1, #bands do ns.Compare.RecycleBand(bands[i]) end
+	end
+	if worn and ns.Compare.RecycleWorn then ns.Compare.RecycleWorn(worn) end
+end
+
+-- Returns an unreferenced Say()-owned content table and its owned sections/rows (plus orphaned comparison bands) to bounded pools.
+Recycle = function(c)
+	if not c or rec.owned[c] ~= "c" or InUse(c) then return end
+	local cmp = ns.Compare
+	if c.worn and cmp and cmp.RecycleWorn and not ComparedHoldsWorn(c.worn) and not AnyCardHolds(nil, c.worn) then
+		cmp.RecycleWorn(c.worn)
+	end
+	local body = c.body
+	if type(body) == "table" then
+		for i = 1, #body do
+			local sec = body[i]
+			if rec.owned[sec] == "s" then
+				if sec.band and cmp and cmp.RecycleBand and not ComparedHoldsBand(sec.band) and not AnyCardHolds(sec.band, nil) then
+					cmp.RecycleBand(sec.band)
+				end
+				local arr = sec.rows
+				if rec.owned[arr] == "a" then
+					for j = 1, #arr do
+						local r = arr[j]
+						if rec.owned[r] == "r" and #rec.row < rec.MOST_ROW then
+							rec.row[#rec.row + 1] = r
+						end
+					end
+					if #rec.arr < rec.MOST_ARR then rec.arr[#rec.arr + 1] = arr end
+				end
+				if #rec.sec < rec.MOST_SEC then rec.sec[#rec.sec + 1] = sec end
+			end
+		end
+	end
+	if #rec.content < rec.MOST_CONTENT then rec.content[#rec.content + 1] = c end
+end
+
+-- Cache key from tooltip data: item GUID/link, unit GUID, or spell ID. Secret keys return nil.
+-- Also returns getterName (5th value) for items so merchant/unasked comparisons can be predicted on first hover.
 local function CardKey(tip)
 	local list = tip.infoList
 	local info = type(list) == "table" and list[1] or nil
@@ -1358,24 +1704,39 @@ local function CardKey(tip)
 		if type(guid) ~= "string" or guid == "" then return nil end
 		return guid, nil, true
 	end
+	if kind == Enum.TooltipDataType.Spell then
+		local id = Open(data.id)
+		if type(id) ~= "number" then return nil end
+		return id, id, false, "spell"
+	end
 	if kind ~= Enum.TooltipDataType.Item then return nil end
 	local key = Open(data.guid) or Open(data.hyperlink)
 	if type(key) ~= "string" or key == "" then return nil end
-	return key, Open(data.id)
+	return key, Open(data.id), false, nil, Open(info.getterName)
 end
+
+-- Getters where Blizzard's UI automatically opens comparison tooltips without Shift or alwaysCompareItems.
+local UNASKED_COMPARE = {
+	GetMerchantItem = true,
+	GetBuybackItem = true,
+	GetQuestItem = true,
+	GetQuestLogItem = true,
+}
 
 -- The card for the host's tooltip; true as well when `held` holds what it shows. A third true: the card the game
 -- is about to compare it in, as it did last time unasked (a vendor's row compares each item it writes, just after it).
 -- A fourth: the card was said before.
 function Recall(host)
 	local tip = host.tip
-	local key, id, unit = CardKey(tip)
+	host.comparedTried = nil
+	local key, id, unit, kindMode, getter = CardKey(tip)
 	if not key or host.stay then return Say(tip, nil, host.stay ~= nil), false end
 	-- (A unit's card stands for what it reads of them, Shows: kept as its plate is, Keep.)
 	host.keptUnit = unit == true and ns.Unit ~= nil
 	if not pcall(Shows, host) then return Say(tip, nil, false), false end
-	local mode = held[comparedAt] == true
-	local unasked = not unit and not TooltipUtil.ShouldDoItemComparison(tip)
+	local mode = kindMode or (held[comparedAt] == true)
+	local unasked = not unit and not kindMode and not TooltipUtil.ShouldDoItemComparison(tip)
+	if mode == true and unasked and UNASKED_COMPARE[getter] then host.unaskedGetter = getter end
 	local entry = Card(key, mode, tip)
 	cards.used = cards.used + 1
 	if not mode and unasked and not host.unguessed then
@@ -1387,12 +1748,19 @@ function Recall(host)
 		end
 	end
 	if entry and entry.content and Matches(entry) then
-		ns.Await(id)
+		if not unit and not kindMode then ns.Await(id) end
 		entry.used = cards.used
+		host.comparedTried = entry.comparedTried == true
 		return entry.content, true, false, true
 	end
-	local content = Say(tip, nil, false)
+	local predict = not mode and unasked and not host.unguessed and type(getter) == "string" and getter == host.unaskedGetter
+	local content = Say(tip, nil, false, predict)
 	if not content then return nil, true end
+	local tried = rec.lastCompared == true
+	host.comparedTried = tried
+	local guessed = predict and (content.banded == true or content.worn ~= nil)
+	local saveMode = guessed and true or mode
+	if guessed then entry = Card(key, true, tip) end
 	if not entry then
 		cards.at = cards.at % cards.MOST + 1
 		entry = cards.ring[cards.at]
@@ -1400,26 +1768,40 @@ function Recall(host)
 			entry = {}
 			cards.ring[cards.at] = entry
 		end
-		entry.key, entry.mode, entry.tip = key, mode, tip
+		entry.key, entry.mode, entry.tip = key, saveMode, tip
 	end
-	entry.used, entry.unasked = cards.used, unasked
+	local evicted = entry.content
+	entry.used, entry.unasked, entry.comparedTried = cards.used, unasked, tried
 	Note(entry, content)
-	return content, true
+	if guessed then entry[comparedAt] = true end
+	if evicted and evicted ~= content then Recycle(evicted) end
+	return content, not guessed, guessed
 end
 
--- A comparing tooltip's card, said again only when what it shows changed.
+-- A comparing tooltip's card, kept in a 4-slot ring per side tooltip so alternating across gear slots hits cache.
 function SideRecall(side, label)
 	local kept = sides[side]
 	if not kept then
-		kept = { tip = side, keptUnit = false, entry = {} }
+		kept = { tip = side, keptUnit = false, ring = {}, at = 0 }
 		sides[side] = kept
 	end
 	if not pcall(Shows, kept) then return Say(side, label, true) end
-	local entry = kept.entry
-	if entry.content and entry.label == label and Matches(entry) then return entry.content end
+	local ring = kept.ring
+	for i = 1, #ring do
+		local entry = ring[i]
+		if entry.content and entry.label == label and Matches(entry) then return entry.content end
+	end
 	local content = Say(side, label, true)
+	kept.at = kept.at % 4 + 1
+	local entry = ring[kept.at]
+	if not entry then
+		entry = {}
+		ring[kept.at] = entry
+	end
+	local evicted = entry.content
 	entry.label = label
 	Note(entry, content)
+	if evicted and evicted ~= content then Recycle(evicted) end
 	return content
 end
 
@@ -1429,7 +1811,9 @@ function StandsFor(new, old)
 		if entry.content == new then entry.content = old end
 	end
 	for _, kept in pairs(sides) do
-		if kept.entry.content == new then kept.entry.content = old end
+		for i = 1, #kept.ring do
+			if kept.ring[i].content == new then kept.ring[i].content = old end
+		end
 	end
 end
 
@@ -1437,9 +1821,14 @@ if Shy.Memory and Shy.Memory.Cache then
 	Shy.Memory.Cache("tip: cards said, by item", function()
 		cards.ring, cards.at = {}, 0
 		for _, kept in pairs(sides) do
-			kept.entry = {}
+			kept.ring, kept.at = {}, 0
 		end
-	end, function() return #cards.ring end)
+		wipe(rec.content)
+		wipe(rec.sec)
+		wipe(rec.arr)
+		wipe(rec.row)
+		wipe(rec.quality)
+	end, function() return #cards.ring + #rec.content + #rec.row end)
 end
 
 -- Notes what the host's tooltip shows as its card is said.
@@ -1470,11 +1859,23 @@ end
 -- false, true: all is the same but whether the game is comparing.
 function Fresh(host, placed)
 	if not host.keptAt or not host.up then return false end
-	if not placed and not (host.tip:IsShown() and Mine(host)) then return false end
+	local tip = host.tip
+	if not placed and not (tip:IsShown() and Mine(host)) then return false end
+	local kept = host.kept
+	if not kept or tip:IsForbidden() then return false end
+	-- Fast-reject when line count or title line changed (moving to another item/unit/spell):
+	-- avoids running Shows() and Shy.Tips.For() twice on every new hover.
+	local n = tip:NumLines()
+	if Secret(n) or n ~= kept[1] then return false end
+	if n >= 1 then
+		local left1 = tip:GetLeftLine(1)
+		if type(left1) ~= "table" then return false end
+		local text1 = left1:GetText()
+		if Secret(text1) or text1 ~= kept[2] then return false end
+	end
 	local from = debugprofilestop()
 	local ok = pcall(Shows, host)
 	SHOWS:Lap(debugprofilestop() - from)
-	local kept = host.kept
 	if not ok or count ~= kept.n then return false end
 	local comparing = false
 	for i = 1, count do
@@ -1528,7 +1929,7 @@ local function Look(host, elapsed)
 			local fresh = Fresh(host, true)
 			if fresh and host.guessed then
 				-- The game didn't compare it after all: its card alone.
-				host.guessed, host.unguessed = nil, true
+				host.guessed, host.unguessed, host.unaskedGetter = nil, true, nil
 				Sync(host)
 			elseif fresh then
 				host.since = 0
@@ -1571,6 +1972,13 @@ local function Host(tip, stay)
 				host.since = (fresh and not host.guessed) and 0 or CHECK
 				Veil(tip)
 				return
+			elseif comparing and held[comparedAt] == true and (host.guessed or host.comparedTried) then
+				-- Predicted or already-evaluated comparison was confirmed by the game's shopping tooltips.
+				host.kept[comparedAt] = true
+				host.guessed, host.since = nil, 0
+				Veil(tip)
+				if host.sidesDue then Safe(Sides, host) end
+				return
 			end
 		end
 		Safe(Sync, host)
@@ -1598,22 +2006,25 @@ local function Host(tip, stay)
 	-- The game writes a comparing tooltip in steps (its item, then what would change), hiding it and showing it again
 	-- each time it writes the item's. The cards beside follow once it is done, at the next frame, and it stays out of
 	-- sight meanwhile: unless what is worn there can't be said, the card or a card beside will say it.
-	local sideList = type(tip.shoppingTooltips) == "table" and tip.shoppingTooltips or {}
-	for n, side in ipairs(sideList) do
-		local function Changed()
-			if not host.up then return end
-			local covered = not host.worn or host.worn[n] ~= nil or host.banded
-			if covered and side:IsShown() and side:IsOwned(tip) then Veil(side) end
-			host.sidesDue = true
-			if clock then clock:Show() end
+	local sideList = type(tip.shoppingTooltips) == "table" and tip.shoppingTooltips or nil
+	if sideList then
+		for n, side in ipairs(sideList) do
+			rec.shoppingOwner[side] = tip
+			local function Changed()
+				if not host.up then return end
+				local covered = not host.worn or host.worn[n] ~= nil or host.banded
+				if covered and side:IsShown() and side:IsOwned(tip) then Veil(side) end
+				host.sidesDue = true
+				if clock then clock:Show() end
+			end
+			side:HookScript("OnShow", Changed)
+			hooksecurefunc(side, "Show", Changed)
+			hooksecurefunc(side, "SetShown", Changed)
+			side:HookScript("OnHide", function(self)
+				Unveil(self)
+				Changed()
+			end)
 		end
-		side:HookScript("OnShow", Changed)
-		hooksecurefunc(side, "Show", Changed)
-		hooksecurefunc(side, "SetShown", Changed)
-		side:HookScript("OnHide", function(self)
-			Unveil(self)
-			Changed()
-		end)
 	end
 	return host
 end
@@ -1624,15 +2035,36 @@ local HOVERS = { "GameTooltip", "SettingsTooltip" }
 function Wing.Start()
 	if clock then return end
 	-- Addons' sections are drawn on the cards; where no card stands in for a tooltip, they are written on it.
+	-- Veiled shopping comparison tooltips inherit their host's drawn state so providers skip hidden comparison tips.
 	if Shy.Tips then
-		local hosted = {}
-		Shy.Tips.Drawn(function(tip)
-			return On() and hosted[tip] == true and not Formless(tip) and not Unplaceable(tip)
-		end)
-		for _, name in ipairs(HOVERS) do
-			if _G[name] then hosted[_G[name]] = true end
+		local hosted, shoppingOwner = rec.hosted, rec.shoppingOwner
+		local function Track(tip)
+			if not tip then return end
+			hosted[tip] = true
+			if type(tip.shoppingTooltips) == "table" then
+				for _, side in ipairs(tip.shoppingTooltips) do shoppingOwner[side] = tip end
+			end
 		end
-		hosted[ItemRefTooltip] = true
+		Shy.Tips.Drawn(function(tip)
+			if not On() then return false end
+			if hosted[tip] then return not Formless(tip) and not Unplaceable(tip) end
+			local owner = shoppingOwner[tip]
+			if not owner then
+				local o = Open(tip:GetOwner())
+				if o and hosted[o] and type(o.shoppingTooltips) == "table" then
+					for _, side in ipairs(o.shoppingTooltips) do
+						if side == tip then
+							shoppingOwner[tip] = o
+							owner = o
+							break
+						end
+					end
+				end
+			end
+			return owner ~= nil and not Formless(owner) and not Unplaceable(owner)
+		end)
+		for _, name in ipairs(HOVERS) do Track(_G[name]) end
+		Track(ItemRefTooltip)
 	end
 	-- (a key's button: the card leads with the key, so the tooltip itself needs no lines of it)
 	if Shy.Keys then Shy.Keys.Carded = function() return Shy.addons.Tip ~= nil and On() end end   -- (asleep, or cards off: the keys say it themselves)

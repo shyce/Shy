@@ -6,6 +6,7 @@
 --               shown = function() return on end,        -- optional: the tab shows only while true (asked each draw)
 --               Steps = { function(page) end, ... },     -- optional, instead of Build: built a step at a time
 --               First = function() return control end,   -- optional: where the gamepad starts on it (W.Aim)
+--               Edge = function(dir, at) return true end,-- optional: handles gamepad edge pushes (LEFT/RIGHT/UP/DOWN)
 --               Foot = { Build = function(band, L) end, Draw = function(band, width) end } }
 --   Foot: the page's own foot in place of the scan bar, a band like it (Foot.Band). L holds the scan bar's measures.
 -- W.Draw() redraws the page in view, W.Stale() next frame. Pages out of view are built in turns once the window is
@@ -20,8 +21,8 @@ local W = {}
 ns.Window = W
 
 local L = {
-	w = 860, h = 540,        -- starting size
-	least = { 680, 440 },    -- smallest size when resized
+	w = 940, h = 560,        -- starting size
+	least = { 760, 460 },    -- smallest size when resized
 	foot = 60,               -- the scan bar's band height
 	pad = 10,                -- from the window's edge to its contents
 }
@@ -70,6 +71,12 @@ local function Shown(def)
 	return on and true or false
 end
 
+local function SkipTabs()
+	if not (tabs and UI.PadSkip) then return end
+	UI.PadSkip(tabs, true, true)
+	for _, t in ipairs(tabs.tabs or {}) do UI.PadSkip(t, true) end
+end
+
 -- Rebuilds the tabs when the list of pages with a tab changed. Returns true if it did.
 local spare = {}   -- the previous list, reused: two tables take turns
 local function Listed()
@@ -88,6 +95,7 @@ local function Listed()
 	for i, def in ipairs(now) do labels[i] = def.label end
 	tabs:SetLabels(labels)
 	tabs:Restand()
+	SkipTabs()
 	return true
 end
 
@@ -128,8 +136,9 @@ local function Made(def, stop)
 	while def.step <= #steps do
 		local step = steps[def.step]
 		def.step = def.step + 1
-		Safely(step, def.frame)
-		if stop and def.step <= #steps and debugprofilestop() >= stop then break end
+		local ok, skipped = pcall(step, def.frame)
+		if not ok then geterrorhandler()(skipped) end
+		if stop and def.step <= #steps and skipped ~= true and debugprofilestop() >= stop then break end
 	end
 	def.built = def.step > #steps
 	return def.built
@@ -152,21 +161,28 @@ function W.Waiting()
 	end
 	return n
 end
+-- Runs at most one pre-build step per frame so ahead-building never stacks multiple widget steps into a spike.
+local aheadTimer = false
 local MakeAhead
+local function QueueAhead()
+	aheadTimer = false
+	if box and box:IsVisible() and Unmade() then
+		Shy.Turns.Seen(box, MakeAhead, W, RANK.late)
+	end
+end
 MakeAhead = Shy.Clocked("auction: the pages made ahead", function()
 	if not (box and box:IsVisible()) then return end
 	local def = Unmade()
-	while def do
-		if Made(def, 0) then def = Unmade() end
-		if def and not Shy.Turns.Room() then
-			Shy.Turns.Seen(box, MakeAhead, W, RANK.late)
-			return
-		end
+	if not def then return end
+	Made(def, 0)
+	if Unmade() and not aheadTimer then
+		aheadTimer = true
+		C_Timer.After(0, QueueAhead)
 	end
 end)
 -- Run from the window's next frame, not from the click or the opening that found unbuilt pages.
 local function Ahead()
-	if box and Unmade() then Shy.Turns.Seen(box, MakeAhead, W, RANK.late) end
+	if box and Unmade() and not aheadTimer then Shy.Turns.Seen(box, MakeAhead, W, RANK.late) end
 	return false
 end
 
@@ -295,7 +311,14 @@ function W.Open(key)
 	Listed()
 	for i, def in ipairs(listed) do
 		if def.key == key then
-			Wholly(tabs.Select, tabs, i)
+			if tabs.selected == i then
+				if key ~= current then ns.Note("page", key) end
+				current = key
+				if not quiet then T.db.page = key end
+				Wholly(W.Draw)
+			else
+				Wholly(tabs.Select, tabs, i)
+			end
 			return true
 		end
 	end
@@ -306,12 +329,19 @@ end
 -- Gamepad. Ours sits in the game's window, which the game hands over itself (UI.WindowIn). The core adds no key
 -- hints under a window inside the game's, so this one hosts them (UI.PadHost).
 --   W.Step(to, back)   UI.PadStep in the auction house: moves to `to`, and B then goes back to `back`
+--   W.Focus(to)        moves the pad directly to `to` in the auction house
 --   W.Aim()            moves the pad to the page's first control (def.First), once it's there
-local step = {}
 function W.Step(to, back)
-	if not UI.PadOn() then return end
-	step.to, step.back = to, back
+	if not (UI.PadOn() and to and back and to:IsVisible() and back:IsVisible() and AuctionHouseFrame) then return false end
 	UI.PadStep(AuctionHouseFrame, to, back)
+	return true
+end
+
+function W.Focus(to)
+	if not (UI.PadOn() and to and to:IsVisible() and AuctionHouseFrame) then return false end
+	UI.PadAim(AuctionHouseFrame, to)
+	if UI.PadFootSoon then UI.PadFootSoon() end
+	return true
 end
 
 local function First()
@@ -342,6 +372,7 @@ local function Neighbour(dir)
 end
 local function Side(dir)
 	return {
+		pair = "Tabs",
 		text = function()
 			local _, t = Neighbour(dir)
 			return t and t.text and t.text:GetText() or nil
@@ -356,18 +387,47 @@ local function Side(dir)
 	}
 end
 
+local edgeHooked = false
+local function OnEdge(direction)
+	if not (box and box:IsVisible() and UI.PadOn() and not InCombatLockdown()) then return false end
+	if UI.MenuOwner and UI.MenuOwner() then return false end
+	if UI.ConfirmOf and UI.ConfirmOf() then return false end
+	local at = UI.PadAt()
+	if not (at and at:IsVisible()) then return false end
+	local up = at
+	while up and up ~= box do up = up:GetParent() end
+	if up ~= box then return false end
+	local def = byKey[current]
+	if def and def.Edge then
+		local ok, handled = pcall(def.Edge, direction, at)
+		if not ok then
+			geterrorhandler()(handled)
+			return false
+		end
+		if handled then return true end
+	end
+	return false
+end
+
 local function PadKeys()
 	-- Where the pad lands when the game returns to its window with the pad on nothing of ours, as after closing bags.
 	UI.PadFirst(box, First)
 	UI.PadHost(box, {})
 	UI.PadAction(box, "A", { text = function() return ACTION_LABEL_SELECT end })
 	UI.PadAction(box, "B", { text = function(at)
-		if at == step.to then return BACK end
-		if at == step.back then step.to, step.back = nil, nil end
+		if UI.PadStepOf and UI.PadStepOf(at) then return BACK end
 		return CLOSE
 	end })
 	UI.PadAction(box, "LB", Side(-1))
 	UI.PadAction(box, "RB", Side(1))
+	UI.PadAction(box, "BACK", {
+		text = function() return ns.Foot and ns.Foot.PadText and ns.Foot.PadText() or nil end,
+		run = function() if ns.Foot and ns.Foot.PadRun then ns.Foot.PadRun() end end,
+	})
+	if not edgeHooked and UI.PadEdge then
+		edgeHooked = true
+		UI.PadEdge(OnEdge)
+	end
 end
 
 local function Build()
@@ -387,6 +447,7 @@ local function Build()
 	})
 	UI.WindowIn(box, AuctionHouseFrame)
 	tabs = box.head.tabs
+	SkipTabs()
 	wallet = Shop.Text(box.head, UI.NameFont(UI.TYPE.note), UI.colors.text)
 	wallet:SetJustifyH("RIGHT")
 	wallet:SetPoint("RIGHT", x, "LEFT", -10, 0)
@@ -410,7 +471,13 @@ local function Take()
 	if not box then Build() end
 	kit = kit or Shy.Skin.NewKit()
 	Shy.HUD.Update(box)
+	local bw, bh = box:GetWidth(), box:GetHeight()
+	if type(bw) == "number" and not issecretvalue(bw) and type(bh) == "number" and not issecretvalue(bh)
+		and (bw < L.least[1] or bh < L.least[2]) then
+		box:SetSize(math.max(bw, L.least[1]), math.max(bh, L.least[2]))
+	end
 	Shop.Veil(kit, AuctionHouseFrame, box)
+	SkipTabs()
 	-- Laid out a frame later, so nothing a page draws can undo the swap.
 	C_Timer.After(0, function()
 		W.Open(current)
@@ -423,6 +490,11 @@ local function GiveBack()
 	Shop.Unveil(AuctionHouseFrame)
 	if kit then kit:Restore() end
 	Shy.HUD.Update(box)
+	local bw, bh = box:GetWidth(), box:GetHeight()
+	if type(bw) == "number" and not issecretvalue(bw) and type(bh) == "number" and not issecretvalue(bh)
+		and (bw < L.least[1] or bh < L.least[2]) then
+		box:SetSize(math.max(bw, L.least[1]), math.max(bh, L.least[2]))
+	end
 end
 
 function W.Apply()
@@ -454,14 +526,17 @@ events:RegisterEvent("ADDON_LOADED")
 events:SetScript("OnEvent", function(_, _, name)
 	if name == "Blizzard_AuctionHouseUI" then Hook() end
 end)
+local function StaleIfUp()
+	if W.IsUp() then W.Stale() end
+end
 function W.Start()
 	if C_AddOns.IsAddOnLoaded("Blizzard_AuctionHouseUI") then Hook() end
-	Shy:On("SHY_AUCTION", function() W.Stale() end)
+	Shy:On("SHY_AUCTION", StaleIfUp)
 	-- An addon turned off or on, or gear or talents changed. Tabs and marks follow.
-	Shy:On("SHY_SLEPT", function() W.Stale() end)
-	Shy:On("SHY_JOINED", function() W.Stale() end)
-	Shy:On("SHY_GEAR", function() W.Stale() end)
-	Shy:On("SHY_BUILD", function() W.Stale() end)
+	Shy:On("SHY_SLEPT", StaleIfUp)
+	Shy:On("SHY_JOINED", StaleIfUp)
+	Shy:On("SHY_GEAR", StaleIfUp)
+	Shy:On("SHY_BUILD", StaleIfUp)
 	Shy:On("SHY_MONEY", DrawWallet)
 end
 

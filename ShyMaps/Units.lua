@@ -343,10 +343,20 @@ local function Read(cut, alone)
 			used = used + 1
 			local dot = Mate(used)
 			local _, class = UnitClass(unit)
-			local color = class and C_ClassColor.GetClassColor(class)
+			local color = class and Shy.ClassColor(class)
 			dot.unit = unit
-			-- (Who they are stays the hover's to say where the dot wears no name: .who.)
-			dot.who = FullName(unit)
+			-- Cache joined name+surname per pin slot to avoid per-beat string allocations in raids.
+			local rawName, rawSur = UnitNameUnmodified(unit)
+			if issecretvalue(rawName) or issecretvalue(rawSur) or not rawName then
+				dot._rawName, dot._rawSur, dot.who = nil, nil, nil
+			elseif dot._rawName ~= rawName or dot._rawSur ~= rawSur then
+				dot._rawName, dot._rawSur = rawName, rawSur
+				if rawSur and rawSur ~= "" then
+					dot.who = rawName .. Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR .. rawSur
+				else
+					dot.who = rawName
+				end
+			end
 			local r, g, b = 1, 1, 1
 			if color then r, g, b = color.r, color.g, color.b end
 			-- (Someone else on this dot than at the last read: stood at once.)

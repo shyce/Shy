@@ -120,7 +120,7 @@ local function Wake()
 	if next(falling) or next(scans) then driver:Wake() end
 end
 local function Watch(owner)
-	if hooked[owner] or not owner.HookScript then return end
+	if hooked[owner] or not owner.HookScript or (Shy.IsScriptless and Shy.IsScriptless(owner)) then return end
 	if owner.IsProtected and owner:IsProtected() and InCombatLockdown() then return end
 	hooked[owner] = pcall(owner.HookScript, owner, "OnShow", Wake)
 end

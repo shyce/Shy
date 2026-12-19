@@ -1,5 +1,5 @@
 -- Generated file. Do not edit by hand.
--- 2699 quests: how many each goal asks for, and what a quest with no experience number is reckoned to pay.
+-- 2698 quests: how many each goal asks for, and what a quest with no experience number is reckoned to pay.
 local _, ns = ...
 ns.data = ns.data or {}
 ns.data.facts = {
@@ -898,7 +898,6 @@ ns.data.facts = {
 [3453]="1",
 [3463]="1,1,1,1",
 [3505]="6,6",
-[3506]="1",
 [3510]="1,1,1",
 [3514]="1",
 [3517]="1,1,1,1",

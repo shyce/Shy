@@ -1368,7 +1368,7 @@ end
 local function NativeMark(f, lit, down, primary)
 	local parts = f.nativeButton
 	if parts.inset then return InsetMark(f, lit) end
-	local off = f.IsEnabled and not f:IsEnabled()
+	local off = f.dimmed or (f.IsEnabled and not f:IsEnabled())
 	-- Every button in the game art's color, as the rest of the look (Slot.GameMetal): greyed and lit in the metal while
 	-- its art is tinted, else the game's red. Its highlight with it.
 	local metal, grey = Shy.Slot.GameMetal(nil, true)
@@ -1443,7 +1443,10 @@ UI.KEY_MAKES.native = { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, own = true,
 		exitLit:SetAllPoints()
 		local parts = { slices = slices, glow = glow, exit = exit, exitLit = exitLit }
 		f.nativeButton = parts
-		if f.HasScript and f:HasScript("OnSizeChanged") then f:HookScript("OnSizeChanged", NativeCaps) end
+		if f.HasScript and f:HasScript("OnSizeChanged") and not (InCombatLockdown() and f:IsProtected())
+			and not (Shy.IsScriptless and Shy.IsScriptless(f)) then
+			f:HookScript("OnSizeChanged", NativeCaps)
+		end
 		local all = { glow, exit, exitLit }
 		for _, t in ipairs(slices) do all[#all + 1] = t end
 		if f.shyKeyPlate then

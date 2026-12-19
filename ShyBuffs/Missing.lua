@@ -231,7 +231,7 @@ local function ColorOf(class)
 	if not class then return nil end
 	local c = classColors[class]
 	if c == nil then
-		local color = C_ClassColor.GetClassColor(class)
+		local color = Shy.ClassColor(class)
 		c = false
 		if color then
 			local r, g, b = color:GetRGB()
@@ -919,6 +919,7 @@ end
 M.Ways = Ways
 
 function M.Apply()
+	if T.db.missing ~= false and T.db.askNear ~= false then B.Recount() end
 	-- Yours use the shelf's look and size, which Fill reads.
 	for unit in pairs(trays) do Update(unit) end
 end
@@ -1026,6 +1027,15 @@ function M.Start()
 			if unit ~= B.PLATES then return end
 			Shy.Settings.Refresh()
 		elseif event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
+			if unit then B.Note(unit) end
+			if T.db.missing == false or T.db.askNear == false then return end
+			local tracked = unit and B.Tracked(unit)
+			if event == "NAME_PLATE_UNIT_REMOVED" then
+				if not tracked then return end
+			elseif not tracked then
+				local player, friend = unit and UnitIsPlayer(unit), unit and UnitIsFriend("player", unit)
+				if issecretvalue(player) or issecretvalue(friend) or not (player and friend) then return end
+			end
 			if not counting then
 				counting = true
 				C_Timer.After(0, Count)

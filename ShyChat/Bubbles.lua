@@ -92,8 +92,8 @@ local function ClassColor(class)
 	if not class then return nil end
 	local c = classes[class]
 	if c == nil then
-		local color = C_ClassColor.GetClassColor(class)
-		c = color and { color:GetRGB() } or false
+		local color = Shy.ClassColor(class)
+		c = color and { color.r, color.g, color.b } or false
 		classes[class] = c
 	end
 	return c or nil
@@ -240,13 +240,6 @@ local function Gradient(owner, layer, sublevel)
 	return t
 end
 
--- Two reused colors for gradient ends, since a gradient copies their values. Fields as ColorMixin:SetRGBA writes them.
-local SHADES = { CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0) }
-local function Shade(color, r, g, b, a)
-	color.r, color.g, color.b, color.a = r, g, b, a
-	return color
-end
-
 local function Small(owner)
 	local fs = owner:CreateFontString(nil, "OVERLAY", nil, 6)
 	fs:SetFontObject(UI.TextFont(WORD))
@@ -277,7 +270,7 @@ local function Build(child)
 	p.fall = Gradient(box, "BORDER", 2)
 	p.drop = Gradient(box, "BORDER", 1)
 	p.drop:SetHeight(BAND.fall)
-	p.drop:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, BAND.shadow))
+	Shy.Gradient(p.drop, "VERTICAL", 0, 0, 0, 0, 0, 0, 0, BAND.shadow)
 	p.head = { p.band, p.rise, p.fall, p.drop }
 	-- The tail in the look's own make (UI.LookTail). Its inside is the look's face cut to the tail's shape, its edge
 	-- layers run round it, and the notch cuts the housing's edge where it crosses. Textures are made as the look needs.
@@ -553,12 +546,11 @@ local function Dress(child, words, message)
 	if banded and (washed[1] ~= hue[1] or washed[2] ~= hue[2] or washed[3] ~= hue[3]) then
 		local r, g, b = hue[1], hue[2], hue[3]
 		washed[1], washed[2], washed[3] = r, g, b
-		p.band:SetGradient("VERTICAL", Shade(SHADES[1], r, g, b, BAND.foot), Shade(SHADES[2], r, g, b, BAND.top))
+		Shy.Gradient(p.band, "VERTICAL", r, g, b, BAND.foot, r, g, b, BAND.top)
 		-- The line is the hue a quarter of the way to white.
 		r, g, b = r + (1 - r) * 0.25, g + (1 - g) * 0.25, b + (1 - b) * 0.25
-		local faint, bright = Shade(SHADES[1], r, g, b, 0), Shade(SHADES[2], r, g, b, BAND.line)
-		p.rise:SetGradient("HORIZONTAL", faint, bright)
-		p.fall:SetGradient("HORIZONTAL", bright, faint)
+		Shy.Gradient(p.rise, "HORIZONTAL", r, g, b, 0, r, g, b, BAND.line)
+		Shy.Gradient(p.fall, "HORIZONTAL", r, g, b, BAND.line, r, g, b, 0)
 	end
 	p.headed = named ~= nil
 	Right(p)
@@ -783,6 +775,16 @@ function B.Apply()
 		for child in pairs(showing) do showing[child] = nil end
 		B.Pass()
 	end
+end
+
+-- Theme changed: skip scanning bubbles when none have been dressed or shown.
+function B.OnTheme()
+	told.worn = told.worn + 1
+	if not on then return end
+	for kind in pairs(loud) do loud[kind] = nil end
+	if next(showing) == nil and next(made) == nil then return end
+	for child in pairs(showing) do showing[child] = nil end
+	B.Pass()
 end
 
 function B.Init(settings)

@@ -222,7 +222,7 @@ function ns.LookTable(parent, width, picked, step)
 		return moved
 	end
 
-	function f:Refresh()
+	function f:Refresh(step)
 		if not Changed() then return end
 		local nameW = width - 2 * TABLE.col
 		heads.piece:ClearAllPoints()
@@ -244,7 +244,8 @@ function ns.LookTable(parent, width, picked, step)
 			voice:ClearAllPoints()
 			voice:SetPoint("TOPLEFT", 0, -y)
 			voice:SetSize(width, TABLE.row)
-			for _, text in ipairs({ voice.name, voice.say }) do text:SetWidth(nameW - 8) end
+			voice.name:SetWidth(nameW - 8)
+			voice.say:SetWidth(nameW - 8)
 			voice.name:ClearAllPoints()
 			voice.name:SetPoint("TOPLEFT", 0, -5)
 			voice.say:ClearAllPoints()
@@ -294,6 +295,7 @@ function ns.LookTable(parent, width, picked, step)
 			end
 			y = y + tall + TABLE.gap
 			if voice and m.id == VOICE.after then Voice() end
+			if step then step() end
 		end
 		-- (No quest window in the table, its quest text immersive: the voice's row closes it.)
 		if voice and not voiced then Voice() end
@@ -302,7 +304,7 @@ function ns.LookTable(parent, width, picked, step)
 
 	f:SetScript("OnShow", function(self) self:Refresh() end)
 	if step then step() end
-	f:Refresh()
+	f:Refresh(step)
 	return f
 end
 

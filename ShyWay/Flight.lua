@@ -40,6 +40,7 @@
 --
 -- Bus: SHY_FLIGHT (flight or nil), at take-off, at landing and when an early landing is asked for.
 
+local _, ns = ...
 local Maps = Shy.Maps
 
 local T = Shy.Way    -- (ShyWay's own: Shy.Way is ShyCore's while ShyWay sleeps)
@@ -107,35 +108,46 @@ local function Known(offer)
 	if offer.yards then return offer.yards / Flight.Speed() * Pace(), false end
 end
 
-local ends                   -- "from>to" -> seconds, from the times kept; made again after a landing
-local ways, waysFor = {}, nil   -- "from>to" -> yards or false, for the nodes of `waysFor`
+local ends                   -- from * 65536 + to -> seconds, from the times kept; rebuilt after a landing
+local ways, waysFrom, waysFor = {}, {}, nil   -- from * 65536 + to -> yards, populated per source for `waysFor`
+local wayBest, wayDone, wayBack = {}, {}, {}
+-- Incrementing counter in the addon namespace for landings that record a new flight time.
+if ns then ns.flightTimedVersion = 0 end
 
 local function Timed(from, to)
 	if not ends then
 		ends = {}
 		for key, seconds in pairs(air.times) do
 			local first, last = key:match("^(%d+)>"), key:match(">(%d+)$")
-			local pair = first and last and (first .. ">" .. last)
+			first, last = tonumber(first), tonumber(last)
+			local pair = first and last and (first * 65536 + last)
 			if pair and (not ends[pair] or seconds < ends[pair]) then ends[pair] = seconds end
 		end
 	end
-	return ends[from .. ">" .. to]
+	return ends[from * 65536 + to]
 end
 
-local function Way(from, to, known)
+local function FillWays(from, known)
 	local paths = T.data.flightPaths
-	if not paths then return nil end
-	local best, done = { [from] = 0 }, {}
+	waysFrom[from] = true
+	if not paths then return end
+	wipe(wayBest)
+	wipe(wayDone)
+	wayBest[from] = 0
+	local base = from * 65536
 	while true do
 		local at, least
-		for node, yards in pairs(best) do
-			if not done[node] and (not least or yards < least) then at, least = node, yards end
+		for node, yards in pairs(wayBest) do
+			if not wayDone[node] and (not least or yards < least) then at, least = node, yards end
 		end
-		if not at then return nil end
-		if at == to then return least end
-		done[at] = true
-		for on, run in pairs(paths[at] or {}) do
-			if known[on] and not done[on] and (not best[on] or least + run < best[on]) then best[on] = least + run end
+		if not at then return end
+		wayDone[at] = true
+		if at ~= from then ways[base + at] = least end
+		local edges = paths[at]
+		if edges then
+			for on, run in pairs(edges) do
+				if known[on] and not wayDone[on] and (not wayBest[on] or least + run < wayBest[on]) then wayBest[on] = least + run end
+			end
 		end
 	end
 end
@@ -144,22 +156,28 @@ end
 function Flight.Route(from, to, known)
 	local paths = T.data.flightPaths
 	if not (paths and from and to) then return nil end
-	local best, back, done = { [from] = 0 }, {}, {}
+	wipe(wayBest)
+	wipe(wayBack)
+	wipe(wayDone)
+	wayBest[from] = 0
 	while true do
 		local at, least
-		for node, yards in pairs(best) do
-			if not done[node] and (not least or yards < least) then at, least = node, yards end
+		for node, yards in pairs(wayBest) do
+			if not wayDone[node] and (not least or yards < least) then at, least = node, yards end
 		end
 		if not at then return nil end
 		if at == to then
 			local hops = { to }
-			while hops[1] ~= from do table.insert(hops, 1, back[hops[1]]) end
+			while hops[1] ~= from do table.insert(hops, 1, wayBack[hops[1]]) end
 			return hops, least
 		end
-		done[at] = true
-		for on, run in pairs(paths[at] or {}) do
-			if (known[on] or on == to) and not done[on] and (not best[on] or least + run < best[on]) then
-				best[on], back[on] = least + run, at
+		wayDone[at] = true
+		local edges = paths[at]
+		if edges then
+			for on, run in pairs(edges) do
+				if (known[on] or on == to) and not wayDone[on] and (not wayBest[on] or least + run < wayBest[on]) then
+					wayBest[on], wayBack[on] = least + run, at
+				end
 			end
 		end
 	end
@@ -171,27 +189,30 @@ function Flight.Seconds(from, to, known, stamp)
 	if timed then return Theirs(timed), true end
 	if waysFor ~= stamp then
 		wipe(ways)
+		wipe(waysFrom)
 		waysFor = stamp
 	end
-	local key = from .. ">" .. to
-	local yards = ways[key]
-	if yards == nil then
-		yards = Way(from, to, known) or false
-		ways[key] = yards
-	end
+	if not waysFrom[from] then FillWays(from, known) end
+	local yards = ways[from * 65536 + to]
 	if yards then return yards / Flight.Speed() * Pace(), false end
 end
 
 function Flight.Adopt(older)
 	if not air or type(older) ~= "table" or type(older.times) ~= "table" then return end
+	local changed = false
 	for key, seconds in pairs(older.times) do
-		if not air.times[key] then air.times[key] = seconds end
+		if not air.times[key] then
+			air.times[key] = seconds
+			changed = true
+		end
 	end
 	-- (Reckoned at the speed estimates used then.)
 	if air.reckoned <= 0 and (older.reckoned or 0) > 0 then
 		air.timed, air.reckoned = older.timed or 0, older.reckoned * RECKONED_AT / AIR_SPEED
+		changed = true
 	end
 	ends = nil
+	if changed and ns then ns.flightTimedVersion = (ns.flightTimedVersion or 0) + 1 end
 end
 
 -- The flight master's map: destination, node chain and yards per reachable slot; and every flight point's
@@ -258,10 +279,14 @@ if Shy.Memory then
 		linedCount = 0
 	end, function() return linedCount end)
 end
+local makeHops, makePoints, makeLast = {}, {}, {}
 Make = function(key)
 	local all = T.data.flightWays
 	if not all then return nil end
-	local hops, points, last, masters, continent, before = {}, {}, {}, {}, nil, 0
+	wipe(makeHops)
+	wipe(makePoints)
+	wipe(makeLast)
+	local hops, points, last, masters, continent, before = makeHops, makePoints, makeLast, {}, nil, 0
 	for node in key:gmatch("%d+") do hops[#hops + 1] = tonumber(node) end
 	for i = 2, #hops do
 		local way = all[hops[i - 1]] and all[hops[i - 1]][hops[i]]
@@ -419,7 +444,7 @@ local laying = false
 local Lay = Shy.Clocked("flight: laid on the maps", function()
 	laying = false
 	if flight then flight.laidWide = Minimap:GetWidth() end
-	if Redraw then Redraw() end
+	if Redraw and (flight or not trip or trip.mini.up or (trip.map and trip.map.lined)) then Redraw() end
 end)
 local function Tell()
 	if not laying then
@@ -489,6 +514,7 @@ local function Land()
 		end
 		air.times[flight.key] = math.floor(took * 10 + 0.5) / 10
 		ends = nil
+		if ns then ns.flightTimedVersion = (ns.flightTimedVersion or 0) + 1 end
 	end
 	flight = nil
 	Saved()[Shy.Profiles.Character()] = nil

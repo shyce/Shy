@@ -145,7 +145,7 @@ local function Fill(row, thing)
 	row.prof:SetShown(p ~= nil or thing.note ~= nil)
 	if c then
 		row.name:SetText(Store.Name(c))
-		local color = c.class and C_ClassColor.GetClassColor(c.class)
+		local color = c.class and Shy.ClassColor(c.class)
 		if color then row.name:SetTextColor(color.r, color.g, color.b) else UI.Ink(row.name, C.text) end
 		local list = c.professions
 		local seen = (thing.guid ~= Store.Guid() and list and list.at) and ns.Ago(list.at) or ""
@@ -170,6 +170,37 @@ local function Fill(row, thing)
 	end
 end
 
+-- How wide a text is in the font a font string wears (its own text is put back).
+local function Wide(fs, text)
+	local was = fs:GetText()
+	fs:SetText(text or "")
+	local w = fs:GetUnboundedStringWidth()
+	fs:SetText(was)
+	return math.ceil(w)
+end
+
+-- The least the wing can be: every row's words whole, none over another. (Rows insets in the plate: 6, and 9 with
+-- the scroll thumb.)
+local function Least(things)
+	local need = 0
+	for _, thing in ipairs(things) do
+		local across
+		if thing.char then
+			local c, list = thing.char, thing.char.professions
+			local seen = (thing.guid ~= Store.Guid() and list and list.at) and ns.Ago(list.at) or ""
+			seen = (c.level and ("level " .. c.level) or "") .. (seen ~= "" and ("  \194\183  " .. seen) or "")
+			across = 2 + Wide(plate.name, Store.Name(c)) + 6 + Wide(plate.seen, seen) + 2
+		elseif thing.prof then
+			local p = thing.prof
+			across = 12 + 13 + 5 + Wide(plate.detail, p.name) + 6 + math.max(NUMBERS, Wide(plate.detail, p.rank .. " / " .. p.max)) + 2
+		else
+			across = 12 + Wide(plate.detail, thing.note) + 2
+		end
+		need = math.max(need, 6 + across + 9)
+	end
+	return need
+end
+
 function wing.Build(parent)
 	plate = CreateFrame("Frame", nil, parent)
 	plate:SetAllPoints(parent)
@@ -178,6 +209,11 @@ function wing.Build(parent)
 	plate.list = ns.Rows.New(plate, ROW, Make, Fill)
 	plate.list:SetPoint("TOPLEFT", 6, -3)
 	plate.list:SetPoint("RIGHT", plate, "RIGHT", -3, 0)
+	-- Rulers, hidden: the rows' fonts, to measure what isn't drawn yet.
+	plate.name = UI.Words(plate, UI.NameFont(UI.TYPE.body), nil, { wrap = false })
+	plate.seen = UI.Words(plate, 9.5, C.dim)
+	plate.detail = UI.Words(plate, UI.TYPE.detail, C.text)
+	for _, ruler in ipairs({ plate.name, plate.seen, plate.detail }) do ruler:Hide() end
 	wing.frame = plate
 end
 
@@ -190,7 +226,7 @@ function wing.Show(_, _, _, rows)
 		if thing.prof and Professions.Capped(thing.prof) then train = train + 1 end
 	end
 	return WIDTH, "Professions", people .. (people == 1 and " character" or " characters"),
-		train > 0 and Shy.Theme.Wrap(C.alert, train .. " to train") or ""
+		train > 0 and Shy.Theme.Wrap(C.alert, train .. " to train") or "", { Least(things), 11 + ROW }
 end
 
 ns.Window.AddWing("professions", wing)

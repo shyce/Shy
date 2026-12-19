@@ -103,6 +103,21 @@ local function Heading(parent, y, wide, words)
 	return y + P.caps + 8
 end
 
+local function ItemEnter(self)
+	self.light:Show()
+	local tip = UI.GameTipAt(self, self.icon)
+	if self.spell then tip:SetSpellByID(self.spell) elseif self.item then tip:SetItemByID(self.item) end
+	GameTooltip:Show()
+end
+local function ItemLeave(self)
+	self.light:Hide()
+	GameTooltip:Hide()
+end
+local function ItemClick(self)
+	local link = self.link or (self.item and select(2, C_Item.GetItemInfo(self.item)))
+	if link and IsModifiedClick() then HandleModifiedItemClick(link) end
+end
+
 -- An item or a spell it gives (Offer.lua's row): its picture in a slot, its name, what it is to you; the game's
 -- tooltip under the mouse.
 local function Item(parent, y, wide, row)
@@ -126,20 +141,9 @@ local function Item(parent, y, wide, row)
 		item.light:SetAllPoints()
 		UI.Paint(item.light, C.hot, UI.HOVER.row)
 		item.light:Hide()
-		item:SetScript("OnEnter", function(self)
-			self.light:Show()
-			local tip = UI.GameTipAt(self, self.icon)
-			if self.spell then tip:SetSpellByID(self.spell) elseif self.item then tip:SetItemByID(self.item) end
-			GameTooltip:Show()
-		end)
-		item:SetScript("OnLeave", function(self)
-			self.light:Hide()
-			GameTooltip:Hide()
-		end)
-		item:SetScript("OnClick", function(self)
-			local link = self.link or (self.item and select(2, C_Item.GetItemInfo(self.item)))
-			if link and IsModifiedClick() then HandleModifiedItemClick(link) end
-		end)
+		item:SetScript("OnEnter", ItemEnter)
+		item:SetScript("OnLeave", ItemLeave)
+		item:SetScript("OnClick", ItemClick)
 		items[used.items] = item
 	end
 	item.item, item.spell, item.link = row.item, row.spell, row.link
@@ -507,10 +511,13 @@ end
 
 -- What the page would say, as one string: the thing, how the log and your level stand, the chain followed, the
 -- page's width. The same string: the same page, and nothing is laid.
+local sigParts = {}
 local function Sig(wide)
 	local result, goal = showing.result, showing.goal
-	return table.concat({ result.kind, tostring(result.ids[1]), goal and goal.words or "", goal and goal.id or 0, L.version, L.stamp,
-		L.Level() or 0, ns.Chain and ns.Chain.Doing() or "", wide }, ":")
+	sigParts[1], sigParts[2], sigParts[3] = result.kind, tostring(result.ids[1]), goal and goal.words or ""
+	sigParts[4], sigParts[5], sigParts[6] = goal and goal.id or 0, L.version, L.stamp
+	sigParts[7], sigParts[8], sigParts[9] = L.Level() or 0, ns.Chain and ns.Chain.Doing() or "", wide
+	return table.concat(sigParts, ":", 1, 9)
 end
 
 Fill = function()
@@ -543,7 +550,7 @@ Fill = function()
 	if win.washed ~= wash then
 		win.washed = wash
 		local gold = C.alert
-		win.wash:SetGradient("VERTICAL", CreateColor(gold[1], gold[2], gold[3], 0), CreateColor(gold[1], gold[2], gold[3], wash))
+		Shy.Gradient(win.wash, "VERTICAL", gold[1], gold[2], gold[3], 0, gold[1], gold[2], gold[3], wash)
 		win.wash:SetShown(wash > 0)
 	end
 	-- (Its sides inside the look's frame and its work round the edge: UI.BodyFlush.)

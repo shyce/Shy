@@ -130,7 +130,7 @@ local function Art(button, size)
 	-- A note (the stance it needs), small, on a fade at the icon's foot.
 	art.fade = button:CreateTexture(nil, "OVERLAY", nil, 3)
 	art.fade:SetColorTexture(1, 1, 1)
-	art.fade:SetGradient("VERTICAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0))
+	Shy.Gradient(art.fade, "VERTICAL", 0, 0, 0, UI.UNDER_WORDS, 0, 0, 0, 0)
 	art.note = UI.Words(button, UI.NameFont(math.max(8, math.floor(size * 0.2 + 0.5)), "OUTLINE"), nil, { world = true, justify = "CENTER" })
 	art.note:SetWordWrap(false)
 	Lay(art, button, size)
@@ -200,15 +200,19 @@ local function Items()
 	for _, v in ipairs(VIEWERS) do
 		local viewer = _G[v.name]
 		if viewer and viewer.itemFramePool then
+			Shy.Scriptless(viewer)
 			for item in viewer.itemFramePool:EnumerateActive() do
 				if not issecretvalue(item) then
+					-- CooldownViewer items are shown with secret aura booleans in combat and must never carry script handlers.
+					Shy.Scriptless(item)
 					local ok, shown = pcall(item.GetSpellID, item)
 					if not ok or issecretvalue(shown) then shown = nil end
 					local base = item:GetBaseSpellID()
 					if issecretvalue(base) then base = nil end
 					local light, lamp, key = Pick(shown, base, false)
 					Paint(item, v.size, light)
-					if light and item:IsVisible() then lamp.shown[key] = true end
+					local visible = light and item:IsVisible()
+					if visible and not issecretvalue(visible) then lamp.shown[key] = true end
 				end
 			end
 		end
@@ -260,7 +264,10 @@ local function Hook()
 	hooked = true
 	for _, v in ipairs(VIEWERS) do
 		local viewer = _G[v.name]
-		if viewer then hooksecurefunc(viewer, "RefreshData", Later) end
+		if viewer then
+			Shy.Scriptless(viewer)
+			hooksecurefunc(viewer, "RefreshData", Later)
+		end
 	end
 end
 

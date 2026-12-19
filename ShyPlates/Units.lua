@@ -279,15 +279,17 @@ local Under = Shy.Clocked("plates: the line under a name, read off its tooltip",
 	return nil, false
 end)
 
--- An NPC's title. Cached per name: the names met lately, emptied once it holds TITLES of them.
-local TITLES = 400
+-- An NPC's title. Cached per name: bounded at TITLES entries and cleared on memory cleanup.
+local TITLES = 1000
 local titles, held = {}, 0
 
 function U.Title(unit, name)
 	if Secret(name) or name == "" or UnitIsPlayer(unit) then return nil end
 	local title = titles[name]
 	if title == nil then
-		title = Under(unit) or false
+		local text, secret = Under(unit)
+		if secret then return nil end
+		title = text or false
 		if held >= TITLES then
 			wipe(titles)
 			held = 0
@@ -348,8 +350,19 @@ end
 -- what it fights. nil when it fights nothing (the game has no answer for a target that is no foe of its). In a
 -- fight the game keeps the standing to itself: then `nil, has, flip`, whether it has what it fights (a boolean of
 -- the game's, for a setter that takes one) and whether that means trouble (a tank is there).
+-- Cached "<unit>target" token strings for nameplate/pet units to avoid repeated string concatenation.
+local TARGET_OF = {}
+local function TargetOf(unit)
+	local mob = TARGET_OF[unit]
+	if not mob then
+		mob = unit .. "target"
+		TARGET_OF[unit] = mob
+	end
+	return mob
+end
+
 function U.PetHold(unit)
-	local mob = unit .. "target"
+	local mob = TargetOf(unit)
 	local there = UnitExists(mob)
 	if Secret(there) or not there then return nil end
 	local tanked = U.Tanked()
@@ -363,7 +376,7 @@ end
 -- nil when it fights nothing, isn't your pet, or the game does tell (the bar's color then says it: U.Color).
 function U.PetNear(unit, db)
 	if not (db.ownPet and db.threat ~= "off") or U.Minion(unit) ~= "mine" then return nil end
-	local mob = unit .. "target"
+	local mob = TargetOf(unit)
 	local there = UnitExists(mob)
 	if Secret(there) or not there then return nil end
 	local _, _, near = UnitDetailedThreatSituation(U.Tanked() and unit or "player", mob)
@@ -371,27 +384,33 @@ function U.PetNear(unit, db)
 	return nil
 end
 
--- Whose a minion is, as the game says it ("Ilse Varga's Pet"): `line, isSecret`. Kept by GUID, not by name as an
--- NPC's title is: two pets of one name have two owners. A crowd's pets come into view again and again, and each
--- answer costs a tooltip. Emptied once it holds TITLES of them; a GUID the game keeps is never kept.
+-- Minion owner line ("<Player>'s Pet"): returns `line, isSecret`. Cached by non-secret GUID
+-- (including `false` when no owner line is present, cleared on UNIT_NAME_UPDATE via U.ForgetOwner)
+-- to avoid repeated C_TooltipInfo.GetUnit allocations in busy cities.
 local owners, owned = {}, 0
 function U.Owner(unit)
 	local guid = UnitGUID(unit)
 	if guid == nil or Secret(guid) then return Under(unit) end
 	local line = owners[guid]
-	if line then return line, false end
+	if line ~= nil then return line or nil, false end
 	local secret
 	line, secret = Under(unit)
 	if secret then return nil, true end
-	-- (None yet: the game may not know the owner yet, and is asked again when it names them.)
-	if not line then return nil, false end
 	if owned >= TITLES then
 		wipe(owners)
 		owned = 0
 	end
-	owners[guid] = line
+	owners[guid] = line or false
 	owned = owned + 1
 	return line, false
+end
+
+-- Clears a cached minion owner entry when the unit's name updates (the owner line may arrive late).
+function U.ForgetOwner(guid)
+	if guid and not Secret(guid) and owners[guid] ~= nil then
+		owners[guid] = nil
+		owned = math.max(0, owned - 1)
+	end
 end
 
 -- Whether U.Owner answers without building a tooltip.

@@ -1129,21 +1129,35 @@ Kin.all = setmetatable({}, { __mode = "k" })
 -- A pool's regions are not worn again here: they are made by the pool, claimed so no skin touches them, and only their
 -- kind's fit sets their art, as it needs.
 function Kin.AgainWorn(h)
-	for _, key in ipairs(UI.LOOK_PARTS) do Kin.Again(rawget(h, key)) end
-	for _, t in ipairs(h.rivets) do Kin.Again(t) end
-	for _, t in ipairs(h.kinds[h.look] or Kin.NONE_LIST) do Kin.Again(t) end
+	local Shows = UI.LookShows
+	for _, key in ipairs(UI.LOOK_PARTS) do
+		local t = rawget(h, key)
+		if t and (t:IsShown() or (key == "sheen" and Shows(h, "sheen"))) then Kin.Again(t) end
+	end
+	for _, t in ipairs(h.rivets) do
+		if t:IsShown() then Kin.Again(t) end
+	end
+	local kindList = h.kinds[h.look]
+	if kindList then
+		for _, t in ipairs(kindList) do Kin.Again(t) end
+	end
 end
 function UI.LookRestore(h)
 	if not h then return end
 	Kin.AgainWorn(h)
 	local line = h.line
 	if line then
-		for _, t in ipairs(line.shyFlare or {}) do
-			Kin.Again(t)
-			t:SetTexCoord(0, 1, 1, 0)
+		if line.shyFlare then
+			for _, t in ipairs(line.shyFlare) do
+				if t:IsShown() then
+					Kin.Again(t)
+					t:SetTexCoord(0, 1, 1, 0)
+				end
+			end
 		end
-		for _, list in pairs(line.shyKinds or {}) do
-			for _, t in ipairs(list) do Kin.Again(t) end
+		local kinds = line.shyKinds and line.shyKinds[h.look]
+		if kinds then
+			for _, t in ipairs(kinds) do Kin.Again(t) end
 		end
 	end
 	UI.LookFit(h, true)
@@ -1590,13 +1604,14 @@ do
 	end
 	function P.halo(h)
 		local t = New(h, "halo", "BACKGROUND", -7)
-		UI.Mipped(t, LOOK.HALO)
+		UI.Mipped(t, LOOK.HALO, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 		Slice(t, LOOK.HALO_SLICE)
+		if Enum and Enum.UITextureSliceMode then t:SetTextureSliceMode(Enum.UITextureSliceMode.Stretched) end
 		t:SetBlendMode("ADD")
 		Out(h, t, LOOK.HALO_REACH)
 		Theme.Tint(t, UI.LookAccent(h), 1)
 		t:SetAlpha(LOOK.HALO_A)
-		Art(t, LOOK.HALO, nil, nil, LOOK.HALO_SLICE)
+		Art(t, LOOK.HALO, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE", LOOK.HALO_SLICE)
 	end
 	-- Frosted: the frost (the hover's uneven layer) over the fill, so what is behind is softened, not seen.
 	function P.frost(h)
@@ -1955,6 +1970,18 @@ function UI.LookFit(h, again)
 	if shadeOn ~= h.shadeOn then
 		h.shadeOn = shadeOn
 		Kin.Refill(h)
+	end
+	-- Clamp eclipse halo nine-slice margins on thin housings (e.g. pet nameplates) so top/bottom slices never collide.
+	local halo = rawget(h, "halo")
+	if halo and halo:IsShown() then
+		local k = h.crisp or 1
+		local reach = 2 * LOOK.HALO_REACH
+		local mx = min(LOOK.HALO_SLICE, max(1, floor(((w + reach) / k - 1) / 2)))
+		local my = min(LOOK.HALO_SLICE, max(1, floor(((tall + reach) / k - 1) / 2)))
+		if again or h.haloSliceX ~= mx or h.haloSliceY ~= my then
+			h.haloSliceX, h.haloSliceY = mx, my
+			halo:SetTextureSliceMargins(mx, my, mx, my)
+		end
 	end
 	-- (The sheen's band runs corner to corner of its file: its middle rows alone, so the band leaves the pane through
 	-- its top and foot, never cut square at its sides.) Each of these only once its look has made it.

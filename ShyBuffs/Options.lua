@@ -248,7 +248,7 @@ local list = {
 
 	{ section = "Never show" },
 	{ id = "never", label = "Never show", words = "hide filter blacklist ignore aura spell never",
-		build = function(parent, width) return ns.Never.Section(parent, width) end, height = ns.Never and ns.Never.HEIGHT or 280,
+		build = function(parent, width, step) return ns.Never.Section(parent, width, step) end, height = ns.Never and ns.Never.HEIGHT or 280,
 		shown = function() return ns.Never ~= nil end },
 	{ note = "Out of combat, Shift-right-click a buff by the minimap to hide it there." },
 	{ note = "The game can hide a spell from your buffs, your group's buffs and debuffs on enemies. Debuffs on you and buffs on enemies always show." },

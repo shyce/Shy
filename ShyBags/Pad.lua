@@ -336,7 +336,7 @@ Pad.Y = {
 
 -- LB and RB: the character before and after the one shown, wrapping round the list (the rail's order).
 local function Neighbour(dir)
-	if CursorHasItem() or Typing() then return nil end
+	if CursorHasItem() or Typing() or (ns.Window and ns.Window.Locked and ns.Window.Locked()) then return nil end
 	local list = ns.Store.List()
 	if #list < 2 then return nil end
 	local _, guid = ns.Window.Looked()

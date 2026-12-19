@@ -6,7 +6,7 @@
 -- How sizing stays safe in a fight:
 --   * TalentsFrame uses our tighter 3-tree size (Talents.Width() + 6, Talents.Height() + 27). In combat, secure
 --     sizers on PlayerSpellsFrame and its pages keep that size when switching to the talents tab.
---   * SpellBookFrame keeps Blizzard's own size.
+--   * SpellBookFrame tightens round one or two pages of two columns each.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -16,18 +16,23 @@ local C, SC = UI.colors, Skin.colors
 local Shop, Talents = ns.Shop, ns.Talents
 
 local ICON = UI.ICON_TRIM
-local CONTROL = 20
 local BOOK_COL = 196
 local BOOK_ROW = 50
 local BOOK_HEAD = 34
 
--- Layout of the page (offsets from SpellBookFrame's top). Our header band (your theme) covers everything above the
--- well; the well (the framed parchment) starts WellTop() below the top, lower in the game's own look (under the
--- window's taller title bar). The category tabs stand on the well's top edge, as a book's tabs do.
-local WELL, WELL_NATIVE = 62, 68
-local TAB_H, TAB_LIFT = 32, 2       -- the game's icon tab's height; how far its foot stands over the paper's edge
+-- Layout of the page (offsets from SpellBookFrame's top). PlayerSpellsFrame is 6 wider than SpellBookFrame, which
+-- stands at BOTTOMLEFT (0, 4): RIM_X centers our toolbar, well and pages inside the outer window, and BAND_TOP starts
+-- below the window's title strip and accent line so nothing covers it.
+local RIM_X = 3
+local WELL_INSET = 12
+local WELL_LEFT, WELL_RIGHT = WELL_INSET + RIM_X, -(WELL_INSET - RIM_X)
+local BAND_TOP, BAND_TOP_NATIVE = 4, 10
+local WELL, WELL_NATIVE = 52, 58
+local EXTRA_ROW = 28                 -- second toolbar row when compact view + gamepad prompts leave too little room
+local TAB_H, TAB_SQUARE_MID = 32, 20 -- square tab art is 38 tall (1..39 over the tab's foot): its middle is 20 up
+local SEARCH_MAX, SEARCH_MIN = 210, 100
 local NATIVE_ARROW_LIFT = 4          -- the game's settings button draws its arrow this far over its middle
-local FOOT = 42          -- the strip under the well, where the page keys sit
+local FOOT = 42                      -- the strip under the well, where the page keys sit
 local KEY_SIZE = 22
 -- How much of each parchment atlas is dark binding rather than paper (a share of the atlas): the top, the outer
 -- edge (the right page's right, the left page's left) and the bottom. Cropped off so the paper fills the well evenly.
@@ -56,8 +61,10 @@ local INK = {
 	head = { 0.24, 0.13, 0.04 },
 }
 local plain = setmetatable({}, { __mode = "k" })   -- font strings we hold plain, let go in Clear
+local tipHooked = setmetatable({}, { __mode = "k" })
 local nativeLook = false   -- the window wears the game's own look: spell and tab icons keep the game's frames
-local function WellTop() return nativeLook and WELL_NATIVE or WELL end
+local wellFrame
+local laying = false
 
 local function Ink(kit, fs, object, color)
 	if not fs then return end
@@ -84,23 +91,205 @@ local sizers = {}
 local function Frame() return PlayerSpellsFrame end
 local function Book() return PlayerSpellsFrame and PlayerSpellsFrame.SpellBookFrame end
 
--- Category tabs: the game's own square tab frames in every look (as the talents keep theirs), standing on the
--- page's top edge as a book's tabs do: their foot TAB_LIFT over the paper.
-local function DressTabs(kit, spells)
-	local cat = spells.CategoryTabSystem
-	if not cat then return end
-	kit:Place(cat, nil, nil, { "BOTTOMLEFT", spells, "TOPLEFT", UI.PadOn() and 34 or 16, TAB_LIFT - WellTop() })
-	-- The small book: the search box takes what the tabs leave (room for the gamepad's bumper glyph), not its full width.
-	local box, options = spells.SearchBox, spells.SettingsDropdown
-	if box and options and spells:GetWidth() < 600 then
-		if box.Instructions then box.Instructions:SetWordWrap(false) end
-		-- The game stands its gamepad prompts beside these (NextCategoryIcon after the tabs, SearchBoxIcon before the box,
-		-- SettingsTopFaceIcon before the button): the box leaves room for each that is shown.
-		local function Room(icon) return (icon and icon:IsShown()) and ((icon:GetWidth() or 0) > 8 and icon:GetWidth() or 30) + 6 or 0 end
-		local left = 8 + Room(spells.NextCategoryIcon) + Room(spells.SearchBoxIcon)
-		local right = -4 - Room(spells.SettingsTopFaceIcon)
-		kit:Place(box, nil, 22, { "LEFT", cat, "RIGHT", left, 0 }, { "RIGHT", options, "LEFT", right, 0 })
+local function BaseWellTop() return nativeLook and WELL_NATIVE or WELL end
+local function BandTop() return nativeLook and BAND_TOP_NATIVE or BAND_TOP end
+local function PadActive()
+	return UI.PadOn() or (InputUtil ~= nil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled() == true)
+end
+local function IconWide(icon, fallback)
+	local w = icon and icon.GetWidth and icon:GetWidth() or 0
+	return (type(w) == "number" and w > 8) and w or fallback
+end
+local function TabsSpan(cat)
+	local width, count = 0, 0
+	for _, tab in ipairs(cat and cat.tabs or {}) do
+		if not tab.IsShown or tab:IsShown() then
+			count = count + 1
+			local w = tab.GetWidth and tab:GetWidth() or 0
+			width = width + ((type(w) == "number" and w > 10) and w or 44)
+		end
 	end
+	if count > 1 then width = width + (count - 1) * (cat and rawget(cat, "spacing") or 1) end
+	if width == 0 and cat and cat.GetWidth then width = cat:GetWidth() or 0 end
+	return width
+end
+local function IsMiniBook(f, spells)
+	local paged = spells and spells.PagedSpellsFrame
+	local views = paged and paged.viewsPerPage
+	if type(views) == "number" then return views == 1 end
+	return f ~= nil and f.IsMinimized ~= nil and f:IsMinimized() == true
+end
+local function HeaderMetrics(spells, bw)
+	bw = bw or (IsMiniBook(Frame(), spells) and 440 or 860)
+	local pad = PadActive()
+	local platePad = nativeLook and 0 or 4
+	local options = spells and spells.SettingsDropdown
+	local optW = nativeLook and IconWide(options, 24) or 22
+	local prevW = IconWide(spells and spells.PreviousCategoryIcon, 30)
+	local nextW = IconWide(spells and spells.NextCategoryIcon, 30)
+	local faceW = IconWide(spells and spells.SettingsTopFaceIcon, 22)
+	local searchIconW = IconWide(spells and spells.SearchBoxIcon, 22)
+	local tabsW = TabsSpan(spells and spells.CategoryTabSystem)
+	local leftEnd = WELL_LEFT + tabsW + (pad and (prevW + nextW + 8) or 0)
+	local rightStart = bw + WELL_RIGHT - optW - (pad and (faceW + 6) or 0)
+	local avail = rightStart - leftEnd - (pad and (searchIconW + 16 + 2 * platePad) or (10 + 2 * platePad))
+	local twoRow = spells ~= nil and avail < SEARCH_MIN
+	return {
+		bw = bw, pad = pad, platePad = platePad, optW = optW,
+		prevW = prevW, nextW = nextW, faceW = faceW, searchIconW = searchIconW,
+		avail = avail, twoRow = twoRow,
+		wellTop = BaseWellTop() + (twoRow and EXTRA_ROW or 0),
+	}
+end
+local function WellTop(spells, bw)
+	return HeaderMetrics(spells, bw).wellTop
+end
+
+-- Toolbar above the parchment well: the square category tabs stand flush on the well's top edge, and the shoulder/menu
+-- prompts, search box and settings button share their horizontal centreline (in compact gamepad view, search and
+-- settings take a row above the tabs so the tabs still rest on the book underneath).
+local function LayoutBook(kit, spells)
+	if not (kit and spells) or laying then return end
+	laying = true
+	local bw = (spells.GetWidth and (spells:GetWidth() or 0) > 100) and spells:GetWidth()
+		or (IsMiniBook(Frame(), spells) and 440 or 860)
+	local hm = HeaderMetrics(spells, bw)
+	local wellTop = hm.wellTop
+	local cat = spells.CategoryTabSystem
+	local firstTab = cat and cat.tabs and cat.tabs[1]
+	local squareTabs = firstTab ~= nil and rawget(firstTab, "squareMode") == true
+	local tabMid = squareTabs and TAB_SQUARE_MID or (TAB_H / 2)
+	-- Square tab frames begin 1 unit above the tab button's bottom: -wellTop - 1 seats their bottom pixel on the well.
+	local catBottom = -wellTop - (squareTabs and 1 or 0)
+	local tabRowMid = catBottom + tabMid
+	local ctrlRowMid = hm.twoRow and -((BandTop() + (wellTop - 38)) / 2) or tabRowMid
+	if spells.PreviousCategoryIcon then
+		kit:Place(spells.PreviousCategoryIcon, nil, nil, { "LEFT", spells, "TOPLEFT", WELL_LEFT, tabRowMid })
+	end
+	if cat then
+		local catX = WELL_LEFT + (hm.pad and (hm.prevW + 4) or 0)
+		kit:Place(cat, nil, nil, { "BOTTOMLEFT", spells, "TOPLEFT", catX, catBottom })
+		if spells.NextCategoryIcon then
+			kit:Place(spells.NextCategoryIcon, nil, nil, { "CENTER", cat, "BOTTOMRIGHT", 4 + hm.nextW / 2, tabMid })
+		end
+	end
+	local options = spells.SettingsDropdown
+	if options then
+		if not nativeLook then
+			kit:Place(options, 22, 22, { "RIGHT", spells, "TOPRIGHT", WELL_RIGHT, ctrlRowMid })
+		else
+			kit:Place(options, nil, nil, { "RIGHT", spells, "TOPRIGHT", WELL_RIGHT, ctrlRowMid - NATIVE_ARROW_LIFT })
+		end
+		if spells.SettingsTopFaceIcon then
+			kit:Place(spells.SettingsTopFaceIcon, nil, nil,
+				{ "RIGHT", options, "LEFT", -6, nativeLook and NATIVE_ARROW_LIFT or 0 })
+		end
+	end
+	local box = spells.SearchBox
+	if box then
+		if box.Instructions then box.Instructions:SetWordWrap(false) end
+		local rightTarget = (hm.pad and spells.SettingsTopFaceIcon) or options
+		local boxY = (not hm.pad and nativeLook) and NATIVE_ARROW_LIFT or 0
+		if hm.twoRow then
+			local leftX = WELL_LEFT + (hm.pad and (hm.searchIconW + 6 + hm.platePad) or hm.platePad)
+			if rightTarget then
+				kit:Place(box, nil, 22,
+					{ "LEFT", spells, "TOPLEFT", leftX, ctrlRowMid },
+					{ "RIGHT", rightTarget, "LEFT", -(6 + hm.platePad), boxY })
+			else
+				kit:Place(box, nil, 22,
+					{ "LEFT", spells, "TOPLEFT", leftX, ctrlRowMid },
+					{ "RIGHT", spells, "TOPRIGHT", WELL_RIGHT - hm.platePad, ctrlRowMid })
+			end
+		elseif rightTarget then
+			local boxW = math.max(96, math.min(SEARCH_MAX, hm.avail))
+			kit:Place(box, boxW, 22, { "RIGHT", rightTarget, "LEFT", -(6 + hm.platePad), boxY })
+		end
+		if spells.SearchBoxIcon then
+			kit:Place(spells.SearchBoxIcon, nil, nil, { "RIGHT", box, "LEFT", -(6 + hm.platePad), 0 })
+		end
+		if spells.SearchPreviewContainer then
+			kit:Place(spells.SearchPreviewContainer, nil, nil,
+				{ "TOPLEFT", box, "BOTTOMLEFT", -hm.platePad, -1 },
+				{ "TOPRIGHT", box, "BOTTOMRIGHT", hm.platePad, -1 })
+		end
+	end
+
+	local top = -wellTop
+	if rawget(spells, "BookBGHalved") then
+		kit:Place(spells.BookBGHalved, nil, nil,
+			{ "TOPLEFT", spells, "TOPLEFT", WELL_LEFT, top },
+			{ "BOTTOMRIGHT", spells, "BOTTOMRIGHT", WELL_RIGHT, FOOT })
+	end
+	if rawget(spells, "BookBGLeft") then
+		kit:Place(spells.BookBGLeft, nil, nil,
+			{ "TOPLEFT", spells, "TOPLEFT", WELL_LEFT, top },
+			{ "BOTTOMRIGHT", spells, "BOTTOM", RIM_X, FOOT })
+	end
+	if rawget(spells, "BookBGRight") then
+		kit:Place(spells.BookBGRight, nil, nil,
+			{ "TOPLEFT", spells, "TOP", RIM_X, top },
+			{ "BOTTOMRIGHT", spells, "BOTTOMRIGHT", WELL_RIGHT, FOOT })
+	end
+	if rawget(spells, "BookCornerFlipbook") then
+		kit:Place(spells.BookCornerFlipbook, 120, 124, { "BOTTOMRIGHT", spells, "BOTTOMRIGHT", WELL_RIGHT, FOOT })
+	end
+	local paged = spells.PagedSpellsFrame
+	if paged then
+		local viewY = 50 - wellTop - 14
+		if rawget(paged, "View1") then
+			kit:Place(paged.View1, nil, nil, { "TOPLEFT", paged, "TOPLEFT", 30 + RIM_X, viewY })
+		end
+		if rawget(paged, "View2") then
+			kit:Place(paged.View2, nil, nil, { "TOPLEFT", paged, "TOPLEFT", 30 + RIM_X + BOOK_COL * 2 + 24, viewY })
+		end
+	end
+	if wellFrame then
+		wellFrame:ClearAllPoints()
+		wellFrame:SetPoint("TOPLEFT", spells, "TOPLEFT", WELL_LEFT, top)
+		wellFrame:SetPoint("BOTTOMRIGHT", spells, "BOTTOMRIGHT", WELL_RIGHT, FOOT)
+	end
+	local pc = paged and paged.PagingControls
+	if pc then
+		kit:Place(pc, 160, KEY_SIZE, { "BOTTOMRIGHT", spells, "BOTTOMRIGHT", WELL_RIGHT, (FOOT - KEY_SIZE) / 2 })
+		if pc.PageText then
+			local lift = math.floor((UI.TitleLift and UI.TitleLift(UI.TYPE.label) or 0) + 0.5)
+			local arrows = not hm.pad and pc.PrevPageButton and (not pc.PrevPageButton.IsShown or pc.PrevPageButton:IsShown())
+			if arrows then
+				kit:Place(pc.PageText, nil, KEY_SIZE, { "RIGHT", pc.PrevPageButton, "LEFT", -8, lift })
+			else
+				kit:Place(pc.PageText, nil, KEY_SIZE, { "RIGHT", pc, "RIGHT", 0, lift })
+			end
+		end
+	end
+	laying = false
+end
+
+-- In gamepad mode, LB/RB selects the first spell on the new tab and opens its tooltip: anchor upper-row spell
+-- tooltips below-right of the icon so the tooltip never covers the category tabs above.
+local function PlaceSpellTooltip(tip, item)
+	local button = type(item) == "table" and rawget(item, "Button")
+	if not (tip and type(button) == "table") then return end
+	local topRows = (rawget(item, "gridRow") or 0) <= 5
+	local want = topRows and "ANCHOR_BOTTOMRIGHT" or "ANCHOR_RIGHT"
+	if tip.SetAnchorType then tip:SetAnchorType(want, 0, 0) end
+	tip:ClearAllPoints()
+	if topRows then
+		tip:SetPoint("TOPLEFT", button, "BOTTOMRIGHT", 0, 0)
+	else
+		tip:SetPoint("BOTTOMLEFT", button, "TOPRIGHT", 0, 0)
+	end
+end
+
+local function SpellTooltipItem(owner)
+	if type(owner) ~= "table" or not (M and M.on) or not PadActive() then return nil end
+	local spells = Book()
+	local paged = spells and spells.PagedSpellsFrame
+	if not (paged and spells:IsShown()) then return nil end
+	local item = owner.GetParent and owner:GetParent()
+	local view = type(item) == "table" and item.GetParent and item:GetParent()
+	if view and view.GetParent and view:GetParent() == paged then return item end
+	return nil
 end
 
 -- Spellbook elements (headers and spell items inside PagedSpellsFrame).
@@ -109,6 +298,12 @@ local function DressElement(kit, frame)
 	if rawget(frame, "Backplate") then kit:Art(frame.Backplate, { 0, 0, 0, 0 }) end
 	local button = rawget(frame, "Button")
 	if type(button) == "table" then
+		if not tipHooked[frame] and type(rawget(frame, "GamepadAdjustTooltipAnchor")) == "function" then
+			tipHooked[frame] = true
+			hooksecurefunc(frame, "GamepadAdjustTooltipAnchor", function(self, tip)
+				if M and M.on and PadActive() then PlaceSpellTooltip(tip, self) end
+			end)
+		end
 		-- The game's own spell frame round each icon (its border, shadow, glows and FX) in every look, as the talents
 		-- keep theirs; only the words are ours, in ink on the page.
 		local tc = rawget(frame, "TextContainer")
@@ -198,44 +393,16 @@ local function PaintBook(kit, native)
 	local spells = Book()
 	if not spells then return end
 	-- Hide chrome we replace; keep the original spellbook parchment art (BookBGHalved, BookBGLeft, BookBGRight,
-	-- BookCornerFlipbook) framed inside the body below our themed header band.
+	-- BookCornerFlipbook) framed inside the well below our toolbar. PlayerSpellsFrame's own window plate provides the
+	-- themed ground behind the toolbar and footer, so nothing covers the title strip's accent line.
 	for _, key in ipairs({ "TopBar", "Bookmark", "HelpPlateButton" }) do
 		kit:Hide(spells[key])
 	end
-	local header = ns.Own(kit, spells, "header", function(o)
-		local f = CreateFrame("Frame", nil, o)
-		f:SetFrameLevel(math.max(0, o:GetFrameLevel()))
-		f.rule = f:CreateTexture(nil, "ARTWORK")
-		f.rule:SetHeight(1)
-		f.rule:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
-		f.rule:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
-		return f
-	end)
-	header:ClearAllPoints()
-	header:SetPoint("TOPLEFT", spells, "TOPLEFT", 4, 0)
-	header:SetPoint("TOPRIGHT", spells, "TOPRIGHT", -4, 0)
-	header:SetHeight(WellTop())
-	-- In the game's own look the window's rock is the band: ours stands down.
-	header:SetShown(not native)
-	if not native then
-		UI.Skin(header, C.panel, nil)
-		UI.Paint(header.rule, C.border, UI.RULE and UI.RULE.line or 0.6)
-	end
-
-	DressTabs(kit, spells)
-	-- The search box and the settings button stand on the tabs' middle.
-	local tabMid = -(WellTop() - TAB_LIFT - TAB_H / 2)
 	local options = spells.SettingsDropdown
-	if options then
-		if not native then
-			HideButtonArt(kit, options)
-			kit:HideRegions(options)
-			ns.Dropdown(kit, options, { look = "key", inset = { 0, 0, 0, 0 }, ours = true })
-			kit:Place(options, 22, 22, { "RIGHT", spells, "TOPRIGHT", -14, tabMid })
-		else
-			-- The game's own button at its own size (its art is drawn for that size).
-			kit:Place(options, nil, nil, { "RIGHT", spells, "TOPRIGHT", -14, tabMid })
-		end
+	if options and not native then
+		HideButtonArt(kit, options)
+		kit:HideRegions(options)
+		ns.Dropdown(kit, options, { look = "key", inset = { 0, 0, 0, 0 }, ours = true })
 	end
 	local box = spells.SearchBox
 	if box then
@@ -245,10 +412,6 @@ local function PaintBook(kit, native)
 			kit:Text(box.Instructions, C.dim)
 			kit:FontObject(box.Instructions, UI.TextFont(UI.TYPE.note))
 			kit:Text(box.Instructions, C.dim)
-		end
-		if options then
-			-- (The game's button draws its arrow above its middle: the box rises with it, as the game stands it.)
-			kit:Place(box, 174, 22, { "RIGHT", options, "LEFT", native and -5 or -4, native and NATIVE_ARROW_LIFT or 0 })
 		end
 	end
 	local preview = spells.SearchPreviewContainer
@@ -260,63 +423,32 @@ local function PaintBook(kit, native)
 		end
 		kit:Plate(preview, { panel = true, brackets = false, looks = false })
 	end
-	-- Frame the original parchment pages cleanly between the header band and footer strip: the atlases' dark top
-	-- rim, the dark binding at the outer right edge and the sliver under the paper are cropped off, so the paper fills
-	-- the well evenly on every side.
-	local top = -WellTop()
 	TrimPaper(kit, rawget(spells, "BookBGHalved"), PAPER_RIGHT, 0)
 	TrimPaper(kit, rawget(spells, "BookBGLeft"), 0, PAPER_RIGHT)
 	TrimPaper(kit, rawget(spells, "BookBGRight"), PAPER_RIGHT, 0)
-	if rawget(spells, "BookBGHalved") then
-		kit:Place(spells.BookBGHalved, nil, nil, { "TOPLEFT", spells, "TOPLEFT", 12, top }, { "BOTTOMRIGHT", spells, "BOTTOMRIGHT", -12, FOOT })
-	end
-	if rawget(spells, "BookBGLeft") then
-		kit:Place(spells.BookBGLeft, nil, nil, { "TOPLEFT", spells, "TOPLEFT", 12, top }, { "BOTTOMRIGHT", spells, "BOTTOM", 0, FOOT })
-	end
-	if rawget(spells, "BookBGRight") then
-		kit:Place(spells.BookBGRight, nil, nil, { "TOPLEFT", spells, "TOP", 0, top }, { "BOTTOMRIGHT", spells, "BOTTOMRIGHT", -12, FOOT })
-	end
-	if rawget(spells, "BookCornerFlipbook") then
-		kit:Place(spells.BookCornerFlipbook, 120, 124, { "BOTTOMRIGHT", spells, "BOTTOMRIGHT", -12, FOOT })
-	end
 	local paged = spells.PagedSpellsFrame
 	if paged then
-		-- PagedSpellsFrame starts 50 below the top; the first header sits 14 inside the well.
-		local viewY = 50 - WellTop() - 14
-		if rawget(paged, "View1") then
-			kit:Place(paged.View1, nil, nil, { "TOPLEFT", paged, "TOPLEFT", 30, viewY })
-		end
-		if rawget(paged, "View2") then
-			kit:Place(paged.View2, nil, nil, { "TOPLEFT", paged, "TOPLEFT", 30 + BOOK_COL * 2 + 24, viewY })
-		end
-		local well = ns.Own(kit, paged, "well", function(o)
+		wellFrame = ns.Own(kit, paged, "well", function(o)
 			local f = CreateFrame("Frame", nil, o)
 			f:SetFrameLevel(math.max(0, o:GetFrameLevel() - 1))
 			return f
 		end)
-		well:ClearAllPoints()
-		well:SetPoint("TOPLEFT", spells, "TOPLEFT", 12, -WellTop())
-		well:SetPoint("BOTTOMRIGHT", spells, "BOTTOMRIGHT", -12, FOOT)
 		if native then
-			-- The game's own inset round the page (its frame, not ours); its ground put away so the paper shows.
-			UI.Skin(well, { 0, 0, 0, 0 }, { 0, 0, 0, 0 })
-			if not well.inset then
-				well.inset = CreateFrame("Frame", nil, well, "InsetFrameTemplate")
-				well.inset:SetAllPoints(well)
-				local bg = rawget(well.inset, "Bg")
+			UI.Skin(wellFrame, { 0, 0, 0, 0 }, { 0, 0, 0, 0 })
+			if not wellFrame.inset then
+				wellFrame.inset = CreateFrame("Frame", nil, wellFrame, "InsetFrameTemplate")
+				wellFrame.inset:SetAllPoints(wellFrame)
+				local bg = rawget(wellFrame.inset, "Bg")
 				if type(bg) == "table" and bg.SetAlpha then bg:SetAlpha(0) end
 			end
-			well.inset:Show()
+			wellFrame.inset:Show()
 		else
-			if well.inset then well.inset:Hide() end
-			UI.Skin(well, { 0, 0, 0, 0 }, C.border)
+			if wellFrame.inset then wellFrame.inset:Hide() end
+			UI.Skin(wellFrame, { 0, 0, 0, 0 }, C.border)
 		end
 	end
 	local pc = paged and paged.PagingControls
 	if pc then
-		-- The page keys and their count on one centreline, in the middle of the strip under the well, flush with its
-		-- right edge.
-		kit:Place(pc, 160, KEY_SIZE, { "BOTTOMRIGHT", spells, "BOTTOMRIGHT", -12, (FOOT - KEY_SIZE) / 2 })
 		if pc.NextPageButton then
 			HideButtonArt(kit, pc.NextPageButton)
 			kit:Place(pc.NextPageButton, KEY_SIZE, KEY_SIZE, { "RIGHT", pc, "RIGHT", 0, 0 })
@@ -333,13 +465,9 @@ local function PaintBook(kit, native)
 			kit:FontObject(pc.PageText, UI.TitleFont(UI.TYPE.label))
 			kit:Text(pc.PageText, C.dim)
 			if pc.PageText.SetJustifyV then pc.PageText:SetJustifyV("MIDDLE") end
-			if pc.PrevPageButton then
-				-- Raised by the face's ink so the capitals, not the line box, sit on the keys' middle.
-				local lift = UI.TitleLift and UI.TitleLift(UI.TYPE.label) or 0
-				kit:Place(pc.PageText, nil, KEY_SIZE, { "RIGHT", pc.PrevPageButton, "LEFT", -8, math.floor(lift + 0.5) })
-			end
 		end
 	end
+	LayoutBook(kit, spells)
 	DressPages(kit, spells)
 end
 
@@ -348,11 +476,8 @@ local BOOK_H = 506
 local function BookSize()
 	local f = Frame()
 	local spells = Book()
-	local paged = spells and spells.PagedSpellsFrame
-	local views = paged and paged.viewsPerPage
-	local mini
-	if type(views) == "number" then mini = views == 1 else mini = f and f.IsMinimized and f:IsMinimized() end
-	return mini and 440 or 860, BOOK_H + WellTop() - WELL
+	local bw = IsMiniBook(f, spells) and 440 or 860
+	return bw, BOOK_H + WellTop(spells, bw) - WELL
 end
 
 local function PageSize(tab)
@@ -431,8 +556,8 @@ local function Size()
 			if (math.abs(spells:GetWidth() - bw) >= 0.5 or math.abs(spells:GetHeight() - bh) >= 0.5)
 				and not (InCombatLockdown() and spells:IsProtected()) then
 				spells:SetSize(bw, bh)
-				if M and M.kit then DressTabs(M.kit, spells) end
 			end
+			if M and M.kit then LayoutBook(M.kit, spells) end
 		end
 	elseif f:IsFrameTabActive(PlayerSpellsUtil.FrameTabs.ClassTalents) then
 		w, h = PageSize(PlayerSpellsUtil.FrameTabs.ClassTalents)
@@ -461,20 +586,42 @@ local function Hook(m)
 	Talents.Hook(m)
 	local f = Frame()
 	local spells = Book()
-	if f.UpdateSize then
+	local function SyncBook()
+		if m.on and spells then Size(); LayoutBook(m.kit, spells); Arm(m.on) end
+	end
+	if type(rawget(f, "UpdateSize")) == "function" then
 		hooksecurefunc(f, "UpdateSize", Size)
 	end
 	if f.MaximizeMinimizeButton then
 		for _, method in ipairs({ "Minimize", "Maximize", "SetMinimized" }) do
-			if f[method] then hooksecurefunc(f, method, function() if m.on then Size(); Arm(m.on) end end) end
+			if type(rawget(f, method)) == "function" then hooksecurefunc(f, method, SyncBook) end
 		end
+	end
+	for _, method in ipairs({ "InitializeGamepad", "UninitializeGamepad" }) do
+		if type(rawget(f, method)) == "function" then hooksecurefunc(f, method, SyncBook) end
+	end
+	if GameTooltip and type(GameTooltip.SetOwner) == "function" then
+		hooksecurefunc(GameTooltip, "SetOwner", function(tip, owner)
+			local item = SpellTooltipItem(owner)
+			if item then PlaceSpellTooltip(tip, item) end
+		end)
 	end
 	f.TalentsFrame:HookScript("OnShow", function() if m.on then Size() end end)
 	if spells then
-		for _, tab in ipairs(spells.CategoryTabSystem and spells.CategoryTabSystem.tabs or {}) do
-			hooksecurefunc(tab, "SetTabSelected", function()
-				if m.on then DressTabs(m.kit, spells) end
+		for _, method in ipairs({ "UpdateAttic", "ResizeSearchBox", "SetMinimized", "UpdateAllSpellData" }) do
+			if type(rawget(spells, method)) == "function" then hooksecurefunc(spells, method, SyncBook) end
+		end
+		if spells.CategoryTabSystem and type(rawget(spells.CategoryTabSystem, "SetTabVisuallySelected")) == "function" then
+			hooksecurefunc(spells.CategoryTabSystem, "SetTabVisuallySelected", function()
+				if m.on then LayoutBook(m.kit, spells) end
 			end)
+		end
+		for _, tab in ipairs(spells.CategoryTabSystem and spells.CategoryTabSystem.tabs or {}) do
+			if type(rawget(tab, "SetTabSelected")) == "function" then
+				hooksecurefunc(tab, "SetTabSelected", function()
+					if m.on then LayoutBook(m.kit, spells) end
+				end)
+			end
 		end
 		local paged = spells.PagedSpellsFrame
 		if paged then
@@ -482,7 +629,7 @@ local function Hook(m)
 				paged:RegisterCallback(PagedContentFrameBaseMixin.Event.OnUpdate, function()
 					if m.on then DressPages(m.kit, spells) Size() Arm(true) end
 				end, M)
-			elseif paged.DisplayViewsForCurrentPage then
+			elseif type(rawget(paged, "DisplayViewsForCurrentPage")) == "function" then
 				hooksecurefunc(paged, "DisplayViewsForCurrentPage", function()
 					if m.on then DressPages(m.kit, spells) end
 				end)

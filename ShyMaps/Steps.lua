@@ -33,8 +33,8 @@ local ZONE, CONTINENT = Enum.UIMapType.Zone, Enum.UIMapType.Continent
 
 local yards = {}            -- map -> { width, height } in yards (false: lies in no world)
 local ups = {}              -- map -> the map round it (false: none)
-local fits = {}             -- map -> port units a yard with the whole map in the window, for fitsFor
-local fitsFor
+local fits = {}             -- map -> port units a yard with the whole map in the window
+local fitsW, fitsH          -- port size `fits` was computed for
 
 local function Yards(id)
 	local known = yards[id]
@@ -46,16 +46,9 @@ local function Yards(id)
 	return known or nil
 end
 
--- A map's own facts don't change in a session: asked once a map (the view asks every frame while open).
-local infos = {}
+-- A map's own facts don't change in a session: read through ShyCore's cached map info.
 local function Info(id)
-	if not id then return nil end
-	local info = infos[id]
-	if not info then
-		info = C_Map.GetMapInfo(id)
-		infos[id] = info
-	end
-	return info
+	return id and Shy.MapInfo(id) or nil
 end
 
 local function Continent(id)
@@ -128,22 +121,39 @@ function Steps.Up(id)
 	return known or nil
 end
 
+-- Static first-layer art dimensions per map ID, cached to avoid repeated GetMapArtLayers tables.
+local artW, artH = {}, {}
+local function ArtSize(id)
+	local aw = artW[id]
+	if aw ~= nil then
+		if aw == false then return nil end
+		return aw, artH[id]
+	end
+	local art = C_Map.GetMapArtLayers(id)
+	local first = art and art[1]
+	if not first then
+		artW[id] = false
+		return nil
+	end
+	aw = first.layerWidth
+	artW[id], artH[id] = aw, first.layerHeight
+	return aw, artH[id]
+end
+
 -- Port units a yard: with the whole of a map in the window, and now.
 local function FitK(id)
 	local port = View.Port()
 	local pw, ph = port:GetWidth(), port:GetHeight()
-	local key = pw .. "x" .. ph
-	if fitsFor ~= key then
+	if fitsW ~= pw or fitsH ~= ph then
 		wipe(fits)
-		fitsFor = key
+		fitsW, fitsH = pw, ph
 	end
 	local known = fits[id]
 	if known == nil then
-		local art = C_Map.GetMapArtLayers(id)
+		local aw, ah = ArtSize(id)
 		local size = Yards(id)
 		known = false
-		if art and art[1] and size then
-			local aw, ah = art[1].layerWidth, art[1].layerHeight
+		if aw and size then
 			known = math.min(pw / aw, ph / ah) * aw / size[1]
 		end
 		fits[id] = known
@@ -156,9 +166,9 @@ local artKs = {}
 local function ArtK(id)
 	local known = artKs[id]
 	if known == nil then
-		local art = C_Map.GetMapArtLayers(id)
+		local aw = ArtSize(id)
 		local size = Yards(id)
-		known = art and art[1] and size and art[1].layerWidth / size[1] or false
+		known = aw and size and aw / size[1] or false
 		artKs[id] = known
 	end
 	return known or nil
@@ -214,15 +224,48 @@ local function NowIn(world)
 	return View.Scale() * w / (w0 - w1)
 end
 
+-- The zones of a continent, cached once per continent to avoid repeated GetMapChildrenInfo tables.
+local continentZones = {}
+local NONE = {}
+local function ContinentZones(continent)
+	if not continent then return NONE end
+	local list = continentZones[continent]
+	if not list then
+		list = C_Map.GetMapChildrenInfo(continent, ZONE) or NONE
+		continentZones[continent] = list
+	end
+	return list
+end
+
 -- The cities of a zone: the continent's zones whose zone it is.
+-- Pre-filters by world match, smaller area, and midpoint inside the zone's world box before calling Steps.Up.
 local cities = {}
 local function Cities(zone)
 	local known = cities[zone]
 	if known then return known end
 	known = {}
 	local continent = Continent(zone)
-	for _, child in ipairs(continent and C_Map.GetMapChildrenInfo(continent, ZONE) or {}) do
-		if child.mapID ~= zone and child.mapType == ZONE and Steps.Up(child.mapID) == zone then known[#known + 1] = child.mapID end
+	local zWorld, zn0, zw0, zn1, zw1 = View.World(zone)
+	local zSize = Yards(zone)
+	local zArea = zSize and (zSize[1] * zSize[2]) or nil
+	if continent and zWorld and zArea then
+		local nMin, nMax = math.min(zn0, zn1), math.max(zn0, zn1)
+		local wMin, wMax = math.min(zw0, zw1), math.max(zw0, zw1)
+		local kids = ContinentZones(continent)
+		for i = 1, #kids do
+			local child = kids[i]
+			local cid = child.mapID
+			if cid ~= zone and child.mapType == ZONE then
+				local cw, cn0, cw0, cn1, cw1 = View.World(cid)
+				local cSize = cw == zWorld and Yards(cid)
+				if cSize and cSize[1] * cSize[2] < zArea then
+					local midN, midW = (cn0 + cn1) / 2, (cw0 + cw1) / 2
+					if midN >= nMin and midN <= nMax and midW >= wMin and midW <= wMax and Steps.Up(cid) == zone then
+						known[#known + 1] = cid
+					end
+				end
+			end
+		end
 	end
 	cities[zone] = known
 	return known
@@ -254,7 +297,8 @@ local function Chain(continent, north, west)
 end
 
 -- The most detailed map at x, y of map `id` (shares, past its edges too): the zone there, or a city of
--- it, as its continent has it; also the continent and the point in its shares. nil off its zones.
+-- it, as its continent has it; also the continent, the point in its shares, and whether the zone itself
+-- (not a city inside it) was found. nil off its zones.
 function Steps.At(id, x, y)
 	local continent = Continent(id)
 	if not continent then return nil end
@@ -262,9 +306,10 @@ function Steps.At(id, x, y)
 	local there, c0, v0, c1, v1 = View.World(continent)
 	if not (world and there == world) then return nil end
 	local north, west = n0 + y * (n1 - n0), w0 + x * (w1 - w0)
+	local base = At(continent, north, west)
 	local found = Chain(continent, north, west)[1]
 	if not found then return nil end
-	return found, continent, (west - v0) / (v1 - v0), (north - c0) / (c1 - c0)
+	return found, continent, (west - v0) / (v1 - v0), (north - c0) / (c1 - c0), found == base
 end
 
 -- The continent of the map shown, and the world point the map shown goes by: the one in the view's middle.
@@ -292,6 +337,16 @@ local function Wanted(crossing)
 	if k < CLIMB * fitHere then
 		local up = Beside(map)
 		if up then return up end
+	end
+	-- When not crossing borders, skip GetMapInfoAtPosition whenever neither climbing nor diving can fire.
+	if not crossing then
+		local up = Steps.Up(map)
+		local canClimb = up ~= nil and k < ClimbAt(map, up, fitHere)
+		if not canClimb then
+			if View.Outward() then return nil end
+			local info = Info(map)
+			if info and info.mapType == ZONE and #Cities(map) == 0 then return nil end
+		end
 	end
 	local continent, north, west = Middle()
 	if not continent then return nil end
@@ -371,12 +426,19 @@ local function Inner(id)
 	known = false
 	local info, size = Info(id), Yards(id)
 	if info and size and (info.mapType == CONTINENT or info.mapType == ZONE) then
-		local continent = info.mapType == CONTINENT and id or Continent(id)
 		local most = 0
-		for _, child in ipairs(continent and C_Map.GetMapChildrenInfo(continent, ZONE) or {}) do
-			local each = child.mapID ~= id and Yards(child.mapID)
-			if each and (info.mapType == CONTINENT or Steps.Up(child.mapID) == id) then
-				most = math.max(most, size[1] / each[1])
+		if info.mapType == ZONE then
+			local list = Cities(id)
+			for i = 1, #list do
+				local each = Yards(list[i])
+				if each then most = math.max(most, size[1] / each[1]) end
+			end
+		else
+			local kids = ContinentZones(id)
+			for i = 1, #kids do
+				local cid = kids[i].mapID
+				local each = cid ~= id and Yards(cid)
+				if each then most = math.max(most, size[1] / each[1]) end
 			end
 		end
 		if most > 0 then known = most * 1.15 end
@@ -438,7 +500,16 @@ local function IntoContinent(crossing)
 		if not (under and under.map == map and under.x == x and under.y == y) then
 			under = under or {}
 			last.under = under
-			under.map, under.x, under.y, under.world = map, x, y, C_Map.GetWorldPosFromMapPos(map, CreateVector2D(x, y))
+			local v = last.vec
+			if not v then
+				v = CreateVector2D(x, y)
+				last.vec = v
+			elseif v.SetXY then
+				v:SetXY(x, y)
+			else
+				v.x, v.y = x, y
+			end
+			under.map, under.x, under.y, under.world = map, x, y, C_Map.GetWorldPosFromMapPos(map, v)
 		end
 		local world = under.world
 		for _, entry in ipairs(joined) do
@@ -453,12 +524,12 @@ local function IntoContinent(crossing)
 	local under = C_Map.GetMapInfoAtPosition(map, x, y)
 	if not (under and under.mapType == CONTINENT) then return end
 	local x1, x2 = C_Map.GetMapRectOnMap(under.mapID, map)
-	local art = C_Map.GetMapArtLayers(under.mapID)
-	if not (x1 and art and art[1]) then return end
+	local aw, ah = ArtSize(under.mapID)
+	if not (x1 and aw) then return end
 	local w = View.Size()
 	local port = View.Port()
 	local shown = (x2 - x1) * w * View.Scale()
-	local whole = math.min(port:GetWidth() / art[1].layerWidth, port:GetHeight() / art[1].layerHeight) * art[1].layerWidth
+	local whole = math.min(port:GetWidth() / aw, port:GetHeight() / ah) * aw
 	if shown >= whole * DIVE then View.Show(under.mapID, "into") end
 end
 
@@ -517,8 +588,8 @@ ns.Layer({
 			IntoContinent()
 		end
 		crossIn = crossIn - dt
-		-- (A move still to be looked at keeps the view running until its look.)
-		if crossIn > 0 then return moved end
+		-- (A move still to be looked at wakes when crossIn expires, not every frame meanwhile.)
+		if crossIn > 0 then return moved and crossIn or nil end
 		crossIn = CROSS
 		-- (Nothing moved: the middle is over what it was. Looking ahead of you, it goes by where you are.)
 		if not (moved or (View.Leaning() and Shy.Moving and Shy.Moving())) then return end
@@ -531,13 +602,16 @@ ns.Layer({
 		wipe(ups)
 		wipe(fits)
 		wipe(artKs)
+		wipe(artW)
+		wipe(artH)
 		wipe(inner)
 		wipe(cities)
+		wipe(continentZones)
 	end,
 })
 
 ns.OnApply(function()
 	-- A look that changes what is free changes the floors too, and how deep the zoom goes.
-	fitsFor = nil
+	fitsW, fitsH = nil, nil
 	if View.IsOpen() then View.Relimit() end
 end)

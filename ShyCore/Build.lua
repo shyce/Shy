@@ -715,6 +715,7 @@ if Shy.Setup and Shy.HubSection then
 		local builds = B.Builds()
 		if #builds < 2 then return nil end
 		local head, holder = Shy.HubFold(page, top, "What you play", { open = true })
+		if Shy.HubTurn then Shy.HubTurn() end
 		local section = B.Tiles(holder, page.width, nil,
 			{ slim = true, at = { page = page, gap = (top == page.origin and 2 or 18) + head:GetHeight() + Shy.UI.FOLD_HEAD.under } })
 		head:Hold(section)
@@ -730,6 +731,7 @@ if Shy.Setup and Shy.HubSection then
 			head:Lay(head.open, said or "", #builds)
 			for i, entry in ipairs(builds) do head:Light(i, entry.on) end
 		end
+		if Shy.HubTurn then Shy.HubTurn() end
 		Say()
 		return holder, function()
 			if section.readAt == read.stamp then return end

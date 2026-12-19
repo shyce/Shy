@@ -171,12 +171,18 @@ end
 
 local function Mark(index)
 	local row = last and last[index]
-	if row and row.money > 0 and not row.ret then taking[row] = true end
+	if row and row.money > 0 then
+		if ns.Ledger and ns.Ledger.ExpectMail then ns.Ledger.ExpectMail(row.money, row.ret) end
+		if not row.ret then taking[row] = true end
+	end
 end
 
 local function Unmark(index)
 	local row = last and last[index]
-	if row then taking[row] = nil end
+	if row then
+		taking[row] = nil
+		if row.money > 0 and ns.Ledger and ns.Ledger.CancelMail then ns.Ledger.CancelMail(row.money) end
+	end
 end
 
 -- Reads the send window as SendMail is called.
@@ -192,6 +198,9 @@ local function Sending(recipient, subject)
 	local cod = GetSendMailCOD()
 	sending = { to = Plain(recipient), subj = Plain(subject), money = GetSendMailMoney() or 0,
 		cod = (cod and cod > 0) and cod or nil, items = items }
+	if ns.Ledger and ns.Ledger.ExpectSend then
+		ns.Ledger.ExpectSend(sending.to, sending.subj, sending.money, Mine(sending.to) ~= nil)
+	end
 	ns.Check.Say("C13", (#items > 0 or sending.money > 0) and true or nil,
 		#items .. " items and " .. sending.money .. " copper read as a mail was sent")
 end
@@ -231,29 +240,44 @@ local function Tidy()
 	end
 end
 
+function Mail.IsOpen() return open end
+
 function Mail.Init()
 	hooksecurefunc("TakeInboxMoney", Mark)
 	hooksecurefunc("AutoLootMailItem", Mark)
 	hooksecurefunc("ReturnInboxItem", Unmark)
 	hooksecurefunc("SendMail", Sending)
+	if CloseMail then
+		hooksecurefunc("CloseMail", function()
+			if not open then return end
+			open, last = false, nil
+			if ns.Window and ns.Window.OnStation then ns.Window.OnStation() end
+		end)
+	end
 
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("MAIL_SHOW")
 	events:RegisterEvent("MAIL_CLOSED")
+	events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
+	events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
 	events:RegisterEvent("MAIL_INBOX_UPDATE")
 	events:RegisterEvent("MAIL_SEND_SUCCESS")
 	events:RegisterEvent("MAIL_FAILED")
-	events:SetScript("OnEvent", function(_, event)
-		if event == "MAIL_SHOW" then
-			open, last = true, nil
-		elseif event == "MAIL_CLOSED" then
+	events:SetScript("OnEvent", function(_, event, arg)
+		local kinds = Enum and Enum.PlayerInteractionType
+		if event == "MAIL_SHOW" or (event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" and kinds and arg == kinds.MailInfo) then
+			if not open then open, last = true, nil end
+			if ns.Window and ns.Window.OnStation then ns.Window.OnStation() end
+		elseif event == "MAIL_CLOSED" or (event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" and kinds and arg == kinds.MailInfo) then
 			open, last = false, nil
+			if ns.Window and ns.Window.OnStation then ns.Window.OnStation() end
 		elseif event == "MAIL_INBOX_UPDATE" then
 			Queue()
 		elseif event == "MAIL_SEND_SUCCESS" then
 			ns.Guard(Sent)
-		else
+		elseif event == "MAIL_FAILED" then
 			sending = nil
+			if ns.Ledger and ns.Ledger.ClearSend then ns.Ledger.ClearSend() end
 		end
 	end)
 	ns.Guard(Tidy)

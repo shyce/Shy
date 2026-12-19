@@ -327,7 +327,7 @@ end
 -- Q's comes to Q), else the next in order; that job goes home when the key's own arrives. A job from the bags stays where it is (and keeps its
 -- key while its macro still names what it last held: the button shows what to buy).
 local KeyOf                  -- (the key that presses a button: below)
-local function Seat(jobs, opts, made, best, learns, known, pinned, last, surface)
+local function Seat(jobs, opts, made, best, learns, known, pinned, last, surface, cache)
 	pinned = pinned or {}    -- (a job you moved stays where you put it: it takes no other key)
 	-- (surface: the gamepad's, or nil for the keyboard: which keys are easy, what presses a button, the key beside one)
 	local Can, Beside, KeyAtSlots = Pressable, nil, KeyOf
@@ -337,9 +337,12 @@ local function Seat(jobs, opts, made, best, learns, known, pinned, last, surface
 	-- back to that spell keeps it, whatever the order of the list: the spell's job waits until the macro moves on.)
 	local readies = {}
 	for pass = 1, 2 do
-		for _, job in ipairs(jobs) do
+		for i, job in ipairs(jobs) do
 			if (job.spell ~= nil) == (pass == 2) then
-				local ready, does = Ready(job, best, learns, known, opts.shifts)
+				local ready, does, ids, whens = Ready(job, best, learns, known, opts.shifts)
+				if cache and does then
+					cache.does[job], cache.ids[job], cache.whens[job] = does, ids, whens
+				end
 				if ready and does and not job.supply and job.shared ~= true then
 					local taken = job.shared == "stays" and stays or abilities
 					local own = false
@@ -353,6 +356,9 @@ local function Seat(jobs, opts, made, best, learns, known, pinned, last, surface
 					end
 				end
 				readies[job] = ready or false
+			end
+			if i % 2 == 0 then
+				if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
 			end
 		end
 	end

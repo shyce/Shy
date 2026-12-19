@@ -829,16 +829,40 @@ function W.Start()
 	Shy:On("SHY_THEME", function()
 		if not Shy.WhenSeen(box, "theme", Paint) then Paint() end
 	end)
-	-- A cast takes the row from the swing at once; the swing comes back when the plate hands it back. A cast in a
-	-- fight with a stance or totem bar up is kept in mind: from the next fight on, the row is held for the cast bar.
+	-- Follow PlayerCastingBarFrame through unit spellcast events and safe method post-hooks rather than
+	-- HookScript, because Blizzard calls SetShown with secret booleans on CastingBarMixin in combat.
 	local cast = PlayerCastingBarFrame
 	if cast then
-		local Shown = Shy.Clocked("ShyDock swing: cast bar", Show)
-		cast:HookScript("OnShow", Shy.Clocked("ShyDock swing: cast bar", function()
+		local CastShown = Shy.Clocked("ShyDock swing: cast bar", function()
 			if InCombatLockdown() and Pinned() then ns.char.fightCasts = true end
 			Show()
-		end))
-		cast:HookScript("OnHide", Shown)
+		end)
+		local CastHidden = Shy.Clocked("ShyDock swing: cast bar", Show)
+		local CastSetShown = Shy.Clocked("ShyDock swing: cast bar", function(_, shown)
+			if not issecretvalue(shown) and shown then
+				if InCombatLockdown() and Pinned() then ns.char.fightCasts = true end
+			end
+			Show()
+		end)
+		if type(cast.Show) == "function" then hooksecurefunc(cast, "Show", CastShown) end
+		if type(cast.Hide) == "function" then hooksecurefunc(cast, "Hide", CastHidden) end
+		if type(cast.SetShown) == "function" then hooksecurefunc(cast, "SetShown", CastSetShown) end
+		local castEvents = CreateFrame("Frame")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_START", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player")
+		castEvents:RegisterUnitEvent("UNIT_SPELLCAST_EMPOWER_STOP", "player")
+		castEvents:SetScript("OnEvent", function(_, event)
+			if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" or event == "UNIT_SPELLCAST_EMPOWER_START" then
+				CastShown()
+			else
+				CastHidden()
+			end
+		end)
 	end
 	-- Taken out and sized by the player: the bars fill the box again.
 	box:HookScript("OnSizeChanged", function() if up then Place() end end)

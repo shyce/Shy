@@ -130,15 +130,12 @@ local function Follow(trail, world, north, west)
 	local way = trail.way
 	local at, off = T.Along(way, trail.at, north, west)
 	local up = T.Up(world)
-	-- (Asked every frame by every map: two tables, taken in turn.)
-	local was, seen = trail.seen, trail.spare or {}
-	trail.spare = was
-	seen.north, seen.west, seen.up = north, west, up
-	trail.seen = seen
-	if not (up and was and was.up) then return at, off, up end
+	local wasN, wasW, wasUp = trail.seenN, trail.seenW, trail.seenUp
+	trail.seenN, trail.seenW, trail.seenUp = north, west, up
+	if not (up and wasUp) then return at, off, up end
 	-- (How far they came, the height climbed counted; a stair's turns are longer than the line across them,
 	-- by half again at the most, so twice that is looked along.)
-	local moved = math.sqrt((north - was.north) ^ 2 + (west - was.west) ^ 2 + (up - was.up) ^ 2)
+	local moved = math.sqrt((north - wasN) ^ 2 + (west - wasW) ^ 2 + (up - wasUp) ^ 2)
 	local best, nearest = at, Near(way, at, north, west, up)
 	for to = at + 1, way.n do
 		if trail.yards[to - 1] - trail.yards[at - 1] > 2 * moved + FOLLOW then break end
@@ -287,16 +284,10 @@ local function Holding(trail, north, west)
 	return held ~= nil and (north - held.north) ^ 2 + (west - held.west) ^ 2 < HOLD * HOLD
 end
 
--- A trail is asked again every few yards: its asking and its spots are one record each, written over.
--- (trail.asking, trail.held and trail.missed are nil while there is none; the record stays for the next.)
+-- Store the active asking state directly on the trail to avoid an extra table per trail.
 local function Asked(trail, north, west, at, fresh, aside)
-	local asking = trail.askingRecord
-	if not asking then
-		asking = {}
-		trail.askingRecord = asking
-	end
-	asking.north, asking.west, asking.at, asking.fresh, asking.aside = north, west, at, fresh, aside
-	return asking
+	trail.askN, trail.askW, trail.askAt, trail.askFresh, trail.askAside = north, west, at, fresh, aside
+	return true
 end
 
 local SPOT = { hold = "heldRecord", miss = "missedRecord" }
@@ -419,17 +410,17 @@ local function PlaceKey(world, north, west)
 	return (world * KEY.span + math.floor(north * 10 + 0.5) + KEY.half) * KEY.span + math.floor(west * 10 + 0.5) + KEY.half
 end
 
--- The kind of a trail to no level or height in particular: kept to no road, or to them as Shy.Way.Roads() says.
-local PLAIN, ROADS = "nil:nil", { high = "nil:nil:high", auto = "nil:nil:auto", always = "nil:nil:always" }
+-- Numeric key for a trail's (roads, level, up) variant so Lead allocates no string.
+local ROAD_IDX = { high = 1, auto = 2, always = 3 }
 
 -- The answer to a trail's asking, taken (below).
 local Took
 
 -- Where the player was last seen in a world; else where the asking began.
-local function Latest(world, asking)
+local function Latest(world, trail)
 	local n = #seenAt
 	if seenIn == world and n > 0 then return seenN[n], seenW[n] end
-	return asking.north, asking.west
+	return trail.askN, trail.askW
 end
 
 -- What the ground calls once a trail's asking is answered, or Tier.WAIT seconds on, whether anyone asks for the
@@ -441,19 +432,18 @@ local function Told(trail)
 	local done = trail.told
 	if done then return done end
 	done = function(found, state)
-		local asking = trail.asking
-		if not asking then return end
+		if not trail.asking then return end
 		if state == "working" then
 			trail.asking, trail.stand = nil, nil
 			if not trail.way then
-				trail.missed = Spot(trail, "miss", asking.north, asking.west)
+				trail.missed = Spot(trail, "miss", trail.askN, trail.askW)
 			elseif trail.rough then
 				-- (A rough way kept meanwhile: asked for again at once, so the way found later still takes its place
 				-- for someone standing still.)
 				trail.again = true
 			end
 		else
-			local north, west = Latest(trail.world, asking)
+			local north, west = Latest(trail.world, trail)
 			Took(trail, found, state, north, west, trail.toNorth, trail.toWest)
 			-- (No way, to a place nobody can walk to: its foot is looked for now, and the way there asked, not at the
 			-- next look. The line to the foot shows that much sooner.)
@@ -479,13 +469,15 @@ local function Lead(world, north, west, toNorth, toWest, level, up)
 		place = {}
 		places[key] = place
 	end
-	-- (Kept to the roads or not, a trail of its own: one found otherwise isn't the way.)
+	-- Separate trail entry per road mode, level, and height without string allocation.
 	local roads = T.Roads()
+	local roadIdx = roads and ROAD_IDX[roads] or 0
 	local kind
 	if level == nil and up == nil then
-		kind = roads and ROADS[roads] or PLAIN
+		kind = roadIdx
 	else
-		kind = tostring(level) .. ":" .. tostring(up) .. (roads and ":" .. roads or "")
+		local upCode = up and (math.floor(up * 10 + 0.5) + 65536) or 0
+		kind = (roadIdx * 8 + (level or 4)) * 262144 + upCode + 4
 	end
 	local trail = place[kind]
 	if not trail then
@@ -524,8 +516,7 @@ local function Lead(world, north, west, toNorth, toWest, level, up)
 	end
 	-- Asked from where the asking began, however the player moves meanwhile: the search up close goes on
 	-- where it was rather than being begun again every step.
-	local asking = trail.asking
-	local found, state = T.AskWay(world, asking.north, asking.west, toNorth, toWest, nil, level, true, up, Told(trail))
+	local found, state = T.AskWay(world, trail.askN, trail.askW, toNorth, toWest, nil, level, true, up, Told(trail))
 	if state == "working" then
 		if way then return way, trail.at end
 		local stand = trail.stand
@@ -537,8 +528,8 @@ local function Lead(world, north, west, toNorth, toWest, level, up)
 		-- (a long way led along takes many seconds so): kept meanwhile as a rough one, so a line shows at once.
 		-- The way found takes its place, whatever it is (fresh: Took).
 		if found and found.n >= 2 then
-			Keep(trail, found, asking.north, asking.west, toNorth, toWest)
-			trail.rough, trail.missed, asking.fresh = true, nil, true
+			Keep(trail, found, trail.askN, trail.askW, toNorth, toWest)
+			trail.rough, trail.missed, trail.askFresh = true, nil, true
 			trail.at = T.Along(found, 2, north, west)
 			return found, trail.at
 		end
@@ -550,7 +541,7 @@ end
 -- What a trail's asking was answered with, taken: the way, kept or new, and its point walked toward; nil where
 -- none is known.
 function Took(trail, found, state, north, west, toNorth, toWest)
-	local way, asking = trail.way, trail.asking
+	local way = trail.way
 	trail.asking, trail.stand = nil, nil
 	-- A way of one point found up close: you're there. No line to draw, and nothing sealed to look for a foot of.
 	if found and found.n < 2 and found.close then
@@ -561,21 +552,21 @@ function Took(trail, found, state, north, west, toNorth, toWest)
 	if found and found.n >= 2 then
 		-- Asked for a step off a way found floor by floor, and the floors lead nowhere from there: the answer
 		-- runs over nodes, through whatever stands between. The kept one stays, asked again ASIDE yards on.
-		if way and asking.aside and (state == "rough" or not Exact(found, 2) or (way.close and not found.close)) then
-			trail.north, trail.west = asking.north, asking.west
+		if way and trail.askAside and (state == "rough" or not Exact(found, 2) or (way.close and not found.close)) then
+			trail.north, trail.west = trail.askN, trail.askW
 			return way, trail.at
 		end
 		-- Another way round that is no quicker, while you follow the kept one: it stays, and its next stretch
 		-- is asked for HOLD yards on.
-		if way and not asking.fresh and not SameWay(trail, asking.at, found) then
-			local left = SecondsLeft(trail, asking.at, asking.north, asking.west)
+		if way and not trail.askFresh and not SameWay(trail, trail.askAt, found) then
+			local left = SecondsLeft(trail, trail.askAt, trail.askN, trail.askW)
 			if left and found.seconds and not Quicker(found.seconds, left) then
-				trail.north, trail.west = asking.north, asking.west
-				trail.held = Spot(trail, "hold", asking.north, asking.west)
+				trail.north, trail.west = trail.askN, trail.askW
+				trail.held = Spot(trail, "hold", trail.askN, trail.askW)
 				return way, trail.at
 			end
 		end
-		Keep(trail, found, asking.north, asking.west, toNorth, toWest)
+		Keep(trail, found, trail.askN, trail.askW, toNorth, toWest)
 		trail.missed, trail.foot, trail.footing, trail.rough = nil, nil, nil, state == "rough" or nil
 		trail.at = T.Along(found, 2, north, west)
 		return found, trail.at
@@ -653,7 +644,17 @@ local function Chunk(world, north, west, toNorth, toWest, level, up)
 		opts = { by = ON_FOOT, done = function() ChunkTold(chunk) end }
 		chunk.opts = opts
 	end
-	local journey, state = T.Journey(T.Place(world, north, west), T.Place(world, toNorth, toWest, { level = level, up = up }), opts)
+	local fromPlace = chunk.fromPlace
+	if not fromPlace or fromPlace.world ~= world or fromPlace.north ~= north or fromPlace.west ~= west then
+		fromPlace = T.Place(world, north, west)
+		chunk.fromPlace = fromPlace
+	end
+	local toPlace = chunk.toPlace
+	if not toPlace or toPlace.world ~= world or toPlace.north ~= toNorth or toPlace.west ~= toWest or toPlace.level ~= level or toPlace.up ~= up then
+		toPlace = { world = world, north = toNorth, west = toWest, level = level, up = up }
+		chunk.toPlace = toPlace
+	end
+	local journey, state = T.Journey(fromPlace, toPlace, opts)
 	if state == "working" then
 		-- (The stop led to before stays meanwhile, if there was one. Still not named Tier.WAIT seconds on: given
 		-- up for now, as a walk with no stop between, and the place is led to whole.)
@@ -760,8 +761,7 @@ local function Read(world, toNorth, toWest, north, west)
 	local at, off = T.Along(way, trail.at, north, west)
 	if off > STRAY then
 		-- (Asked for from here: whoever asked was given it, left or not, and draws it. Lead kept where.)
-		local seen = trail.seen
-		if not (seen and (north - seen.north) ^ 2 + (west - seen.west) ^ 2 <= READ * READ) then return nil, nil, foot or nil end
+		if not (trail.seenN and (north - trail.seenN) ^ 2 + (west - trail.seenW) ^ 2 <= READ * READ) then return nil, nil, foot or nil end
 	end
 	return way, at, foot or nil
 end
@@ -814,3 +814,11 @@ Shy:On("SHY_TERRAIN", function(why)
 		end
 	end
 end)
+
+if Shy.Memory then
+	Shy.Memory.Cache("Trail: cached trails and chunks", function()
+		wipe(places)
+		wipe(chunks)
+		count, chunkCount = 0, 0
+	end, function() return count + chunkCount end)
+end

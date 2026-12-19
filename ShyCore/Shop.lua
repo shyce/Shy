@@ -64,14 +64,23 @@ local function Attic(window)
 	return attic
 end
 
--- The window's own close button is never moved: the game's close closes its parent, and ours (a desk's ×, the
--- gamepad's B) is a press of that very button; in the attic it would close the attic. It stays in its window, out
--- of sight and out of the mouse's way, and is given back as the rest is.
-local function Fade(attic, close)
-	if attic.close then return end
-	attic.close = { button = close, alpha = close:GetAlpha(), mouse = close:IsMouseEnabled() }
+-- The window's own close button stays in its window, shown, out of sight and out of the mouse's and d-pad's way:
+-- the game's navigation B presses it securely there, and our × presses it too. In the attic or hidden it would do
+-- nothing. Given back as the rest is.
+local function Fade(holder, close)
+	if holder.close then return end
+	holder.close = { button = close, alpha = close:GetAlpha(), mouse = close:IsMouseEnabled() }
 	close:SetAlpha(0)
 	close:EnableMouse(false)
+	if UI.PadSkip then UI.PadSkip(close, true) end
+end
+local function Unfade(holder)
+	local close = holder.close
+	if not close then return end
+	holder.close = nil
+	close.button:SetAlpha(close.alpha)
+	close.button:EnableMouse(close.mouse)
+	if UI.PadSkip then UI.PadSkip(close.button, false) end
 end
 function Shop.PutAway(window, ...)
 	local attic = Attic(window)
@@ -106,12 +115,7 @@ function Shop.BringBack(window, only)
 		end
 	end
 	if only then return end
-	local close = attic.close
-	if close then
-		attic.close = nil
-		close.button:SetAlpha(close.alpha)
-		close.button:EnableMouse(close.mouse)
-	end
+	Unfade(attic)
 end
 
 -- The attic itself (a child of the window): what a caller putting every child away must leave where it is.
@@ -795,8 +799,11 @@ function Shop.Veil(kit, window, ours)
 		veiled[window] = v
 	end
 	v.on = true
+	local close = rawget(window, "CloseButton")
 	for _, kid in ipairs({ window:GetChildren() }) do
-		if kid ~= ours and not kid:IsForbidden() then
+		if kid == close then
+			Fade(v, close)
+		elseif kid ~= ours and not kid:IsForbidden() then
 			if not v.kids[kid] then
 				v.kids[kid] = true
 				kid:HookScript("OnShow", function(self)
@@ -825,6 +832,7 @@ function Shop.Unveil(window)
 		v.on = false
 		for kid in pairs(v.hid) do kid:Show() end
 		wipe(v.hid)
+		Unfade(v)
 	end
 	local was = mice[window]
 	if not was then return end
@@ -943,7 +951,7 @@ end
 
 -- (One that can't be pressed stands dim: a button that says so by .off, or by .dims and the game's own word.)
 local function Dim(piece)
-	return (piece.off or (piece.dims and not piece:IsEnabled())) and 0.4 or 1
+	return (piece.off or piece.dimmed or (piece.dims and not piece:IsEnabled())) and 0.4 or 1
 end
 local NONE = {}
 

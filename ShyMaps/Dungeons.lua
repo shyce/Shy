@@ -380,57 +380,131 @@ function J.Door(map)
 	return doors and doors[map]
 end
 
--- Where an item drops, looked up the first time it is asked: the drop tables are searched for its number as
--- text, and only a boss whose table names it is read whole. Kept until what you have looted yourself changes.
+-- Where an item drops, looked up on first request: scan the drop strings for the item ID directly
+-- and parse only the matching record without materializing full boss or trash loot tables.
 local where, whereCount = {}, 0
-local WHERE_MOST = 1024      -- items kept before the lot is let go
-local SEMICOLON = 59
+local WHERE_MOST = 1024      -- items kept before the cache resets
+local SEMICOLON, COLON, BYTE_S = 59, 58, 115
 
--- Whether a drop table's text names an item: `needle` is "<item>:", found at the start of a record.
-local function Names(text, needle)
+-- Finds one item's record in a semicolon-delimited drop string without allocating tables.
+-- Returns hit, chance, source (source is "forever" when isSeen is true, else "seen"/"classic").
+local function FindDrop(text, idStr, isSeen)
 	if not text then return false end
 	local at = 1
 	while true do
-		local s, e = text:find(needle, at, true)
+		local s, e = text:find(idStr, at, true)
 		if not s then return false end
-		if s == 1 or text:byte(s - 1) == SEMICOLON then return true end
+		if s == 1 or text:byte(s - 1) == SEMICOLON then
+			local nb = text:byte(e + 1)
+			if nb == nil or nb == SEMICOLON or nb == COLON then
+				if nb ~= COLON then
+					return true, nil, isSeen and "forever" or "classic"
+				end
+				local semi = text:find(";", e + 2, true) or (#text + 1)
+				local c2 = text:find(":", e + 2, true)
+				if c2 and c2 >= semi then c2 = nil end
+				local chance = tonumber(text:sub(e + 2, (c2 or semi) - 1))
+				local source
+				if isSeen then
+					source = "forever"
+				else
+					source = (c2 and text:byte(c2 + 1) == BYTE_S) and "seen" or "classic"
+				end
+				return true, chance, source
+			end
+		end
 		at = e + 1
 	end
 end
 
--- Whether you looted an item from a boss yourself.
-local function Looted(map, boss, item)
-	local record = boss and T.db and T.db.seen and T.db.seen[map] and Noted(map, boss)
-	return record ~= nil and (record.k or 0) > 0 and record.i ~= nil and record.i[item] ~= nil
+-- Whether any noted boss record in map notes has the given item.
+local function NotesHaveItem(mapNotes, item)
+	if not mapNotes then return false end
+	for _, record in pairs(mapNotes) do
+		if (record.k or 0) > 0 and record.i and record.i[item] then return true end
+	end
+	return false
 end
 
--- (A dungeon's book is read only where its tables name the item or you have notes from it: reading every book
--- for an item's first hover was hundreds of KB.)
+-- Extracts the boss name (second ^-delimited field) from a raw dungeon boss record without building J.Book.
+local function BossName(record)
+	if not record then return nil end
+	local a = record:find("^", 1, true)
+	if not a then return nil end
+	local b = record:find("^", a + 1, true)
+	return b and record:sub(a + 1, b - 1) or record:sub(a + 1)
+end
+
+-- Resolves an instance's display name without forcing Shy.Instances.List() to parse all 45+ instances on cold lookup.
+local instNames = {}
+local function InstanceName(map)
+	if list then
+		local one = Shy.Instances and Shy.Instances.ByMap(map)
+		return one and one.name or nil
+	end
+	local cached = instNames[map]
+	if cached ~= nil then return cached or nil end
+	local raw = Shy.InstanceData
+	if not raw then
+		local one = Shy.Instances and Shy.Instances.ByMap(map)
+		cached = one and one.name or false
+		instNames[map] = cached
+		return cached or nil
+	end
+	local prefix = tostring(map) .. "^"
+	local plen = #prefix
+	cached = false
+	for i = 1, #raw do
+		local rec = raw[i]
+		if rec:sub(1, plen) == prefix then
+			local b = rec:find("^", plen + 1, true)
+			cached = b and rec:sub(plen + 1, b - 1) or rec:sub(plen + 1)
+			break
+		end
+	end
+	instNames[map] = cached
+	return cached or nil
+end
+
+-- Reads one item's drop info from a boss or trash key without building J.Loot's full table or J.List().
 local function Lookup(item)
-	local needle, found = item .. ":", nil
+	local idStr, found = tostring(item), nil
 	local seen, ours, records = data.dungeonSeen or NONE, data.dungeonLoot or NONE, data.dungeons or NONE
 	local notes = T.db and T.db.seen
-	for _, one in ipairs(J.List()) do
-		local map = one.map
-		local count = #(records[map] or NONE)
+	for map, mapRecords in pairs(records) do
+		local count = #mapRecords
 		local theirs, mine = seen[map], ours[map]
-		local noted = notes ~= nil and notes[map] ~= nil
+		local mapNotes = notes and notes[map]
+		local notedItem = NotesHaveItem(mapNotes, item)
+		local book, instName
 		for index = 1, count + 1 do
 			local key = index <= count and index or "trash"
-			local hit = Names(theirs and theirs[key], needle) or Names(mine and mine[key], needle)
-			local boss
-			if (hit or noted) and index <= count then
-				local book = J.Book(map)
-				boss = book and book.bosses[index]
-			end
-			if hit or (noted and Looted(map, boss, item)) then
-				for _, row in ipairs(J.Loot(map, key)) do
-					if row.item == item then
-						found = found or {}
-						found[#found + 1] = { map = map, name = one.name, boss = boss and boss.name, index = boss and index or nil,
-							chance = row.chance, source = row.source }
-						break
+			local hit1, chance1, src1 = FindDrop(theirs and theirs[key], idStr, true)
+			local hit2, chance2, src2 = FindDrop(mine and mine[key], idStr, false)
+			local chance, source
+			if hit1 then chance, source = chance1, src1 end
+			if hit2 and (not source or RANK[src2] > RANK[source]) then chance, source = chance2, src2 end
+			local bossName
+			if not source and notedItem and index <= count then
+				book = book or J.Book(map)
+				local boss = book and book.bosses[index]
+				if boss then
+					local record = Noted(map, boss)
+					if record and (record.k or 0) > 0 and record.i and record.i[item] then
+						chance, source, bossName = 100 * record.i[item] / record.k, "seen", boss.name
 					end
+				end
+			elseif source and index <= count then
+				bossName = books[map] and books[map].bosses[index] and books[map].bosses[index].name
+					or BossName(mapRecords[index])
+			end
+			if source then
+				if instName == nil then instName = InstanceName(map) or false end
+				if instName then
+					if chance and chance <= 0 then chance = nil end
+					found = found or {}
+					found[#found + 1] = { map = map, name = instName, boss = bossName, index = bossName and index or nil,
+						chance = chance, source = source }
 				end
 			end
 		end

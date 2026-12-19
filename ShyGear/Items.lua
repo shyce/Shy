@@ -41,17 +41,30 @@ local SCHOOL = { HOLY = 1, FIRE = 2, NATURE = 3, FROST = 4, SHADOW = 5, ARCANE =
 
 -- A GetItemStats key as the game words it, capitalized. Never the key itself: one the game has no
 -- word for is spelled out from the key ("ITEM_MOD_SOME_THING_SHORT" -> "Some thing").
+local statNames, statNameCount = {}, 0
 function ns.StatName(key)
+	local cached = statNames[key]
+	if cached then return cached end
 	if EXTRA_STAT_NAMES[key] then return EXTRA_STAT_NAMES[key] end
 	local name = _G[key]
 	if type(name) ~= "string" then
 		local school = SCHOOL[key:match("^ITEM_MOD_(%u+)_RESISTANCE_SHORT$") or ""]
 		name = school and _G["RESISTANCE" .. school .. "_NAME"]
 	end
-	if type(name) ~= "string" then
+	local fromGame = type(name) == "string"
+	if not fromGame then
 		name = key:gsub("^ITEM_MOD_", ""):gsub("_SHORT$", ""):gsub("_", " "):lower()
 	end
-	return (name:gsub("^%l", string.upper))
+	name = (name:gsub("^%l", string.upper))
+	if fromGame then
+		if statNameCount >= 200 then
+			wipe(statNames)
+			statNameCount = 0
+		end
+		statNames[key] = name
+		statNameCount = statNameCount + 1
+	end
+	return name
 end
 
 -- One of Stats.lua's stats by its key, as you read it ("Hit %", "Axes Skill").
@@ -141,8 +154,21 @@ function ns.ArmorName(weight)
 	return (C_Item.GetItemSubClassInfo(Enum.ItemClass.Armor, ARMOR[weight]))
 end
 
+local MAX_CACHE = 400
+local EMPTY_STATS = {}
 local cache, keyCache = {}, {}
+local cacheCount, keyCount = 0, 0
+local shown = {}
 local patterns, dualPatterns, levelPattern, durabilityPattern, effects
+
+-- Packs an Auction House item key into a numeric cache key to avoid per-call string formatting.
+function ns.KeyTag(id, ilvl, suffix)
+	if ilvl == 0 and suffix == 0 then return id end
+	if id >= 0 and id < 1048576 and ilvl >= 0 and ilvl < 4096 and suffix >= -32768 and suffix < 32768 then
+		return (id * 4096 + ilvl) * 65536 + (suffix + 32768)
+	end
+	return ("k:%d:%d:%d"):format(id, ilvl, suffix)
+end
 
 -- Turns a line format into a pattern capturing its sign and number (positional "%1$d" and float "%1$.1f%%" included).
 local CAPTURE = { c = "([%+%-])", s = "([%d%.,]+)", d = "(%d+)", f = "([%d%.,]+)" }
@@ -202,33 +228,42 @@ end
 local function ReadTooltipData(item, data)
 	if not data or not data.lines then return false end
 	if not patterns then Patterns() end
-	local shown = {}
+	wipe(shown)
 	item.usable = true
 	for _, line in ipairs(data.lines) do
 		local text, right = line.leftText, line.rightText
 		if issecretvalue(text) or issecretvalue(right) then return false end
 		if type(text) == "string" then
 			local matched = false
-			for _, p in ipairs(patterns) do
-				local a, b = text:match(p.pattern)
-				local n = a and Amount(a, b)
-				if n then
-					shown[p.key] = (shown[p.key] or 0) + n
-					matched = true
+			if text:find("%d") then
+				for _, p in ipairs(patterns) do
+					local a, b = text:match(p.pattern)
+					local n = a and Amount(a, b)
+					if n then
+						shown[p.key] = (shown[p.key] or 0) + n
+						matched = true
+						break
+					end
 				end
-			end
-			for _, p in ipairs(dualPatterns) do
-				local a, b = text:match(p.pattern)
-				local n1, n2 = a and Amount(a), b and Amount(b)
-				if n1 and n2 then
-					shown[p.key1] = (shown[p.key1] or 0) + n1
-					shown[p.key2] = (shown[p.key2] or 0) + n2
-					matched = true
+				if not matched then
+					for _, p in ipairs(dualPatterns) do
+						local a, b = text:match(p.pattern)
+						local n1, n2 = a and Amount(a), b and Amount(b)
+						if n1 and n2 then
+							shown[p.key1] = (shown[p.key1] or 0) + n1
+							shown[p.key2] = (shown[p.key2] or 0) + n2
+							matched = true
+							break
+						end
+					end
 				end
 			end
 			if not matched then
 				for _, word in ipairs(effects) do
-					if StartsWith(text, word) then item.extra = true end
+					if StartsWith(text, word) then
+						item.extra = true
+						break
+					end
 				end
 			end
 			if Red(line.leftColor) and not text:match(durabilityPattern) then
@@ -286,15 +321,17 @@ function ns.Read(link)
 		if id then ns.awaited[id] = true end
 		return
 	end
+	local slots = SLOTS[equipLoc]
 	item = {
 		link = link, id = C_Item.GetItemInfoInstant(link), name = name, quality = quality,
 		ilvl = ilvl, reqLevel = reqLevel, icon = icon, subclassID = subclassID,
-		sell = sell or 0, equipLoc = equipLoc, slots = SLOTS[equipLoc], classID = classID, stats = {},
+		sell = sell or 0, equipLoc = equipLoc, slots = slots, classID = classID,
+		stats = slots and {} or EMPTY_STATS,
 	}
 	if classID == Enum.ItemClass.Armor and equipLoc ~= "INVTYPE_CLOAK" and WEIGHT[subclassID] then
 		item.weight, item.kind = WEIGHT[subclassID], kind
 	end
-	if item.slots then
+	if slots then
 		FillStats(item, link)
 		-- No tooltip yet: don't cache, and ask again soon.
 		if not ReadTooltip(item) then
@@ -302,7 +339,12 @@ function ns.Read(link)
 			return
 		end
 	end
+	if cacheCount >= MAX_CACHE then
+		wipe(cache)
+		cacheCount = 0
+	end
 	cache[link] = item
+	cacheCount = cacheCount + 1
 	return item
 end
 
@@ -318,7 +360,7 @@ function ns.ReadKey(key)
 			return ns.Read(sample)
 		end
 	end
-	local tag = ("%d:%d:%d"):format(id, ilvl, suffix)
+	local tag = ns.KeyTag(id, ilvl, suffix)
 	local cached = keyCache[tag]
 	if cached then return cached end
 	local name, baseLink, quality, baseIlvl, reqLevel, _, kind, _, equipLoc, icon, sell, classID, subclassID = C_Item.GetItemInfo(id)
@@ -337,15 +379,17 @@ function ns.ReadKey(key)
 		icon = keyInfo.iconFileID or icon
 	end
 	local req = (C_AuctionHouse and C_AuctionHouse.GetItemKeyRequiredLevel and C_AuctionHouse.GetItemKeyRequiredLevel(key)) or reqLevel
+	local slots = SLOTS[equipLoc]
 	local item = {
 		link = baseLink or ("item:" .. id), key = key, id = id, name = name, quality = quality,
 		ilvl = ilvl > 0 and ilvl or baseIlvl, reqLevel = req, icon = icon, subclassID = subclassID,
-		sell = sell or 0, equipLoc = equipLoc, slots = SLOTS[equipLoc], classID = classID, stats = {},
+		sell = sell or 0, equipLoc = equipLoc, slots = slots, classID = classID,
+		stats = slots and {} or EMPTY_STATS,
 	}
 	if classID == Enum.ItemClass.Armor and equipLoc ~= "INVTYPE_CLOAK" and WEIGHT[subclassID] then
 		item.weight, item.kind = WEIGHT[subclassID], kind
 	end
-	if item.slots then
+	if slots then
 		if suffix == 0 and baseLink then FillStats(item, baseLink) end
 		local data
 		if C_TooltipInfo and C_TooltipInfo.GetItemKey then
@@ -358,7 +402,12 @@ function ns.ReadKey(key)
 			return
 		end
 	end
+	if keyCount >= MAX_CACHE then
+		wipe(keyCache)
+		keyCount = 0
+	end
 	keyCache[tag] = item
+	keyCount = keyCount + 1
 	return item
 end
 
@@ -370,4 +419,16 @@ end
 function ns.Forget()
 	wipe(cache)
 	wipe(keyCache)
+	cacheCount, keyCount = 0, 0
+end
+
+if Shy.Memory and Shy.Memory.Cache then
+	Shy.Memory.Cache("read items", function()
+		wipe(cache)
+		cacheCount = 0
+	end, function() return cacheCount end)
+	Shy.Memory.Cache("read auction keys", function()
+		wipe(keyCache)
+		keyCount = 0
+	end, function() return keyCount end)
 end

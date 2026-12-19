@@ -894,7 +894,9 @@ local function Start()
 		waited, pace = 0, (moved and 0) or (busy and STEP) or REST
 		if not (busy or stirred) then self:Hide() end
 	end))
-	if Shy.Hover and Shy.Hover.OnCursor then Shy.Hover.OnCursor(Stir) end
+	if Shy.Hover and Shy.Hover.OnCursor then
+		Shy.Hover.OnCursor(Stir, function() return not editing and not unlocked and not covered and #order > 0 end)
+	end
 	if Shy.HUD.WindowsChanged then hooksecurefunc(Shy.HUD, "WindowsChanged", Stir) end
 	Shy:On("SHY_HUD_MOVED", Stir)
 	Shy:On("SHY_HUD_RESIZED", Stir)

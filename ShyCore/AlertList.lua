@@ -296,7 +296,20 @@ end
 -- pictures at its right end. Open, the list stands under it.
 local MARKS = 8   -- the most spells the folded head shows
 Shy.HubSection("play", function(page, top)
-	local head, holder = Shy.HubFold(page, top, "Alerts")
+	local head, holder, section
+	-- (The head, and the room under it, stand between it and what is above.)
+	local function Ensure()
+		if section then return section end
+		section = A.Section(holder, page.width,
+			{ page = page, gap = (top == page.origin and 2 or 18) + head:GetHeight() + UI.FOLD_HEAD.under })
+		head:Hold(section)
+		return section
+	end
+	head, holder = Shy.HubFold(page, top, "Alerts", {
+		onFold = function(open)
+			if open then Ensure():Fresh() end
+		end,
+	})
 	local saidAt
 	-- The head's count and the pictures of what is on, read again only once the rules changed.
 	local function Say()
@@ -317,16 +330,13 @@ Shy.HubSection("play", function(page, top)
 		head:Lay(head.open, not Switched() and "Off" or on == 1 and "1 alert" or (on .. " alerts"), n)
 		for i = 1, n do head:Light(i, true) end
 	end
-	-- (The head, and the room under it, stand between it and what is above.)
-	local section = A.Section(holder, page.width,
-		{ page = page, gap = (top == page.origin and 2 or 18) + head:GetHeight() + UI.FOLD_HEAD.under })
-	head:Hold(section)
+	if head.open then Ensure() end
 	-- (A rule changed while the room shows: the head says so at once.)
 	Shy:On("SHY_ALERTS", function() if head:IsVisible() then Say() end end)
 	Say()
 	return holder, function()
 		Say()
-		if head.open then section:Fresh() end
+		if head.open then Ensure():Fresh() end
 	end
 end, 20)
 

@@ -253,7 +253,7 @@ local function HeritageMark(f, lit, down, primary)
 	if not (left and right and left.height > 0 and left.width > 0 and right.width > 0) then return end
 	local game = Option(nil, "color") == "game"
 	local shine = Shine(nil)
-	local off = f.IsEnabled and not f:IsEnabled()
+	local off = f.dimmed or (f.IsEnabled and not f:IsEnabled())
 	-- Held, its own art turned about: the light from the other side, so the face reads as pushed in (the game's
 	-- pressed art moves its face down and right, which no slicing keeps whole on a tall piece).
 	local state = off and "-Disabled" or ""

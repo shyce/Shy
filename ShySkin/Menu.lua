@@ -43,19 +43,39 @@ local function PaintGlyph(kit, button)
 	kit:Button(button, C.glyph, C.lit, C.hover, button == MainMenuMicroButton)
 end
 
+local TILE_OPTS = { x = INSET, y = INSET }
+local wasGameArt, wasSlotStyle
+
 local function PaintButton(kit, button)
 	kit:Hide(button.Background)
-	kit:Tile(button, { x = INSET, y = INSET })
+	kit:Tile(button, TILE_OPTS)
 	kit:Lit(button.PushedBackground, button, UI.colors.fill, INSET, INSET)
 	kit:Fade(button.PushedBackground, OPEN)
 	PaintGlyph(kit, button)
 end
 
--- Blizzard parents every micro button it uses to the menu.
-local function PaintButtons(kit)
-	for _, child in ipairs({ MicroMenu:GetChildren() }) do
-		if child.Background and child.PushedBackground then PaintButton(kit, child) end
+-- Theme-only recolor: kit:Tile already tracks SHY_THEME via Skin.lua; only glow and button glyphs re-tint here.
+local slotStyleChanged
+local function RecolorButton(kit, button)
+	if slotStyleChanged then
+		kit:Lit(button.PushedBackground, button, UI.colors.fill, INSET, INSET)
+	else
+		kit:Tint(button.PushedBackground, UI.colors.fill, true)
 	end
+	if OURS[button:GetName()] then kit:Tint(button.FlashContent, C.hover) end
+	kit:Button(button, C.glyph, C.lit, C.hover, button == MainMenuMicroButton)
+end
+
+-- Blizzard parents every micro button it uses to the menu.
+local function EachButton(fn, kit, ...)
+	for i = 1, select("#", ...) do
+		local child = select(i, ...)
+		if child.Background and child.PushedBackground then fn(kit, child) end
+	end
+end
+
+local function PaintButtons(kit)
+	EachButton(PaintButton, kit, MicroMenu:GetChildren())
 end
 
 -- The alerts
@@ -238,7 +258,7 @@ local function Keys()
 	end)
 	Shy.Hover.OnCursor(function()
 		if keys.face:IsShown() then keys.driver:Wake(WATCH.cursor) end
-	end)
+	end, function() return keys.face:IsShown() end)
 	return keys
 end
 
@@ -336,8 +356,10 @@ ns.Module({
 	end,
 
 	Paint = function(m, kit)
+		wasGameArt = ns.GameArt()
+		wasSlotStyle = Shy.Slot and Shy.Slot.Style and Shy.Slot.Style() or nil
 		-- (In a look that keeps the game's art its band stays behind the buttons, as the game draws it.)
-		if not ns.GameArt() then
+		if not wasGameArt then
 			kit:Hide(MicroMenu.BorderArt)
 			kit:Hide(MicroMenu.BackgroundArt)
 		end
@@ -346,9 +368,16 @@ ns.Module({
 		if tip then Take(tip) end
 	end,
 
-	-- A change of theme: the buttons' colors (an alert's card wears the theme by itself).
+	Recolors = function()
+		return wasGameArt == ns.GameArt()
+	end,
+
+	-- A change of theme: the buttons' colors (an alert's card and tiles wear the theme themselves).
 	Recolor = function(m, kit)
-		PaintButtons(kit)
+		local style = Shy.Slot and Shy.Slot.Style and Shy.Slot.Style() or nil
+		slotStyleChanged = style ~= wasSlotStyle
+		wasSlotStyle = style
+		EachButton(RecolorButton, kit, MicroMenu:GetChildren())
 	end,
 
 	Clear = function()

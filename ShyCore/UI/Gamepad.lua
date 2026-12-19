@@ -30,6 +30,8 @@ local UI = Shy.UI
 --                                  navigation stops on (a window's body only: its title bar's ×, full screen and
 --                                  fold are reached by moving up, never started on)
 --   UI.PadHide(frame)              frame went
+--   UI.PadLetGo(frame)             frame is about to be hidden by our own code: the navigation lets go of it (and of
+--                                  anything of ours handed over inside it) first
 --   UI.PadCard(card, first, close) a card that asks something as it comes up (Recommended settings): the
 --                                  navigation has it while it is up, the pad on `first` (a control, or
 --                                  function() -> one), B runs close(). The footer shows its keys
@@ -56,7 +58,7 @@ local PAD ={ shown = {}, owed = {}, skip = setmetatable({}, { __mode = "k" }), a
 	first = setmetatable({}, { __mode = "k" }), edges = {}, ROW = 6, NONE = {} }   -- ROW: tops this close are one line
 function UI.PadOn()
 	return GamepadMode ~= nil and GamepadMode.FrameControlsManager ~= nil and InputUtil ~= nil
-		and InputUtil.IsGamepadUIEnabled() == true
+		and InputUtil.IsGamepadUIEnabled ~= nil and InputUtil.IsGamepadUIEnabled() == true
 end
 -- (The game's own word on a stop: a button, a field, or a frame that takes a press, SmartNavigation_CanFocusFrame.)
 function PAD.Stop(f)
@@ -126,7 +128,10 @@ function UI.PadAim(frame, to)
 	C_Timer.After(0, function()
 		if InCombatLockdown() or not (SmartNavigation and SmartNavigation.SetTargetButtonForFrame) then return end
 		if type(to) == "function" then to = to() end
-		if to and to:IsVisible() then SmartNavigation:SetTargetButtonForFrame(frame, to) end
+		if to and to:IsVisible() then
+			SmartNavigation:SetTargetButtonForFrame(frame, to)
+			if UI.PadAt() == to and UI.PadFootNow then UI.PadFootNow() end
+		end
 	end)
 end
 function UI.PadFirst(frame, first)
@@ -174,7 +179,7 @@ function UI.PadFocus(frame)
 	if manager.isUIFocused and rawget(manager, "focusedFrame") == frame then return true end
 	for _, listed in ipairs(rawget(manager, "shownFrames") or PAD.NONE) do
 		if listed == frame then
-			manager:FrameHidden(frame)
+			PAD.Release(frame)
 			break
 		end
 	end
@@ -192,8 +197,16 @@ function UI.PadCard(card, first, close)
 	card:HookScript("OnShow", function(self)
 		UI.PadShow(self, true, type(first) == "function" and first() or first)
 	end)
-	card:HookScript("OnHide", function(self) UI.PadHide(self) end)
+	card:HookScript("OnHide", function(self) UI.PadHideSoon(self) end)
 	if card:IsShown() then UI.PadShow(card, true, type(first) == "function" and first() or first) end
+end
+-- The manager's FrameHidden (and a popup's HandlePopupHide) is a function the game wraps to keep taint away: called from a
+-- tainted stack it ran as ours, and its teardown (the gamepad bars' interact target) was refused. securecallfunction calls it
+-- clean of the stack we call it from.
+local clean = securecallfunction or function(f, ...) return f(...) end
+function PAD.Release(frame, popup)
+	local manager = GamepadMode.FrameControlsManager
+	clean(popup and manager.HandlePopupHide or manager.FrameHidden, manager, frame)
 end
 function UI.PadHide(frame)
 	local kind = PAD.shown[frame]
@@ -209,8 +222,32 @@ function UI.PadHide(frame)
 	PAD.shown[frame], PAD.owed[frame] = nil, nil
 	PAD.Keep("going")
 	local manager = GamepadMode.FrameControlsManager
-	if kind == "frame" then manager:FrameHidden(frame) else manager:HandlePopupHide(frame) end
+	if kind == "frame" then PAD.Release(frame) else PAD.Release(frame, true) end
 	if PAD.FootWake then PAD.FootWake() end
+end
+-- A frame hiding (its OnHide): the hide may be our own code's or the game's own running tainted by ours, and the manager's
+-- teardown (the gamepad bars' interact target) then ran inside it and the game refused it. So it is let go of a frame later,
+-- once the hide is over and only if the frame is still away.
+function UI.PadHideSoon(frame)
+	if not PAD.shown[frame] then return end
+	C_Timer.After(0, function()
+		if not frame:IsVisible() then UI.PadHide(frame) end
+	end)
+end
+-- A frame of ours that our own code is about to hide (a window closed, a piece switched off): the navigation lets
+-- go of it, and of anything of ours handed over inside it, before it goes. The manager's FrameHidden runs as the
+-- game's, so the navigation's own teardown (its bindings, the gamepad bars' interact target) runs there. Hidden with
+-- the navigation still on it, that teardown ran inside our hide, as ours, and the game refused it
+-- (SetPreferredGamepadInteractTarget, as the bags closed with the mailbox or the auction house).
+function UI.PadLetGo(frame)
+	if not (frame and next(PAD.shown)) then return end
+	local going = {}
+	for shown in pairs(PAD.shown) do
+		local up = shown
+		while up and up ~= frame do up = up:GetParent() end
+		if up then going[#going + 1] = shown end
+	end
+	for _, shown in ipairs(going) do UI.PadHide(shown) end
 end
 -- A window of ours up that the navigation wasn't given as it came (up before you were in the world, or opened in a
 -- fight) is given as you ask for the interface: View. While the pad is on the world, the game lists nothing, and
@@ -505,7 +542,7 @@ function PAD.SweepList()
 	for _, frame in ipairs(gone or NONE) do
 		PAD.shown[frame], PAD.owed[frame] = nil, nil
 		UI.PadNote("let go of a frame gone unsaid: " .. tostring(frame:GetName() or frame))
-		manager:FrameHidden(frame)
+		PAD.Release(frame)
 	end
 	if now then PAD.SweepSoon() end   -- (seen hidden once: looked at again)
 end
@@ -782,7 +819,7 @@ function UI.PadInstead(theirs, ours)
 		if InCombatLockdown() or not UI.PadOn() or not (now and now.theirs == theirs and theirs:IsShown() and ours:IsVisible()) then
 			return
 		end
-		GamepadMode.FrameControlsManager:FrameHidden(theirs)
+		PAD.Release(theirs)
 		UI.PadShow(ours)
 	end)
 end
@@ -799,7 +836,7 @@ end
 function PAD.Closed(box)
 	-- Out of sight, by its own hiding or the frame's round it: the navigation lets it go (it is handed over again as it
 	-- shows). The rest is for its own hiding only.
-	if not box:IsVisible() then UI.PadHide(box) end
+	if not box:IsVisible() then UI.PadHideSoon(box) end
 	if UI.PadOn() then PAD.SweepSoon() end
 	if box:IsShown() then return end
 	PAD.Drop(box)
@@ -842,10 +879,10 @@ function PAD.Shortcut(key, down)
 	if type(ours) == "function" then ours = ours() end
 	if not (ours and ours:IsVisible()) then return end
 	local manager = GamepadMode.FrameControlsManager
-	for _, frame in ipairs(s.theirs) do manager:FrameHidden(frame) end
+	for _, frame in ipairs(s.theirs) do PAD.Release(frame) end
 	if not PAD.windows[ours] and rawget(ours, "SmartNavigationCloseHandler") == nil then
 		ours.SmartNavigationCloseHandler = ShortcutBack(ours)
-		ours:HookScript("OnHide", function(self) if not self:IsVisible() then UI.PadHide(self) end end)
+		ours:HookScript("OnHide", function(self) UI.PadHideSoon(self) end)
 	end
 	UI.PadShow(ours)
 end

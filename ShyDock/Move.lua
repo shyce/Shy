@@ -113,6 +113,10 @@ local function Same(a, b)
 	return a[1] == b[1] and a[2] == b[2] and a[3] == b[3] and a[4] == b[4]
 end
 
+local function SamePoint(a, point, to, x, y)
+	return a ~= nil and a[1] == point and a[2] == to and a[3] == x and a[4] == y
+end
+
 local Union
 
 -- A bar this character has nothing in (no stances or forms, no totems): kept in the vessel with no handle of its
@@ -150,17 +154,19 @@ local function Seat(c)
 	lipped = c ~= nil and c.bare == true
 	for _, piece in ipairs(pieces) do
 		local home, loose = nil, ns.char.loose[piece.key]
+		local pt, px, py
 		if c and not loose and ns.Layout.WasSeated(piece.key) then
-			local point, x, y = ns.Layout.Seat(piece.key, c)
-			if point then home = { point, "BOTTOM", x, y } end
+			pt, px, py = ns.Layout.Seat(piece.key, c)
 		elseif c and loose == "wait" and not ns.Placed(piece.box) then
 			home, below = Waiting(piece.box, piece.key, c, below)
 		end
-		HUD.SetStill(piece.box, home ~= nil and (not apart or Unused(piece.key)) and not FREE[piece.key])
+		local hasHome = pt ~= nil or home ~= nil
+		HUD.SetStill(piece.box, hasHome and (not apart or Unused(piece.key)) and not FREE[piece.key])
 		-- Each piece at the scale that puts its own measures on whole pixels (the plan's grid).
-		local scale = home and (c.scales[piece.key] or c.scale) or nil
-		if not Same(piece.box.given, home) or (home and piece.box.givenScale ~= scale) then
-			HUD.SetHome(piece.box, home, scale)
+		local scale = hasHome and (c.scales[piece.key] or c.scale) or nil
+		local same = pt ~= nil and SamePoint(piece.box.given, pt, "BOTTOM", px, py) or (pt == nil and Same(piece.box.given, home))
+		if not same or (hasHome and piece.box.givenScale ~= scale) then
+			HUD.SetHome(piece.box, pt and { pt, "BOTTOM", px, py } or home, scale)
 			moved = true
 		end
 	end
@@ -173,7 +179,7 @@ local function Seat(c)
 				-- The swing timer shares the cast bar's row: while the cast bar is in it, they are one piece there.
 				HUD.SetStill(box, not apart or (key == "swing" and not ns.char.loose.cast))
 				local scale = c.scales[key] or c.scale
-				if not Same(box.defaultPoint, { point, "BOTTOM", x, y }) or box.givenScale ~= scale then
+				if not SamePoint(box.defaultPoint, point, "BOTTOM", x, y) or box.givenScale ~= scale then
 					HUD.SetHome(box, { point, "BOTTOM", x, y }, scale)
 					moved = true
 				end
@@ -257,15 +263,27 @@ local function Home(c)
 	hold.bw, hold.bh = box[3] - box[1], box[4] - box[2]
 	-- The plan's origin (the height setting) stands this far over the plate's top edge: the top row rides it.
 	hold.dt = c.top - box[4]
-	handle:SetSize(hold.w, hold.h)
-	HUD.SetHome(handle, { "BOTTOMLEFT", "BOTTOM", l, b })
+	if math.abs(handle:GetWidth() - hold.w) > 0.01 or math.abs(handle:GetHeight() - hold.h) > 0.01 then
+		handle:SetSize(hold.w, hold.h)
+	end
+	if not SamePoint(handle.defaultPoint, "BOTTOMLEFT", "BOTTOM", l, b) then
+		HUD.SetHome(handle, { "BOTTOMLEFT", "BOTTOM", l, b })
+	end
+	local hadBars = barsHome ~= nil
 	local home = BarsHome(c)
 	barsHome = home
 	if home then
-		bars:SetSize(home[3] - home[1], home[4] - home[2])
-		HUD.SetHome(bars, { "BOTTOMLEFT", "BOTTOM", home[1], home[2] })
+		local bw, bh = home[3] - home[1], home[4] - home[2]
+		if math.abs(bars:GetWidth() - bw) > 0.01 or math.abs(bars:GetHeight() - bh) > 0.01 then
+			bars:SetSize(bw, bh)
+		end
+		if not SamePoint(bars.defaultPoint, "BOTTOMLEFT", "BOTTOM", home[1], home[2]) then
+			HUD.SetHome(bars, { "BOTTOMLEFT", "BOTTOM", home[1], home[2] })
+		end
+		if not hadBars then HUD.Update(bars) end
+	elseif hadBars or bars:IsShown() then
+		HUD.Update(bars)
 	end
-	HUD.Update(bars)
 end
 
 -- Edit Mode shows the cast bar and the cooldown rows only while its own settings for them are on ("Cast Bar",
@@ -821,15 +839,29 @@ function M.Start()
 	Shy:On("SHY_HUD_LAYOUT", function(on)
 		if on then Enter() else Leave() end
 	end)
-	-- (The samples go off while the screen is shown bare and as a fight starts, with Edit Mode still open: the cast
-	-- bar's row opens and shuts with them, Layout.Casting.)
-	Shy:On("SHY_HUD_SAMPLES", function()
-		M.Touch()
-		-- (Its stand-in covers the group as it stands now, the row with it.)
-		if HUD.IsUnlocked() and ns.Layout.Plated() then
-			local _, now = ns.Layout.Plan()
-			Home(ns.Layout.Cockpit(now))
+	-- Only react to SHY_HUD_SAMPLES when the cockpit's own sampled pieces or global sample mode changed.
+	-- Coalesce via M.Touch so multiple sample toggles in one frame plan and seat once on the next frame.
+	local samplesWas = {}
+	local function SampleChanged(mode)
+		local bar = _G.PlayerCastingBarFrame
+		local castBox = bar and HUD.Adopted(bar)
+		local castOn = castBox ~= nil and HUD.Sampling ~= nil and HUD.Sampling(castBox) == true
+		local swingBox = HUD.Find("shydock-swing")
+		local swingOn = swingBox ~= nil and HUD.Sampling ~= nil and HUD.Sampling(swingBox) == true
+		local strip = HUD.Find("shytip-strip")
+		local stripOn = strip ~= nil and strip.docked == true and strip:IsShown() == true
+		local m = mode == true
+		if samplesWas.set and samplesWas.mode == m and samplesWas.cast == castOn
+			and samplesWas.swing == swingOn and samplesWas.strip == stripOn then
+			return false
 		end
+		samplesWas.set, samplesWas.mode, samplesWas.cast, samplesWas.swing, samplesWas.strip = true, m, castOn, swingOn, stripOn
+		return true
+	end
+	SampleChanged(HUD.Samples and HUD.Samples() == true)
+	Shy:On("SHY_HUD_SAMPLES", function(mode)
+		if not SampleChanged(mode) then return end
+		M.Touch()
 	end)
 	Shy:On("SHY_HUD_MOVING", Moving)
 	Shy:On("SHY_HUD_MOVED", function(box)

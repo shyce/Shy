@@ -135,6 +135,48 @@ local GAP = 5                -- default distance from the owner when not docked
 local FADE = UI.MOTION.quick  -- fade-in seconds
 local GRACE = 0.08           -- seconds a hover outlives its owner, so the mouse can reach the next row or the hover
 local WHITE = { 1, 1, 1 }
+local SCRATCH = {
+	empty = {},
+	coords = { 0, 1, 0, 1 },
+	one = { { text = "" } },
+	textKey = {},
+	rulerKey = {},
+	seatKey = {},
+	caps = {},
+	capsN = 0,
+	inline = {},
+	inlineN = 0,
+	inlineParts = {},
+	flatKey = { BACKGROUND = "flatBACKGROUND", BORDER = "flatBORDER", ARTWORK = "flatARTWORK", OVERLAY = "flatOVERLAY" },
+}
+
+function SCRATCH.SeatKey(key, size)
+	local byKey = SCRATCH.seatKey[key]
+	if not byKey then
+		byKey = {}
+		SCRATCH.seatKey[key] = byKey
+	end
+	local s = byKey[size]
+	if not s then
+		s = key .. ":" .. size
+		byKey[size] = s
+	end
+	return s
+end
+
+function SCRATCH.BeginPools(holder)
+	for _, pool in pairs(holder.pools) do
+		pool.was, pool.n = pool.n, 0
+	end
+end
+
+function SCRATCH.EndPools(holder)
+	for _, pool in pairs(holder.pools) do
+		local was = pool.was or 0
+		for i = pool.n + 1, was do pool[i]:Hide() end
+		pool.was = pool.n
+	end
+end
 
 -- One sheet, every smaller size in it drawn for that size: 48 texels a cell at the top (24 units, the sign in the
 -- head's circle), 24 for 12 units, and so on down.
@@ -188,10 +230,18 @@ function Hover.Tally(row)
 end
 
 -- Upper-cases a to z only: string.upper works on bytes and breaks UTF-8 names. Text with escape
--- codes is left alone.
+-- codes is left alone. Bounded cache avoids repeated gsub allocations on common headings and labels.
 local function Caps(text)
-	if text:find("|", 1, true) then return text end
-	return (text:gsub("[a-z]+", string.upper))
+	local cached = SCRATCH.caps[text]
+	if cached ~= nil then return cached end
+	local out = text:find("|", 1, true) and text or (text:gsub("[a-z]+", string.upper))
+	if SCRATCH.capsN >= 256 then
+		wipe(SCRATCH.caps)
+		SCRATCH.capsN = 0
+	end
+	SCRATCH.caps[text] = out
+	SCRATCH.capsN = SCRATCH.capsN + 1
+	return out
 end
 
 -- The current hover, the kept one, and a spare frame for reuse.
@@ -215,17 +265,37 @@ local mouse = { at = 0, stepX = 0, stepY = 0 }   -- the cursor: x, y, its last s
 local away                   -- while the mouse is taken to be gone: by, content, opts, at bring the closed hover back
 
 -- Every frame, hover or none: the hover of a mouse on its way out is raised after its last step.
--- This is the family's one look at the cursor a frame. What must know the mouse moved asks to be told
--- (Hover.OnCursor) and rests until it is, with no look of its own.
---   Shy.Hover.OnCursor(fn)   fn() on each frame the cursor stands somewhere else than the frame before
---   Shy.Hover.Cursor()       where it stood at this frame's look: x, y in screen pixels
--- (Each told on a clock of its own, named for the addon asking: what one does as the mouse moves is its own.)
-local movers = {}
-function Hover.OnCursor(fn)
+-- This is the family's one look at the cursor a frame. Callbacks are grouped by addon so multiple registrations
+-- from the same addon share one clock per cursor move. Optional active() skips idle callbacks and avoids
+-- running the addon's clock when none of its callbacks are active.
+--   Shy.Hover.OnCursor(fn[, active])   fn() on each frame the cursor moved (while active() is true, if given)
+--   Shy.Hover.Cursor()                 where it stood at this frame's look: x, y in screen pixels
+local movers, moversBy = {}, {}
+function Hover.OnCursor(fn, active)
 	local addon = Shy.AddonOf(2)
-	local label = "hover: the cursor moved, for " .. addon
-	Shy.Clock(label, addon)
-	movers[#movers + 1] = Shy.Clocked(label, fn)
+	local group = moversBy[addon]
+	if not group then
+		local label = "hover: the cursor moved, for " .. addon
+		Shy.Clock(label, addon)
+		local fns, hit = {}, {}
+		group = {
+			fns = fns,
+			checks = {},
+			hit = hit,
+			n = 0,
+			run = Shy.Clocked(label, function()
+				for i = 1, group.n do
+					if hit[i] then fns[i]() end
+				end
+			end),
+		}
+		moversBy[addon] = group
+		movers[#movers + 1] = group
+	end
+	group.n = group.n + 1
+	group.fns[group.n] = fn
+	group.checks[group.n] = active or false
+	group.hit[group.n] = false
 end
 -- (The mouse has no event: a still frame only asks where it is and compares. Nothing else is done then. The look
 -- is made once a frame: asked for before this frame's own look (GetTime stands still through a frame), that look
@@ -256,7 +326,17 @@ cursor:SetScript("OnUpdate", function()
 	mouse.asked = false
 	if not mouse.moved then return end
 	mouse.moved = false
-	for i = 1, #movers do movers[i]() end
+	for i = 1, #movers do
+		local group = movers[i]
+		local any, checks, hit = false, group.checks, group.hit
+		for j = 1, group.n do
+			local check = checks[j]
+			local on = not check or (check() and true or false)
+			hit[j] = on
+			if on then any = true end
+		end
+		if any then group.run() end
+	end
 	local back = away
 	away = nil
 	if back then mouse.Back(back) end
@@ -292,7 +372,7 @@ end
 local function Seat(holder, seat, size, point, to, toPoint, x, y)
 	for _, frame in pairs(holder.seats) do frame:Hide() end
 	if not seat then return nil end
-	local key = seat.key .. ":" .. size
+	local key = SCRATCH.SeatKey(seat.key, size)
 	local frame = holder.seats[key]
 	if not frame then
 		frame = CreateFrame("Frame", nil, holder)
@@ -347,31 +427,59 @@ function Hover.Lead(text)
 	for prefix, seat in pairs(leads) do
 		if text:sub(1, #prefix) == prefix then return seat, text:sub(#prefix + 1) end
 	end
-	local code, rest = text:match("^(|T.-|t) ?(.+)$")
-	local atlas = not code
-	if atlas then code, rest = text:match("^(|A.-|a) ?(.+)$") end
+	local c1, c2 = text:byte(1, 2)
+	if c1 ~= 124 or (c2 ~= 84 and c2 ~= 65) then return nil end
+	local atlas = c2 == 65
+	local code, rest = text:match(atlas and "^(|A.-|a) ?(.+)$" or "^(|T.-|t) ?(.+)$")
 	if not code then return nil end
-	local f = {}
-	for part in (code:sub(3, -3) .. ":"):gmatch("(.-):") do f[#f + 1] = part end
+	local cached = SCRATCH.inline[code]
+	if cached then return cached, rest end
+	local f = SCRATCH.inlineParts
+	local fn, pos, stop = 0, 3, #code - 2
+	while pos <= stop + 1 do
+		local sep = code:find(":", pos, true)
+		fn = fn + 1
+		if sep and sep <= stop then
+			f[fn] = code:sub(pos, sep - 1)
+			pos = sep + 1
+		else
+			f[fn] = pos <= stop and code:sub(pos, stop) or ""
+			break
+		end
+	end
+	for i = fn + 1, #f do f[i] = nil end
+	local made
 	if atlas then
 		-- "|A:atlas:height:width|a"
-		return Inline(code, f[3], function(picture)
-			picture:SetAtlas(f[2])
+		local atlasName = f[2]
+		made = Inline(code, f[3], function(picture)
+			picture:SetAtlas(atlasName)
 			picture:SetVertexColor(1, 1, 1)
-		end), rest
+		end)
+	else
+		-- "|Tfile:height:width:x:y:sheetWidth:sheetHeight:left:right:top:bottom:r:g:b|t"
+		local tex = tonumber(f[1]) or f[1]
+		local sw, sh = tonumber(f[6]), tonumber(f[7])
+		local l, r, t, b = tonumber(f[8]), tonumber(f[9]), tonumber(f[10]), tonumber(f[11])
+		local cr, cg, cb = tonumber(f[12]), tonumber(f[13]), tonumber(f[14])
+		local hasCoord = sw and sh and l and r and t and b
+		local u0, u1, v0, v1
+		if hasCoord then u0, u1, v0, v1 = l / sw, r / sw, t / sh, b / sh end
+		local hasRGB = cr and cg and cb
+		local rr, rg, rb = hasRGB and cr / 255 or 1, hasRGB and cg / 255 or 1, hasRGB and cb / 255 or 1
+		made = Inline(code, f[2], function(picture)
+			picture:SetTexture(tex)
+			if hasCoord then picture:SetTexCoord(u0, u1, v0, v1) else picture:SetTexCoord(0, 1, 0, 1) end
+			picture:SetVertexColor(rr, rg, rb)
+		end)
 	end
-	-- "|Tfile:height:width:x:y:sheetWidth:sheetHeight:left:right:top:bottom:r:g:b|t"
-	local n = {}
-	for i = 6, 14 do n[i] = tonumber(f[i]) end
-	return Inline(code, f[2], function(picture)
-		picture:SetTexture(tonumber(f[1]) or f[1])
-		if n[6] and n[7] and n[8] and n[9] and n[10] and n[11] then
-			picture:SetTexCoord(n[8] / n[6], n[9] / n[6], n[10] / n[7], n[11] / n[7])
-		else
-			picture:SetTexCoord(0, 1, 0, 1)
-		end
-		if n[12] and n[13] and n[14] then picture:SetVertexColor(n[12] / 255, n[13] / 255, n[14] / 255) else picture:SetVertexColor(1, 1, 1) end
-	end), rest
+	if SCRATCH.inlineN >= 128 then
+		wipe(SCRATCH.inline)
+		SCRATCH.inlineN = 0
+	end
+	SCRATCH.inline[code] = made
+	SCRATCH.inlineN = SCRATCH.inlineN + 1
+	return made, rest
 end
 
 -- Content is often player or quest text in any alphabet, so font families are used, never one file.
@@ -480,6 +588,80 @@ local function Housed(f)
 	f.shyEdge:SetPoint("BOTTOMRIGHT", PLATE.house, -PLATE.house)
 end
 
+local function HoverMouseDown(self, button)
+	if button ~= "LeftButton" or not self.pins then return end
+	self.pressed, self.dragging = true, false
+	UI.Pull.Down(self)
+end
+
+local function HoverMouseUp(self, button)
+	if button ~= "LeftButton" then return end
+	local dragged = self.dragging
+	self.pressed, self.dragging = false, false
+	if not dragged then
+		Keep(self)
+		return
+	end
+	self:StopMovingOrSizing()
+	-- Hung from its top left corner, so it grows downward from where it was put.
+	local left, top = self:GetLeft(), self:GetTop()
+	if left and top then
+		self:ClearAllPoints()
+		self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+	end
+end
+
+local HoverUpdate = Shy.Clocked("hover: a hover up (with a card's way)", function(self, elapsed)
+	if self.rising then
+		self.rising = self.rising + elapsed
+		self:SetAlpha(math.min(1, self.rising / FADE))
+		if self.rising >= FADE then self.rising = false end
+	end
+	-- An owner hidden under the mouse fires no OnLeave, so close when it stops being visible. (One kept by its
+	-- owner's click, opts.pin, goes with its owner too: a map's pin, once the map is shut.)
+	if (not self.kept or (self.opts and self.opts.pin)) and self.owner and not self.owner:IsVisible() then
+		Hover.Close(self)
+		return
+	end
+	-- Nor does the mouse leaving the game's window.
+	if self == wing and not self.kept and self.owner and Gone(self) then return end
+	if self.side == "CURSOR" and not (self.kept or self.placed) then AtCursor(self) end
+	local beat = self.content and self.content.pulse
+	if beat then self.light:SetAlpha(0.6 + 0.4 * math.cos(GetTime() % beat / beat * 2 * math.pi)) end
+	-- The owner was left with the mouse on the hover: close once the mouse leaves the hover too.
+	if self.lingering and not self.kept then
+		local held = self:IsMouseOver() or (self.owner and self.owner:IsVisible() and self.owner:IsMouseOver())
+		self.away = held and 0 or (self.away or 0) + elapsed
+		if self.away > GRACE then
+			Hover.Close(self)
+			return
+		end
+	end
+	-- A card's way: the arrow every frame, the distance five times a second.
+	local way = self.said and self.said.title and self.said.way
+	if way and self.card then
+		local turn = way.turn and way.turn()
+		self.card.way:SetShown(turn ~= nil and way.arrow ~= nil)
+		if turn then self.card.way:SetRotation(turn) end
+		self.wayClock = (self.wayClock or 0) + elapsed
+		if way.says and self.wayClock >= 0.2 then
+			self.wayClock = 0
+			self.card.word:SetText(Caps(way.says() or ""))
+			self.card.word:Show()
+		end
+	end
+	-- A live sample is drawn again by its owner a few times a second, only while it shows.
+	local card = self.card
+	local sample = card and card.sampleWith
+	if sample and sample.live then
+		card.sampleClock = card.sampleClock + elapsed
+		if card.sampleClock >= card.sampleEvery then
+			card.sampleClock = 0
+			sample.set(card.sampled)
+		end
+	end
+end)
+
 local function Build()
 	local f = CreateFrame("Frame", nil, UIParent)
 	f:SetFrameStrata("TOOLTIP")
@@ -523,96 +705,38 @@ local function Build()
 	f:SetMovable(true)
 	f:SetClampedToScreen(true)
 	f.shyHoverFrame = true
-	f:SetScript("OnMouseDown", function(self, button)
-		if button ~= "LeftButton" or not self.pins then return end
-		self.pressed, self.dragging = true, false
-		UI.Pull.Down(self)
-	end)
-	f:SetScript("OnMouseUp", function(self, button)
-		if button ~= "LeftButton" then return end
-		local dragged = self.dragging
-		self.pressed, self.dragging = false, false
-		if not dragged then
-			Keep(self)
-			return
-		end
-		self:StopMovingOrSizing()
-		-- Hung from its top left corner, so it grows downward from where it was put.
-		local left, top = self:GetLeft(), self:GetTop()
-		if left and top then
-			self:ClearAllPoints()
-			self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
-		end
-	end)
-
-	f:SetScript("OnUpdate", Shy.Clocked("hover: a hover up (with a card's way)", function(self, elapsed)
-		if self.rising then
-			self.rising = self.rising + elapsed
-			self:SetAlpha(math.min(1, self.rising / FADE))
-			if self.rising >= FADE then self.rising = false end
-		end
-		-- An owner hidden under the mouse fires no OnLeave, so close when it stops being visible. (One kept by its
-		-- owner's click, opts.pin, goes with its owner too: a map's pin, once the map is shut.)
-		if (not self.kept or (self.opts and self.opts.pin)) and self.owner and not self.owner:IsVisible() then
-			Hover.Close(self)
-			return
-		end
-		-- Nor does the mouse leaving the game's window.
-		if self == wing and not self.kept and self.owner and Gone(self) then return end
-		if self.side == "CURSOR" and not (self.kept or self.placed) then AtCursor(self) end
-		local beat = self.content and self.content.pulse
-		if beat then self.light:SetAlpha(0.6 + 0.4 * math.cos(GetTime() % beat / beat * 2 * math.pi)) end
-		-- The owner was left with the mouse on the hover: close once the mouse leaves the hover too.
-		if self.lingering and not self.kept then
-			local held = self:IsMouseOver() or (self.owner and self.owner:IsVisible() and self.owner:IsMouseOver())
-			self.away = held and 0 or (self.away or 0) + elapsed
-			if self.away > GRACE then
-				Hover.Close(self)
-				return
-			end
-		end
-		-- A card's way: the arrow every frame, the distance five times a second.
-		local way = self.said and self.said.title and self.said.way
-		if way and self.card then
-			local turn = way.turn and way.turn()
-			self.card.way:SetShown(turn ~= nil and way.arrow ~= nil)
-			if turn then self.card.way:SetRotation(turn) end
-			self.wayClock = (self.wayClock or 0) + elapsed
-			if way.says and self.wayClock >= 0.2 then
-				self.wayClock = 0
-				self.card.word:SetText(Caps(way.says() or ""))
-				self.card.word:Show()
-			end
-		end
-		-- A live sample is drawn again by its owner a few times a second, only while it shows.
-		local card = self.card
-		local sample = card and card.sampleWith
-		if sample and sample.live then
-			card.sampleClock = card.sampleClock + elapsed
-			if card.sampleClock >= card.sampleEvery then
-				card.sampleClock = 0
-				sample.set(card.sampled)
-			end
-		end
-	end))
+	f:SetScript("OnMouseDown", HoverMouseDown)
+	f:SetScript("OnMouseUp", HoverMouseUp)
+	f:SetScript("OnUpdate", HoverUpdate)
 	return f
 end
 
 local Card                  -- defined below (content.card)
 local PlateOff               -- defined below (content.plate)
 
+-- Goes up as the theme, its fonts, slots, bars or health colors change: what was measured or laid before is again.
+local laidStamp = 0
+for _, word in ipairs({ "SHY_THEME", "SHY_FONT", "SHY_SLOT_STYLE", "SHY_BAR", "SHY_HEALTH" }) do
+	Shy:On(word, function() laidStamp = laidStamp + 1 end)
+end
+
 -- The foot: extra lines (content.extras, a string or { text =, color = } each). Laid out here, sized by Stand.
 -- (No mouse hints and no pin hint: what the mouse does is plain.)
 local function Foot(f, content, width)
 	local foot = f.foot
-	local extras = content.extras or {}
+	local extras = content.extras or SCRATCH.empty
+	local look = f.shyLook or Theme.Look()
+	if #extras == 0 and f.footTall == 0 and f.footStamp == laidStamp and f.footLook == look then return end
 	-- The foot stands inside the housing's frame (UI.LookInside: the look's mini make), less how far the housing
 	-- stands past the hover; its words where they always are.
-	local l, _, r, b = UI.LookInside(f.shyLook or Theme.Look())
+	local l, _, r, b = UI.LookInside(look)
 	local x, xr, y = math.max(2, l - PLATE.house), math.max(2, r - PLATE.house), math.max(2, b - PLATE.house)
-	foot:ClearAllPoints()
-	foot:SetPoint("BOTTOMLEFT", x, y)
-	foot:SetPoint("BOTTOMRIGHT", -xr, y)
+	if f.footX ~= x or f.footXR ~= xr or f.footY ~= y then
+		f.footX, f.footXR, f.footY = x, xr, y
+		foot:ClearAllPoints()
+		foot:SetPoint("BOTTOMLEFT", x, y)
+		foot:SetPoint("BOTTOMRIGHT", -xr, y)
+	end
 	local left = math.max(0, FOOT_IN - x)
 	local room = width - x - xr - left
 	local over = 0
@@ -626,19 +750,24 @@ local function Foot(f, content, width)
 		end
 		if line then line:SetShown(about ~= nil) end
 		if about then
-			if type(about) == "string" then about = { text = about } end
+			local text, color
+			if type(about) == "string" then
+				text, color = about, C.dim
+			else
+				text, color = about.text or "", about.color or C.dim
+			end
 			line:ClearAllPoints()
 			line:SetPoint("TOPLEFT", left, -(6 + over))
 			line:SetWidth(math.max(40, room - left))
-			line:SetText(about.text or "")
-			UI.Ink(line, about.color or C.dim)
+			line:SetText(text)
+			UI.Ink(line, color)
 			over = over + math.max(11, math.ceil(line:GetStringHeight())) + 2
 		end
 	end
 	local tall = over
 	if tall > 0 then tall = tall + 9 end
 	foot.all:SetHeight(math.max(1, tall))
-	f.footTall = tall
+	f.footTall, f.footStamp, f.footLook = tall, laidStamp, look
 end
 
 -- The housing as content asks for it: no plate under it, the top light (the accent, content.light, or
@@ -752,32 +881,100 @@ local function Tab(f, words, light)
 		tab:SetHeight(TAB.tall)
 		f.tab = tab
 	end
-	tab:SetFrameLevel(math.max(0, f:GetFrameLevel() - 1))
-	tab.word:SetText(Caps(words))
-	tab:SetWidth(TAB.pad * 2 + TAB.tick + TAB.gap + math.ceil(tab.word:GetUnboundedStringWidth()))
-	UI.Tint(tab.light, light)
-	UI.SetBorder(tab, Theme.skin.metal)
-	tab:Show()
-	f:SetClampRectInsets(-PLATE.house, PLATE.house, TAB.tall, -PLATE.house)
+	local level = math.max(0, f:GetFrameLevel() - 1)
+	if tab.level ~= level then
+		tab.level = level
+		tab:SetFrameLevel(level)
+	end
+	local changed = tab.said ~= words or tab.stamp ~= laidStamp
+	if tab.said ~= words then
+		tab.said = words
+		tab.word:SetText(Caps(words))
+	end
+	if changed then
+		tab:SetWidth(TAB.pad * 2 + TAB.tick + TAB.gap + math.ceil(tab.word:GetUnboundedStringWidth()))
+	end
+	local tintChanged = tab.stamp ~= laidStamp
+	if not tintChanged then
+		if type(light) == "table" and not CARD.palette[light] then
+			tintChanged = tab.lightPal ~= false or tab.lightR ~= light[1] or tab.lightG ~= light[2] or tab.lightB ~= light[3]
+		else
+			tintChanged = tab.lightPal ~= light
+		end
+	end
+	if tintChanged then
+		if type(light) == "table" and not CARD.palette[light] then
+			tab.lightPal, tab.lightR, tab.lightG, tab.lightB = false, light[1], light[2], light[3]
+		else
+			tab.lightPal = light
+		end
+		UI.Tint(tab.light, light)
+	end
+	if tab.stamp ~= laidStamp then
+		UI.SetBorder(tab, Theme.skin.metal)
+		tab.stamp = laidStamp
+	end
+	if not tab:IsShown() then
+		tab:Show()
+		f:SetClampRectInsets(-PLATE.house, PLATE.house, TAB.tall, -PLATE.house)
+	end
 end
 
 local function Dress(f, content)
 	if f.plateOn then PlateOff(f) end
 	local light = (f.kept or f.stays) and WHITE or content.light or Theme.Accent
-	UI.Tint(f.light, light)
+	local look = f.shyLook or Theme.Look()
+	local lightChanged = f.lightStamp ~= laidStamp or f.lightLook ~= look
+	if not lightChanged then
+		if type(light) == "table" and not CARD.palette[light] then
+			lightChanged = f.lightPal ~= false or f.lightR ~= light[1] or f.lightG ~= light[2] or f.lightB ~= light[3]
+		else
+			lightChanged = f.lightPal ~= light
+		end
+	end
+	if lightChanged then
+		f.lightStamp, f.lightLook = laidStamp, look
+		if type(light) == "table" and not CARD.palette[light] then
+			f.lightPal, f.lightR, f.lightG, f.lightB = false, light[1], light[2], light[3]
+		else
+			f.lightPal = light
+		end
+		UI.Tint(f.light, light)
+	end
 	f.light:SetAlpha(1)
 	Tab(f, content.tab, light)
 	-- A meaning's edge (an item's quality): the frame in it, a fifth of the way back to white so its art still reads;
 	-- else the look's own.
 	local edge = content.edge
 	if edge then
-		UI.SetBorder(f, { edge[1] + (1 - edge[1]) * 0.2, edge[2] + (1 - edge[2]) * 0.2, edge[3] + (1 - edge[3]) * 0.2 })
-	else
+		local er = edge[1] + (1 - edge[1]) * 0.2
+		local eg = edge[2] + (1 - edge[2]) * 0.2
+		local eb = edge[3] + (1 - edge[3]) * 0.2
+		if not f.edgeCustom or f.edgeR ~= er or f.edgeG ~= eg or f.edgeB ~= eb or f.edgeStamp ~= laidStamp or f.edgeLook ~= look then
+			local ec = f.edgeColor
+			if not ec then
+				ec = { 0, 0, 0 }
+				f.edgeColor = ec
+			end
+			ec[1], ec[2], ec[3] = er, eg, eb
+			f.edgeCustom, f.edgeR, f.edgeG, f.edgeB, f.edgeStamp, f.edgeLook = true, er, eg, eb, laidStamp, look
+			UI.SetBorder(f, ec)
+		end
+	elseif f.edgeCustom ~= false or f.edgeStamp ~= laidStamp or f.edgeLook ~= look then
+		f.edgeCustom, f.edgeStamp, f.edgeLook = false, laidStamp, look
 		UI.SetBorder(f, Theme.skin.metal)
 	end
 	local wash = content.wash
-	f.wash:SetShown(wash ~= nil)
-	if wash then f.wash:SetColorTexture(wash[1], wash[2], wash[3], wash[4] or 0.15) end
+	if wash then
+		f.wash:SetColorTexture(wash[1], wash[2], wash[3], wash[4] or 0.15)
+		if not f.washUp then
+			f.washUp = true
+			f.wash:Show()
+		end
+	elseif f.washUp ~= false then
+		f.washUp = false
+		f.wash:Hide()
+	end
 end
 
 local function Face(size, face)
@@ -791,17 +988,19 @@ end
 local function Pooled(card, kind, make, a, b)
 	local pool = card.pools[kind]
 	if not pool then
-		pool = { n = 0 }
+		pool = { n = 0, was = 0 }
 		card.pools[kind] = pool
 	end
 	pool.n = pool.n + 1
 	local thing = pool[pool.n]
+	local created = false
 	if not thing then
 		thing = make(card, a, b)
 		pool[pool.n] = thing
+		created = true
 	end
 	thing:ClearAllPoints()
-	thing:Show()
+	if created or pool.n > (pool.was or 0) then thing:Show() end
 	return thing
 end
 
@@ -815,10 +1014,22 @@ local function Lit(color)
 	return Theme.Vivid(color[1], color[2], color[3], gr, gg, gb, Theme.LC_LABEL)
 end
 
--- A font string inked in `color` (Lit: a content's color made to read).
+-- A font string inked in `color` (Lit: a content's color made to read). Cached per font string + theme/look stamp.
 local function InkLit(fs, color)
-	local r, g, b = Lit(color)
-	if r then UI.Ink(fs, r, g, b) else UI.Ink(fs, color) end
+	local look = Theme.Look()
+	if type(color) == "table" and not CARD.palette[color] then
+		local cr, cg, cb = color[1], color[2], color[3]
+		if fs._inkPal == false and fs._inkR == cr and fs._inkG == cg and fs._inkB == cb and fs._inkStamp == laidStamp and fs._inkLook == look then
+			return
+		end
+		fs._inkPal, fs._inkR, fs._inkG, fs._inkB, fs._inkStamp, fs._inkLook = false, cr, cg, cb, laidStamp, look
+		local r, g, b = Lit(color)
+		if r then UI.Ink(fs, r, g, b) else UI.Ink(fs, color) end
+		return
+	end
+	if fs._inkPal == color and fs._inkStamp == laidStamp and fs._inkLook == look then return end
+	fs._inkPal, fs._inkStamp, fs._inkLook = color, laidStamp, look
+	UI.Ink(fs, color)
 end
 
 local function MakeText(c, size, face)
@@ -840,8 +1051,38 @@ local function MakeText(c, size, face)
 	return made
 end
 
+local function TextKey(size, face)
+	local f = face or ""
+	local byFace = SCRATCH.textKey[f]
+	if not byFace then
+		byFace = {}
+		SCRATCH.textKey[f] = byFace
+	end
+	local key = byFace[size]
+	if not key then
+		key = "text" .. f .. size
+		byFace[size] = key
+	end
+	return key
+end
+
+local function RulerKey(size, face)
+	local f = face or ""
+	local byFace = SCRATCH.rulerKey[f]
+	if not byFace then
+		byFace = {}
+		SCRATCH.rulerKey[f] = byFace
+	end
+	local key = byFace[size]
+	if not key then
+		key = f .. size
+		byFace[size] = key
+	end
+	return key
+end
+
 local function Text(card, size, face, color)
-	local fs = Pooled(card, "text" .. (face or "") .. size, MakeText, size, face)
+	local fs = Pooled(card, TextKey(size, face), MakeText, size, face)
 	fs:SetJustifyH("LEFT")
 	fs:SetWidth(0)
 	fs:SetWordWrap(false)
@@ -853,8 +1094,11 @@ end
 local function MakeFlat(c, layer) return c:CreateTexture(nil, layer) end
 
 local function Flat(card, layer, color, alpha, x, y, wide, tall)
-	local t = Pooled(card, "flat" .. layer, MakeFlat, layer)
-	UI.Paint(t, color, alpha)
+	local t = Pooled(card, SCRATCH.flatKey[layer] or ("flat" .. layer), MakeFlat, layer)
+	if t._paintColor ~= color or t._paintAlpha ~= alpha or t._paintStamp ~= laidStamp then
+		t._paintColor, t._paintAlpha, t._paintStamp = color, alpha, laidStamp
+		UI.Paint(t, color, alpha)
+	end
 	t:SetPoint("TOPLEFT", card, "TOPLEFT", x, -y)
 	t:SetSize(wide, tall)
 	return t
@@ -864,7 +1108,7 @@ end
 -- same way as the visible text, so it has the same font and shadow and measures the same width.
 local function Measure(card, size, face, text)
 	if not text or text == "" then return 0 end
-	local key = (face or "") .. size
+	local key = RulerKey(size, face)
 	local ruler = card.rulers[key]
 	if not ruler then
 		ruler = MakeText(card, size, face)
@@ -882,25 +1126,29 @@ end
 -- packed for a width (Pack). The tables are reused.
 local Broken = { dot = " \194\183 ", pieces = {}, wides = {}, lines = {}, n = 0, gap = 0 }
 
--- Goes up as the theme, its fonts, slots, bars or health colors change: what was measured or laid before is again.
-local laidStamp = 0
-for _, word in ipairs({ "SHY_THEME", "SHY_FONT", "SHY_SLOT_STYLE", "SHY_BAR", "SHY_HEALTH" }) do
-	Shy:On(word, function() laidStamp = laidStamp + 1 end)
-end
-
 -- Measures the pieces; returns the widest. (The same caption again, a unit's pointed at once more, is measured.)
 function Broken.Pieces(text, card, size, face)
 	local was = Broken.was
 	if was and was.text == text and was.size == size and was.face == face and was.stamp == laidStamp then return was.widest end
 	local dot, pieces, wides, n, widest = Broken.dot, Broken.pieces, Broken.wides, 0, 0
-	for piece in (text .. dot):gmatch("(.-)" .. dot) do
+	local dotLen, len, from = #dot, #text, 1
+	while from <= len do
+		local at = text:find(dot, from, true)
+		local piece
+		if at then
+			piece = at > from and text:sub(from, at - 1) or ""
+			from = at + dotLen
+		else
+			piece = from == 1 and text or text:sub(from)
+			from = len + 1
+		end
 		if piece ~= "" then
 			n = n + 1
 			pieces[n], wides[n] = piece, Measure(card, size, face, piece)
 			widest = math.max(widest, wides[n])
 		end
 	end
-	Broken.n, Broken.gap = n, Measure(card, size, face, dot)
+	Broken.n, Broken.gap, Broken.packedRoom = n, Measure(card, size, face, dot), nil
 	was = was or {}
 	Broken.was = was
 	was.text, was.size, was.face, was.stamp, was.widest = text, size, face, laidStamp, widest
@@ -922,6 +1170,7 @@ end
 
 -- The measured pieces packed `room` wide: the lines.
 function Broken.Pack(room)
+	if Broken.packedRoom == room then return Broken.lines end
 	local dot, pieces, wides, lines, gap = Broken.dot, Broken.pieces, Broken.wides, Broken.lines, Broken.gap
 	local n, at = 0, 0
 	for i = 1, Broken.n do
@@ -933,6 +1182,7 @@ function Broken.Pack(room)
 		end
 	end
 	for i = n + 1, #lines do lines[i] = nil end
+	Broken.packedRoom = room
 	return lines
 end
 
@@ -974,7 +1224,11 @@ local function Joined(parts)
 end
 
 local function Phrase(card, parts, size, x, y, room, face)
-	if type(parts) == "string" then parts = { { text = parts } } end
+	if type(parts) == "string" then
+		local one = SCRATCH.one
+		one[1].text, one[1].color, one[1].arrow = parts, nil, nil
+		parts = one
+	end
 	parts = Joined(parts)
 	local at = x
 	for _, part in ipairs(parts) do
@@ -1173,19 +1427,25 @@ local function Natural(card, block)
 		local widest = band and Measure(card, CARD.small, nil, Caps(band.lead or ""))
 			or (block.title and Measure(card, CARD.small, nil, Caps(block.title)) + 20) or 0
 		if band then
-			for _, named in ipairs({ band, unpack(band.others or {}) }) do
+			local others = band.others
+			for i = 0, others and #others or 0 do
+				local named = i == 0 and band or others[i]
 				widest = math.max(widest, (named.seat and CARD.lead + 5 or 0) + Measure(card, CARD.key, "title", named.title))
 			end
 		end
 		local under = 0
-		for _, row in ipairs(block.rows or band.rows or {}) do
-			local inset
-			inset, under = Hang(row, under)
-			-- (A caption asks only for its widest piece: it breaks at its dots on a narrower card.)
-			local wide = row.caption and Broken.Pieces(Caps(row.text), card, CARD.small)
-				or (row.indent or 0) * 8 + inset + (Led(row) and LeadSize(row) + 4 or 0) + Measure(card, CARD.text, nil, row.text)
-			if row.right and row.right ~= "" and not row.caption then wide = wide + Measure(card, CARD.text, nil, row.right) + 12 end
-			widest = math.max(widest, wide)
+		local rows = block.rows or (band and band.rows)
+		if rows then
+			for i = 1, #rows do
+				local row = rows[i]
+				local inset
+				inset, under = Hang(row, under)
+				-- (A caption asks only for its widest piece: it breaks at its dots on a narrower card.)
+				local wide = row.caption and Broken.Pieces(Caps(row.text), card, CARD.small)
+					or (row.indent or 0) * 8 + inset + (Led(row) and LeadSize(row) + 4 or 0) + Measure(card, CARD.text, nil, row.text)
+				if row.right and row.right ~= "" and not row.caption then wide = wide + Measure(card, CARD.text, nil, row.right) + 12 end
+				widest = math.max(widest, wide)
+			end
 		end
 		return widest + sides
 	elseif block.foot then
@@ -1339,7 +1599,7 @@ local function Stage(stage, at)
 	stage.art:SetShown(at.icon == nil and at.art ~= nil)
 	if at.art and not at.icon then
 		UI.Mipped(stage.art, at.art[1])
-		stage.art:SetTexCoord(unpack(at.art.coords or { 0, 1, 0, 1 }))
+		stage.art:SetTexCoord(unpack(at.art.coords or SCRATCH.coords))
 		UI.Tint(stage.art, at.art.color or WHITE)
 	end
 	-- What is asked for (the same again keeps what is up): already in, it stands in for the picture at once.
@@ -1354,16 +1614,24 @@ end
 local function Blocks(card, blocks, y, wide)
 	local x, room = CARD.side, wide - CARD.side * 2
 	-- A row's line, as its words stand in it (Theme.Capitals): its height and its baseline. nil where the face
-	-- can't be told: the card then ends as it always did.
-	Measure(card, CARD.text, nil, "H")
-	local ruler = card.rulers["" .. CARD.text]
-	local _, foot = Theme.Capitals(ruler)
-	local line = ruler:GetStringHeight()
-	card.ink = card.ink or {}
-	if foot and type(line) == "number" and not issecretvalue(line) and line > 0 then
-		card.ink.line, card.ink.foot = line, foot
-	else
-		card.ink = false
+	-- can't be told: the card then ends as it always did. Cached per theme/font stamp.
+	if card.inkStamp ~= laidStamp then
+		card.inkStamp = laidStamp
+		Measure(card, CARD.text, nil, "H")
+		local ruler = card.rulers[RulerKey(CARD.text)]
+		local _, foot = Theme.Capitals(ruler)
+		local line = ruler:GetStringHeight()
+		local ink = card.inkStore
+		if not ink then
+			ink = {}
+			card.inkStore = ink
+		end
+		if foot and type(line) == "number" and not issecretvalue(line) and line > 0 then
+			ink.line, ink.foot = line, foot
+			card.ink = ink
+		else
+			card.ink = false
+		end
 	end
 	card.base = nil
 	local last
@@ -1513,7 +1781,9 @@ local function Blocks(card, blocks, y, wide)
 			lead:SetPoint("TOPLEFT", card, "TOPLEFT", x, -y)
 			y = y + CARD.small + 4
 			-- The thing, then each other thing it stands for (both hands), on a line of its own the same way.
-			for _, named in ipairs({ band, unpack(band.others or {}) }) do
+			local others = band.others
+			for i = 0, others and #others or 0 do
+				local named = i == 0 and band or others[i]
 				local at = x
 				if named.seat then
 					Lead(card, named, at, y - 1)
@@ -1527,7 +1797,10 @@ local function Blocks(card, blocks, y, wide)
 				title:SetText(named.title or "")
 				y = y + math.max(CARD.lead, math.ceil(title:GetStringHeight())) + 3
 			end
-			for _, row in ipairs(band.rows or {}) do y = y + Line(card, row, x, y, room) end
+			local rows = band.rows
+			if rows then
+				for i = 1, #rows do y = y + Line(card, rows[i], x, y, room) end
+			end
 			y = y + 5
 			shade:SetHeight(y - top)
 		elseif block.bar then
@@ -1707,9 +1980,10 @@ local function Band(f, head, color)
 	card.drop:SetPoint("TOPLEFT", f, "TOPLEFT", left, top - head - 1)
 	card.drop:SetPoint("TOPRIGHT", f, "TOPRIGHT", right, top - head - 1)
 	card.drop:SetHeight(BAND.fall)
-	BAND.clear = BAND.clear or CreateColor(0, 0, 0, 0)
-	BAND.dark = BAND.dark or CreateColor(0, 0, 0, BAND.shadow)
-	card.drop:SetGradient("VERTICAL", BAND.clear, BAND.dark)
+	if not card.bandDropSet then
+		card.bandDropSet = true
+		Shy.Gradient(card.drop, "VERTICAL", 0, 0, 0, 0, 0, 0, 0, BAND.shadow)
+	end
 	for _, t in ipairs(parts) do t:Show() end
 	return BAND.after
 end
@@ -1846,7 +2120,7 @@ local function PlateMarks(plate)
 	local x = 0
 	for _, slot in ipairs(plate.slots) do
 		local seat = slot.seat
-		local frame = seat and slot.seats[seat.key .. ":" .. PLATE.mark]
+		local frame = seat and slot.seats[SCRATCH.SeatKey(seat.key, PLATE.mark)]
 		local shown = frame ~= nil
 		if shown and seat.live then
 			-- Under pcall: once the unit is gone its getters error, and the mark stays as it was.
@@ -1909,7 +2183,7 @@ local function PlateShade(plate, color)
 	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) or type(r) ~= "number" then
 		plate.fr = nil
 		UI.Tint(fill, color)
-		shade:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, SHADE.blind), CreateColor(0, 0, 0, SHADE.blindFar))
+		Shy.Gradient(shade, "HORIZONTAL", 0, 0, 0, SHADE.blind, 0, 0, 0, SHADE.blindFar)
 		shade:Show()
 		return
 	end
@@ -1921,7 +2195,7 @@ local function PlateShade(plate, color)
 	of[1], of[2], of[3] = ir, ig, ib
 	of.near, of.far = Theme.Veil(r, g, b, ir, ig, ib, PLATE.reads), Theme.Veil(r, g, b, ir, ig, ib, PLATE.far)
 	shade:SetShown(of.near > 0)
-	shade:SetGradient("HORIZONTAL", CreateColor(ir, ig, ib, of.near), CreateColor(ir, ig, ib, of.far))
+	Shy.Gradient(shade, "HORIZONTAL", ir, ig, ib, of.near, ir, ig, ib, of.far)
 end
 
 -- The fill's color as it stands under its shade `t` of the way along the bar (0 its start, 1 its far end); nil for
@@ -2064,7 +2338,7 @@ local function NewPlate(f)
 	sheen:SetPoint("TOPLEFT", power:GetStatusBarTexture(), "TOPLEFT")
 	sheen:SetPoint("BOTTOMRIGHT", power:GetStatusBarTexture(), "RIGHT")
 	sheen:SetColorTexture(1, 1, 1, 1)
-	sheen:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, PLATE.sheen))
+	Shy.Gradient(sheen, "VERTICAL", 1, 1, 1, 0, 1, 1, 1, PLATE.sheen)
 	power:Hide()
 	plate.power = power
 	local top = CreateFrame("Frame", nil, plate)
@@ -2188,10 +2462,7 @@ local function Plate(f, about, wide)
 	-- color). It breaks at its dots onto more lines rather than stretch the plate: "Night Elf Rogue" over their guild.
 	-- Only a piece wider than the name's plate runs it on, up to the plate's longest, and is cut short past that.
 	local under = plate.under
-	for _, pool in pairs(under.pools) do
-		for i = 1, #pool do pool[i]:Hide() end
-		pool.n = 0
-	end
+	SCRATCH.BeginPools(under)
 	local x = PLATE.at + 3
 	if about.seat then
 		Lead(under, about, x, PLATE.high - 1.5)
@@ -2200,11 +2471,24 @@ local function Plate(f, about, wide)
 	local lines, said = 0, 0   -- the caption's lines, and how far its widest runs from `from`
 	local from = about.seat and x or lead
 	if about.line then
-		local parts = type(about.line) == "string" and { { text = about.line } } or about.line
-		local caps = plate.caps or {}
-		plate.caps = caps
-		for i, part in ipairs(parts) do
-			local cap = caps[i] or {}
+		local parts = about.line
+		if type(parts) == "string" then
+			local one = SCRATCH.one
+			one[1].text, one[1].color, one[1].arrow = parts, nil, nil
+			parts = one
+		end
+		local caps, capsPool = plate.caps, plate.capsPool
+		if not caps then
+			caps, capsPool = {}, {}
+			plate.caps, plate.capsPool = caps, capsPool
+		end
+		for i = 1, #parts do
+			local part = parts[i]
+			local cap = capsPool[i]
+			if not cap then
+				cap = {}
+				capsPool[i] = cap
+			end
 			caps[i] = cap
 			cap.text, cap.color, cap.arrow = (part.text or ""):upper(), part.color or LINE_INK, part.arrow
 		end
@@ -2233,13 +2517,14 @@ local function Plate(f, about, wide)
 			lines = 1
 		end
 	end
+	SCRATCH.EndPools(under)
 	-- A soft shade under the line, for whatever the world is behind it; laid only as the line changes. It is laid by
 	-- the capitals' ink, not the strings' boxes: as much shade shows under the letters and past their ends as between
 	-- the plate's frame and their tops. Its top runs on under the frame, out of sight.
 	local pool = plate.pool
 	pool:SetShown(lines > 0)
 	if lines > 0 then
-		local ruler = under.rulers["lined" .. PLATE.caption]
+		local ruler = under.rulers[RulerKey(PLATE.caption, "lined")]
 		local top, foot
 		if ruler then top, foot = Theme.Capitals(ruler) end
 		top, foot = top or 2, foot or PLATE.caption
@@ -2256,7 +2541,7 @@ local function Plate(f, about, wide)
 	plate:SetSize(long, PLATE.high)
 	plate:ClearAllPoints()
 	plate:SetPoint("TOPLEFT", f, "TOPLEFT", -PLATE.from, PLATE.hang)
-	local health = about.health or {}
+	local health = about.health or SCRATCH.empty
 	-- Dead: the bar empty and the word where the percent was.
 	bar.live, bar.percent = (not dead) and health.live or nil, (not dead) and about.percent or nil
 	bar.hurt = (not dead) and about.hurt or nil
@@ -2301,7 +2586,7 @@ local function Plate(f, about, wide)
 		plate.tab:SetColorTexture(danger.color[1], danger.color[2], danger.color[3], 1)
 		UI.FaceInk(plate.tabText, plate, danger.color, WHITE)
 	end
-	local marks = about.marks or {}
+	local marks = about.marks or SCRATCH.empty
 	for index = 1, math.max(#marks, #plate.slots) do
 		local slot = plate.slots[index]
 		if not slot then
@@ -2356,7 +2641,7 @@ function Card(f, content, width, asked)
 	Dress(f, content)
 	f.content, f.said = asked or content, content
 	card:Show()
-	local blocks = content.body or {}
+	local blocks = content.body or SCRATCH.empty
 	local plate = content.plate
 	-- Content that never changes (fixed), laid on this frame last and in the same theme, stands as it was laid.
 	local laid = f.laid
@@ -2366,10 +2651,7 @@ function Card(f, content, width, asked)
 		return f.tall
 	end
 	local most = content.most or CARD.most
-	for _, pool in pairs(card.pools) do
-		for i = 1, #pool do pool[i]:Hide() end
-		pool.n = 0
-	end
+	SCRATCH.BeginPools(card)
 
 	-- The head: icon, title, key line.
 	local x = CARD.side
@@ -2436,6 +2718,7 @@ function Card(f, content, width, asked)
 	-- Always laid out, even with no blocks: that is what puts away the stage, the story and the
 	-- picture the previous content left on the card, which would otherwise show through the foot.
 	local tall = Blocks(card, blocks, head + Band(f, head, tint), wide)
+	SCRATCH.EndPools(card)
 	laid = laid or {}
 	f.laid = laid
 	laid.content, laid.width, laid.stamp = content, width, laidStamp
@@ -2447,54 +2730,107 @@ end
 -- A name longer than this many letters is said as words under no head, not cut short in one.
 local NAME_MOST = 40
 
+function SCRATCH.SaidBlock(buf, bn)
+	local b = buf.blocks[bn]
+	if not b then
+		b = {}
+		buf.blocks[bn] = b
+	else
+		b.text, b.color, b.title, b.story, b.most, b.at, b.rows, b.bar = nil, nil, nil, nil, nil, nil, nil, nil
+	end
+	buf.body[bn] = b
+	return b
+end
+
 -- Content in the standard form said as a card, the one form every hover is drawn in: the strip (and the
 -- note) is the quiet word at the head's right, the sub the line under the title, a dial's way the arrow
 -- and the distance at the head's right; the text, then each section's rows under its heading, its
 -- words and its bar. With no title the strip is the name. `width` is the widest it may grow.
-local function Said(content, width)
-	local said = { card = true, seat = content.seat, light = content.light, pulse = content.pulse, edge = content.edge, wash = content.wash, tab = content.tab,
-		hints = content.hints, extras = content.extras, most = math.max(CARD.most, (width or WIDTH) - 4), body = {} }
-	local body = said.body
+-- Reuses a per-frame buffer on `f` so warm non-card hovers allocate zero tables or closures.
+local function Said(f, content, width)
+	local buf = f.saidBuf
+	if not buf then
+		local wayBuf = {}
+		wayBuf.yardSays = function()
+			local dial = wayBuf.dial
+			local yards = dial and (type(dial.yards) == "function" and dial.yards() or dial.yards)
+			return yards and (yards >= 1000 and ("%.1fk yd"):format(yards / 1000) or ("%d yd"):format(math.floor(yards + 0.5))) or nil
+		end
+		buf = { card = true, body = {}, keyBuf = { {} }, wayBuf = wayBuf, blocks = {} }
+		f.saidBuf = buf
+	end
+	buf.seat, buf.light, buf.pulse, buf.edge, buf.wash, buf.tab = content.seat, content.light, content.pulse, content.edge, content.wash, content.tab
+	buf.hints, buf.extras = content.hints, content.extras
+	buf.most = math.max(CARD.most, (width or WIDTH) - 4)
+	buf.title, buf.titleColor, buf.kind, buf.key, buf.way = nil, nil, nil, nil, nil
+	local body, bn, nextBlock = buf.body, 0, SCRATCH.SaidBlock
 	local strip = content.strip ~= "" and content.strip or nil
 	local note = content.note ~= "" and content.note or nil
 	if content.title then
-		said.title, said.titleColor = content.title, content.titleColor
-		said.kind = strip and note and (strip .. "  \194\183  " .. note) or strip or note
-		if content.sub and content.sub ~= "" then said.key = { { text = content.sub, color = content.subHot and C.hot or C.dim } } end
+		buf.title, buf.titleColor = content.title, content.titleColor
+		buf.kind = strip and note and (strip .. "  \194\183  " .. note) or strip or note
+		if content.sub and content.sub ~= "" then
+			local kp = buf.keyBuf[1]
+			kp.text, kp.color = content.sub, content.subHot and C.hot or C.dim
+			buf.key = buf.keyBuf
+		end
 		local dial = content.dial
 		if dial and not dial.seated then
-			local says = dial.says
-			if not says and dial.yards then
-				says = function()
-					local yards = type(dial.yards) == "function" and dial.yards() or dial.yards
-					return yards and (yards >= 1000 and ("%.1fk yd"):format(yards / 1000) or ("%d yd"):format(math.floor(yards + 0.5))) or nil
-				end
-			end
-			said.way = { arrow = dial.arrow, turn = dial.turn, says = says }
+			local wayBuf = buf.wayBuf
+			wayBuf.dial, wayBuf.arrow, wayBuf.turn = dial, dial.arrow, dial.turn
+			wayBuf.says = dial.says or (dial.yards and wayBuf.yardSays or nil)
+			buf.way = wayBuf
 		end
 	elseif strip and #UI.PlainText(strip) <= NAME_MOST then
-		said.title, said.titleColor, said.kind = strip, content.color, note
+		buf.title, buf.titleColor, buf.kind = strip, content.color, note
 	elseif strip then
-		body[#body + 1] = { text = strip, color = content.color }
+		bn = bn + 1
+		local b = nextBlock(buf, bn)
+		b.text, b.color = strip, content.color
 	end
-	if content.text and content.text ~= "" then body[#body + 1] = { text = content.text, color = content.textColor } end
-	for _, section in ipairs(content.sections or {}) do
-		if section.story then
-			body[#body + 1] = { title = section.title, story = section.story, most = section.most, at = section.at }
-		elseif section.title or (section.rows and #section.rows > 0) then
-			body[#body + 1] = { title = section.title, rows = section.rows or {} }
+	if content.text and content.text ~= "" then
+		bn = bn + 1
+		local b = nextBlock(buf, bn)
+		b.text, b.color = content.text, content.textColor
+	end
+	local sections = content.sections
+	if sections then
+		for i = 1, #sections do
+			local section = sections[i]
+			if section.story then
+				bn = bn + 1
+				local b = nextBlock(buf, bn)
+				b.title, b.story, b.most, b.at = section.title, section.story, section.most, section.at
+			elseif section.title or (section.rows and #section.rows > 0) then
+				bn = bn + 1
+				local b = nextBlock(buf, bn)
+				b.title, b.rows = section.title, section.rows or SCRATCH.empty
+			end
+			if section.words and section.words ~= "" then
+				bn = bn + 1
+				local b = nextBlock(buf, bn)
+				b.text = section.words
+			end
+			if section.more and section.more ~= "" then
+				bn = bn + 1
+				local b = nextBlock(buf, bn)
+				b.text, b.color = section.more, C.dim
+			end
+			if section.bar then
+				bn = bn + 1
+				local b = nextBlock(buf, bn)
+				b.bar = section.bar
+			end
 		end
-		if section.words and section.words ~= "" then body[#body + 1] = { text = section.words } end
-		if section.more and section.more ~= "" then body[#body + 1] = { text = section.more, color = C.dim } end
-		if section.bar then body[#body + 1] = { bar = section.bar } end
 	end
-	return said
+	for i = bn + 1, #body do body[i] = nil end
+	return buf
 end
 
 -- Lays the content out as a card; returns its height.
 local function Fill(f, content, width)
 	if content.card then return Card(f, content, width) end
-	return Card(f, Said(content, width), width, content)
+	return Card(f, Said(f, content, width), width, content)
 end
 
 -- Placement
@@ -2511,7 +2847,7 @@ function AtCursor(f)
 	local screen = UIParent:GetEffectiveScale() / scale
 	local right = x + OFF + f:GetWidth() <= (UIParent:GetWidth() or 0) * screen
 	local up = y + OFF + f:GetHeight() <= (UIParent:GetHeight() or 0) * screen
-	local point = (up and "BOTTOM" or "TOP") .. (right and "LEFT" or "RIGHT")
+	local point = up and (right and "BOTTOMLEFT" or "BOTTOMRIGHT") or (right and "TOPLEFT" or "TOPRIGHT")
 	x = right and x + OFF or x - OFF
 	y = up and y + OFF or y - (right and UNDER or OFF)
 	if f.cursorAt == point and f.cursorX == x and f.cursorY == y then return end
@@ -2549,18 +2885,19 @@ local function Slot(f, side, ratio, l, b, r, t)
 		local gap = GAP * ratio
 		local over = side == "TOP" or sb - gap - tall < 0
 		if over and st + gap + tall > room then over = false end   -- room neither way: under, kept on the screen
-		local edge, dx = "", (l + r) / 2 - (sl + sr) / 2
+		local pBot, pTop = "BOTTOM", "TOP"
+		local dx = (l + r) / 2 - (sl + sr) / 2
 		if side == "LEFT" then
-			edge, dx = "RIGHT", r - sr
+			pBot, pTop, dx = "BOTTOMRIGHT", "TOPRIGHT", r - sr
 		elseif side == "RIGHT" then
-			edge, dx = "LEFT", l - sl
+			pBot, pTop, dx = "BOTTOMLEFT", "TOPLEFT", l - sl
 		end
 		f:ClearAllPoints()
 		if over then
-			f:SetPoint("BOTTOM" .. edge, s, "TOP" .. edge, dx / ratio, GAP)
+			f:SetPoint(pBot, s, pTop, dx / ratio, GAP)
 			b, t = st + gap, st + gap + tall
 		else
-			f:SetPoint("TOP" .. edge, s, "BOTTOM" .. edge, dx / ratio, -GAP)
+			f:SetPoint(pTop, s, pBot, dx / ratio, -GAP)
 			b, t = sb - gap - tall, sb - gap
 		end
 	end
@@ -2707,7 +3044,7 @@ function Hover.Show(by, content, opts)
 	if Shy.HUD and Shy.HUD.InHand and Shy.HUD.InHand() then return nil end
 	-- (None for a row while its own menu is open: the menu is what you read. The menu's rows keep theirs.)
 	if UI.MenuHolds and UI.MenuHolds(by) then return nil end
-	opts = opts or {}
+	opts = opts or SCRATCH.empty
 	-- A kept hover with the same key is already showing this.
 	if kept and kept:IsShown() and kept.key ~= nil and kept.key == opts.key then return kept end
 	wing = wing or spare or Build()
@@ -2757,6 +3094,17 @@ function Hover.Close(f)
 	if was and f.opts and f.opts.onKeep then f.opts.onKeep(f, false) end
 end
 
+local hideAsked, hideDue = 0, 0
+local function HideCheck()
+	if not wing or hideAsked ~= generation or GetTime() < hideDue then return end
+	-- The mouse moved onto the hover itself: it stays while the mouse is there.
+	if wing.keeps and wing:IsMouseOver() then
+		wing.lingering, wing.away = true, 0
+	else
+		Hover.Close(wing)
+	end
+end
+
 -- now: skip the grace period.
 function Hover.Hide(by, now)
 	if not wing or (by and by ~= owner) then return end
@@ -2764,16 +3112,9 @@ function Hover.Hide(by, now)
 		Hover.Close(wing)
 		return
 	end
-	local asked = generation
-	C_Timer.After(GRACE, function()
-		if asked ~= generation or not wing then return end   -- shown again since
-		-- The mouse moved onto the hover itself: it stays while the mouse is there.
-		if wing.keeps and wing:IsMouseOver() then
-			wing.lingering, wing.away = true, 0
-		else
-			Hover.Close(wing)
-		end
-	end)
+	hideAsked = generation
+	hideDue = GetTime() + GRACE
+	C_Timer.After(GRACE, HideCheck)
 end
 
 -- A kept hover goes at a press of either button anywhere but on it, its owner or the game's tooltip one of its
@@ -2807,7 +3148,7 @@ function Keep(f)
 	Stand(f)
 	-- It was anchored under the previously kept frame, which is now the spare and will be anchored under
 	-- this one when it next opens. Re-place it on its own, or the two would anchor to each other (an error).
-	if f.under then Place(f, f.dock or f.owner, f.opts or {}, f.width) end
+	if f.under then Place(f, f.dock or f.owner, f.opts or SCRATCH.empty, f.width) end
 	if f.opts and f.opts.onKeep then f.opts.onKeep(f, true) end
 end
 
@@ -2848,8 +3189,12 @@ local function Picture(f, content, opts)
 end
 
 -- The side with room; "RIGHT" when the frame can't be measured (restricted or secret).
+local function Edges(frame)
+	return frame:GetLeft(), frame:GetRight()
+end
+
 local function Roomy(of, need, prefer)
-	local ok, left, right = pcall(function() return of:GetLeft(), of:GetRight() end)
+	local ok, left, right = pcall(Edges, of)
 	if not ok or issecretvalue(left) or issecretvalue(right) or not left or not right then return prefer or "RIGHT" end
 	local unit = of:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	local roomLeft, roomRight = left * unit, (UIParent:GetWidth() or 0) - right * unit
@@ -2858,7 +3203,7 @@ local function Roomy(of, need, prefer)
 end
 
 function Hover.Beside(index, content, opts)
-	opts = opts or {}
+	opts = opts or SCRATCH.empty
 	local f = beside[index]
 	local of = opts.of or wing
 	if not content or not (of and of:IsShown()) then
@@ -2908,7 +3253,7 @@ function Hover.Stay(id, content, opts)
 		end
 		return nil
 	end
-	opts = opts or {}
+	opts = opts or SCRATCH.empty
 	if not f then
 		f = Build()
 		f.stays = true
@@ -2954,7 +3299,7 @@ end
 -- Tip, Attach and Lines
 
 function Hover.Tip(by, title, text, opts)
-	opts = opts or {}
+	opts = opts or SCRATCH.empty
 	return Hover.Show(by, { strip = title, color = opts.color, note = opts.note, text = text, sections = opts.sections, hints = opts.hints },
 		{ side = opts.side, at = opts.at, gap = opts.gap, width = opts.width, keep = false })
 end
@@ -2996,7 +3341,7 @@ end
 -- First line: strip (its right text: the note). A blank line starts a section, a heading (Hover.Heading) one with
 -- that title. Three leading spaces: one indent.
 function Hover.FromLines(lines, opts)
-	opts = opts or {}
+	opts = opts or SCRATCH.empty
 	local content = { strip = opts.strip, note = opts.note, hints = opts.hints, sections = {} }
 	local section
 	for index, line in ipairs(lines) do
@@ -3025,14 +3370,14 @@ function Hover.FromLines(lines, opts)
 end
 
 function Hover.ShowLines(by, lines, opts)
-	opts = opts or {}
+	opts = opts or SCRATCH.empty
 	local content = Hover.FromLines(lines, opts)
 	content.color = opts.color
 	return Hover.Show(by, content, { side = opts.side, gap = opts.gap, dock = opts.dock, width = opts.width or WIDTH, keep = false })
 end
 
--- The first hover's frame and its card are made ahead, a while after you log in and out of a fight, one a turn:
--- the first hover you point at costs what any other does. Nothing is made if a hover came first.
+-- Pre-build the main hover frame and both comparison Beside frames (plus their cards) across two post-login turns
+-- out of combat, finishing before the settle mark so first hover and first comparison hover avoid cold build spikes.
 local AHEAD = { wait = 6, turn = 0.5 }
 function AHEAD.Step()
 	if InCombatLockdown() then
@@ -3044,12 +3389,15 @@ function AHEAD.Step()
 		end)
 		return
 	end
-	if not spare then
-		if wing or #built > 0 then return end
-		spare = Build()
+	if (not spare and not wing) or not beside[1] or not beside[2] then
+		if not spare and not wing then spare = Build() end
+		if not beside[1] then beside[1] = Build() end
+		if not beside[2] then beside[2] = Build() end
 		C_Timer.After(AHEAD.turn, AHEAD.Step)
-	elseif not spare.card and not wing then
-		NewCard(spare)
+	else
+		if spare and not spare.card and not wing then NewCard(spare) end
+		if beside[1] and not beside[1].card then NewCard(beside[1]) end
+		if beside[2] and not beside[2].card then NewCard(beside[2]) end
 	end
 end
 AHEAD.Step = Shy.Clocked("hover: the first one made ahead", AHEAD.Step)

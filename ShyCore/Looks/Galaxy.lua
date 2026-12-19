@@ -298,7 +298,7 @@ local function Cursor()
 end
 Shy:On("SHY_MOVING", function(on) if on then Cursor() end end)
 local function Watch(owner)
-	if hooked[owner] or not owner.HookScript then return end
+	if hooked[owner] or not owner.HookScript or (Shy.IsScriptless and Shy.IsScriptless(owner)) then return end
 	if owner.IsProtected and owner:IsProtected() and InCombatLockdown() then return end
 	hooked[owner] = pcall(owner.HookScript, owner, "OnShow", Wake)
 end
@@ -495,7 +495,9 @@ local function Line(owner, line)
 	local mine = lines[owner] or {}
 	lines[owner] = mine
 	mine[#mine + 1] = set
-	if owner.HookScript and owner:HasScript("OnSizeChanged") then owner:HookScript("OnSizeChanged", Sized) end
+	if owner.HookScript and owner:HasScript("OnSizeChanged") and not (Shy.IsScriptless and Shy.IsScriptless(owner)) then
+		owner:HookScript("OnSizeChanged", Sized)
+	end
 	C_Timer.After(0, Sized)
 	set.lay()
 	return { set.hair, set.glow }, set.lay

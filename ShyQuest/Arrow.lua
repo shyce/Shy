@@ -71,10 +71,11 @@ local Busy                           -- what the head is working out (below)
 -- stand, and writes and aims only once that changed.)
 local looking, glance = false, nil
 
--- Something the arrow shows changed: its drivers run again, long enough for a write.
+-- Something the arrow shows changed: its drivers run again, writing on the next frame.
 local function Wake()
 	glance = nil
-	for _, driver in ipairs(drivers) do driver:Wake(2 * EVERY) end
+	since = EVERY
+	for _, driver in ipairs(drivers) do driver:Wake() end
 end
 
 local function LookAgain()
@@ -403,21 +404,53 @@ local function Landing(said)
 	local way = Shy.Way
 	local halt = way.RideHalt and way.RideHalt()
 	if halt and not halt.off then
-		return "At " .. (halt.stop.name or "") .. (halt.goal and ". Stay aboard" or ". Get off or stay on")
+		local name = halt.stop.name or ""
+		local goal = halt.goal == true
+		if shown.landKind ~= 1 or shown.landA ~= name or shown.landB ~= goal then
+			shown.landKind, shown.landA, shown.landB = 1, name, goal
+			shown.landOut = "At " .. name .. (goal and ". Stay aboard" or ". Get off or stay on")
+		end
+		return shown.landOut
 	end
 	local stop, seconds = way.RideNext and way.RideNext()
 	if stop and seconds then
-		return ("Stops at %s in %d:%02d"):format(stop.name or "", math.floor(seconds / 60), math.floor(seconds % 60))
+		local name = stop.name or ""
+		local sec = math.floor(seconds)
+		if shown.landKind ~= 2 or shown.landA ~= name or shown.landB ~= sec then
+			shown.landKind, shown.landA, shown.landB = 2, name, sec
+			shown.landOut = ("Stops at %s in %d:%02d"):format(name, math.floor(sec / 60), sec % 60)
+		end
+		return shown.landOut
 	end
 	local words = said or "Aboard"
-	if words:match("^%d+:%d%d$") or words:match("^about %d+:%d%d$") then words = "Lands in " .. words end
-	return (words:gsub("^%l", string.upper))
+	if shown.landKind ~= 3 or shown.landA ~= words then
+		shown.landKind, shown.landA, shown.landB = 3, words, nil
+		local out = words
+		if out:match("^%d+:%d%d$") or out:match("^about %d+:%d%d$") then out = "Lands in " .. out end
+		shown.landOut = (out:gsub("^%l", string.upper))
+	end
+	return shown.landOut
 end
 
 -- Just off a ride: the line under the name says so for a moment, in the ride's color.
 local OFF_SAID = 4                   -- seconds
 local off                            -- { text, color, till }
 local riding                         -- the ride being taken, as last told (SHY_RIDE)
+local function OffDone()
+	shown.offWaits = false
+	if off and GetTime() >= off.till then off = nil end
+	Wake()
+end
+local function ScheduleOff()
+	if shown.offWaits or not off then return end
+	local left = off.till - GetTime()
+	if left <= 0 then
+		off = nil
+		return
+	end
+	shown.offWaits = true
+	C_Timer.After(left, OffDone)
+end
 local function JustOff()
 	if off and GetTime() < off.till then return off.text, off.color end
 	off = nil
@@ -628,8 +661,9 @@ local function Step(d, elapsed, write)
 	local due = since >= EVERY
 	if due then
 		since = 0
+		shown.hasBusy = false
 		write()
-		busyWords = Busy()
+		busyWords = shown.hasBusy and shown.lastBusy or Busy()
 		busy = busyWords ~= nil
 	end
 	local turn, heading
@@ -652,7 +686,10 @@ local function Step(d, elapsed, write)
 		Aloft()
 		return false
 	end
-	if moved or carried or (off ~= nil and GetTime() < off.till) then return true end
+	if off ~= nil then
+		if GetTime() < off.till then ScheduleOff() else off = nil end
+	end
+	if moved or carried then return true end
 	if busy or d.loading == true then LookLater() end
 	return false
 end
@@ -838,7 +875,9 @@ Shy:On("SHY_THEME", function()
 	Wake()
 end)
 -- (A way over the ground came to be known: the hand turns along it.)
-Shy:On("SHY_TERRAIN", Wake)
+Shy:On("SHY_TERRAIN", function()
+	if target and not carried then Wake() end
+end)
 -- How the way to what the arrow points at is being worked out, as ShyWay tells it (SHY_JOURNEY): the walk it is
 -- timing and the best so far, said under the name at once, not at the route's next build.
 Shy:On("SHY_JOURNEY", function(to, journey, state)
@@ -904,7 +943,15 @@ local function WriteDeed(d)
 	local said = deed.deed
 	local picture = said.picture and Shy.Art.File(said.picture)
 	-- (The picture outside Line: capitals would break its escape.)
-	saying = picture and ns.Glide and (ns.Glide.IconText(picture, 11) .. " " .. Line(said.text)) or Line(said.text)
+	if picture and ns.Glide then
+		if shown.deedPic ~= picture or shown.deedText ~= said.text then
+			shown.deedPic, shown.deedText = picture, said.text
+			shown.deedOut = ns.Glide.IconText(picture, 11) .. " " .. Line(said.text)
+		end
+		saying = shown.deedOut
+	else
+		saying = Line(said.text)
+	end
 	voice.underColor = color
 end
 
@@ -914,6 +961,7 @@ local function WriteHead()
 	local d = seat
 	if not d then return end
 	if not target then
+		shown.hasBusy, shown.lastBusy = true, nil
 		if deed then WriteDeed(d) end
 		return
 	end
@@ -959,11 +1007,13 @@ local function WriteHead()
 		d.tag:SetShown(tagged)
 	end
 	if label then
+		shown.hasBusy, shown.lastBusy = true, nil
 		saying = Line(Landing(said))
 		return
 	end
 	-- (Working something out for longer than a moment, as the head's spinner waits: what, in place of the yards.)
 	local doing = Busy()
+	shown.hasBusy, shown.lastBusy = true, doing
 	if not doing then
 		busySince, busySaid = nil, nil
 	else
@@ -1001,7 +1051,11 @@ local function WriteHead()
 	-- Close to a cliff the way goes down or water it walks over: the spell to cast, in its picture.
 	local cue = yards and ns.Glide and ns.Glide.Cue(target.continent, target.north, target.west, target.floor, target.up)
 	if cue then
-		saying = ns.Glide.IconText(cue.icon, 11) .. " " .. cue.text
+		if shown.cueIcon ~= cue.icon or shown.cueText ~= cue.text then
+			shown.cueIcon, shown.cueText = cue.icon, cue.text
+			shown.cueOut = ns.Glide.IconText(cue.icon, 11) .. " " .. cue.text
+		end
+		saying = shown.cueOut
 		voice.underColor = cue.on and C.good or C.alert
 	end
 	-- Out by a gate's lever (a gate shut to you, the pass between Loch Modan and the Searing Gorge): how far to it;
@@ -1010,17 +1064,22 @@ local function WriteHead()
 		local north, west = W.Here()
 		local lever = north and Shy.Way.Lever(target.continent, north, west, target.north, target.west)
 		if lever then
-			local said
-			if lever.wrong then
-				said = "Not this gate. Out by the other lever"
-			elseif lever.pull then
-				said = "Pull the lever to open the gate"
-			else
-				said = ("Out by the gate lever  \194\183  %d yd"):format(math.floor(lever.yards + 0.5))
-			end
+			local key = lever.wrong and -1 or lever.pull and -2 or math.floor(lever.yards + 0.5)
 			local icon = Shy.Art.File("lever")
-			-- (The picture outside Line: capitals would break its escape.)
-			saying = icon and ns.Glide and (ns.Glide.IconText(icon, 11) .. " " .. Line(said)) or Line(said)
+			if shown.leverKey ~= key or shown.leverIcon ~= icon then
+				shown.leverKey, shown.leverIcon = key, icon
+				local said
+				if lever.wrong then
+					said = "Not this gate. Out by the other lever"
+				elseif lever.pull then
+					said = "Pull the lever to open the gate"
+				else
+					said = ("Out by the gate lever  \194\183  %d yd"):format(key)
+				end
+				-- (The picture outside Line: capitals would break its escape.)
+				shown.leverOut = icon and ns.Glide and (ns.Glide.IconText(icon, 11) .. " " .. Line(said)) or Line(said)
+			end
+			saying = shown.leverOut
 			voice.underColor = C.alert
 		end
 	end
@@ -1028,8 +1087,9 @@ end
 -- (The head reads its plate's words only when told they changed: the ride's name, the line under it, its color,
 -- and whether something is being worked out.)
 local function HeadWrite()
+	shown.hasBusy = false
 	WriteHead()
-	local busy = Busy() or false
+	local busy = (shown.hasBusy and shown.lastBusy or Busy()) or false
 	if shown.lead ~= lead or shown.saying ~= saying or shown.color ~= voice.underColor or shown.busy ~= busy then
 		shown.lead, shown.saying, shown.color, shown.busy = lead, saying, voice.underColor, busy
 		if Shy.Notices.Said then Shy.Notices.Said("guide") end
@@ -1094,7 +1154,7 @@ local function SeatIn(frame, over)
 		-- (Done working something out: said before the driver rests.)
 		if not more and shown.busy then HeadWrite() end
 		return more
-	end, true)
+	end, "afoot")
 end
 
 voice = {
@@ -1138,25 +1198,30 @@ voice = {
 -- or landed, the line says so for a moment.
 Shy:On("SHY_RIDE", function(ride)
 	if ride then
+		if riding == ride then return end
 		riding = ride
 	elseif riding then
 		local look = Shy.Way.RIDES[riding.by]
 		off = { text = "Off the " .. (look and look.word or "ride"):lower(), color = ns.SignColor(look and look.sign or "flight"),
 			till = GetTime() + OFF_SAID }
 		riding = nil
+	else
+		return
 	end
-	since = EVERY
 	Wake()
 end)
 local flying                         -- whether a flight was up, as last told (SHY_FLIGHT)
 Shy:On("SHY_FLIGHT", function(flight)
 	if flight then
-		flying = true
+		local to = flight.to or true
+		if flying == to then return end
+		flying = to
 	elseif flying then
 		off = { text = "Landed", color = ns.SignColor("flight"), till = GetTime() + OFF_SAID }
 		flying = nil
+	else
+		return
 	end
-	since = EVERY
 	Wake()
 end)
 
@@ -1541,10 +1606,11 @@ ns.OnRoute(function(rebuilt, measured)
 		-- maps lead to, so the trail it reads is theirs.)
 		local stop = measured and target and target.following and InRoute(target.key, target.about)
 		if stop then target.floor, target.up = W.Prefer(stop) end
-		if measured then Wake() end
+		if measured and target then Wake() end
 		return
 	end
-	Wake()
+	-- Wake for one frame so Busy()/Trailing changes on the same target are picked up (rests immediately if still).
+	if target then Wake() end
 	-- While a stop that can't wait leads (a ghost's way back to its body) the arrow is its, whatever it
 	-- pointed at: a /way or a stop pointed at by hand is kept, and has the arrow back afterwards.
 	local lead = R.stops[1]
@@ -1586,7 +1652,8 @@ ns.OnRoute(function(rebuilt, measured)
 	target.title, target.among, target.found = Named(stop, target.leading), stop.among, R.Found(stop)
 	target.sign, target.hue, target.mark, target.tone = Emblem(stop)
 	Write()
-end)
+	Wake()
+end, true)
 
 -- /way
 

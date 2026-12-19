@@ -26,8 +26,8 @@
 local ADDON, ns = ...
 local D, L = ns.Data, ns.Log
 local Search = Shy.Search
-local find, sub, gsub, gmatch, byte = string.find, string.sub, string.gsub, string.gmatch, string.byte
-local concat = table.concat
+local find, sub, gsub, gmatch, byte, char = string.find, string.sub, string.gsub, string.gmatch, string.byte, string.char
+local concat, unpack = table.concat, unpack
 
 local Seek = {}
 ns.Seek = Seek
@@ -86,7 +86,9 @@ local sealing = false           -- every quest is in; the index's first Find is 
 local warming, ticking = false, false   -- turns wanted; one is waiting for the next frame
 local waiting = {}              -- what to tell once it is made
 local levelOf, sideOf, classOf, flagsOf, itemOf = {}, {}, {}, {}, {}
-local yours = {}                -- by quest: whether it is for your side, race and class (they never change), once asked
+local yours = {}                -- by quest: whether it is for your side, race and class, for Seek.Yours before index exists
+-- Compact per-doc fact storage for shipped words (1 byte/doc string + dict per column) and memoized L.ForMe results.
+local facts = { bytes = {}, dict = {}, byCode = {}, byVal = {}, buf = {}, chunks = {} }
 
 -- Records
 
@@ -257,10 +259,11 @@ local function AddOne(id, raw, a, b)
 	Cut(raw, P.GOALS, a, b)
 	-- (Never offered: left out.)
 	if Within(raw, P.FLAGS, LETTER.h) then return end
+	local doc = index:Size() + 1
 	local level, least = Number(raw, P.LEVEL) or 0, Number(raw, P.LEAST) or 0
-	levelOf[id] = level > 0 and level or least
-	sideOf[id], classOf[id], flagsOf[id] = Text(raw, P.SIDE), Number(raw, P.CLASSES), Text(raw, P.FLAGS)
-	itemOf[id] = Within(raw, P.STARTS, LETTER.i) or nil
+	levelOf[doc] = level > 0 and level or least
+	sideOf[doc], classOf[doc], flagsOf[doc] = Text(raw, P.SIDE), Number(raw, P.CLASSES), Text(raw, P.FLAGS)
+	itemOf[doc] = Within(raw, P.STARTS, LETTER.i) or nil
 	wipe(who)
 	wipe(asks)
 	wipe(gives)
@@ -308,21 +311,32 @@ local shipped        -- the shipped words, kept: taken again after they are let 
 local taking         -- the facts column to take next while the words are being taken (nil: none)
 
 -- What the words are made from, said short: the size of the quests' data, the game's build and the index's shape.
+local STAMP_KINDS = { "quests", "npcs", "objects", "items" }
+local stampOut = {}
 local function Stamp()
-	local rows, out = data.rows or {}, {}
-	for _, kind in ipairs({ "quests", "npcs", "objects", "items" }) do
-		local size = 0
-		for _, chunk in ipairs(rows[kind] or {}) do size = size + #chunk end
-		out[#out + 1] = size
+	local rows, n = data.rows or {}, 0
+	for i = 1, #STAMP_KINDS do
+		local size, list = 0, rows[STAMP_KINDS[i]]
+		if list then
+			for j = 1, #list do size = size + #list[j] end
+		end
+		n = n + 1
+		stampOut[n] = size
 	end
-	for _, list in ipairs({ data.stories, data.offers, data.starts, data.given }) do
-		local n, size = 0, 0
-		for _, text in pairs(list or {}) do n, size = n + 1, size + #text end
-		out[#out + 1] = n .. ":" .. size
+	local lists = { data.stories, data.offers, data.starts, data.given }
+	for i = 1, 4 do
+		local count, size, list = 0, 0, lists[i]
+		if list then
+			for _, text in pairs(list) do count, size = count + 1, size + #text end
+		end
+		n = n + 1
+		stampOut[n] = count .. ":" .. size
 	end
-	out[#out + 1] = select(2, GetBuildInfo())
-	out[#out + 1] = "packed " .. (Search.PACKED or 1)
-	return concat(out, "/")
+	stampOut[n + 1] = select(2, GetBuildInfo())
+	stampOut[n + 2] = "packed " .. (Search.PACKED or 1)
+	local result = concat(stampOut, "/", 1, n + 2)
+	for i = n + 2, 1, -1 do stampOut[i] = nil end
+	return result
 end
 
 -- The shipped words, loaded now if they aren't (nil: none, or not for this data).
@@ -351,24 +365,90 @@ local function Begin()
 	return true
 end
 
--- A step of the shipped words taken (all of them: most nil): the words at once, then a column of what each quest is a
--- step. True once all are.
-local scratch = {}
+-- Decodes comma-separated numeric codes (0..255) into a compact 1-byte-per-doc string without regex or string garbage.
+local function CodesToBytes(text)
+	local buf, chunks = facts.buf, facts.chunks
+	local n, cn, v, digits, len = 0, 0, 0, false, #text
+	for at = 1, len + 1 do
+		local c = at <= len and byte(text, at) or 44
+		if c >= 48 and c <= 57 then
+			v, digits = v * 10 + c - 48, true
+		elseif digits then
+			n = n + 1
+			buf[n], v, digits = v, 0, false
+			if n == 256 then
+				cn = cn + 1
+				chunks[cn] = char(unpack(buf, 1, 256))
+				n = 0
+			end
+		end
+	end
+	if n > 0 then
+		cn = cn + 1
+		chunks[cn] = char(unpack(buf, 1, n))
+	end
+	local packed = concat(chunks, "", 1, cn)
+	for i = cn, 1, -1 do chunks[i] = nil end
+	return packed
+end
+
+-- Decodes comma-separated numeric codes directly into a dense array column when dict exceeds 255 entries.
+local function CodesToColumn(text, dict, column)
+	local doc, v, digits, len = 0, 0, false, #text
+	for at = 1, len + 1 do
+		local c = at <= len and byte(text, at) or 44
+		if c >= 48 and c <= 57 then
+			v, digits = v * 10 + c - 48, true
+		elseif digits then
+			doc = doc + 1
+			column[doc] = v > 0 and dict[v] or nil
+			v, digits = 0, false
+		end
+	end
+end
+
+local function FactAt(c, doc)
+	local b = facts.bytes[c]
+	if b then
+		local code = byte(b, doc)
+		return code and code > 0 and facts.dict[c][code] or nil
+	end
+	return FACTS[c][doc]
+end
+
+-- Hot-path upvalues bound by Prepared() so Keep/Rank avoid extra table/function hops per quest.
+local idxAt, levelBytes, levelDict, sideBytes, classBytes
+local byCode, byVal = facts.byCode, facts.byVal
+
+-- Decoded byte strings for shipped.facts, weak-keyed by shipped so the shipped table stays unmodified.
+local packedFacts = setmetatable({}, { __mode = "k" })
+
+-- Takes one step of the shipped words (all of them when most is nil): the index steps first, then each fact column.
 local function Take(most)
 	if not index:Take(shipped.index, most) then return false end
-	local qs = index.ids
+	local cached = packedFacts[shipped]
+	if not cached then
+		cached = {}
+		packedFacts[shipped] = cached
+	end
 	while taking <= #FACTS do
-		local fact, column = shipped.facts[taking], FACTS[taking]
+		local fact = shipped.facts[taking]
 		local dict = fact.dict
-		for doc = 1, Search.ReadNumbers(fact.codes, scratch) do
-			local code = scratch[doc]
-			column[qs[doc]] = code > 0 and dict[code] or nil
+		if #dict <= 255 then
+			local packed = cached[taking]
+			if not packed then
+				packed = CodesToBytes(fact.codes)
+				cached[taking] = packed
+			end
+			facts.bytes[taking], facts.dict[taking] = packed, dict
+		else
+			CodesToColumn(fact.codes, dict, FACTS[taking])
+			facts.bytes[taking], facts.dict[taking] = nil, nil
 		end
 		taking = taking + 1
 		if most then return false end
 	end
 	taking = nil
-	wipe(scratch)
 	return true
 end
 
@@ -431,11 +511,11 @@ end
 -- index's quests in its own order: its list of them.)
 function Seek.Pack()
 	Ready()
-	local facts, codes, quests = {}, {}, index.ids
-	for c, column in ipairs(FACTS) do
+	local out, codes, quests = {}, {}, index.ids
+	for c = 1, #FACTS do
 		local dict, codeOf = {}, {}
-		for doc, id in ipairs(quests) do
-			local value, code = column[id], 0
+		for doc = 1, #quests do
+			local value, code = FactAt(c, doc), 0
 			if value ~= nil then
 				code = codeOf[value]
 				if not code then
@@ -446,9 +526,9 @@ function Seek.Pack()
 			end
 			codes[doc] = code
 		end
-		facts[c] = { dict = dict, codes = Search.Numbers(codes, #quests) }
+		out[c] = { dict = dict, codes = Search.Numbers(codes, #quests) }
 	end
-	return { stamp = Stamp(), index = index:Pack(), facts = facts }
+	return { stamp = Stamp(), index = index:Pack(), facts = out }
 end
 Seek.Stamp = Stamp
 
@@ -492,6 +572,15 @@ function Seek.Warm(done)
 	end
 end
 
+local whyCache = { words = {}, nw = 0, marked = {}, nm = 0, parsed = {}, np = 0, CAP = 128, PARSED = 32 }
+local function ClearWhy()
+	for _, t in pairs(whyCache.words) do wipe(t) end
+	whyCache.nw = 0
+	for _, q in pairs(whyCache.marked) do wipe(q) end
+	wipe(whyCache.marked)
+	whyCache.nm = 0
+end
+
 -- Let go of while the finder is shut: made again when a search wants it. (Let go of while a search waits on it, it
 -- is made again for that one.)
 local function Drop()
@@ -503,6 +592,13 @@ local function Drop()
 	wipe(flagsOf)
 	wipe(itemOf)
 	wipe(yours)
+	wipe(facts.bytes)
+	wipe(facts.dict)
+	wipe(facts.byCode)
+	wipe(facts.byVal)
+	ClearWhy()
+	wipe(whyCache.parsed)
+	whyCache.np = 0
 	if #waiting > 0 then Seek.Warm() end
 end
 if Shy.Memory then
@@ -523,27 +619,61 @@ local function Me()
 	if who ~= keptFor then
 		keptFor = who
 		wipe(yours)
+		wipe(facts.byCode)
+		wipe(facts.byVal)
+		ClearWhy()
 	end
 end
-local function Mine(id)
-	local fits = yours[id]
+-- Memoizes L.ForMe by distinct (side, class) pair instead of per quest ID.
+local function Mine(doc)
+	if sideBytes and classBytes then
+		local sc, cc = byte(sideBytes, doc), byte(classBytes, doc)
+		local key = sc * 256 + cc
+		local fits = byCode[key]
+		if fits == nil then
+			mine.side = sc > 0 and facts.dict[2][sc] or nil
+			mine.classes = cc > 0 and facts.dict[3][cc] or nil
+			fits = L.ForMe(mine) and true or false
+			byCode[key] = fits
+		end
+		return fits
+	end
+	local side, classes = sideOf[doc] or "", classOf[doc]
+	local row = byVal[side]
+	local ck = classes or 0
+	local fits = row and row[ck]
 	if fits == nil then
-		mine.side, mine.classes = sideOf[id], classOf[id]
+		if not row then
+			row = {}
+			byVal[side] = row
+		end
+		mine.side, mine.classes = side, classes
 		fits = L.ForMe(mine) and true or false
-		yours[id] = fits
+		row[ck] = fits
 	end
 	return fits
 end
 
--- Read off its record, so the names the finder lists ask nothing of the index.
+-- Read off the index when ready, else its raw record, so listing names asks nothing of an unbuilt index.
 function Seek.Yours(id)
 	Me()
+	if Seek.Ready() then
+		local doc = index.at[id]
+		if not doc then return false end
+		local sb, cb = facts.bytes[2], facts.bytes[3]
+		if sb and cb then
+			local fits = byCode[byte(sb, doc) * 256 + byte(cb, doc)]
+			if fits ~= nil then return fits end
+			sideBytes, classBytes = sb, cb
+		end
+		return Mine(doc)
+	end
 	local fits = yours[id]
 	if fits == nil then
-		local raw = D.Row("quests", id)
+		local raw, a, b = D.RowAt("quests", id)
 		fits = false
 		if raw then
-			Cut(raw, P.FLAGS)
+			Cut(raw, P.FLAGS, a, b)
 			if not Within(raw, P.FLAGS, LETTER.h) then
 				mine.side, mine.classes = Text(raw, P.SIDE), Number(raw, P.CLASSES)
 				fits = L.ForMe(mine) and true or false
@@ -566,21 +696,33 @@ local function State(id)
 	return state
 end
 
-local function Is(id, what)
+local function Is(id, doc, what)
 	if what.state then return State(id) == what.state end
-	if what.flag then return find(flagsOf[id] or "", what.flag, 1, true) ~= nil end
-	if what.class then return classOf[id] ~= nil end
-	if what.item then return itemOf[id] == true end
+	if what.flag then return find(FactAt(4, doc) or "", what.flag, 1, true) ~= nil end
+	if what.class then return FactAt(3, doc) ~= nil end
+	if what.item then return FactAt(5, doc) == true end
 	return true
 end
 
 -- The filters of the Find being made: { neg, ranges = { low, high, ... } } and { neg, list = { IS entry, ... } }.
 local OPEN = 1000   -- (a range's open end)
-local levels, kinds, any = {}, {}, false
+local levels, kinds, any, hasFilters = {}, {}, false, false
 local function Keep(id)
-	if not any and not Mine(id) then return false end
+	local doc = idxAt[id]
+	if not any then
+		local fits
+		if sideBytes and classBytes then
+			fits = byCode[byte(sideBytes, doc) * 256 + byte(classBytes, doc)]
+		else
+			local row = byVal[sideOf[doc] or ""]
+			fits = row and row[classOf[doc] or 0]
+		end
+		if fits == nil then fits = Mine(doc) end
+		if not fits then return false end
+	end
+	if not hasFilters then return true end
 	for i = 1, #levels do
-		local test, level, inside = levels[i], levelOf[id], false
+		local test, level, inside = levels[i], levelBytes and (levelDict[byte(levelBytes, doc)] or 0) or (levelOf[doc] or 0), false
 		for k = 1, #test.ranges, 2 do
 			if level >= test.ranges[k] and level <= test.ranges[k + 1] then
 				inside = true
@@ -592,7 +734,7 @@ local function Keep(id)
 	for i = 1, #kinds do
 		local test, yes = kinds[i], false
 		for k = 1, #test.list do
-			if Is(id, test.list[k]) then
+			if Is(id, doc, test.list[k]) then
 				yes = true
 				break
 			end
@@ -606,8 +748,13 @@ end
 local me = 1
 local LEVELS = 127
 local function Rank(id)
-	local level = math.min(math.max(levelOf[id] or 0, 0), LEVELS)
-	return math.min(math.abs(level - me), LEVELS) * (LEVELS + 1) + level
+	local doc = idxAt[id]
+	local level = levelBytes and (levelDict[byte(levelBytes, doc)] or 0) or (levelOf[doc] or 0)
+	if level < 0 then level = 0 elseif level > LEVELS then level = LEVELS end
+	local diff = level - me
+	if diff < 0 then diff = -diff end
+	if diff > LEVELS then diff = LEVELS end
+	return diff * (LEVELS + 1) + level
 end
 
 local function Filters(query)
@@ -639,23 +786,43 @@ local function Filters(query)
 			if #list > 0 then kinds[#kinds + 1] = { neg = term.neg, list = list } end
 		end
 	end
+	hasFilters = #levels > 0 or #kinds > 0
+end
+
+-- Bounded cache so Asks, Start, Find, and backspacing do not re-parse the same typed string.
+local function Parse(typed)
+	local query = whyCache.parsed[typed]
+	if query then return query end
+	if whyCache.np >= whyCache.PARSED then
+		wipe(whyCache.parsed)
+		whyCache.np = 0
+	end
+	query = Search.Parse(typed, NAMES)
+	whyCache.parsed[typed] = query
+	whyCache.np = whyCache.np + 1
+	return query
 end
 
 function Seek.Asks(typed)
 	if not typed or typed == "" then return false end
 	if find(typed, '"', 1, true) or find(typed, "|", 1, true) then return true end
-	for _, term in ipairs(Search.Parse(typed, NAMES).terms) do
+	if find(typed, "%f[%S]OR%f[%s]") then return true end
+	if not find(typed, ":", 1, true) and not find(typed, "-", 1, true) then return false end
+	for _, term in ipairs(Parse(typed).terms) do
 		if term.field or term.neg or #term.alts > 1 then return true end
 	end
-	return find(typed, "%f[%S]OR%f[%s]") ~= nil
+	return false
 end
 
--- The last whole answer, and the search under way: what each was typed as, and for whom.
+-- The last whole answer, and the search under way: what each was typed as, its parsed query, and for whom.
 local last, running = {}, {}
 
 local function Prepared(typed)
 	local text = Ready()
-	local query = Search.Parse(typed, NAMES)
+	idxAt = text.at
+	levelBytes, levelDict = facts.bytes[1], facts.dict[1]
+	sideBytes, classBytes = facts.bytes[2], facts.bytes[3]
+	local query = Parse(typed)
 	Filters(query)
 	if statesVersion ~= L.version or statesStamp ~= L.stamp then
 		wipe(states)
@@ -666,10 +833,11 @@ local function Prepared(typed)
 	return text, query
 end
 
--- Plain words, each the one before it or longer: nothing `new` finds was left out of the answer for `old`.
-local function Extends(old, new)
-	if not old or old == "" or not find(old, "^[%w ]+$") or not find(new, "^[%w ]+$") then return false end
-	local a, b = Search.Parse(old, NAMES).terms, Search.Parse(new, NAMES).terms
+-- Plain words, each extending the previous term: nothing `new` finds was left out of the answer for `old`.
+local function Extends(old, oldQuery, new, newQuery)
+	if not old or old == "" or not oldQuery or not newQuery then return false end
+	if not find(old, "^[%w ]+$") or not find(new, "^[%w ]+$") then return false end
+	local a, b = oldQuery.terms, newQuery.terms
 	if #a == 0 or #b < #a then return false end
 	for j = 1, #a do
 		local x, y = a[j], b[j]
@@ -679,15 +847,15 @@ local function Extends(old, new)
 	return true
 end
 
-local function Answered(text, typed)
-	last.text, last.typed, last.who = text, typed, keptFor
+local function Answered(text, typed, query)
+	last.text, last.typed, last.query, last.who = text, typed, query, keptFor
 	running.text = nil
 end
 
 function Seek.Find(typed)
 	local text, query = Prepared(typed)
 	local ids, n = text:Find(query, Keep, Rank)
-	Answered(text, typed)
+	Answered(text, typed, query)
 	return ids, n
 end
 
@@ -695,9 +863,9 @@ end
 -- to the words of the last answer looks only among it. A Find or Start meanwhile drops the one under way.
 function Seek.Start(typed)
 	local text, query = Prepared(typed)
-	local within = last.text == text and last.who == keptFor and Extends(last.typed, typed)
+	local within = last.text == text and last.who == keptFor and Extends(last.typed, last.query, typed, query)
 	text:Start(query, Keep, Rank, within)
-	running.text, running.typed = text, typed
+	running.text, running.typed, running.query = text, typed, query
 end
 
 -- ids, n once whole; nil, "working" while not; nil, nil when none is under way (dropped: begin it again).
@@ -705,7 +873,7 @@ function Seek.Go(ms)
 	local text = running.text
 	if not text or text ~= index then return nil, nil end
 	local ids, n = text:Go(ms)
-	if ids then Answered(text, running.typed) end
+	if ids then Answered(text, running.typed, running.query) end
 	return ids, n
 end
 
@@ -729,37 +897,69 @@ function Seek.Field(id)
 	return index:Field(id)
 end
 
+-- Reads item names directly from a raw offer field span without allocating a parsed offer table.
+local function OfferItems(raw, a, b, out)
+	if a > b then return end
+	local id, digits, counted = 0, false, false
+	for at = a, b + 1 do
+		local c = at <= b and byte(raw, at) or 44
+		if c == 44 then
+			if digits then
+				local name = ItemName(id) or C_Item.GetItemNameByID(id)
+				if name then out[#out + 1] = name end
+			end
+			id, digits, counted = 0, false, false
+		elseif c == 58 then
+			counted = true
+		elseif c >= 48 and c <= 57 and not counted then
+			id, digits = id * 10 + c - 48, true
+		end
+	end
+end
+
 -- A field's words for a quest, as written (what Seek.Why cuts and lights).
+local whyA, whyB = {}, {}
 local function Words(id, field)
 	if field == "story" then
 		local story = data.stories and data.stories[id]
 		return story and D.Says(story)
 	elseif field == "asks" then
-		local offer = D.Offer(id)
-		if offer and offer.says then return D.Says(offer.says) end
-		local raw = D.Row("quests", id)
-		Cut(raw, P.GOALS)
-		local names = Named(raw, fa[P.GOALS], fb[P.GOALS], {})
-		return names[1] and concat(names, ", ") or nil
-	elseif field == "gives" then
-		local offer, names = D.Offer(id), {}
-		for _, list in ipairs({ offer and offer.choices or {}, offer and offer.items or {} }) do
-			for _, each in ipairs(list) do names[#names + 1] = ItemName(each.item) or C_Item.GetItemNameByID(each.item) end
+		local offer = data.offers and data.offers[id]
+		if offer then
+			Cut(offer, P.SAYS)
+			if fa[P.SAYS] <= fb[P.SAYS] then return D.Says(Text(offer, P.SAYS)) end
 		end
-		local spell = offer and offer.spell and C_Spell.GetSpellName(offer.spell)
-		if spell then names[#names + 1] = spell end
-		return #names > 0 and ("Gives " .. concat(names, ", ")) or nil
+		local raw, a, b = D.RowAt("quests", id)
+		if not raw then return nil end
+		Cut(raw, P.GOALS, a, b)
+		wipe(whyA)
+		Named(raw, fa[P.GOALS], fb[P.GOALS], whyA)
+		return whyA[1] and concat(whyA, ", ") or nil
+	elseif field == "gives" then
+		local offer = data.offers and data.offers[id]
+		if not offer then return nil end
+		Cut(offer, P.SPELL)
+		wipe(whyA)
+		OfferItems(offer, fa[P.CHOICES], fb[P.CHOICES], whyA)
+		OfferItems(offer, fa[P.ITEMS], fb[P.ITEMS], whyA)
+		local spell = Number(offer, P.SPELL)
+		local spellName = spell and C_Spell.GetSpellName(spell)
+		if spellName then whyA[#whyA + 1] = spellName end
+		return whyA[1] and ("Gives " .. concat(whyA, ", ")) or nil
 	elseif field == "who" then
-		local raw = D.Row("quests", id)
-		Cut(raw, P.ENDS)
-		local from, to = Named(raw, fa[P.STARTS], fb[P.STARTS], {}), Named(raw, fa[P.ENDS], fb[P.ENDS], {})
-		local words = from[1] and ("From " .. concat(from, ", ")) or ""
-		if to[1] and to[1] ~= from[1] then words = words .. (words ~= "" and ", to " or "To ") .. concat(to, ", ") end
+		local raw, a, b = D.RowAt("quests", id)
+		if not raw then return nil end
+		Cut(raw, P.ENDS, a, b)
+		wipe(whyA)
+		wipe(whyB)
+		Named(raw, fa[P.STARTS], fb[P.STARTS], whyA)
+		Named(raw, fa[P.ENDS], fb[P.ENDS], whyB)
+		local words = whyA[1] and ("From " .. concat(whyA, ", ")) or ""
+		if whyB[1] and whyB[1] ~= whyA[1] then words = words .. (words ~= "" and ", to " or "To ") .. concat(whyB, ", ") end
 		return words ~= "" and words or nil
 	elseif field == "zone" then
-		-- (Its number looked for in each map's list where it lies: no digit before it and none after. Nothing is made
-		-- for the looking, which is done for every row of every search that asks where.)
-		local zones, digits = {}, tostring(id)
+		wipe(whyA)
+		local digits = tostring(id)
 		for map, list in pairs(data.starts or {}) do
 			local from = 1
 			while true do
@@ -767,29 +967,81 @@ local function Words(id, field)
 				if not a then break end
 				local before, after = byte(list, a - 1), byte(list, b + 1)
 				if not (before and before >= 48 and before <= 57) and not (after and after >= 48 and after <= 57) then
-					local info = C_Map.GetMapInfo(map)
-					if info and info.name then zones[#zones + 1] = info.name end
+					local info = Shy.MapInfo(map)
+					if info and info.name then whyA[#whyA + 1] = info.name end
 					break
 				end
 				from = b + 1
 			end
 		end
-		local quest = D.Quest(id)
-		local area = quest and quest.zone and quest.zone > 0 and C_Map.GetAreaInfo(quest.zone)
-		if area and area ~= "" and zones[1] ~= area then zones[#zones + 1] = area end
-		return #zones > 0 and ("In " .. concat(zones, ", ")) or nil
+		local raw, a, b = D.RowAt("quests", id)
+		if raw then
+			Cut(raw, P.ZONE, a, b)
+			local zone = Number(raw, P.ZONE)
+			local area = zone and zone > 0 and C_Map.GetAreaInfo(zone)
+			if area and area ~= "" and whyA[1] ~= area then whyA[#whyA + 1] = area end
+		end
+		return whyA[1] and ("In " .. concat(whyA, ", ")) or nil
 	end
 end
 
 local ranges, cut = {}, {}
 function Seek.Why(id, field, most)
 	if not (index and field and field ~= "name") then return nil end
-	local words = Words(id, field)
-	if not words then return nil end
-	words = gsub(words, "%s+", " ")
-	index:Ranges(words, ranges, field)
-	local text, at = Search.Cut(words, ranges, most or P.most, cut)
-	return Search.Mark(text, at, "|cffffffff", "|r")
+	local qkey = not most and last.typed
+	if qkey then
+		local byQ = whyCache.marked[qkey]
+		local byF = byQ and byQ[field]
+		if byF then
+			local hit = byF[id]
+			if hit ~= nil then return hit or nil end
+		end
+	end
+	local byW = whyCache.words[field]
+	local words = byW and byW[id]
+	if words == nil then
+		words = Words(id, field)
+		if words and (find(words, "[\r\n\t]") or find(words, "  ", 1, true)) then
+			words = gsub(words, "%s+", " ")
+		end
+		if whyCache.nw >= whyCache.CAP then
+			for _, t in pairs(whyCache.words) do wipe(t) end
+			whyCache.nw = 0
+		end
+		if not byW then
+			byW = {}
+			whyCache.words[field] = byW
+		end
+		byW[id] = words or false
+		whyCache.nw = whyCache.nw + 1
+	elseif words == false then
+		words = nil
+	end
+	local out
+	if words then
+		index:Ranges(words, ranges, field)
+		local text, at = Search.Cut(words, ranges, most or P.most, cut)
+		out = Search.Mark(text, at, "|cffffffff", "|r")
+	end
+	if qkey then
+		if whyCache.nm >= whyCache.CAP then
+			wipe(whyCache.marked)
+			whyCache.nm = 0
+		end
+		local byQ = whyCache.marked[qkey]
+		if not byQ then
+			byQ = {}
+			whyCache.marked[qkey] = byQ
+		end
+		local byF = byQ[field]
+		if not byF then
+			byF = {}
+			byQ[field] = byF
+		end
+		byF[id] = out or false
+		whyCache.nm = whyCache.nm + 1
+	end
+	return out
 end
 
 function Seek.Story(id)

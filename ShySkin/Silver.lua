@@ -22,15 +22,20 @@ local BORDERED = { "GameMenuFrame", "EditModeManagerFrame", "EditModeSystemSetti
 local POPUPS = 4   -- StaticPopup1 to 4
 
 local kit
+local NONE = {}
 
 -- The XP bars' holders, as the game names them.
 local TRACKS = { "MainStatusTrackingBarContainer", "SecondaryStatusTrackingBarContainer" }
 
--- A frame's textures, every one (a divider's three slices).
-local function TintAll(frame, color)
-	for _, region in ipairs({ frame:GetRegions() }) do
-		if region:IsObjectType("Texture") then kit:Tint(region, color) end
+-- Tint all texture regions on a frame without allocating a temporary list.
+local function TintRegions(color, ...)
+	for i = 1, select("#", ...) do
+		local region = select(i, ...)
+		if region and region:IsObjectType("Texture") then kit:Tint(region, color) end
 	end
+end
+local function TintAll(frame, color)
+	TintRegions(color, frame:GetRegions())
 end
 
 -- The dividers a frame of the game's lays between its parts (pools it fills as it lays itself out).
@@ -48,9 +53,9 @@ end
 local function Bars(color, ground)
 	local part = ns.Get("bars")
 	local buttons = not (part and part:IsOn())
-	for _, name in ipairs(buttons and BARS or {}) do
+	for _, name in ipairs(buttons and BARS or NONE) do
 		local bar = _G[name]
-		for _, button in ipairs(bar and bar.actionButtons or {}) do
+		for _, button in ipairs(bar and bar.actionButtons or NONE) do
 			kit:Tint(button:GetNormalTexture(), color)
 			kit:Tint(rawget(button, "SlotBackground"), ground)
 			kit:Tint(rawget(button, "SlotArt"), ground)
@@ -80,7 +85,7 @@ local function Bars(color, ground)
 		if track then
 			kit:Tint(rawget(track, "BarFrameTexture"), color)
 			Dividers(track, color)
-			for _, bar in pairs(rawget(track, "bars") or {}) do
+			for _, bar in pairs(rawget(track, "bars") or NONE) do
 				local status = rawget(bar, "StatusBar")
 				kit:Tint(status and rawget(status, "Background"), ground)
 			end
@@ -157,21 +162,26 @@ local function Dress()
 	-- (Those parts keep the game's art in this look: they never dress it here.)
 end
 
--- release: only let go (a part of the skin is about to dress what this held). over: no part dresses anything new of
--- what this holds (the colors changed, a bar laid out again): painted over what it wears (kit:Repaint).
+-- release: restore existing silver tints before a module paints over the same frames.
+-- over: repaint in place without releasing first.
+-- Skips allocating kits when neither silver nor any prior silver state is active.
 function ns.Silver(release, over)
+	if release then
+		if kit then kit:Restore() end
+		if dialogs then
+			for _, k in pairs(dialogs) do k:Restore() end
+		end
+		return
+	end
+	if not Metal() and not kit and not dialogs then return end
 	if not kit then kit = Shy.Skin.NewKit() end
 	if over then
 		kit:Repaint(Dress)
 	else
 		kit:Restore()
-		if not release then Dress() end
+		Dress()
 	end
-	if release then
-		for _, k in pairs(Dialogs()) do k:Restore() end
-	else
-		WearDialogs()
-	end
+	WearDialogs()
 end
 
 -- At login, and whenever the theme (its look, its metal) changes (ShySkin.lua dresses it then, after the parts). The

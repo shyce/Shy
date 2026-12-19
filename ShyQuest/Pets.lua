@@ -516,7 +516,7 @@ function Pets.Lead()
 	if mine.led[first] then return false end
 	mine.led[first] = true
 	-- (Its wash is the class's own color, as the game has it.)
-	local color = C_ClassColor.GetClassColor(class)
+	local color = Shy.ClassColor(class)
 	return ns.Chain.Start({ words = quest.name, quests = ids, color = color and { color.r, color.g, color.b } or nil })
 end
 

@@ -116,14 +116,21 @@ end
 function Build(frame)
 	local plate = F.Built(frame)
 	if plate then return plate end
+	local defer = not F.started
 	if L.Of(frame.kind).bars then
-		plate = Plate.Create(frame.button, frame.kind)
+		plate = Plate.Create(frame.button, frame.kind, defer)
 	else
 		plate = Plate.CreateSliver(frame.button)
 	end
 	rawset(frame, "plate", plate)
-	plate:SetUnit(frame.unit)
-	if F.started then F.Draw(frame) end
+	plate:SetUnit(frame.unit, defer)
+	if F.started then
+		F.Draw(frame)
+		-- Pre-warm the portrait's cover and 3D head strips across post-login turns so first OnShow stays fast.
+		if ns.Portrait and ns.Portrait.Warm and plate.portrait then
+			ns.Portrait.Warm(plate, frame.key)
+		end
+	end
 	-- Sample-only extras wait their turn. Edit Mode builds nothing extra then.
 	local s = frame.kind == "party" and F.SAMPLES[frame.index]
 	if s and (s.hots or s.mine) and plate.SampleAhead then
@@ -401,9 +408,10 @@ function F.Start()
 	F.started = true
 	driver = Shy.Driver(runner, "frames: built in turn", Turn)
 	if Shy.Hover and Shy.Hover.OnCursor then
-		Shy.Hover.OnCursor(Shy.Clocked("frames: bar under the mouse", function()
-			if F.hovered then SyncHover() end
-		end))
+		local SyncCursor = Shy.Clocked("frames: bar under the mouse", SyncHover)
+		Shy.Hover.OnCursor(function()
+			if F.hovered then SyncCursor() end
+		end)
 	end
 end
 

@@ -1,5 +1,69 @@
 # Changelog
 
+## 6.1.3 (19 Dec 2026)
+
+### Fixed
+- **Auction House:** Auction house pages performance pass
+- **Pipeline:** Pipeline CPU cut
+- **Sell:** Sell tab performance pass
+
+## 6.1.2 (19 Dec 2026)
+
+### Fixed
+- **Bags:** Bags regression fixed
+- **Performance:** Farms, Maps, Core, Bags, Auction, Skin and Tips pass
+
+## 6.1.1 (19 Dec 2026)
+
+### Fixed
+- **Map Performance:** Maps, pins, guidance and HUD performance improvements
+- **Performance:** More adjustments to Maps, Core, Quest and Skin
+
+## 6.1.0 (19 Dec 2026)
+
+### Added
+- **Ledger:** Item and gold tracking is in as well as the last round of performance improvements
+- **ShyBags:** Pin your auctions, bag wings, or loot record to keep them open after your bags close
+
+### Changed
+- **ShyBags:** Opening a mailbox or auction house snaps your bags back to you and locks the character rail
+- **ShyBags:** The saved bank you open from your bags stays with them. Close the bags and it's waiting when you're back
+- **ShyCore:** A window docks where you hold it beside another, from close by, with no jump
+- **ShyCore:** A window docks where you hold it beside another, from close by, with no jump
+- **ShyCore:** Docking and sizing windows feel steadier
+- **ShyCore:** Docking and sizing windows by hand are checked the way a player drags them
+- **ShyCore:** A docked window keeps against its host as you size it, and window edges are easier to grab
+- **ShyCore:** A window brought slowly beside another docks from as far as a quick one does, and its outline stays as you slow down
+- **ShySkin:** The spellbook and talents sit tidier on a gamepad. You can reach the guide from any talent tree now
+
+### Fixed
+- **Font:** Small font sizes in bags made it heard to read digits
+- **Performance:** Performance pass on worst 6 addons
+- **Performance:** Nameplate performance for edges and cache fixed
+- **Pins:** Pins are now hidden in flights
+- **ShyAuction:** Auction lists could leave a stale first row stuck at the top. Only the current rows show now
+- **ShyBags:** Bag windows can't be sized so small that their words overlap
+- **ShyBags:** What you open from the bags' rail now closes with your bags. It's back when you open them again
+- **ShyBags:** What you open from the bags closes and comes back with them
+- **ShyBags:** The bag windows can't be sized so small that their words run over each other
+- **ShyCore:** A window held beside another now docks wherever along its side you hold it, so either one docks to the other
+- **ShyCore:** Closing a Shy window with Esc could block the game menu after. It stays out of the game's way now
+- **ShyCore:** The changes card could stay half-built if something failed while opening it. It finishes building before saving itself now
+- **ShyCore:** On a gamepad, closing the bags after the mailbox or the auction house threw a ShyCore error. The pad lets go of a window before it closes
+- **ShyCore:** Windows dock to each other whichever one you carry
+- **ShyCore:** A window docks to one that was once docked to it and pulled off
+- **ShyCore:** Dimmed buttons in Shy windows could break gamepad navigation and key bindings. They step aside cleanly now
+- **ShyCore:** Closing windows on a gamepad could block your interact button after. Shy steps back so the game handles B cleanly
+- **ShyCore:** A window docks to one that was once docked to it and pulled off
+- **ShyCrates:** The crates window can't be sized so small that its words run over each other
+- **ShyQuest:** The update notice flagged guides as unchecked for this game build. It matches now
+- **ShySkin:** A unit's menu could throw an error drawing the check beside the chosen row. It doesn't anymore
+- **ShyTweaks:** The loot record can't be sized so small that its words run over each other
+- **ShyTweaks:** The loot record stayed up after your bags closed. Opened from the bags, it goes and comes back with them
+- **Tests:** Failing tests and code related to performance enhancements fixed
+- **Tests:** Tests were failing on old settings
+- **Version:** Version upgrade from new data for routing changes on Horde
+
 ## 6.0.0 (17 Dec 2026)
 
 ### Changed

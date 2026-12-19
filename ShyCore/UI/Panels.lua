@@ -26,15 +26,19 @@ function UI.SetAccent(f, color)
 	if h then h.accent = accent end
 	-- What took the accent as it was made (the brackets, a look's own line and trim) wears the new one, and what
 	-- asks for it through a function of its own asks again (Theme.Rewear).
-	for _, region in ipairs(f.shyHousing or {}) do Theme.Rewear(region, was, accent or Theme.Accent) end
+	if f.shyHousing then
+		for _, region in ipairs(f.shyHousing) do Theme.Rewear(region, was, accent or Theme.Accent) end
+	end
 	-- The line under the header: one color, or the theme's ramp (Ramp); a look's flare over it.
 	local line = f.shyLine
 	if line then
 		line.shyAccent = accent
 		Ramp(line)
-		for _, t in ipairs(line.shyFlare or {}) do
-			t.shyAccent = accent
-			Flare(t, flares[t])
+		if line.shyFlare then
+			for _, t in ipairs(line.shyFlare) do
+				t.shyAccent = accent
+				Flare(t, flares[t])
+			end
 		end
 	end
 	if h then UI.SetLook(f, f.shyLookFixed) end
@@ -150,9 +154,10 @@ function Kin.PanelDress(f)
 	end
 end
 
--- A housing in the theme's look, dressed again as the theme changes: at once when in sight, else as it comes into sight
--- (a shut window as it opens). Dressed whole for another look or its options, else its art given back and fitted.
+-- A housing in the theme's look, dressed again as the theme changes: in turns when in sight, else as it comes into
+-- sight (a shut window as it opens). Dressed whole for another look or its options, else its art given back and fitted.
 local function Redress(f)
+	Shy.Turns.Drop(Redress, f)
 	local dress, h = looked[f], f.shyLook
 	if not (dress and h and h.owed) then return end
 	h.owed = nil
@@ -166,17 +171,27 @@ local function Redress(f)
 	h.painted, h.paintedFont = painted, font
 end
 function P.Due(h)
+	local due = h.owed
 	h.owed = nil
+	if type(due) == "function" then
+		due(h)
+		return
+	end
 	local f = h.owner
 	if f and f.shyLook == h then
 		h.owed = true
 		Redress(f)
 	end
 end
+local lastPanelLook, lastPanelStamp, lastPanelPainted, lastPanelFont
 Shy:On("SHY_THEME", function()
+	local look, stamp, painted, font = Theme.Look(), Theme.LookStamp(), Theme.Painted(), Theme.FontShown()
+	if look == lastPanelLook and stamp == lastPanelStamp and painted == lastPanelPainted and font == lastPanelFont then return end
+	lastPanelLook, lastPanelStamp, lastPanelPainted, lastPanelFont = look, stamp, painted, font
+	local first = Shy.Turns.RANK.first
 	for f in pairs(looked) do
 		if f.shyLook then f.shyLook.owed = true end
-		if not Shy.WhenSeen(f, f, Redress) then Redress(f) end
+		Shy.Turns.Seen(f, Redress, f, first)
 	end
 end)
 
@@ -297,6 +312,8 @@ function UI.Panel(f, opts)
 				Kin.art[f.shyEdge] = { UI.EDGE, nil, nil, UI.EDGE_SLICE }
 				Kin.Lay(f.shyLook, f.shyEdge, 0)
 			end
+			-- (A piece that can't be measured tells its size: { w, tall, per }, UI.LookTell.)
+			f.shyLook.told = opts.told
 			UI.HeadParts(f.shyLook, { strip = f.shyStrip, line = f.shyLine, to = f, rim = top, height = strip or 0 })
 			-- Under the strip, the head's own ground at the fill's sublevel (UI.SetFill paints it): in a look whose strip
 			-- lets the plate show, the head stays as solid as the frame whatever the Background. (Where it meets the fill
@@ -312,8 +329,6 @@ function UI.Panel(f, opts)
 			-- A row of icons on a frame's edge (h.row): a look whose nameplates wear a make of their own wears it here
 			-- too (Native: its small line, as a plate's).
 			f.shyLook.row = opts.row == true
-			-- (A piece that can't be measured tells its size: { w, tall, per }, UI.LookTell.)
-			f.shyLook.told = opts.told
 			f.shyLook.tip = opts.tip == true   -- a hover's (a look may wear its tooltip's make: Native, the game's own)
 			f.shyLook.read = opts.read == true   -- read at a glance over the world: its ground no clearer than UI.GROUND.read
 			if strip then
@@ -366,6 +381,53 @@ local STAGE = { badgeIn = 6, badgeLevel = 10,
 -- The scene's colors, for whoever draws a housing standing in the same world (the theme chooser's preview).
 UI.SCENE = { sky = STAGE.sky, haze = STAGE.haze, ground = STAGE.ground, deep = STAGE.deep, health = STAGE.health }
 
+local cardSlotOpts = { size = STAGE.tile, hover = false }
+local function CardSetSlots(self, key)
+	cardSlotOpts.look, cardSlotOpts.style = self.look, key
+	for _, slot in ipairs(self.tiles) do slot:Set(cardSlotOpts) end
+end
+local function CardSetBar(self, file)
+	for _, fill in ipairs(self.fills) do
+		UI.Mipped(fill, file, "REPEAT", "CLAMP")
+		fill:SetHorizTile(true)
+	end
+end
+local function CardBar(piece, pieceW, fills, y, h, color)
+	local track = piece:CreateTexture(nil, "ARTWORK")
+	track:SetPoint("TOPLEFT", 8, -y)
+	track:SetPoint("TOPRIGHT", -8, -y)
+	track:SetHeight(h)
+	UI.Paint(track, C.track)
+	local fill = piece:CreateTexture(nil, "ARTWORK", nil, 1)
+	fill:SetPoint("TOPLEFT", track, "TOPLEFT", 1, -1)
+	fill:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 1, 1)
+	fill:SetWidth((pieceW - 18) * 0.72)
+	Theme.Tint(fill, color)
+	fills[#fills + 1] = fill
+end
+local function CardPaint(self, on, inUse)
+	self.on = on
+	self.used:SetShown(inUse and true or false)
+	UI.SetFill(self, on and C.row or C.bg)
+	UI.SetBorder(self, (on or self.hover) and C.hot or C.border)
+	UI.Ink(self.name, on and C.head or C.text)
+	self.glow:SetShown(on and true or false)
+end
+local function CardClick(self)
+	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+	if self.shyOnClick then self.shyOnClick(self.look) end
+end
+local function CardEnter(self)
+	self.hover = true
+	UI.SetBorder(self, C.hot)
+	if self.shyOnEnter then self.shyOnEnter(self.look) end
+end
+local function CardLeave(self)
+	self.hover = false
+	UI.SetBorder(self, self.on and C.hot or C.border)
+	if self.shyOnLeave then self.shyOnLeave(self.look) end
+end
+
 function UI.LookCard(parent, width, look, opts)
 	opts = opts or {}
 	local sceneH = opts.scene or 96
@@ -374,6 +436,7 @@ function UI.LookCard(parent, width, look, opts)
 	card:SetSize(width, sceneH + (opts.short and 44 or 64))
 	UI.Skin(card)
 	card.look = look
+	card.shyOnClick, card.shyOnEnter, card.shyOnLeave = opts.onClick, opts.onEnter, opts.onLeave
 	card.glow = card:CreateTexture(nil, "BORDER", nil, -1)
 	card.glow:SetTexture(Shy.MEDIA .. "Glow")
 	card.glow:SetTextureSliceMargins(24, 24, 24, 24)
@@ -390,13 +453,13 @@ function UI.LookCard(parent, width, look, opts)
 	scene:SetClipsChildren(true)
 	local sky = scene:CreateTexture(nil, "BACKGROUND")
 	sky:SetColorTexture(1, 1, 1, 1)
-	sky:SetGradient("VERTICAL", CreateColor(STAGE.haze[1], STAGE.haze[2], STAGE.haze[3], 1), CreateColor(STAGE.sky[1], STAGE.sky[2], STAGE.sky[3], 1))
+	Shy.Gradient(sky, "VERTICAL", STAGE.haze[1], STAGE.haze[2], STAGE.haze[3], 1, STAGE.sky[1], STAGE.sky[2], STAGE.sky[3], 1)
 	sky:SetPoint("TOPLEFT")
 	sky:SetPoint("TOPRIGHT")
 	sky:SetHeight(sceneH * 0.56)
 	local ground = scene:CreateTexture(nil, "BACKGROUND")
 	ground:SetColorTexture(1, 1, 1, 1)
-	ground:SetGradient("VERTICAL", CreateColor(STAGE.deep[1], STAGE.deep[2], STAGE.deep[3], 1), CreateColor(STAGE.ground[1], STAGE.ground[2], STAGE.ground[3], 1))
+	Shy.Gradient(ground, "VERTICAL", STAGE.deep[1], STAGE.deep[2], STAGE.deep[3], 1, STAGE.ground[1], STAGE.ground[2], STAGE.ground[3], 1)
 	ground:SetPoint("TOPLEFT", sky, "BOTTOMLEFT")
 	ground:SetPoint("BOTTOMRIGHT")
 	card.scene = scene
@@ -422,39 +485,20 @@ function UI.LookCard(parent, width, look, opts)
 	tiles:SetPoint("TOP", piece, "TOP", 0, STAGE.tile / 2)
 	-- Real slots, in the card's look: they wear the finish the look gives (card:SetSlots(key) another: the one picked).
 	card.tiles = {}
+	cardSlotOpts.look, cardSlotOpts.style = look, nil
 	for i = 1, STAGE.tiles do
 		local tile = CreateFrame("Frame", nil, tiles)
 		tile:SetSize(STAGE.tile, STAGE.tile)
 		tile:SetPoint("LEFT", (i - 1) * (STAGE.tile + 2), 0)
-		card.tiles[i] = Shy.Slot.New(tile, { look = look, size = STAGE.tile, hover = false })
+		card.tiles[i] = Shy.Slot.New(tile, cardSlotOpts)
 	end
-	function card:SetSlots(key)
-		for _, slot in ipairs(self.tiles) do slot:Set({ look = self.look, style = key, size = STAGE.tile, hover = false }) end
-	end
+	card.SetSlots = CardSetSlots
 	-- Two bars in the housing, in its block: health, then power in your color, filled as the look's bars are
 	-- (card:SetBar(file) fills them with another design: the one picked).
 	card.fills = {}
-	local function Bar(y, h, color)
-		local track = piece:CreateTexture(nil, "ARTWORK")
-		track:SetPoint("TOPLEFT", 8, -y)
-		track:SetPoint("TOPRIGHT", -8, -y)
-		track:SetHeight(h)
-		UI.Paint(track, C.track)
-		local fill = piece:CreateTexture(nil, "ARTWORK", nil, 1)
-		fill:SetPoint("TOPLEFT", track, "TOPLEFT", 1, -1)
-		fill:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 1, 1)
-		fill:SetWidth((pieceW - 18) * 0.72)
-		Theme.Tint(fill, color)
-		card.fills[#card.fills + 1] = fill
-	end
-	Bar(STAGE.tile / 2 + 5, 9, STAGE.health)
-	Bar(STAGE.tile / 2 + 16, 6, opts.accent or Theme.Accent)
-	function card:SetBar(file)
-		for _, fill in ipairs(self.fills) do
-			UI.Mipped(fill, file, "REPEAT", "CLAMP")
-			fill:SetHorizTile(true)
-		end
-	end
+	CardBar(piece, pieceW, card.fills, STAGE.tile / 2 + 5, 9, STAGE.health)
+	CardBar(piece, pieceW, card.fills, STAGE.tile / 2 + 16, 6, opts.accent or Theme.Accent)
+	card.SetBar = CardSetBar
 	card:SetBar(Shy.Skin and Shy.Skin.HatchFor(look) or Shy.MEDIA .. "Bar")
 
 	card.name = UI.Text(card, UI.LOOK_NAMES[look], UI.TYPE.card, true)
@@ -470,27 +514,9 @@ function UI.LookCard(parent, width, look, opts)
 	card.words:SetWordWrap(not opts.short)
 	card.words:SetJustifyH("LEFT")
 
-	function card:Paint(on, inUse)
-		self.on = on
-		self.used:SetShown(inUse and true or false)
-		UI.SetFill(self, on and C.row or C.bg)
-		UI.SetBorder(self, (on or self.hover) and C.hot or C.border)
-		UI.Ink(self.name, on and C.head or C.text)
-		self.glow:SetShown(on and true or false)
-	end
-	card:SetScript("OnClick", function(self)
-		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-		if opts.onClick then opts.onClick(self.look) end
-	end)
-	card:SetScript("OnEnter", function(self)
-		self.hover = true
-		UI.SetBorder(self, C.hot)
-		if opts.onEnter then opts.onEnter(self.look) end
-	end)
-	card:SetScript("OnLeave", function(self)
-		self.hover = false
-		UI.SetBorder(self, self.on and C.hot or C.border)
-		if opts.onLeave then opts.onLeave(self.look) end
-	end)
+	card.Paint = CardPaint
+	card:SetScript("OnClick", CardClick)
+	card:SetScript("OnEnter", CardEnter)
+	card:SetScript("OnLeave", CardLeave)
 	return card
 end

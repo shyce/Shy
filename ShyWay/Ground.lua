@@ -435,6 +435,50 @@ end
 -- + the tier it leads to, the way (0 to 7 round by north, 8 to another tier of the node), and the ticks. The
 -- records are kept in the text they came in, in order of node: a node's are read where they lie. (What is
 -- kept of a tile is its text and one number a node that has any, not a table a node.)
+-- Lazy unpack of data.joins[index] only when Tier.Outs or open.text needs forward links;
+-- Step and Tier.Ins read only data.ins[index] (offs/ins/insAt).
+function Tier.JoinsOut(data, open)
+	local index = open._index
+	if not index then return end
+	open._data, open._index = nil, nil
+	setmetatable(open, nil)
+	local text = data.joins and data.joins[index]
+	if text and not data.plain then text = Unpacked(text) end
+	if not text then
+		open.text = ""
+		return
+	end
+	local last, sorted = -1, true
+	for at = 1, #text - 3, 4 do
+		local here = byte(text, at)
+		if here < last then
+			sorted = false
+			break
+		end
+		if here ~= last then open[here] = at end
+		last = here
+	end
+	if not sorted then
+		local records = {}
+		for at = 1, #text - 3, 4 do records[#records + 1] = text:sub(at, at + 3) end
+		table.sort(records, function(a, b) return byte(a) < byte(b) end)
+		text = table.concat(records)
+		for k = 0, 255 do open[k] = nil end
+		last = -1
+		for at = 1, #text - 3, 4 do
+			local here = byte(text, at)
+			if here ~= last then open[here] = at end
+			last = here
+		end
+	end
+	open.text = text
+end
+Tier.joinsMeta = { __index = function(self, key)
+	if key == "text" and self._data then
+		Tier.JoinsOut(self._data, self)
+		return rawget(self, "text")
+	end
+end }
 function Tier.Joins(data, tileRow, tileCol)
 	local joins = data.joins
 	if not joins or tileRow < 0 or tileCol < 0 or tileRow >= data.rows or tileCol >= data.cols then return false end
@@ -447,45 +491,47 @@ function Tier.Joins(data, tileRow, tileCol)
 	local open = opened[index]
 	if open == nil then
 		open = false
-		local text = joins[index]
-		if text and not data.plain then text = Unpacked(text) end
-		if text then
-			open = { text = text }
-			local last = -1
-			local sorted = true
-			for at = 1, #text - 3, 4 do
-				local here = byte(text, at)
-				if here < last then
-					sorted = false
-					break
-				end
-				if here ~= last then open[here] = at end
-				last = here
+		local size = (Tier.WINDOW * Tier.WINDOW * (data.tiered or 4) + 1) * 2
+		local turned = data.ins and data.ins[index]
+		if turned then
+			if not data.plain then turned = Unpacked(turned) end
+			if turned and #turned >= size and (#turned - size) % 2 == 0 then
+				open = setmetatable({ offs = turned, ins = turned, insAt = size, _data = data, _index = index }, Tier.joinsMeta)
+				stats.reads = stats.reads + 1
 			end
-			if not sorted then
-				-- (Not in order of node, as they are written: put in it.)
-				local records = {}
-				for at = 1, #text - 3, 4 do records[#records + 1] = text:sub(at, at + 3) end
-				table.sort(records, function(a, b) return byte(a) < byte(b) end)
-				text = table.concat(records)
+		end
+		if not open then
+			local text = joins[index]
+			if text and not data.plain then text = Unpacked(text) end
+			if text then
 				open = { text = text }
-				last = -1
+				local last = -1
+				local sorted = true
 				for at = 1, #text - 3, 4 do
 					local here = byte(text, at)
+					if here < last then
+						sorted = false
+						break
+					end
 					if here ~= last then open[here] = at end
 					last = here
 				end
-			end
-			-- (Turned round as it shipped, data.ins: in order of node, as written, it is these same two texts, one
-			-- after the other. Kept whole: ins begins past the offs, insAt bytes in.)
-			local turned = sorted and data.ins and data.ins[index]
-			if turned and not data.plain then turned = Unpacked(turned) end
-			local size = (Tier.WINDOW * Tier.WINDOW * (data.tiered or 4) + 1) * 2
-			if turned and #turned == size + (#text / 4) * 2 then
-				open.offs, open.ins, open.insAt = turned, turned, size
-			else
+				if not sorted then
+					local records = {}
+					for at = 1, #text - 3, 4 do records[#records + 1] = text:sub(at, at + 3) end
+					table.sort(records, function(a, b) return byte(a) < byte(b) end)
+					text = table.concat(records)
+					open = { text = text }
+					last = -1
+					for at = 1, #text - 3, 4 do
+						local here = byte(text, at)
+						if here ~= last then open[here] = at end
+						last = here
+					end
+				end
 				open.offs, open.ins = Tier.InsOf(data, text)
 				open.insAt = 0
+				stats.reads = stats.reads + 1
 			end
 		end
 		opened[index] = open
@@ -549,10 +595,17 @@ do
 			cursor[slot] = place + 1
 			parts[place * 2 + 1], parts[place * 2 + 2] = (tiers - tiers % many) / many * 16 + way, ticks
 		end
-		-- (string.char takes so many at a time.)
-		local pieces, n = {}, run * 2
-		for from = 1, n, 4000 do pieces[#pieces + 1] = char(unpack(parts, from, from + 3999 < n and from + 3999 or n)) end
-		return offs, concat(pieces)
+		-- Build in 4000-byte chunks for string.char using a reusable scratch array.
+		local pieces, pn, n = Tier.joinPieces, 0, run * 2
+		if not pieces then
+			pieces = {}
+			Tier.joinPieces = pieces
+		end
+		for from = 1, n, 4000 do
+			pn = pn + 1
+			pieces[pn] = char(unpack(parts, from, from + 3999 < n and from + 3999 or n))
+		end
+		return offs, concat(pieces, "", 1, pn)
 	end
 end
 
@@ -561,6 +614,7 @@ function Tier.Outs(data, key, list)
 	local _, row, col, tier = Tier.Node(key)
 	local tileRow, tileCol = floor(row / NODES), floor(col / NODES)
 	local joins = Tier.Joins(data, tileRow, tileCol)
+	if joins and joins._index then Tier.JoinsOut(data, joins) end
 	local n = 0
 	local at = joins and joins[(row - tileRow * NODES) * NODES + col - tileCol * NODES]
 	if at then
@@ -622,7 +676,14 @@ function Tier.Ins(data, key, list, search, tolls, tollList)
 					if tollTile then
 						-- (The link leaves from a node of this tile: its byte of tolls, as Tier.TollOf reads it.)
 						local bits = byte(tollTile, (fromRow - tileRow * NODES) * NODES + fromCol - tileCol * NODES + 1)
-						tollList[n] = (free[fromNode] or (fromTier == 0 and bits % 2 == 1) or (fromTier > 0 and (floor(bits / 2) % 2 == 1
+						local isFree
+						if free.r then
+							local dr, dc = fromRow - free.r, fromCol - free.c
+							isFree = dr * dr + dc * dc <= free.r2
+						else
+							isFree = free[fromNode]
+						end
+						tollList[n] = (isFree or (fromTier == 0 and bits % 2 == 1) or (fromTier > 0 and (floor(bits / 2) % 2 == 1
 							or floor(bits / 2 ^ (1 + fromTier)) % 2 == 1))) and 1 or Tier.ROAD_OFF
 					end
 				end
@@ -1002,10 +1063,10 @@ local function DropsTo(data, key, index)
 			local text = falls[index]
 			if text and not data.plain then text = Unpacked(text) end
 			if text then
-				-- (Two passes: how many land at each, then each into its landing's run, as they come.)
+				-- Two passes: count drops per landing, allocate the flat list once, then fill each run.
 				local many, span = data.tiered or 4, Tier.SPAN
 				open = {}
-				local list, n = {}, 0
+				local list, n = nil, 0
 				for pass = 1, 2 do
 					for at = 1, #text - width + 1, width do
 						local here, tiers, dr, dc, deep, ticks
@@ -1028,16 +1089,17 @@ local function DropsTo(data, key, index)
 						end
 					end
 					if pass == 1 then
-						-- (Each landing's run: where it begins * DROP_RUN + where its next entry goes.)
 						for landing, entries in pairs(open) do
 							open[landing] = (n + 1) * DROP_RUN + n + 1
 							n = n + entries
 						end
+						list = table.create(n)
 					end
 				end
-				-- (Now where each run begins * DROP_RUN + where its last entry begins.)
+				-- Now where each run begins * DROP_RUN + where its last entry begins.
 				for landing, where in pairs(open) do open[landing] = where - 4 end
 				open.list = list
+				stats.reads = stats.reads + 1
 			end
 			data.dropsOpen[index] = open
 			stats.drops = (stats.drops or 0) + 1
@@ -1053,14 +1115,15 @@ end
 -- drop it looked at would be gone down, or not, as it was. It noted the deepest gone down and the shallowest
 -- not, of each kind (search.uPass, uSkip; gPass, gSkip for those steered), where a fall could be slowed at
 -- all when it began (search.noted); else it is begun again.
+function Tier.DeepHolds(pass, skip, dropping, limit)
+	if pass and not (dropping and pass <= limit) then return false end
+	return not (skip and dropping and skip <= limit)
+end
 function Tier.Deep(search, deep, glide)
 	if not search.noted then return false end
 	local dropping = deep > 0 or glide > 0
-	local function Holds(pass, skip, limit)
-		if pass and not (dropping and pass <= limit) then return false end
-		return not (skip and dropping and skip <= limit)
-	end
-	return Holds(search.uPass, search.uSkip, deep) and Holds(search.gPass, search.gSkip, glide)
+	return Tier.DeepHolds(search.uPass, search.uSkip, dropping, deep)
+		and Tier.DeepHolds(search.gPass, search.gSkip, dropping, glide)
 end
 
 -- The search --------------------------------------------------------------------------------------
@@ -1116,6 +1179,8 @@ Tier.KITS = 16
 Tier.EMPTY = {}
 for slot = 1, NODES do Tier.EMPTY[slot] = false end
 Tier.ROWS = { __index = function() return Tier.EMPTY end }
+-- Shared read-only sentinels assigned to dropped searches after their tables return to the pool.
+Tier.DEAD_CHUNKS, Tier.DEAD_HEAP, Tier.DEAD_EMPTY = setmetatable({}, Tier.ROWS), { n = 0 }, {}
 -- (Where each way's neighbour's record is in a tile's text, from the node's own.)
 Tier.AT = {}
 for way = 1, 8 do Tier.AT[way] = (ROW[way] * NODES + COL[way]) * RECORD end
@@ -1220,7 +1285,7 @@ function Tier.Cool(ms)
 			end
 			kits[at] = kit
 			if #kits > Tier.KITS then table.remove(kits, 1) end
-			search.chunks, search.heap, search.via, search.steered = setmetatable({}, Tier.ROWS), { n = 0 }, {}, {}
+			search.chunks, search.heap, search.via, search.steered = Tier.DEAD_CHUNKS, Tier.DEAD_HEAP, Tier.DEAD_EMPTY, Tier.DEAD_EMPTY
 			cooling[index] = cooling[#cooling]
 			cooling[#cooling] = nil
 		else
@@ -1300,6 +1365,7 @@ local function Step(search, nodes, till)
 	local reach = search.reach or MOST
 	local tierSpan, join, joined, window, many = Tier.SPAN, Tier.JOIN, data.joins ~= nil, Tier.WINDOW, data.tiered or 4
 	local roads, free, roadOff = search.roads, search.free, Tier.ROAD_OFF
+	local fr, fc, fr2 = free and free.r, free and free.c, free and free.r2
 	-- (Kept to the roads: what a step onto a tier 0 costs, a byte a node by tile, Tier.TollTile.)
 	local tolls = roads and Tier.Tolls(search)
 	local deep, glide = search.fall, search.glide
@@ -1314,6 +1380,7 @@ local function Step(search, nodes, till)
 	-- (Walled off: no step from ground as dangerous as search.wall, a byte of its tile, Tier.DangerTile. search.limit:
 	-- the ticks past which a way is too long to be taken, Tier.Guarded. The rank of what is left only grows.)
 	local wall, calm, DangerTile = search.wall, search.calm, Tier.DangerTile
+	local cr, cc, cr2 = calm and calm.r, calm and calm.c, calm and calm.r2
 	local walls = wall and Tier.Dangers(search)
 	local limit = search.limit and (search.limit + 1) * SPAN
 	local hn = heap.n
@@ -1324,8 +1391,7 @@ local function Step(search, nodes, till)
 		local have = CostAt(search, target)
 		if have and have % 2 == 1 then sureAt = (have - have % KEPT) / KEPT * SPAN end
 	end
-	-- (Given `till`, the stopwatch's time it may go on to: it is looked at after anything of the ground is read on
-	-- the way, a tile unpacked, and the slice ends past it. Unpacking is the long part of a step.)
+	-- Check the frame deadline after any tile unpack/parse.
 	local read = till and stats.reads
 	while looked < nodes do
 		if read and stats.reads ~= read then
@@ -1389,7 +1455,8 @@ local function Step(search, nodes, till)
 					-- (Its tile's byte of tolls: bit 1 its tier 0, bit 2 safe, bit 2 ^ (1 + k) its tier k a level up.)
 					tollTile0 = tolls[index0] or TollTile(search, index0)
 					local tier, bits = (node - base) / tierSpan, byte(tollTile0, at0 / RECORD + 1)
-					toll = (free[base] or (tier == 0 and bits % 2 == 1) or (tier > 0 and (floor(bits / 2) % 2 == 1 or floor(bits / 2 ^ (1 + tier)) % 2 == 1)))
+					local baseFree = fr and ((row - fr) * (row - fr) + (col - fc) * (col - fc) <= fr2) or (not fr and free[base])
+					toll = (baseFree or (tier == 0 and bits % 2 == 1) or (tier > 0 and (floor(bits / 2) % 2 == 1 or floor(bits / 2 ^ (1 + tier)) % 2 == 1)))
 						and 1 or roadOff
 				else
 					toll = Tier.Toll(search, node)
@@ -1436,15 +1503,18 @@ local function Step(search, nodes, till)
 								end
 								-- (Tier.Toll of the tier there: its tile's byte.)
 								if roads and link > 0 then
-									local there = (free[next] or byte(index == index0 and tollTile0 or tolls[index] or TollTile(search, index), at / RECORD + 1) % 2 == 1)
+									local isFree = fr and ((nr - fr) * (nr - fr) + (nc - fc) * (nc - fc) <= fr2) or (not fr and free[next])
+									local there = (isFree or byte(index == index0 and tollTile0 or tolls[index] or TollTile(search, index), at / RECORD + 1) % 2 == 1)
 										and 1 or roadOff
 									link = link * (toll + there) / 2 + 0.5
 									link = link - link % 1
 									if link < 1 then link = 1 end
 								end
-								if wall and link > 0 and not calm[next]
-									and byte(index == index0 and wall0 or walls[index] or DangerTile(search, index), at / RECORD + 1) >= wall then
-									link = 0
+								if wall and link > 0 then
+									local isCalm = cr and ((nr - cr) * (nr - cr) + (nc - cc) * (nc - cc) <= cr2) or (not cr and calm[next])
+									if not isCalm and byte(index == index0 and wall0 or walls[index] or DangerTile(search, index), at / RECORD + 1) >= wall then
+										link = 0
+									end
 								end
 								local reached = sofar + link
 								if link > 0 and (not had or (reached + 1) * KEPT <= had) then
@@ -1524,7 +1594,8 @@ local function Step(search, nodes, till)
 								there = intoToll[index + 1]
 							else
 								local bits = byte(tollTile0, (fromRow - row + inRow) * NODES + fromCol - col + inCol + 1)
-								there = (free[next % tierSpan] or (tier == 0 and bits % 2 == 1) or (tier > 0 and (floor(bits / 2) % 2 == 1
+								local fromFree = fr and ((fromRow - fr) * (fromRow - fr) + (fromCol - fc) * (fromCol - fc) <= fr2) or (not fr and free[next % tierSpan])
+								there = (fromFree or (tier == 0 and bits % 2 == 1) or (tier > 0 and (floor(bits / 2) % 2 == 1
 									or floor(bits / 2 ^ (1 + tier)) % 2 == 1))) and 1 or roadOff
 							end
 							link = link * (toll + there) / 2 + 0.5
@@ -1624,7 +1695,14 @@ local function Step(search, nodes, till)
 			if search.spent + looked >= reach then
 				search.far = true
 				-- (With the reach it was too far for: a walk led along from there has more.)
-				if target then search.farFrom[target] = reach end
+				if target then
+					local farFrom = search.farFrom
+					if not farFrom then
+						farFrom = {}
+						search.farFrom = farFrom
+					end
+					farFrom[target] = reach
+				end
 				-- (Led along, and its whole reach wasn't enough from here: nor is it from near here. Tier.Spent.)
 				if reach >= LONG then Tier.Spend(search, toRow, toCol) end
 				break
@@ -1683,30 +1761,37 @@ local function Steer(search, key)
 	-- asking) is worked out however long, and anything else asked of the same search stays within MOST nodes a
 	-- place and WORN in all, as of any other. A place too far for the short reach isn't for the long one.
 	local led = search.leading
-	local short = search.farFrom[key]
+	local short = search.farFrom and search.farFrom[key]
 	search.reach = led and LONG or MOST
 	search.far = (short ~= nil and (not led or short >= LONG)) or search.looked >= (led and LONG or WORN) or (led and Tier.Spent(search, key)) or false
 	if search.far or search.ranked == key then return end
 	search.ranked = key
 	local _, row, col = Tier.Node(key)
 	search.toRow, search.toCol = row, col
-	local heap, tierSpan = search.heap, Tier.SPAN
+	local heap, chunks, tierSpan = search.heap, search.chunks, Tier.SPAN
 	local n = 0
-	-- (A node already ranked is marked where it is kept, its number turned negative and odd, and put back after:
-	-- no table of those seen.)
+	-- Mark already-ranked open nodes in place with (-1 - have) to deduplicate the heap without a scratch table.
 	for index = 1, heap.n do
 		local node = heap[index] % SPAN
-		local have = CostAt(search, node)
+		local slot = node % NODES + 1
+		local chunk = chunks[node - slot]
+		local have = chunk[slot]
 		if have % 2 == 0 then
-			SetCost(search, node, -1 - have)
+			chunk[slot] = -1 - have
 			n = n + 1
 			local base = node % tierSpan
-			heap[n] = (floor(have / KEPT) + Guess(floor(base / STRIDE), base % STRIDE, row, col)) * SPAN + node
+			local bc = base % STRIDE
+			local dr, dc = (base - bc) / STRIDE - row, bc - col
+			local far = sqrt(dr * dr + dc * dc) - SLACK
+			local g = far > 0 and far * PACE or 0
+			heap[n] = ((have - have % KEPT) / KEPT + g - g % 1) * SPAN + node
 		end
 	end
 	for index = 1, n do
 		local node = heap[index] % SPAN
-		SetCost(search, node, -1 - CostAt(search, node))
+		local slot = node % NODES + 1
+		local chunk = chunks[node - slot]
+		chunk[slot] = -1 - chunk[slot]
 	end
 	Tier.Heapify(heap, n)
 end
@@ -1757,30 +1842,44 @@ local function Drop(search)
 	search.dropped = true
 	count = count - 1
 	Tier.Unlend(search)
-	-- (Whoever waited on it is asked again: Tier.Wait.)
+	-- Wake waiters only if not mid-settle, or if a waiter was waiting directly on this dropped search.
 	if next(Tier.waiting) ~= nil then
-		Tier.settled = true
-		driver:Show()
+		local wake = not Tier.settling
+		if not wake then
+			for _, entry in pairs(Tier.waiting) do
+				if entry.on == search then
+					wake = true
+					break
+				end
+			end
+		end
+		if wake then
+			Tier.settled = true
+			driver:Show()
+		end
 	end
 end
 
 -- Makes room for one more search; false when everything kept was asked for a moment ago. lead: for the
 -- way someone is being led along now, which is never refused: the least lately asked makes room.
 local function Room(lead)
-	local held = 0
+	local held, now = 0, GetTime()
 	for _, search in pairs(searches) do held = held + search.looked end
 	while count >= SEARCHES or held >= HELD do
-		-- (A walled search goes first, Tier.Walled: it is only a way round, and is begun again cheaply.)
-		local oldest, walled
+		-- Evict walled searches first, then idle finished searches, and active/wanted searches only as a last resort.
+		local oldest, walled, active
 		for _, search in pairs(searches) do
 			if search.wall then
 				if not walled or Tier.Sooner(walled, search, true) then walled = search end
+			elseif pending[search] or Tier.Wanted(search, now) then
+				if not active or Tier.Sooner(active, search, true) then active = search end
 			elseif not oldest or Tier.Sooner(oldest, search, true) then
 				oldest = search
 			end
 		end
-		if walled and (lead or GetTime() - walled.asked >= IDLE or not oldest) then oldest = walled end
-		if not oldest or (not lead and GetTime() - oldest.asked < IDLE) then
+		if walled and (lead or now - walled.asked >= IDLE or not oldest) then oldest = walled end
+		if not oldest and lead then oldest = active end
+		if not oldest or (not lead and now - oldest.asked < IDLE) then
 			stats.refused = stats.refused + 1
 			return false
 		end
@@ -1806,7 +1905,7 @@ Tier.Room = { WAIT = 1, KEPT = 64, by = {}, n = 0 }
 local function Begin(data, key, goals, lead, level, world, on, up, free)
 	if nowhere[key] then return nil end
 	-- (An ask that only looks up what is held begins nothing: no answer yet, T.AskWay. For its frame only.)
-	if Tier.looking == GetTime() then
+	if Tier.lookOnly == GetTime() then
 		Tier.refused = true
 		return nil
 	end
@@ -1831,7 +1930,7 @@ local function Begin(data, key, goals, lead, level, world, on, up, free)
 		if wait.n == 0 then wait.first = nil end
 	end
 	local chunks, heap, via, steered = Tier.Lend()
-	local search = { data = data, key = key, chunks = chunks, heap = heap, goalAt = {}, sure = { n = 0 }, looked = 0, spent = 0, farFrom = {}, asked = GetTime(),
+	local search = { data = data, key = key, chunks = chunks, heap = heap, goalAt = {}, sure = { n = 0 }, looked = 0, spent = 0, asked = GetTime(),
 		toRow = -1, toCol = -1, lifts = data.liftsAt, via = via, fall = fallDeep, glide = glideDeep, steered = steered, water = waterOn, level = level,
 		noted = Tier.mayFall == true }
 	-- (Kept to the roads: Tier.Toll.)
@@ -1847,7 +1946,7 @@ local function Begin(data, key, goals, lead, level, world, on, up, free)
 	-- (The goals' surroundings, read only: one table for the roads and the danger both.)
 	if roads and (lives or kept ~= "high") then
 		free = free or Tier.Free(data, goals)
-		search.roads, search.free, search.real, search.realFor = roads, free, {}, {}
+		search.roads, search.free = roads, free
 		-- (search.me: the level from which what lives there is a danger: ROAD_NEAR under the character's, or as it
 		-- comes ROAD_ABOVE over it. Never under 1: a 0 is nothing living there.)
 		if lives then search.lives, search.me = lives, Tier.Danger(kept) end
@@ -1947,6 +2046,7 @@ function Tier.Planter()
 	local job = {}
 	for name, value in pairs(Pocket.joinJob) do job[name] = value end
 	job.near, job.heap, job.wanted = {}, { n = 0 }, {}
+	job.goalKeys, job.goalSeen, job.goalMine, job.goalHeights = {}, {}, {}, {}
 	local planter = { job = job }
 	planter.thread = coroutine.create(function(task)
 		while true do
@@ -1973,11 +2073,17 @@ function Tier.Run(task, now, till)
 		task.planter = planter
 	end
 	-- (Its own thread asking for it again: it goes on where it is.)
-	if coroutine.status(planter.thread) ~= "suspended" then return false end
+	if coroutine.status(planter.thread) ~= "suspended" then
+		Tier.waitTask = task
+		return false
+	end
 	local clock = GetTime()
 	if clock ~= frame then frame, spent = clock, 0 end
 	-- (Paused before, and asked again with no time to give it: it goes on in the frames' share.)
-	if not now and not till and task.least == 0 and spent >= NOW and Tier.turns[task] then return false end
+	if not now and not till and task.least == 0 and spent >= NOW and Tier.turns[task] then
+		Tier.waitTask = task
+		return false
+	end
 	local began = debugprofilestop()
 	local hadTill, hadJob = Tier.plantTill, Tier.plantJob
 	Tier.plantTill = not now and (till or began + max(NOW - spent, task.least or Tier.PLANT_LEAST)) or nil
@@ -1993,6 +2099,7 @@ function Tier.Run(task, now, till)
 			task._seq = Tier.turnSeq
 			Tier.turns[task] = true
 		end
+		Tier.waitTask = task
 		driver:Show()
 		return false
 	end
@@ -2151,14 +2258,14 @@ local function Answer(search, north, west, wait, key)
 	-- known.)
 	local unsure = not key and search.world and Tier.Unsure(data, search.world, north, west)
 	if unsure then
-		local best, working
+		local bestS, bestG, bestM, bestN, bestO, working
 		for index = 1, #unsure do
-			local answer = { Answer(search, north, west, wait, unsure[index]) }
-			if answer[1] and (not best or answer[1] < best[1]) then best = answer end
-			if not answer[1] and answer[2] == "working" then working = true end
+			local s, g, m, n, o = Answer(search, north, west, wait, unsure[index])
+			if s and (not bestS or s < bestS) then bestS, bestG, bestM, bestN, bestO = s, g, m, n, o end
+			if not s and g == "working" then working = true end
 		end
 		if working then return nil, "working" end
-		if best then return unpack(best, 1, 5) end
+		if bestS then return bestS, bestG, bestM, bestN, bestO end
 	end
 	search.asked = GetTime()
 	-- (Asked by someone who waits to be told: its work, and its floors', has the whole share. Tier.Wanted.)
@@ -2199,9 +2306,13 @@ local function Answer(search, north, west, wait, key)
 			-- What a frame can spare, shared by all that is asked in it.
 			local now = GetTime()
 			if now ~= frame then frame, spent = now, 0 end
+			local till = Tier.workTill
 			while spent < NOW and Wanted(search) do
 				local began = debugprofilestop()
-				Step(search, 32, began + NOW - spent)
+				if till and began >= till then break end
+				local left = NOW - spent
+				if till and till - began < left then left = till - began end
+				Step(search, 32, began + left)
 				local took = debugprofilestop() - began
 				spent = spent + took
 				stats.ms = stats.ms + took
@@ -2415,8 +2526,12 @@ function T.Work(ms, spare, most)
 	local now, n, queue, Sooner = GetTime(), 0, Tier.queue, Tier.Sooner
 	-- (Set only while an ask is made: one that failed may have left it.)
 	Tier.wanting = nil
-	-- (A tile's bends that a way waits on: one read first, Tier.ReadBends.)
-	if next(Tier.bendsWanted) ~= nil then Tier.ReadBends(0) end
+	-- Read at most one queued bend tile per frame so bends never stack with asks and searches into a hitch.
+	local readBends = false
+	if next(Tier.bendsWanted) ~= nil then
+		Tier.ReadBends(0)
+		readBends = true
+	end
 	-- (Whether a search still going has someone waiting to be told of it: the asks leave it a part of the frame. One
 	-- whose goals are still going in, a turn of Tier.Run's below, isn't asked toward anywhere yet, and counts. So does
 	-- a journey still planning, Tier.GoOn.)
@@ -2428,8 +2543,8 @@ function T.Work(ms, spare, most)
 		end
 	end
 	Tier.waited = waited
-	-- The ways asked for since: each begun, as far as it is known at once (the way led along first).
-	if Tier.asks.queued > 0 then Tier.AsksWork(waited and ms * Tier.ASKS or ms, spare, began) end
+	-- Advance queued way asks whose underlying dependency is ready or unstarted.
+	if Tier.asks.queued > 0 then Tier.AsksWork(waited and ms * Tier.ASKS or ms, spare, began, readBends) end
 	-- (What searches let go hold, given back in the frame's spare share.)
 	if Tier.pool.cooling[1] then Tier.Cool(max(0, began + spare - debugprofilestop())) end
 	-- What goes on in turns (a search's goals going in, Tier.Run): on with it. (Listed first: a task's turn may
@@ -2446,13 +2561,12 @@ function T.Work(ms, spare, most)
 	end
 	-- (Emptied first: a step that failed last time left its searches here.)
 	wipe(queue)
-	-- (Someone waits to be told: nothing they may wait on is let rest.)
-	local resting = next(Tier.waiting) == nil
+	-- Expire stale unwaited searches per search so one waiter does not keep unrelated stale searches running.
 	for search in pairs(pending) do
 		if not Wanted(search) then
 			pending[search] = nil
 			if search.waited then Tier.Told(search) end
-		elseif resting and now - search.asked > T.STALE then
+		elseif now - search.asked > T.STALE and not Tier.Wanted(search, now) then
 			pending[search] = nil
 		else
 			n = n + 1
@@ -2550,30 +2664,40 @@ function T.Work(ms, spare, most)
 	local laps = Tier.laps
 	local mark = debugprofilestop()
 	laps.searches:Lap(mark - began)
-	-- The searches up close still going, for the goal each was asked for last, the way led along now's first.
-	-- (No SHY_TERRAIN when one is done: it changes no seconds, only the line drawn, and whoever draws it asks
-	-- again at the next frame. Each SHY_TERRAIN has every listener work its route out anew.)
-	local closing = next(closePending) ~= nil
-	if closing then
-		local focusJob = focus and focus.job
-		if focusJob and closePending[focusJob] then Tier.CloseWork(focusJob, ms - (debugprofilestop() - began)) end
+	-- Clean up finished, dropped, or stale close searches, then step active ones only while frame budget remains.
+	if next(closePending) ~= nil then
 		local jobs, count = Tier.closeList, 0
 		for job in pairs(closePending) do
-			count = count + 1
-			jobs[count] = job
-		end
-		if count > 1 then table.sort(jobs, Tier.ByOrder) end
-		for index = 1, count do
-			local job = jobs[index]
-			jobs[index] = nil
-			if closePending[job] then
-				local whole = job.search == focus or (not alone and Tier.Wanted(job.search, now))
-				Tier.CloseWork(job, (whole and ms or spare) - (debugprofilestop() - began))
+			local search = job.search
+			if search.dropped or search.job ~= job or job.found or job.done then
+				closePending[job] = nil
+				Tier.settled = true
+			elseif now - (job.asked or search.asked) > T.STALE and not Tier.Wanted(search, now) then
+				closePending[job] = nil
+			else
+				count = count + 1
+				jobs[count] = job
 			end
 		end
-		local now = debugprofilestop()
-		laps.close:Lap(now - mark)
-		mark = now
+		if count > 0 and ms - (debugprofilestop() - began) > 0 then
+			local focusJob = focus and focus.job
+			if focusJob and closePending[focusJob] then Tier.CloseWork(focusJob, ms - (debugprofilestop() - began)) end
+			if count > 1 then table.sort(jobs, Tier.ByOrder) end
+			for index = 1, count do
+				local job = jobs[index]
+				jobs[index] = nil
+				if closePending[job] then
+					local whole = job.search == focus or (not alone and Tier.Wanted(job.search, now))
+					local left = (whole and ms or spare) - (debugprofilestop() - began)
+					if left > 0 then Tier.CloseWork(job, left) end
+				end
+			end
+			local nowMark = debugprofilestop()
+			laps.close:Lap(nowMark - mark)
+			mark = nowMark
+		else
+			for index = 1, count do jobs[index] = nil end
+		end
 	end
 	-- Ways into and out of pockets (each changes seconds: SHY_TERRAIN when one is done).
 	if next(Pocket.pending) ~= nil then
@@ -2582,9 +2706,9 @@ function T.Work(ms, spare, most)
 			news = true
 			Tier.settled = true
 		end
-		local now = debugprofilestop()
-		laps.pockets:Lap(now - mark)
-		mark = now
+		local nowMark = debugprofilestop()
+		laps.pockets:Lap(nowMark - mark)
+		mark = nowMark
 	end
 	-- What else goes on in the frame's share (Tier.GoOn).
 	if next(Tier.goOn) ~= nil then
@@ -2594,33 +2718,31 @@ function T.Work(ms, spare, most)
 			if not fn(max(share - (debugprofilestop() - began), share * Tier.GO_ON)) then Tier.goOn[fn] = nil end
 		end
 	end
-	-- (More tiles of bends that ways wait on, in what is left of the share: one a frame kept a way's waiter waiting
-	-- a frame a tile.)
-	if next(Tier.bendsWanted) ~= nil then
+	-- Read one bend tile if none was read at the top of the frame and budget remains.
+	if not readBends and next(Tier.bendsWanted) ~= nil then
 		local left = share - (debugprofilestop() - began)
-		if left > 0 then Tier.ReadBends(left) end
+		if left > 0 then Tier.ReadBends(0) end
 	end
 	local worked = debugprofilestop() - began
 	stats.ms = stats.ms + worked
-	-- Whoever waits to be told is told what is known now (asked again: Tier.Wait); and so with nothing left
-	-- going (what they waited on was let go to make room).
+	-- Notify waiters when dependencies settled, or defer to next frame if this frame already spent its share.
 	local more = next(pending) ~= nil or next(closePending) ~= nil or next(Pocket.pending) ~= nil or Tier.asks.queued > 0
 		or next(Tier.turns) ~= nil or next(Tier.goOn) ~= nil or next(Tier.bendsWanted) ~= nil
-	-- (Within the frame's share, and a little past it for the first one told: the rest are told next frame,
-	-- Tier.unfinished keeping the driver on for them.)
-	-- (Refused for room a WAIT ago: asked again now, and given room. Tier.Room.)
 	local room = Tier.Room
 	local roomDue = room.first ~= nil and now - room.first >= room.WAIT
 	if next(Tier.waiting) ~= nil and (Tier.settled or Tier.unfinished or not more or roomDue or now - Tier.oldest > Tier.WAIT) then
-		Tier.Tell(began + share)
-		-- (Asked again once a WAIT: one refused and never asked again keeps no frame busy.)
-		if roomDue then room.first = room.n > 0 and now or nil end
-		Tier.unfinished = Tier.settled or nil
-		more = next(pending) ~= nil or next(closePending) ~= nil or next(Pocket.pending) ~= nil or Tier.asks.queued > 0
-			or next(Tier.turns) ~= nil or next(Tier.goOn) ~= nil or next(Tier.bendsWanted) ~= nil
-		local now = debugprofilestop()
-		laps.told:Lap(now - mark)
-		mark = now
+		if worked >= share and worked > 0.1 and not Tier.unfinished and not roomDue and more then
+			Tier.unfinished = true
+		else
+			Tier.Tell(began + share)
+			if roomDue then room.first = room.n > 0 and now or nil end
+			Tier.unfinished = Tier.settled or nil
+			more = next(pending) ~= nil or next(closePending) ~= nil or next(Pocket.pending) ~= nil or Tier.asks.queued > 0
+				or next(Tier.turns) ~= nil or next(Tier.goOn) ~= nil or next(Tier.bendsWanted) ~= nil
+			local nowMark = debugprofilestop()
+			laps.told:Lap(nowMark - mark)
+			mark = nowMark
+		end
 	end
 	Tier.settled = nil
 	if Tier.unfinished then more = true end
@@ -2684,7 +2806,7 @@ T.News = Tier.News
 -- (The call to make again is kept as its arguments on the entry, not as a closure: a route asks every pulse
 -- while a walk is worked out, and each closure was thrown away at the next.) way: AskWay's, else Ask's.
 Tier.waiting, Tier.WAIT, Tier.oldest = {}, 60, 0
-function Tier.Wait(done, way, world, north, west, a, b, level, up, from, reach, lead)
+function Tier.Wait(done, way, world, north, west, a, b, level, up, from, reach, lead, short)
 	local entry = Tier.waiting[done]
 	if not entry then
 		if next(Tier.waiting) == nil then Tier.oldest = GetTime() end
@@ -2694,32 +2816,53 @@ function Tier.Wait(done, way, world, north, west, a, b, level, up, from, reach, 
 	end
 	entry.way, entry.world, entry.north, entry.west, entry.a, entry.b = way, world, north, west, a, b
 	entry.level, entry.up, entry.from, entry.reach, entry.lead = level, up, from, reach, lead
-	Tier.WaitsOn(entry)
+	Tier.WaitsOn(entry, short)
 	driver:Show()
 end
--- What an entry waits on, as its last asking left it (Tier.Tell skips it while that can't have changed): the search
--- still working toward the tier it was asked from (Answer sets Tier.waitOn; only Ask's entries); or the tiles of
--- bends its way was made without (entry.bends).
-function Tier.WaitsOn(entry)
-	if entry.way then
-		entry.on, entry.onKey = nil, nil
-	else
-		entry.on, entry.onKey = Tier.waitOn, Tier.waitOnKey
-	end
+-- Clear and record the active work dependency (node search, close search, task, pocket, bends, room)
+-- so both Tier.Tell and Tier.AsksWork skip entries whose dependency is still running.
+function Tier.ClearWait()
+	Tier.refused, Tier.waitOn, Tier.waitOnKey, Tier.waitTask, Tier.waitClose, Tier.waitPocket = false, nil, nil, nil, nil, nil
 end
--- Whether asking an entry again now would give what it gave last: its search still being worked and its tier not
--- sure yet, or the tiles of bends its way waits on not read yet. (Past WAIT it is asked, and told whatever it gets.)
--- A search steered at another waiter's tier is left to finish that first: asking each in turn steered it back and
--- forth every settle. It settles once it is no longer worked (Tier.Told), and the rest are asked then.
-function Tier.Unchanged(entry, now)
-	if now - entry.since > Tier.WAIT then return false end
-	if entry.bends then
+function Tier.CaptureWait(holder, short)
+	holder.bends = short or nil
+	holder.on, holder.onKey = Tier.waitOn, Tier.waitOnKey
+	holder.waitTask, holder.waitClose, holder.waitPocket = Tier.waitTask, Tier.waitClose, Tier.waitPocket
+	holder.waitRefused = (not short and not Tier.waitOn and not Tier.waitTask and not Tier.waitClose and not Tier.waitPocket and Tier.refused) or nil
+end
+function Tier.StillWaiting(holder, now)
+	if holder.bends then
 		if next(Tier.bendsWanted) ~= nil then return true end
-		entry.bends = nil
+		holder.bends = nil
 		return false
 	end
-	local search = entry.on
-	return search ~= nil and pending[search] == true and not search.dropped and not Sure(search, entry.onKey)
+	local task = holder.waitTask
+	if task then return Tier.turns[task] == true end
+	local closeJob = holder.waitClose
+	if closeJob then
+		return closePending[closeJob] == true and not closeJob.found and not closeJob.done
+			and closeJob.search.job == closeJob and not closeJob.search.dropped
+	end
+	local pocketJob = holder.waitPocket
+	if pocketJob then
+		return Pocket.pending[pocketJob] == true and not pocketJob.finished and not pocketJob.found and not pocketJob.done
+	end
+	local search = holder.on
+	if search then
+		return pending[search] == true and not search.dropped and not Sure(search, holder.onKey)
+	end
+	if holder.waitRefused then
+		local room = Tier.Room
+		return room.first ~= nil and now - room.first < room.WAIT
+	end
+	return false
+end
+function Tier.WaitsOn(entry, short)
+	Tier.CaptureWait(entry, short)
+end
+function Tier.Unchanged(entry, now)
+	if now - entry.since > Tier.WAIT then return false end
+	return Tier.StillWaiting(entry, now)
 end
 -- An entry's call made again.
 function Tier.Asks(entry)
@@ -2749,9 +2892,8 @@ do
 				Tier.settled = true
 			else
 				asked = asked + 1
-				-- (Someone still waits on what is asked again: Tier.Wanted. The frame's share bounds what the asking
-				-- reads: bends and floors past it wait for the frame's work, Bend.At and Close.Left.)
-				Tier.wanting, Tier.waitOn, Tier.workTill = true, nil, stop or Tier.workTill
+				Tier.ClearWait()
+				Tier.wanting, Tier.workTill = true, stop or Tier.workTill
 				local shorts = Tier.Bend.shorts
 				local ok, a, b, c, d = pcall(Tier.Asks, entry)
 				Tier.wanting, Tier.workTill = nil, hadTill
@@ -2764,11 +2906,7 @@ do
 					local fine, err = pcall(done, a, b, c, d)
 					if not fine then geterrorhandler()(err) end
 				else
-					-- (A way made with a link left straight, its tile's bends not read yet: told once they are.)
-					entry.bends = short or nil
-					Tier.WaitsOn(entry)
-					-- (To the back of the line. Asked in the same order every frame, the first could take all the time
-					-- there is, and the ones behind it were never told.)
+					Tier.WaitsOn(entry, short)
 					Tier.waitSeq = Tier.waitSeq + 1
 					entry._seq = Tier.waitSeq
 				end
@@ -2873,7 +3011,7 @@ end
 function T.Ask(world, north, west, a, b, level, up, done, from)
 	if level == T.NOWHERE then return nil end
 	if type(a) == "table" then level, up = nil, nil else level = Tier.Asked(world, a, b, level, up) end
-	Tier.refused, Tier.waitOn = false, nil
+	Tier.ClearWait()
 	local search = SearchFor(world, a, b, nil, level, up)
 	if not search then
 		-- (Refused for want of room is no answer yet, not "no way": a journey took that for none and went round
@@ -2963,9 +3101,9 @@ local Bend = {
 	shorts = 0,                -- counts the links left straight for a tile not read yet (Bend.short)
 }
 Tier.Bend = Bend
--- A tile's bends, read: open[1 + node], the node's last record (0 for none); open[HEADS + record], where it begins *
--- LINK + the node's record before it. One array, not a table entry a record: a tile has hundreds. false for a
--- tile with none.
+-- Compact CSR bend index: offs is a 514-byte string (2-byte LE start record per node 0..255 plus sentinel),
+-- links stores 2-byte LE offsets when #text <= 65535 (most tiles) or 3-byte LE offsets otherwise.
+Bend.counts, Bend.offs, Bend.nodes, Bend.parts, Bend.pieces = {}, {}, {}, {}, {}
 function Bend.Open(data, index)
 	local opened = data.bendsOpen
 	if not opened then
@@ -2980,40 +3118,75 @@ function Bend.Open(data, index)
 	local began, packed = debugprofilestop(), text and #text
 	if text and not data.plain then text = Unpacked(text) end
 	if text then
-		local HEADS, LINK = Bend.HEADS, Bend.LINK
-		-- (Its records counted first, and the array made that size at once: grown a record at a time, it threw away
-		-- as much again as it kept.)
-		local records, scan = 0, 1
-		while scan < #text do
-			records = records + 1
-			if tiered then scan = scan + 4 + byte(text, scan + 3) * 3 else scan = scan + 2 + byte(text, scan + 1) % 32 * 3 end
-		end
-		-- (And room for its one field, .text: a field put in a table with none makes it count its array again, and
-		-- shrink it to the part filled so far.)
-		open = table.create(HEADS + records, 1)
-		for node = 1, HEADS do open[node] = 0 end
-		open.text = text
-		local at, record = 1, 0
-		while at < #text do
+		local HEADS, counts, offs, nodes, parts, pieces = Bend.HEADS, Bend.counts, Bend.offs, Bend.nodes, Bend.parts, Bend.pieces
+		for node = 1, HEADS do counts[node] = 0 end
+		local at, record, size = 1, 0, #text
+		while at < size do
 			local here = byte(text, at) + 1
 			record = record + 1
-			open[HEADS + record] = at * LINK + open[here]
-			open[here] = record
+			counts[here] = counts[here] + 1
+			offs[record], nodes[record] = at, here
 			if tiered then
 				at = at + 4 + byte(text, at + 3) * 3
 			else
 				at = at + 2 + byte(text, at + 1) % 32 * 3
 			end
 		end
-		-- (The most a byte of its text has taken, of the tiles read lately: how long the next will take.)
+		local run = 0
+		for node = 1, HEADS + 1 do
+			local r1 = run % 256
+			parts[node * 2 - 1], parts[node * 2] = r1, (run - r1) / 256
+			local c = node <= HEADS and counts[node] or 0
+			counts[node] = run
+			run = run + c
+		end
+		local offsStr = char(unpack(parts, 1, (HEADS + 1) * 2))
+		local wide = size <= 65535 and 2 or 3
+		local pn = record * wide
+		if wide == 2 then
+			for i = 1, record do
+				local here = nodes[i]
+				local pos = counts[here]
+				counts[here] = pos + 1
+				local o = offs[i]
+				local a1 = o % 256
+				local p = pos * 2
+				parts[p + 1], parts[p + 2] = a1, (o - a1) / 256
+			end
+		else
+			for i = 1, record do
+				local here = nodes[i]
+				local pos = counts[here]
+				counts[here] = pos + 1
+				local o = offs[i]
+				local a1 = o % 256
+				local rem = (o - a1) / 256
+				local a2 = rem % 256
+				local p = pos * 3
+				parts[p + 1], parts[p + 2], parts[p + 3] = a1, a2, (rem - a2) / 256
+			end
+		end
+		local linksStr
+		if pn == 0 then
+			linksStr = ""
+		elseif pn <= 7000 then
+			linksStr = char(unpack(parts, 1, pn))
+		else
+			local linkPieces = 0
+			for from = 1, pn, 7000 do
+				linkPieces = linkPieces + 1
+				pieces[linkPieces] = char(unpack(parts, from, from + 6999 < pn and from + 6999 or pn))
+			end
+			linksStr = concat(pieces, "", 1, linkPieces)
+		end
+		open = { text = text, offs = offsStr, links = linksStr, wide = wide }
 		Bend.rate = max(Bend.rate * 0.9, (debugprofilestop() - began) / packed)
+		stats.reads = stats.reads + 1
 	end
 	opened[index] = open
 	return open
 end
--- The tiles asked for past the asks' share, read for up to `ms`, one at the least (the ways that wait on them are
--- made anew at every asking till then): true while any is left. (T.Work reads one before the asks, which may
--- take the whole share.)
+-- Read queued bend tiles up to `ms` (at least one tile). Recycles empty per-data tile sets.
 Tier.bendsWanted = Bend.wanted
 Tier.ReadBends = Shy.Clocked("ground: bends read", function(ms)
 	local till, read = debugprofilestop() + ms, false
@@ -3025,8 +3198,8 @@ Tier.ReadBends = Shy.Clocked("ground: bends read", function(ms)
 			tiles[index] = nil
 		end
 		Bend.wanted[data] = nil
+		Bend.freeTiles = tiles
 	end
-	-- (All read: whoever waits on a way made without them is asked again, Tier.Unchanged.)
 	if read then Tier.settled = true end
 	return false
 end)
@@ -3045,35 +3218,58 @@ function Bend.At(data, from, to, step)
 	local opened = data.bendsOpen
 	local open = opened and opened[index]
 	if open == nil then
-		-- (Where it would take past the share the frame gives the asks, by what tiles took to read so far: read in
-		-- the frame's work after, the link straight meanwhile and the way not kept, Bend.short. A group's ways
-		-- read a dozen tiles at once.)
 		local till, text = Tier.workTill, bends[index]
-		if till and text and debugprofilestop() + #text * Bend.rate >= till then
-			Bend.short, Bend.shorts = true, Bend.shorts + 1
-			Bend.wanted[data] = Bend.wanted[data] or {}
-			Bend.wanted[data][index] = true
-			driver:Show()
-			return nil
+		if till and text then
+			local tiles = Bend.wanted[data]
+			if tiles and tiles[index] then
+				Bend.short, Bend.shorts = true, Bend.shorts + 1
+				return nil
+			end
+			if debugprofilestop() + #text * Bend.rate >= till then
+				Bend.short, Bend.shorts = true, Bend.shorts + 1
+				if not tiles then
+					tiles = Bend.freeTiles or {}
+					Bend.freeTiles = nil
+					Bend.wanted[data] = tiles
+				end
+				tiles[index] = true
+				driver:Show()
+				return nil
+			end
 		end
 		open = Bend.Open(data, index)
 	end
 	if not open then return nil end
-	-- (A node's records from its last: where one leads the same way twice, the last is the one.)
-	local text, HEADS, LINK = open.text, Bend.HEADS, Bend.LINK
+	local text, links, wide = open.text, open.links, open.wide
 	local tiers = tiered and tier * (data.tiered or 4) + toTier
-	local record = open[(row % NODES) * NODES + col % NODES + 1]
-	while record > 0 do
-		local link = open[HEADS + record]
-		local at = (link - link % LINK) / LINK
-		if tiered then
-			local out, told, count = byte(text, at + 1, at + 3)
-			if out == way and told == tiers then return text, at + 4, count, data.bendEdge or Bend.EDGE end
-		else
-			local told = byte(text, at + 1)
-			if floor(told / 32) == way then return text, at + 2, told % 32, data.bendEdge or Bend.EDGE end
+	local nodeOff = ((row % NODES) * NODES + col % NODES) * 2
+	local f1, f2, l1, l2 = byte(open.offs, nodeOff + 1, nodeOff + 4)
+	local firstRec = f1 + f2 * 256
+	local lastRec = l1 + l2 * 256 - 1
+	if wide == 2 then
+		for record = lastRec, firstRec, -1 do
+			local p1, p2 = byte(links, record * 2 + 1, record * 2 + 2)
+			local at = p1 + p2 * 256
+			if tiered then
+				local out, told, count = byte(text, at + 1, at + 3)
+				if out == way and told == tiers then return text, at + 4, count, data.bendEdge or Bend.EDGE end
+			else
+				local told = byte(text, at + 1)
+				if floor(told / 32) == way then return text, at + 2, told % 32, data.bendEdge or Bend.EDGE end
+			end
 		end
-		record = link % LINK
+	else
+		for record = lastRec, firstRec, -1 do
+			local p1, p2, p3 = byte(links, record * 3 + 1, record * 3 + 3)
+			local at = p1 + p2 * 256 + p3 * 65536
+			if tiered then
+				local out, told, count = byte(text, at + 1, at + 3)
+				if out == way and told == tiers then return text, at + 4, count, data.bendEdge or Bend.EDGE end
+			else
+				local told = byte(text, at + 1)
+				if floor(told / 32) == way then return text, at + 2, told % 32, data.bendEdge or Bend.EDGE end
+			end
+		end
 	end
 	return nil
 end
@@ -3226,7 +3422,7 @@ local Close = {
 	NOW = 2.5,                 -- milliseconds a frame spent at once on the searches up close asked in it, with what else was
 	                           -- asked at once in it (Answer's `spent`: one frame's share of the ground in all is NOW +
 	                           -- BUDGET); most are done in less, the rest go on over the frames that follow
-	JOBS = 6,                  -- searches up close kept, for the goals asked last
+	JOBS = 16,                 -- searches up close kept, for the goals asked last (enough for all visible map trails)
 	GOAL = 250,                -- yards: a goal nearer than this is searched for up close all the way
 	FLOOR_ONLY = 600,          -- ... and one the nodes know no way to, nearer than this (a bridge they miss)
 	FAILED_AGAIN = 6,          -- cells a search up close that found nothing is not tried again within, for the same goal
@@ -3328,6 +3524,16 @@ end
 -- A tile's nodes a road runs through, read the first time: [the node's number in the tile] = its road cell
 -- nearest the middle of the road's cells in it (0 to 63, as a node's place), where the way is drawn by; false
 -- for a tile with none. (A node's row of 8 cells is one byte of its tile's.)
+-- Precomputed popcount and column-sum tables for 8-bit road masks (avoids 64-bit inner loops per node).
+Tier.BIT_COUNT, Tier.BIT_COLS, Tier.roadBytes, Tier.roadNodeBytes = {}, {}, {}, {}
+for b = 0, 255 do
+	local bits, cnt, colSum = b, 0, 0
+	for c = 0, 7 do
+		if bits % 2 == 1 then cnt, colSum = cnt + 1, colSum + c end
+		bits = floor(bits / 2)
+	end
+	Tier.BIT_COUNT[b], Tier.BIT_COLS[b] = cnt, colSum
+end
 function Tier.RoadNodes(roads, tileRow, tileCol)
 	local index = tileRow * roads.cols + tileCol + 1
 	roads.nodesOpen = roads.nodesOpen or {}
@@ -3336,37 +3542,45 @@ function Tier.RoadNodes(roads, tileRow, tileCol)
 		nodes = false
 		local tile = Tier.RoadTile(roads, tileRow, tileCol)
 		if tile then
-			nodes = {}
+			local out = Tier.roadNodeBytes
+			local bitCount, bitCols, rb = Tier.BIT_COUNT, Tier.BIT_COLS, Tier.roadBytes
+			local rowStep = CELLS / 8
 			for n = 0, NODES * NODES - 1 do
 				local nodeRow, nodeCol = floor(n / NODES), n % NODES
-				local count, rows, cols = 0, 0, 0
-				-- (Most nodes have no road cell: their eight bytes are read before any bit is.)
-				local first = nodeRow * 8 * (CELLS / 8) + nodeCol + 1
-				local b0, b1, b2, b3, b4, b5, b6, b7 = byte(tile, first), byte(tile, first + CELLS / 8), byte(tile, first + 2 * (CELLS / 8)),
-					byte(tile, first + 3 * (CELLS / 8)), byte(tile, first + 4 * (CELLS / 8)), byte(tile, first + 5 * (CELLS / 8)),
-					byte(tile, first + 6 * (CELLS / 8)), byte(tile, first + 7 * (CELLS / 8))
+				local first = nodeRow * 8 * rowStep + nodeCol + 1
+				local b0, b1, b2, b3, b4, b5, b6, b7 = byte(tile, first), byte(tile, first + rowStep), byte(tile, first + 2 * rowStep),
+					byte(tile, first + 3 * rowStep), byte(tile, first + 4 * rowStep), byte(tile, first + 5 * rowStep),
+					byte(tile, first + 6 * rowStep), byte(tile, first + 7 * rowStep)
+				local cell = 255
 				if b0 + b1 + b2 + b3 + b4 + b5 + b6 + b7 > 0 then
+					rb[0], rb[1], rb[2], rb[3], rb[4], rb[5], rb[6], rb[7] = b0, b1, b2, b3, b4, b5, b6, b7
+					local count, rows, cols = 0, 0, 0
 					for r = 0, 7 do
-						local bits = byte(tile, (nodeRow * 8 + r) * (CELLS / 8) + nodeCol + 1)
-						for c = 0, 7 do
-							if bits % 2 == 1 then count, rows, cols = count + 1, rows + r, cols + c end
-							bits = floor(bits / 2)
+						local c = bitCount[rb[r]]
+						if c > 0 then count, rows, cols = count + c, rows + c * r, cols + bitCols[rb[r]] end
+					end
+					if count >= Tier.ROAD_LEAST then
+						local midRow, midCol, best, least = rows / count, cols / count, nil, nil
+						for r = 0, 7 do
+							local bits = rb[r]
+							if bits > 0 then
+								local dr2 = (r - midRow) ^ 2
+								for c = 0, 7 do
+									if bits % 2 == 1 then
+										local far = dr2 + (c - midCol) ^ 2
+										if not least or far < least then best, least = r * 8 + c, far end
+									end
+									bits = floor(bits / 2)
+								end
+							end
 						end
+						cell = best
 					end
 				end
-				if count >= Tier.ROAD_LEAST then
-					local midRow, midCol, best, least = rows / count, cols / count, nil, nil
-					for r = 0, 7 do
-						local bits = byte(tile, (nodeRow * 8 + r) * (CELLS / 8) + nodeCol + 1)
-						for c = 0, 7 do
-							local far = (r - midRow) ^ 2 + (c - midCol) ^ 2
-							if bits % 2 == 1 and (not least or far < least) then best, least = r * 8 + c, far end
-							bits = floor(bits / 2)
-						end
-					end
-					nodes[n] = best
-				end
+				out[n + 1] = cell
 			end
+			nodes = char(unpack(out, 1, NODES * NODES))
+			stats.reads = stats.reads + 1
 		end
 		roads.nodesOpen[index] = nodes
 	end
@@ -3377,14 +3591,19 @@ end
 function Tier.RoadNode(roads, row, col)
 	if row < 0 or col < 0 then return nil end
 	local nodes = Tier.RoadNodes(roads, floor(row / NODES), floor(col / NODES))
-	return nodes and nodes[(row % NODES) * NODES + col % NODES] or nil
+	if not nodes then return nil end
+	local cell = byte(nodes, (row % NODES) * NODES + col % NODES + 1)
+	return cell < 255 and cell or nil
 end
 
--- The nodes within ROAD_FREE of any of a search's goals ({ north, west, ... }), as free[node] = true.
+-- The nodes within ROAD_FREE of any of a search's goals ({ north, west, ... }).
+-- Single-goal searches store the circle center and squared radius instead of a 256-slot hash table.
 function Tier.Free(data, goals)
 	local reach = ceil(Tier.ROAD_FREE / SIZE)
-	-- (Made the size of one goal's nodes at once, some 200: grown an entry at a time, it threw away as much again.
-	-- Not more: the goals of one search mostly lie close, and their nodes are the same ones.)
+	if #goals == 2 then
+		local row, col = NodeAt(data, goals[1], goals[2])
+		return { r = row, c = col, r2 = reach * reach }
+	end
 	local free = table.create(0, floor(3.15 * reach * reach + 4 * reach + 1))
 	for index = 1, #goals - 1, 2 do
 		local row, col = NodeAt(data, goals[index], goals[index + 1])
@@ -3538,15 +3757,22 @@ do
 			tile = char(unpack(bytes, 1, NODES * NODES))
 		end
 		open[index] = tile
+		stats.reads = stats.reads + 1
 		return tile
 	end
 end
 
 -- A node's danger (its tier 0's), as Tier.DangerTile keeps it: CALM near a goal (search.calm) or off the ground.
 function Tier.DangerAt(search, node)
-	if search.calm[node] then return Tier.CALM end
-	local data = search.data
 	local row, col = floor(node / STRIDE), node % STRIDE
+	local calm = search.calm
+	if calm.r then
+		local dr, dc = row - calm.r, col - calm.c
+		if dr * dr + dc * dc <= calm.r2 then return Tier.CALM end
+	elseif calm[node] then
+		return Tier.CALM
+	end
+	local data = search.data
 	local tileRow, tileCol = floor(row / NODES), floor(col / NODES)
 	if row < 0 or col < 0 or tileRow >= data.rows or tileCol >= data.cols then return Tier.CALM end
 	return byte(Tier.DangerTile(search, tileRow * data.cols + tileCol + 1), (row - tileRow * NODES) * NODES + col - tileCol * NODES + 1)
@@ -3568,8 +3794,14 @@ function Tier.TollOf(search, tolls, key)
 	local tierSpan = Tier.SPAN
 	local tier = floor(key / tierSpan)
 	local node = key - tier * tierSpan
-	if search.free[node] then return 1 end
 	local row, col = floor(node / STRIDE), node % STRIDE
+	local free = search.free
+	if free.r then
+		local dr, dc = row - free.r, col - free.c
+		if dr * dr + dc * dc <= free.r2 then return 1 end
+	elseif free[node] then
+		return 1
+	end
 	local data = search.data
 	local tileRow, tileCol = floor(row / NODES), floor(col / NODES)
 	if row < 0 or col < 0 or tileRow >= data.rows or tileCol >= data.cols then
@@ -3610,26 +3842,43 @@ do
 		local tile = open[index]
 		if tile then return tile end
 		local tileRow, tileCol = floor((index - 1) / data.cols), (index - 1) % data.cols
-		local nodes = Tier.RoadTile(roads, tileRow, tileCol) and Tier.RoadNodes(roads, tileRow, tileCol)
-		local text = Tile(data, tileRow, tileCol)
+		local lives, me = search.lives, search.me
+		local livesTile, allSafe
+		if lives then
+			if tileRow >= roads.rows or tileCol >= roads.cols then
+				allSafe = true
+			else
+				livesTile = Tier.LivesTile(roads, lives, tileRow * roads.cols + tileCol + 1)
+				if not livesTile then allSafe = true end
+			end
+		end
+		local nodes
+		local text = not allSafe and Tile(data, tileRow, tileCol) or nil
 		local tiers = Tier.Tile(data, tileRow, tileCol)
 		for n = 0, NODES * NODES - 1 do
-			local row, col = tileRow * NODES + floor(n / NODES), tileCol * NODES + n % NODES
-			local safe = Tier.Safe(search, row, col)
-			local bits = safe and 2 or 0
-			if (nodes and nodes[n] ~= nil) or (text and byte(text, n * RECORD + 11) == T.ABOVE) or safe then bits = bits + 1 end
+			local safe = allSafe or (livesTile ~= nil and byte(livesTile, n + 1) < me)
+			local bits
+			if safe then
+				bits = 3
+			else
+				if nodes == nil then
+					nodes = (Tier.RoadTile(roads, tileRow, tileCol) and Tier.RoadNodes(roads, tileRow, tileCol)) or false
+				end
+				bits = ((nodes and byte(nodes, n + 1) < 255) or (text and byte(text, n * RECORD + 11) == T.ABOVE)) and 1 or 0
+			end
 			local at = tiers and tiers[n]
 			if at then
 				-- (Its tiers' looks, as Tier.Place reads them: the third byte of each tier's record.)
 				local count, tiersText = byte(tiers.text, at), tiers.text
 				for tier = 1, count - 1 do
-					if byte(tiersText, at + 1 + tier * Tier.RECORD + 2) == T.ABOVE then bits = bits + 2 ^ (1 + tier) end
+					if byte(tiersText, at + 1 + tier * Tier.RECORD + 2) == T.ABOVE then bits = bits + (BIT[tier + 2] or 2 ^ (1 + tier)) end
 				end
 			end
 			bytes[n + 1] = bits
 		end
 		tile = char(unpack(bytes, 1, NODES * NODES))
 		open[index] = tile
+		stats.reads = stats.reads + 1
 		return tile
 	end
 end
@@ -3637,19 +3886,43 @@ end
 -- Whether a floor up close (its cell and level) is off a road where that counts, for a search up close kept
 -- to them (a job: its roads, free, lives and me, as its search's).
 -- (Asked for every step up close: Tier.OnRoad read here, and each floor by arithmetic, with no call.)
+-- Check free and cached node safety before reading road tiles (skips road lookups in safe zones).
 function Tier.Off(job, row, col, level)
 	if level == T.ABOVE then return false end
 	local nodeRow, nodeCol = (row - row % 8) / 8, (col - col % 8) / 8
-	if job.free[nodeRow * STRIDE + nodeCol] then return false end
+	local nodeKey = nodeRow * STRIDE + nodeCol
+	local free = job.free
+	if free.r then
+		local dr, dc = nodeRow - free.r, nodeCol - free.c
+		if dr * dr + dc * dc <= free.r2 then return false end
+	elseif free[nodeKey] then
+		return false
+	end
+	local safe
+	if job._sNode == nodeKey then
+		safe = job._sVal
+	else
+		safe = Tier.Safe(job, nodeRow, nodeCol)
+		job._sNode, job._sVal = nodeKey, safe
+	end
+	if safe then return false end
 	if row >= 0 and col >= 0 then
-		local tile = Tier.RoadTile(job.roads, (row - row % CELLS) / CELLS, (col - col % CELLS) / CELLS)
+		local tr, tc = (row - row % CELLS) / CELLS, (col - col % CELLS) / CELLS
+		local rKey = tr * 256 + tc
+		local tile
+		if job._rKey == rKey then
+			tile = job._rTile
+		else
+			tile = Tier.RoadTile(job.roads, tr, tc)
+			job._rKey, job._rTile = rKey, tile
+		end
 		if tile then
 			local at = (row % CELLS) * CELLS + col % CELLS
 			local bit = BIT[at % 8 + 1]
 			if byte(tile, (at - at % 8) / 8 + 1) % (bit + bit) >= bit then return false end
 		end
 	end
-	return not Tier.Safe(job, nodeRow, nodeCol)
+	return true
 end
 
 -- What a step onto or off a floor up close costs, as Tier.Toll.
@@ -3674,6 +3947,10 @@ end
 -- pocket). Kept for each key gone by, for as long as what the search holds of it is the same.
 function Tier.Real(search, key)
 	local real, held, chain = search.real, search.realFor, Tier.chain
+	if not real then
+		real, held = {}, {}
+		search.real, search.realFor = real, held
+	end
 	local n, at, after = 0, key, nil
 	while true do
 		local have = CostAt(search, at)
@@ -3805,23 +4082,23 @@ Close.lazy = { __index = function(into, cell)
 		Close.reading[into] = peek
 		Tier.GoOn(Close.Work)
 	end
-	peek.rows[row], peek.n = true, peek.n + 1
-	-- The first entry of the row's first cell, or of the first cell after it that has any.
-	local from, low, high = row * CELLS, 1, count + 1
+	local from, stop = row * CELLS, (row + 1) * CELLS
+	local low, high = 1, count + 1
 	while low < high do
 		local mid = floor((low + high) / 2)
 		if byte(kept, at + mid) + byte(kept, at + count + mid) * 256 < from then low = mid + 1 else high = mid end
 	end
-	local last
+	local last, at0, countAt = nil, at, at + count
 	for index = low, count do
-		local each = byte(kept, at + index) + byte(kept, at + count + index) * 256
-		if each >= from + CELLS then break end
-		if each == last then
-			into[each] = into[each] + 1
+		local c = byte(kept, at0 + index) + byte(kept, countAt + index) * 256
+		if c >= stop then break end
+		if c == last then
+			into[c] = into[c] + 1
 		else
-			into[each], last = (index - 1) * scale + 1, each
+			into[c], last = (index - 1) * scale + 1, c
 		end
 	end
+	peek.rows[row], peek.n = true, peek.n + 1
 	return rawget(into, cell)
 end }
 function Close.Peek(kept, at, count, into, scale)
@@ -3993,7 +4270,7 @@ local function Leads(tile, at, k, way, steps)
 			local text, want, m = tile.s, k * 8 + way - 1, tile.m
 			local from = tile.steps + floor(leads / 1024) + 1
 			for spot = from, from + leads % 1024 - 1 do
-				if byte(text, spot + 2 * m) == want then onto = onto + 2 ^ byte(text, spot + 3 * m) end
+				if byte(text, spot + 2 * m) == want then onto = onto + BIT[byte(text, spot + 3 * m) + 1] end
 			end
 		end
 	end
@@ -4073,27 +4350,41 @@ end
 -- for 0): the Close.JOBS asked for last are kept. (The one that makes room gives the new one its floors and heap,
 -- emptied: a search up close for a way led along holds tens of thousands of floors, and each thrown away was
 -- most of what the ground threw away. Nothing holds a job once it has made room. Tier.spare is let go at a rinse.)
+-- Evict the oldest idle close job first (FIFO, falling back to oldest pending only when all slots are active)
+-- and recycle its tables through Tier.spare.
 Tier.spare = {}
 local function CloseBegin(search, ground, goals, goalCount, costs)
 	if #jobs >= Close.JOBS then
-		local oldest = table.remove(jobs, 1)
+		local evictIdx
+		for idx = 1, #jobs do
+			if not closePending[jobs[idx]] then
+				evictIdx = idx
+				break
+			end
+		end
+		local oldest = table.remove(jobs, evictIdx or 1)
 		closePending[oldest] = nil
 		if oldest.search.job == oldest then oldest.search.job = nil end
 		local spare = Tier.spare
-		if #spare < 2 then
+		if #spare < 4 then
 			local heap = oldest.heap
 			for index = 1, heap.n do heap[index] = nil end
 			heap.n = 0
 			wipe(oldest.near)
-			spare[#spare + 1] = { near = oldest.near, heap = heap }
+			wipe(oldest.goals)
+			wipe(oldest.wanted)
+			spare[#spare + 1] = { near = oldest.near, heap = heap, goals = oldest.goals, wanted = oldest.wanted }
 			Rinsing.Arm()
 		end
 		oldest.near, oldest.heap = nil, nil
 	end
 	local reuse = table.remove(Tier.spare)
-	local job = { search = search, ground = ground, goals = { n = goalCount }, near = reuse and reuse.near or {}, heap = reuse and reuse.heap or { n = 0 },
-		wanted = {}, looked = 0, most = Close.MOST, wade = search.water and 1 or WADE, roads = search.roads, free = search.free, lives = search.lives,
-		me = search.me }
+	local jobGoals = reuse and reuse.goals or {}
+	jobGoals.n = goalCount
+	local job = { search = search, ground = ground, goals = jobGoals, near = reuse and reuse.near or {}, heap = reuse and reuse.heap or { n = 0 },
+		wanted = reuse and reuse.wanted or {}, looked = 0, most = Close.MOST,
+		wade = search.water and 1 or WADE, roads = search.roads, free = search.free, lives = search.lives,
+		me = search.me, asked = GetTime() }
 	for index = 1, goalCount do
 		job.goals[index] = goals[index]
 		local cost = costs and costs[index] or 0
@@ -4168,16 +4459,17 @@ function CloseStep(job, ms)
 	-- (Only through the nodes job.corridor has, where it has any: a way led along, the way over nodes and round it.)
 	local corridor = job.corridor
 	-- (Kept to the roads: Tier.CellToll.)
-	local roads = job.roads
+	local roads, jfree = job.roads, job.free
+	local jfr, jfc, jfr2 = jfree and jfree.r, jfree and jfree.c, jfree and jfree.r2
 	local began = debugprofilestop()
 	-- The tile the last cell looked round was in: most of a cell's neighbours are in it too.
-	local lastRow, lastCol, lastTile = -1, -1, false
+	local lastRow, lastCol, lastTile, lastKind = -1, -1, false, -1
 	local looked, most = job.looked, job.most
 	-- (Nearest first all round, lean 0: nothing past job.cap, 64ths of a second. Pocket.Joined.)
 	local cap = job.cap and job.cap * CKEPT
 	-- (As Step: the heap popped and pushed in place, Least worked out here, and a step looked at only where it
 	-- could make a way quicker: no step is quicker than a walk on open ground, STEP or SLANT.)
-	local byte, floor, Floor, Leads, CellTile, CellToll = byte, floor, Floor, Leads, CellTile, Tier.CellToll
+	local byte, floor, sqrt, Leads, CellTile, CellToll = byte, floor, sqrt, Leads, CellTile, Tier.CellToll
 	local ROW, COL, BACK, BIT, CKEPT, CSPAN, FSTRIDE, CSTRIDE = ROW, COL, BACK, BIT, CKEPT, CSPAN, FSTRIDE, CSTRIDE
 	local hn = heap.n
 	local read = stats.reads
@@ -4227,85 +4519,253 @@ function CloseStep(job, ms)
 			local k = (id - cell) / FSTRIDE
 			local c = cell % CSTRIDE
 			local r = (cell - c) / CSTRIDE
-			local here = 2 ^ k
-			local _, wet, _, levelHere, upHere, _, deep, steepHere = Floor(CellIn(ground, r, c), (r % CELLS) * CELLS + c % CELLS, k)
-			local toll = roads and CellToll(job, r, c, levelHere)
+			local pr, pc = (r - r % CELLS) / CELLS, (c - c % CELLS) / CELLS
+			if pr ~= lastRow or pc ~= lastCol then
+				lastRow, lastCol, lastTile = pr, pc, CellTile(ground, pr, pc)
+				lastKind = not lastTile and -1 or (lastTile == 1 or lastTile == 2) and 0 or (type(lastTile) == "string" and 1 or 2)
+			end
+			local wet, levelHere, upHere, deep, steepHere
+			local pat = (r % CELLS) * CELLS + c % CELLS
+			if lastKind == 0 then
+				wet, levelHere = lastTile == 2, 0
+			elseif lastKind == 1 then
+				wet, levelHere = floor(byte(lastTile, CELLS * CELLS + (pat - pat % 8) / 8 + 1) / BIT[pat % 8 + 1]) % 2 == 1, 0
+			elseif lastKind == 2 then
+				local ptold = lastTile.told[pat]
+				if ptold and k < ptold % 16 then
+					local n, ps = lastTile.n, lastTile.s
+					local from = lastTile.records + (ptold - ptold % 16) / 16 + k + 1
+					local what = byte(ps, from + 4 * n)
+					wet = what % 2 == 1
+					levelHere = floor(what / 2) % 4
+					upHere = (byte(ps, from + 7 * n) + byte(ps, from + 8 * n) * 256 - 20000) / 2
+					deep = floor(what / 16) % 2 == 1
+					steepHere = floor(what / 32) % 2 == 1
+				elseif k == 0 then
+					wet, levelHere = floor(byte(lastTile.s, CELLS * CELLS + (pat - pat % 8) / 8 + 1) / BIT[pat % 8 + 1]) % 2 == 1, 0
+				else
+					wet, levelHere = false, 0
+				end
+			else
+				wet, levelHere = false, 0
+			end
+			local wetW = wet and wade or 1
+			local toll, pSafe, pnr8, pnc8
+			if roads then
+				pnr8, pnc8 = r - r % 8, c - c % 8
+				local pnr, pnc = pnr8 / 8, pnc8 / 8
+				local pnode = pnr * STRIDE + pnc
+				if jfr and ((pnr - jfr) * (pnr - jfr) + (pnc - jfc) * (pnc - jfc) <= jfr2) or (not jfr and jfree[pnode]) then
+					pSafe = true
+				elseif job._sNode == pnode then
+					pSafe = job._sVal
+				else
+					pSafe = Tier.Safe(job, pnr, pnc)
+					job._sNode, job._sVal = pnode, pSafe
+				end
+				toll = pSafe and 1 or CellToll(job, r, c, levelHere)
+			end
+			local fallCheck = upHere and not deep
+			local k32 = k * 32
 			for way = 1, 8 do
 				local nr, nc = r + ROW[way], c + COL[way]
-				if nr >= 0 and nc >= 0 and (not corridor or corridor[floor(nr / 8) * STRIDE + floor(nc / 8)]) then
-					local tileRow, tileCol = floor(nr / CELLS), floor(nc / CELLS)
+				if nr >= 0 and nc >= 0 and (not corridor or corridor[(nr - nr % 8) / 8 * STRIDE + (nc - nc % 8) / 8]) then
+					local tileRow, tileCol = (nr - nr % CELLS) / CELLS, (nc - nc % CELLS) / CELLS
 					if tileRow ~= lastRow or tileCol ~= lastCol then
 						lastRow, lastCol, lastTile = tileRow, tileCol, CellTile(ground, tileRow, tileCol)
+						lastKind = not lastTile and -1 or (lastTile == 1 or lastTile == 2) and 0 or (type(lastTile) == "string" and 1 or 2)
 					end
-					local tile = lastTile
-					if tile then
+					if lastKind >= 0 and (k == 0 or lastKind == 2) then
+						local tile = lastTile
 						local at = (nr % CELLS) * CELLS + nc % CELLS
 						local back = BACK[way]
 						local walk = way % 2 == 1 and STEP or SLANT
 						local cellId = nr * CSTRIDE + nc
-						-- How many floors there are, and for a cell of one floor (the most), the step from it here.
-						local floors, steps, swum, open
-						if tile == 1 or tile == 2 then
-							floors, steps, swum, open = 1, 255, tile == 2, true
-						elseif type(tile) == "string" or not tile.told[at] then
-							local text = type(tile) == "string" and tile or tile.s
-							steps = byte(text, at + 1)
-							floors, open = steps > 0 and 1 or 0, steps == 255
-							if floors == 1 then
-								local had = near[cellId]
-								if had and (sofar + walk + 1) * CKEPT > had then
-									floors = 0
+						local sameSafe = pSafe and nr >= pnr8 and nr < pnr8 + 8 and nc >= pnc8 and nc < pnc8 + 8
+						if k == 0 then
+							-- Floor 0: tile.leads only holds steps to floors > 0, so steps bit alone decides reachability.
+							local ntold = lastKind == 2 and tile.told[at] or nil
+							if not ntold then
+								local steps, swum, open
+								if lastKind == 0 then
+									steps, swum, open = 255, tile == 2, true
 								else
-									swum = floor(byte(text, CELLS * CELLS + floor(at / 8) + 1) / BIT[at % 8 + 1]) % 2 == 1
+									local text = lastKind == 1 and tile or tile.s
+									steps = byte(text, at + 1)
+									if floor(steps / BIT[back]) % 2 == 1 then
+										open = steps == 255
+										swum = floor(byte(text, CELLS * CELLS + (at - at % 8) / 8 + 1) / BIT[at % 8 + 1]) % 2 == 1
+									else
+										steps = nil
+									end
+								end
+								if steps then
+									local had = near[cellId]
+									if not had or (sofar + walk + 1) * CKEPT <= had then
+										local step = walk * (wetW + (swum and wade or 1)) / 2
+										if not open then step = step * TIGHT end
+										if roads and not sameSafe then
+											step = step * (toll + CellToll(job, nr, nc, T.GROUND)) / 2
+										end
+										local reached = sofar + floor(step + 0.5)
+										if not had or (reached + 1) * CKEPT <= had then
+											near[cellId] = reached * CKEPT + back * 2
+											local entry
+											if ahead == 0 then
+												entry = reached * CSPAN + cellId
+											else
+												local dr, dc = nr - row, nc - col
+												entry = floor(reached + sqrt(dr * dr + dc * dc) * ahead) * CSPAN + cellId
+											end
+											local up = hn + 1
+											hn = up
+											while up > 1 do
+												local parent = (up - up % 2) / 2
+												local above = heap[parent]
+												if above <= entry then break end
+												heap[up] = above
+												up = parent
+											end
+											heap[up] = entry
+										end
+									end
+								end
+							else
+								local floors = ntold % 16
+								local tn, ts = tile.n, tile.s
+								local recBase = tile.records + (ntold - floors) / 16 + 1
+								local backBit = BIT[back]
+								local heur
+								for from = 0, floors - 1 do
+									local rec = recBase + from
+									if floor(byte(ts, rec + 3 * tn) / backBit) % 2 == 1 then
+										local next = from * FSTRIDE + cellId
+										local had = near[next]
+										if not had or (sofar + walk + 1) * CKEPT <= had then
+											local what = byte(ts, rec + 4 * tn)
+											local swum = what % 2 == 1
+											local open = floor(what / 8) % 2 == 1
+											local step = walk * (wetW + (swum and wade or 1)) / 2
+											if not open then step = step * TIGHT end
+											if roads and not sameSafe then
+												step = step * (toll + CellToll(job, nr, nc, floor(what / 2) % 4)) / 2
+											end
+											if fallCheck then
+												local upThere = (byte(ts, rec + 7 * tn) + byte(ts, rec + 8 * tn) * 256 - 20000) / 2
+												local fall, straight = upThere - upHere, way % 2 == 1
+												local steepThere = floor(what / 32) % 2 == 1
+												if fall > (straight and Tier.SLIDE_STRAIGHT or Tier.SLIDE_CORNER)
+													or (not steepHere and not steepThere and fall > (straight and Tier.FALL_STRAIGHT or Tier.FALL_CORNER)) then
+													step = step + fall * Tier.FALL_TICKS
+												end
+											end
+											local reached = sofar + floor(step + 0.5)
+											if not had or (reached + 1) * CKEPT <= had then
+												near[next] = reached * CKEPT + back * 2
+												if not heur then
+													if ahead == 0 then
+														heur = 0
+													else
+														local dr, dc = nr - row, nc - col
+														heur = sqrt(dr * dr + dc * dc) * ahead
+													end
+												end
+												local entry = floor(reached + heur) * CSPAN + next
+												local up = hn + 1
+												hn = up
+												while up > 1 do
+													local parent = (up - up % 2) / 2
+													local above = heap[parent]
+													if above <= entry then break end
+													heap[up] = above
+													up = parent
+												end
+												heap[up] = entry
+											end
+										end
+									end
 								end
 							end
 						else
-							floors = tile.told[at] % 16
-						end
-						for from = 0, floors - 1 do
-							local next = from * FSTRIDE + cellId
-							local had = near[next]
-							if not had or (sofar + walk + 1) * CKEPT <= had then
-								local leads, upThere, steepThere, levelThere
-								if steps then
-									-- (One floor, and no step from it but to floor 0s: Leads's own answer, quicker.)
-									leads = (k == 0 and floor(steps / BIT[back]) % 2 == 1) and 1 or 0
-									if type(tile) == "table" then leads = Leads(tile, at, from, back, steps) end
-								else
-									steps, swum, open, levelThere, upThere, _, _, steepThere = Floor(tile, at, from)
-									leads = Leads(tile, at, from, back, steps)
-									steps = nil
-								end
-								-- The step that leads here from there.
-								if floor(leads / here) % 2 == 1 then
-									local step = walk * ((wet and wade or 1) + (swum and wade or 1)) / 2
-									if not open then step = step * TIGHT end
-									if roads then step = step * (toll + CellToll(job, nr, nc, levelThere or T.GROUND)) / 2 end
-									-- (Heights are told where a cell has floors over each other, and at either end of a fall.
-									-- Into water deeper than a character is tall, a fall does no harm.)
-									if upThere and upHere and not deep then
-										local fall, straight = upThere - upHere, way % 2 == 1
-										if fall > (straight and Tier.SLIDE_STRAIGHT or Tier.SLIDE_CORNER)
-											or (not steepHere and not steepThere and fall > (straight and Tier.FALL_STRAIGHT or Tier.FALL_CORNER)) then
-											step = step + fall * Tier.FALL_TICKS
+							-- Floor > 0: scan tile.leads once per neighbor for entries targeting k along back.
+							local tleads = tile.leads[at]
+							if tleads then
+								local ts, tm = tile.s, tile.m
+								local lcount = tleads % 1024
+								local lfrom = tile.steps + (tleads - lcount) / 1024 + 1
+								local wantWay = back - 1
+								local ntold, ntoldRead, heur
+								for spot = lfrom, lfrom + lcount - 1 do
+									if byte(ts, spot + 3 * tm) == k then
+										local wb = byte(ts, spot + 2 * tm)
+										if wb % 8 == wantWay then
+											local from = (wb - wantWay) / 8
+											if not ntoldRead then ntold, ntoldRead = tile.told[at], true end
+											local valid
+											if ntold then
+												valid = from < ntold % 16
+											else
+												valid = from == 0 and byte(ts, at + 1) > 0
+											end
+											if valid then
+												local next = from * FSTRIDE + cellId
+												local had = near[next]
+												if not had or (sofar + walk + 1) * CKEPT <= had then
+													local swum, open, levelThere, upThere, steepThere
+													if ntold then
+														local tn = tile.n
+														local rec = tile.records + (ntold - ntold % 16) / 16 + from + 1
+														local what = byte(ts, rec + 4 * tn)
+														swum = what % 2 == 1
+														open = floor(what / 8) % 2 == 1
+														levelThere = floor(what / 2) % 4
+														if fallCheck then
+															upThere = (byte(ts, rec + 7 * tn) + byte(ts, rec + 8 * tn) * 256 - 20000) / 2
+															steepThere = floor(what / 32) % 2 == 1
+														end
+													else
+														local steps = byte(ts, at + 1)
+														open = steps == 255
+														swum = floor(byte(ts, CELLS * CELLS + (at - at % 8) / 8 + 1) / BIT[at % 8 + 1]) % 2 == 1
+													end
+													local step = walk * (wetW + (swum and wade or 1)) / 2
+													if not open then step = step * TIGHT end
+													if roads and not sameSafe then
+														step = step * (toll + CellToll(job, nr, nc, levelThere or T.GROUND)) / 2
+													end
+													if upThere then
+														local fall, straight = upThere - upHere, way % 2 == 1
+														if fall > (straight and Tier.SLIDE_STRAIGHT or Tier.SLIDE_CORNER)
+															or (not steepHere and not steepThere and fall > (straight and Tier.FALL_STRAIGHT or Tier.FALL_CORNER)) then
+															step = step + fall * Tier.FALL_TICKS
+														end
+													end
+													local reached = sofar + floor(step + 0.5)
+													if not had or (reached + 1) * CKEPT <= had then
+														near[next] = reached * CKEPT + k32 + back * 2
+														if not heur then
+															if ahead == 0 then
+																heur = 0
+															else
+																local dr, dc = nr - row, nc - col
+																heur = sqrt(dr * dr + dc * dc) * ahead
+															end
+														end
+														local entry = floor(reached + heur) * CSPAN + next
+														local up = hn + 1
+														hn = up
+														while up > 1 do
+															local parent = (up - up % 2) / 2
+															local above = heap[parent]
+															if above <= entry then break end
+															heap[up] = above
+															up = parent
+														end
+														heap[up] = entry
+													end
+												end
+											end
 										end
-									end
-									local reached = sofar + floor(step + 0.5)
-									if not had or (reached + 1) * CKEPT <= had then
-										near[next] = reached * CKEPT + k * 32 + back * 2
-										-- (Least, then the push.)
-										local dr, dc = nr - row, nc - col
-										local entry = floor(reached + (dr * dr + dc * dc) ^ 0.5 * ahead) * CSPAN + next
-										local up = hn + 1
-										hn = up
-										while up > 1 do
-											local parent = (up - up % 2) / 2
-											local above = heap[parent]
-											if above <= entry then break end
-											heap[up] = above
-											up = parent
-										end
-										heap[up] = entry
 									end
 								end
 							end
@@ -4507,6 +4967,7 @@ end
 Tier.SAME, Tier.here = 3, {}
 Tier.LED = 12                  -- yards from where someone was last seen within which a way found is the way they are led along
 Tier.BACK = 3                  -- floors of that way behind the one they were on that they may still be taken to have gone back to
+Tier.unsureKeys, Tier.unsureSeen = {}, {}
 function Tier.Unsure(data, world, north, west)
 	local rider = Tier.rider
 	if rider.floor or rider.world ~= world or not rider.north
@@ -4522,15 +4983,18 @@ function Tier.Unsure(data, world, north, west)
 	if n <= 1 or floor(cellRow / 8) ~= row or floor(cellCol / 8) ~= col then return nil end
 	local floors = Tier.here
 	local count = Standing(ground, floors, FloorsAt(data, ground, north, west, floors))
-	local keys, seen_ = {}, {}
+	local keys, seen_, kn = Tier.unsureKeys, Tier.unsureSeen, 0
+	wipe(seen_)
 	for index = 1, count do
 		local key = Tier.OfFloor(data, ground, row, col, n, text, at, floors[index]) * Tier.SPAN + row * STRIDE + col
 		if not seen_[key] then
 			seen_[key] = true
-			keys[#keys + 1] = key
+			kn = kn + 1
+			keys[kn] = key
 		end
 	end
-	return #keys > 1 and keys or nil
+	for index = #keys, kn + 1, -1 do keys[index] = nil end
+	return kn > 1 and keys or nil
 end
 
 -- The floors of a key's node that are on its tier, into into[1 ...]: how many.
@@ -4610,12 +5074,19 @@ end
 -- (Pocket.Joined): the grass outside a hall whose floor is barely above it would be reached for nothing, and the
 -- walk round to the door never priced. up: the height the goal stands at, where it is known; of the place's own floors,
 -- only those that near it (Tier.UP_NEAR) where there are any: the top of a tower, not the hall at its foot.
+Tier.goalScratch = { goalKeys = {}, goalSeen = {}, goalMine = {}, goalHeights = {} }
 function Tier.Goals(data, ground, row, col, north, west, on, up)
-	local keys, seen = {}, {}
+	-- Use per-planter scratch tables when running inside a coroutine so concurrent paused planters never alias.
+	local holder = Tier.plantJob or Tier.goalScratch
+	local keys, seen, mine, heights = holder.goalKeys, holder.goalSeen, holder.goalMine, holder.goalHeights
+	wipe(keys)
+	wipe(seen)
 	if ground then
 		local cellRow, cellCol = CellAt(data, north, west)
-		local heights, land, wet
-		local mine, joined, shut, room = {}, nil, false, nil
+		local land, wet
+		wipe(mine)
+		wipe(heights)
+		local joined, shut, room = nil, false, nil
 		local aimed = up ~= nil and Tier.Near(ground, cellRow, cellCol, up)
 		-- (Stood on dry, that high: no water is the place, under it or round it. The sea under a pier's end
 		-- may be as near its height as the deck.)
@@ -4733,11 +5204,17 @@ function Tier.Goals(data, ground, row, col, north, west, on, up)
 	if #keys > 0 then return keys end
 	for tier = 0, max(1, (Tier.Of(data, row, col))) - 1 do keys[tier + 1] = tier * Tier.SPAN + row * STRIDE + col end
 	if on then
-		local kept = {}
-		for _, key in ipairs(keys) do
-			if select(4, Tier.Place(data, key)) == on then kept[#kept + 1] = key end
+		local kept = 0
+		for index = 1, #keys do
+			local key = keys[index]
+			if select(4, Tier.Place(data, key)) == on then
+				kept = kept + 1
+				keys[index], keys[kept] = keys[kept], key
+			end
 		end
-		if #kept > 0 then return kept end
+		if kept > 0 then
+			for index = #keys, kept + 1, -1 do keys[index] = nil end
+		end
 	end
 	return keys
 end
@@ -5259,6 +5736,7 @@ local function NearWay(search, node, north, west, reach, level)
 	-- is begun anew from here.
 	local job = search.job
 	if job and (job.ground ~= ground or not CloseFor(job, goals, goalCount)) then job = nil end
+	if job then job.asked = GetTime() end
 	local id = job and CloseKnown(job, starts, startCount)
 	if not id then
 		if job and job.done then
@@ -5271,7 +5749,13 @@ local function NearWay(search, node, north, west, reach, level)
 		end
 		if not job then
 			job = CloseBegin(search, ground, goals, goalCount, costs)
-			job.fresh, job.from = true, { cell = startCell, up = startUp }
+			local from = job.from
+			if not from then
+				from = {}
+				job.from = from
+			end
+			from.cell, from.up = startCell, startUp
+			job.fresh = true
 			-- (Floor by floor all the way, or to one floor of several at the place: a balcony up a hall's
 			-- winding walkway is found by going all round it. As far as a way led along is, Bend.MOST: a search
 			-- that gives up short of a long winding way is asked again, and again, from each place on it, each
@@ -5312,6 +5796,7 @@ local function NearWay(search, node, north, west, reach, level)
 				job._seq = Tier.closeSeq
 				closePending[job] = true
 			end
+			Tier.waitClose = job
 			driver:Show()
 			return nil, true
 		end
@@ -5362,6 +5847,13 @@ local function NearWay(search, node, north, west, reach, level)
 				task = Pocket.TraceTask(job, data, ground, id, { seconds = way.seconds, yards = 0, n = 0, goal = way.goal, cut = cut, close = true,
 					look = {}, up = {}, node = way.node, ids = {}, ran = {} }, search.water)
 				job.tracing = task
+				if not Tier.turns[task] then
+					Tier.turnSeq = (Tier.turnSeq or 0) + 1
+					task._seq = Tier.turnSeq
+					Tier.turns[task] = true
+				end
+				Tier.waitTask = task
+				driver:Show()
 				return nil, true
 			end
 		end
@@ -5416,6 +5908,27 @@ end
 -- The floors a place may be on, as FloorsAt; where none is under it (a crate, a counter), those of the
 -- nearest cell round it that has any, Close.GOAL_ROUND cells off at the most. Of floors on more than one level,
 -- those on `level` where there are any; of those, the ones near the height `up` where there are any.
+function Pocket.FilterLevel(ground, into, n, level)
+	local kept = 0
+	for index = 1, n do
+		local id = into[index]
+		local cell = id % FSTRIDE
+		local r, c = floor(cell / CSTRIDE), cell % CSTRIDE
+		local _, _, _, on = Floor(CellIn(ground, r, c), (r % CELLS) * CELLS + c % CELLS, floor(id / FSTRIDE))
+		if on == level then
+			kept = kept + 1
+			into[kept] = id
+		end
+	end
+	return kept
+end
+function Pocket.IsHigh(ground, id, up)
+	local cell = id % FSTRIDE
+	local r, c = floor(cell / CSTRIDE), cell % CSTRIDE
+	local height = select(5, Floor(CellIn(ground, r, c), (r % CELLS) * CELLS + c % CELLS, floor(id / FSTRIDE)))
+	if height == nil then return nil end
+	return math.abs(height - up) <= Tier.UP_NEAR
+end
 function Pocket.Floors(data, ground, north, west, into, level, up)
 	local count = FloorsAt(data, ground, north, west, into)
 	for ring = 1, Close.GOAL_ROUND do
@@ -5429,23 +5942,7 @@ function Pocket.Floors(data, ground, north, west, into, level, up)
 		end
 	end
 	if level ~= nil and count > 0 then
-		-- The spot's own quarter can be the lake under a cliff while the place stands on another floor of
-		-- the same cell. A level asked for keeps that floor, not the water.
-		local function OnLevel(n)
-			local kept = 0
-			for index = 1, n do
-				local id = into[index]
-				local cell = id % FSTRIDE
-				local r, c = floor(cell / CSTRIDE), cell % CSTRIDE
-				local _, _, _, on = Floor(CellIn(ground, r, c), (r % CELLS) * CELLS + c % CELLS, floor(id / FSTRIDE))
-				if on == level then
-					kept = kept + 1
-					into[kept] = id
-				end
-			end
-			return kept
-		end
-		local kept = OnLevel(count)
+		local kept = Pocket.FilterLevel(ground, into, count, level)
 		if kept == 0 then
 			local id = into[1]
 			local cell = id % FSTRIDE
@@ -5453,10 +5950,7 @@ function Pocket.Floors(data, ground, north, west, into, level, up)
 			local tile, at = CellIn(ground, r, c)
 			local n = Floors(tile, at)
 			for k = 0, n - 1 do into[k + 1] = k * FSTRIDE + r * CSTRIDE + c end
-			kept = OnLevel(n)
-			-- (None of its cell's on that level: what stands there is in something the floors don't know, and
-			-- is come to on the nearest floors on that level, as Tier.Goals has its tiers. A level up is a word
-			-- the floors don't use of a tower's top: not looked for.)
+			kept = Pocket.FilterLevel(ground, into, n, level)
 			if kept == 0 and level ~= T.ABOVE then
 				kept = Pocket.Level(ground, r, c, level, into)
 				if kept == 0 then
@@ -5467,28 +5961,18 @@ function Pocket.Floors(data, ground, north, west, into, level, up)
 		if kept > 0 then count = kept end
 	end
 	if up ~= nil and count > 0 then
-		-- (True near that height, false away from it, nil for a floor that tells no height of its own: the one
-		-- floor of open ground, which may well be at it.)
-		local function High(id)
-			local cell = id % FSTRIDE
-			local r, c = floor(cell / CSTRIDE), cell % CSTRIDE
-			local height = select(5, Floor(CellIn(ground, r, c), (r % CELLS) * CELLS + c % CELLS, floor(id / FSTRIDE)))
-			if height == nil then return nil end
-			return math.abs(height - up) <= Tier.UP_NEAR
-		end
 		local kept = 0
 		for index = 1, count do
 			local id = into[index]
-			if High(id) then
+			if Pocket.IsHigh(ground, id, up) then
 				kept = kept + 1
 				into[index], into[kept] = into[kept], id
 			end
 		end
-		-- None that high, and some tell no height: those, before looking round for a counter.
 		if kept == 0 then
 			for index = 1, count do
 				local id = into[index]
-				if High(id) == nil then
+				if Pocket.IsHigh(ground, id, up) == nil then
 					kept = kept + 1
 					into[index], into[kept] = into[kept], id
 				end
@@ -5503,7 +5987,7 @@ function Pocket.Floors(data, ground, north, west, into, level, up)
 					for dc = -ring, ring do
 						if max(dr < 0 and -dr or dr, dc < 0 and -dc or dc) == ring then
 							for index = 1, FloorsAt(data, ground, north - dr * CELL, west - dc * CELL, round_) do
-								if High(round_[index]) then
+								if Pocket.IsHigh(ground, round_[index], up) then
 									kept = kept + 1
 									into[kept] = round_[index]
 								end
@@ -5586,14 +6070,36 @@ Pocket.joinJob = { near = {}, heap = { n = 0 }, wanted = {}, most = 4000, wade =
 -- (Looked at in a planter, Tier.Run: the first time, the floors round a place are read and walked, which can take
 -- a while. nil while that goes on.)
 Pocket.reaching = setmetatable({}, { __mode = "k" })   -- [ground] = { [place] = its task }
+Pocket.reachedMod = setmetatable({}, { __mode = "k" })
 function Pocket.Reach(data, ground, north, west, into, count, level, up)
 	local costs = Pocket.costs
-	local byGround = Pocket.reached[ground]
-	if not byGround then
-		byGround = { n = 0 }
-		Pocket.reached[ground] = byGround
+	local posKey = (floor(north * 10 + 0.5) + 262144) * 524288 + floor(west * 10 + 0.5) + 262144
+	local byGround, key
+	if level == nil and up == nil then
+		byGround = Pocket.reached[ground]
+		if not byGround then
+			byGround = { n = 0 }
+			Pocket.reached[ground] = byGround
+		end
+		key = posKey
+	else
+		local modRoot = Pocket.reachedMod[ground]
+		if not modRoot then
+			modRoot = { n = 0 }
+			Pocket.reachedMod[ground] = modRoot
+		end
+		local modKey = (level or 4) * 16384 + (up and (floor(up + 0.5) + 4096) or 0)
+		byGround = modRoot[modKey]
+		if not byGround then
+			if modRoot.n >= 32 then
+				wipe(modRoot)
+				modRoot.n = 0
+			end
+			byGround = { n = 0 }
+			modRoot[modKey], modRoot.n = byGround, modRoot.n + 1
+		end
+		key = posKey
 	end
-	local key = ("%.1f:%.1f:%s:%s"):format(north, west, tostring(level), tostring(up))
 	local kept = byGround[key]
 	if not kept then
 		local tasks = Pocket.reaching[ground]
@@ -5601,13 +6107,14 @@ function Pocket.Reach(data, ground, north, west, into, count, level, up)
 			tasks = {}
 			Pocket.reaching[ground] = tasks
 		end
-		local task = tasks[key]
+		local taskKey = (level == nil and up == nil) and posKey or (posKey .. ":" .. tostring(level) .. ":" .. tostring(up))
+		local task = tasks[taskKey]
 		if not task then
 			task = { fn = Pocket.ReachLook, after = Pocket.Reached, failed = Pocket.Reached, data = data, ground = ground, north = north,
-				west = west, level = level, up = up, key = key, tasks = tasks, byGround = byGround, into = {}, count = count, costs = {},
+				west = west, level = level, up = up, key = key, taskKey = taskKey, tasks = tasks, byGround = byGround, into = {}, count = count, costs = {},
 				had = {}, heights = {}, least = 0 }
 			for index = 1, count do task.into[index] = into[index] end
-			tasks[key] = task
+			tasks[taskKey] = task
 		end
 		if not Tier.Run(task, Tier.now) then return nil end
 		kept = byGround[key]
@@ -5629,7 +6136,7 @@ function Pocket.ReachLook(task)
 	byGround[task.key], byGround.n = kept, byGround.n + 1
 end
 function Pocket.Reached(task)
-	task.tasks[task.key] = nil
+	task.tasks[task.taskKey] = nil
 end
 
 -- The room a floor is in (Floor's: 0 the open air, or a floor whose room isn't told).
@@ -5754,29 +6261,38 @@ end
 -- and the node it stands at is on another, with no tier on it (a cave under the hill its node stands for,
 -- too small to be a tier of its own). Kept by place. Looked at in a planter (Tier.Run): the place's floors read for
 -- the first time can take a while. nil while that goes on.
-Pocket.splits, Pocket.splitCount, Pocket.splitFloors, Pocket.splitting = {}, 0, {}, {}
+Pocket.splits, Pocket.splitsUp, Pocket.splitCount, Pocket.splitUpCount, Pocket.splitFloors, Pocket.splitting = {}, {}, 0, 0, {}, {}
 function Pocket.Split(world, data, north, west, level)
-	local splits = Pocket.splits
-	local key = world .. ":" .. floor(north) .. ":" .. floor(west) .. ":" .. level
-	local split = splits[key]
+	local splits = Pocket.splits[world]
+	local key = ((floor(north) + 32768) * 65536 + floor(west) + 32768) * 8 + level
+	local split = splits and splits[key]
 	if split ~= nil then return split end
 	local ground = GroundOf(world, data)
 	if not ground then return false end
-	local task = Pocket.splitting[key]
+	if not splits then
+		splits = {}
+		Pocket.splits[world] = splits
+	end
+	local byWorld = Pocket.splitting[world]
+	if not byWorld then
+		byWorld = {}
+		Pocket.splitting[world] = byWorld
+	end
+	local task = byWorld[key]
 	if not task then
-		task = { fn = Pocket.SplitLook, after = Pocket.SplitDone, failed = Pocket.SplitDone, key = key, data = data, ground = ground,
-			north = north, west = west, level = level }
-		Pocket.splitting[key] = task
+		task = { fn = Pocket.SplitLook, after = Pocket.SplitDone, failed = Pocket.SplitDone, world = world, key = key, splits = splits,
+			byWorld = byWorld, data = data, ground = ground, north = north, west = west, level = level }
+		byWorld[key] = task
 	end
 	if not Tier.Run(task, Tier.now) then return nil end
 	return splits[key] or false
 end
 function Pocket.SplitDone(task)
-	Pocket.splitting[task.key] = nil
+	task.byWorld[task.key] = nil
 end
 function Pocket.SplitLook(task)
 	local data, ground, north, west, level, key = task.data, task.ground, task.north, task.west, task.level, task.key
-	local splits = Pocket.splits
+	local splits = task.splits
 	local split = false
 	local row, col = Stand(data, north, west)
 	local tile, at = Record(data, row or -1, col or -1)
@@ -5801,20 +6317,19 @@ function Pocket.SplitLook(task)
 		end
 	end
 	if Pocket.splitCount > 200 then
-		wipe(splits)
+		wipe(Pocket.splits)
 		Pocket.splitCount = 0
+		Pocket.splits[task.world] = splits
+		wipe(splits)
 	end
 	splits[key], Pocket.splitCount = split, Pocket.splitCount + 1
 end
 
--- Whether a place asked for at the height `up` is gone into as a pocket (Begin): its floor that high is on
--- none of its node's tiers (a throne room under a city's moat, too small a part of its node to be a tier of
--- its own). Returns the look of that floor, for the pocket's level; false for no pocket. Kept by place.
 Tier.SPLIT_UP = 12             -- yards a floor may be from a tier of one floor's place height and still be on it
 function Pocket.SplitUp(world, data, north, west, up)
-	local splits = Pocket.splits
-	local key = world .. ":" .. floor(north) .. ":" .. floor(west) .. "^" .. floor(up + 0.5)
-	local split = splits[key]
+	local splits = Pocket.splitsUp[world]
+	local key = ((floor(north) + 32768) * 65536 + floor(west) + 32768) * 16384 + floor(up + 0.5) + 4096
+	local split = splits and splits[key]
 	if split ~= nil then return split end
 	split = false
 	local ground = GroundOf(world, data)
@@ -5826,7 +6341,6 @@ function Pocket.SplitUp(world, data, north, west, up)
 		local r, c = floor(cell / CSTRIDE), cell % CSTRIDE
 		local _, _, _, look, height = Floor(CellIn(ground, r, c), (r % CELLS) * CELLS + c % CELLS, floor(id / FSTRIDE))
 		if height and math.abs(height - up) <= Tier.UP_NEAR then
-			-- (Its own node: someone behind a counter may be spoken to from the node beside theirs.)
 			local row, col = floor(r / 8), floor(c / 8)
 			local n, text, at = Tier.Of(data, row, col)
 			local on = false
@@ -5845,11 +6359,15 @@ function Pocket.SplitUp(world, data, north, west, up)
 			break
 		end
 	end
-	if Pocket.splitCount > 200 then
-		wipe(splits)
-		Pocket.splitCount = 0
+	if Pocket.splitUpCount > 200 then
+		wipe(Pocket.splitsUp)
+		Pocket.splitUpCount, splits = 0, nil
 	end
-	splits[key], Pocket.splitCount = split, Pocket.splitCount + 1
+	if not splits then
+		splits = {}
+		Pocket.splitsUp[world] = splits
+	end
+	splits[key], Pocket.splitUpCount = split, Pocket.splitUpCount + 1
 	return split
 end
 
@@ -6049,11 +6567,13 @@ function Pocket.Enter(search, wait)
 			end
 		end
 		if not job.finished then
+			job.asked = GetTime()
 			if not Pocket.pending[job] then
 				Pocket.seq = (Pocket.seq or 0) + 1
 				job._seq = Pocket.seq
 				Pocket.pending[job] = true
 			end
+			Tier.waitPocket = job
 			driver:Show()
 			return "working"
 		end
@@ -6144,11 +6664,13 @@ function Pocket.Exit(data, ground, world, north, west, row, col, wait)
 		id = job.found
 		if not id then
 			if job.done then return nil end
+			job.asked = GetTime()
 			if not Pocket.pending[job] then
 				Pocket.seq = (Pocket.seq or 0) + 1
 				job._seq = Pocket.seq
 				Pocket.pending[job] = true
 			end
+			Tier.waitPocket = job
 			driver:Show()
 			return "working"
 		end
@@ -6205,22 +6727,21 @@ function Pocket.Then(first, way, seconds)
 	first.thenOf, first.thenLed = way, led
 	return led
 end
+function Pocket.OntoAdd(led, from, point)
+	local spot = led.n * 3
+	led[spot + 1], led[spot + 2], led[spot + 3] = from[point * 3 - 2], from[point * 3 - 1], from[point * 3]
+	led.n = led.n + 1
+	led.look[led.n], led.up[led.n] = from.look[point], from.up[point]
+end
 function Pocket.Onto(first, way, seconds)
 	local led = { seconds = seconds, yards = first.yards + way.yards, goal = way.goal, cut = way.cut, close = way.close,
 		n = 0, look = {}, up = {}, fine = {}, fall = way.fall, steer = way.steer, water = way.water or first.water }
-	local function Add(from, point)
-		local spot = led.n * 3
-		led[spot + 1], led[spot + 2], led[spot + 3] = from[point * 3 - 2], from[point * 3 - 1], from[point * 3]
-		led.n = led.n + 1
-		led.look[led.n], led.up[led.n] = from.look[point], from.up[point]
-	end
 	for point = 1, first.n do
-		Add(first, point)
+		Pocket.OntoAdd(led, first, point)
 		led.fine[led.n] = true
 	end
-	-- (The way over nodes begins at the place the first ends at.)
 	for point = 2, way.n do
-		Add(way, point)
+		Pocket.OntoAdd(led, way, point)
 		if way.drop and way.drop[point] then
 			led.drop = led.drop or {}
 			led.drop[led.n] = true
@@ -6250,12 +6771,17 @@ end
 -- is done that was waited for.
 Pocket.list = {}
 function Pocket.Work(ms, spare, focus, now)
-	local began, any = debugprofilestop(), false
+	local began, any, clockNow = debugprofilestop(), false, now or GetTime()
 	spare = spare or ms
 	local list, count = Pocket.list, 0
 	for job in pairs(Pocket.pending) do
-		count = count + 1
-		list[count] = job
+		local search = searches[job.key]
+		if job.asked and clockNow - job.asked > T.STALE and not (search and Tier.Wanted(search, clockNow)) then
+			Pocket.pending[job] = nil
+		else
+			count = count + 1
+			list[count] = job
+		end
 	end
 	if count > 1 then table.sort(list, Tier.ByOrder) end
 	for index = 1, count do
@@ -7380,7 +7906,7 @@ function Pocket.AskWay(world, north, west, a, b, reach, level, lead, split, up)
 	if lead and search.looked >= (search.lead and LONG or WORN) then
 		local _, _, node = From(search.data, north, west, world)
 		-- (Not where its whole reach was already too short, or near there: begun anew it would say the same.)
-		local short = node and search.farFrom[node]
+		local short = node and search.farFrom and search.farFrom[node]
 		if node and not Known(search, node) and not (short and short >= LONG) and not Tier.Spent(search, node) then
 			Drop(search)
 			stats.restarted = stats.restarted + 1
@@ -7485,40 +8011,44 @@ function Tier.AskOf(world, north, west, a, b, reach, level, lead, up)
 	end
 	ask.world, ask.north, ask.west, ask.a, ask.b, ask.reach, ask.level, ask.lead, ask.up = world, north, west, a, b, reach, level, lead, up
 	ask.way, ask.state, ask.answered, ask.queued, ask.tried, ask.at = nil, nil, nil, nil, nil, GetTime()
+	ask.bends, ask.on, ask.onKey, ask.waitTask, ask.waitClose, ask.waitPocket, ask.waitRefused = nil, nil, nil, nil, nil, nil, nil
 	return ask, held
 end
--- The asks waiting, worked out for up to `ms` (`spare` for those not led along): one at the least.
-function Tier.AsksWork(ms, spare, began)
+-- Advance queued way asks whose underlying dependency is ready or unstarted.
+function Tier.AsksWork(ms, spare, began, ranOther)
 	local asks, served, now = Tier.asks, 0, GetTime()
 	for pass = 1, 2 do
 		for index = 1, asks.n do
 			local ask = asks[index]
-			-- (Unasked past T.STALE, as with the searches: let go.)
 			if ask.queued and now - ask.at > T.STALE then
 				ask.queued = nil
 				asks.queued = asks.queued - 1
 			end
-			-- (Not one its asker had answered as far as it could this frame.)
-			if ask.queued and ask.tried ~= now and (pass == 1) == (ask.lead == true) then
-				if served > 0 and debugprofilestop() - began >= (pass == 1 and ms or spare) then return end
+			if ask.queued and not Tier.StillWaiting(ask, now) and (pass == 1) == (ask.lead == true) then
+				if (served > 0 or ranOther) and debugprofilestop() - began >= (pass == 1 and ms or spare) then return end
 				served = served + 1
-				-- (A search up close begun or gone on with in it keeps to the share too: Close.Left.)
+				Tier.ClearWait()
 				Tier.workTill = began + (pass == 1 and ms or spare)
 				local shorts = Bend.shorts
 				local ok, way, state = pcall(Tier.AskWayNow, ask.world, ask.north, ask.west, ask.a, ask.b, ask.reach, ask.level, ask.lead, ask.up)
 				Tier.workTill = nil
+				ask.tried = now
 				if not ok then
 					geterrorhandler()(way)
 					way, state = nil, nil
 				end
-				Tier.Answered(ask, way, state, Bend.shorts ~= shorts)
-				if state ~= "working" then Tier.settled = true end
+				local short = Bend.shorts ~= shorts
+				Tier.Answered(ask, way, state, short)
+				if state == "working" then
+					Tier.CaptureWait(ask, short)
+				else
+					Tier.settled = true
+				end
 			end
 		end
 	end
 end
--- What an ask was told. A way found whole is kept as its answer; anything else is asked again when next asked.
--- short: a link of it was left straight for a tile of bends not read yet (Bend.short): not kept either.
+-- Record an ask result; clear queued state and wait fields once answered.
 function Tier.Answered(ask, way, state, short)
 	if way or state ~= "working" then ask.way = way end
 	if state == "working" then return end
@@ -7526,6 +8056,7 @@ function Tier.Answered(ask, way, state, short)
 		ask.queued = nil
 		Tier.asks.queued = Tier.asks.queued - 1
 	end
+	ask.bends, ask.on, ask.onKey, ask.waitTask, ask.waitClose, ask.waitPocket, ask.waitRefused = nil, nil, nil, nil, nil, nil, nil
 	if way and state == nil and not short then ask.state, ask.answered = nil, true end
 end
 -- (Whatever the ground learns may answer an ask otherwise: each is asked again when next asked. Searches done
@@ -7539,20 +8070,30 @@ function T.AskWay(world, north, west, a, b, reach, level, lead, up, done)
 	if level == T.NOWHERE then return nil end
 	local ask, held = Tier.AskOf(world, north, west, a, b, reach, level, lead, up)
 	local now = GetTime()
-	ask.at = now
+	if not Tier.settling or not ask.at then ask.at = now end
 	if ask.answered then return ask.way, ask.state end
-	-- (Out of a fight, with the frame's share for asks not spent yet: answered here, as far as that share reaches.
-	-- With it spent, a way to a goal asked for already is looked up in what its search holds: nothing worked out,
-	-- no search begun. Asked from a step on along a way found, it is known at once. In a fight: queued.)
 	if now ~= frame then frame, spent = now, 0 end
+	local short = false
+	Tier.ClearWait()
 	if not InCombatLockdown() and (spent < NOW or held) then
-		local look, had = spent >= NOW, spent
-		if look then spent, Tier.looking = math.huge, now end
+		local look, had, hadTill, hadLook, wanting = spent >= NOW, spent, Tier.workTill, Tier.lookOnly, Tier.wanting
+		if done then Tier.wanting = true end
+		if look then
+			spent, Tier.lookOnly = math.huge, now
+		elseif not hadTill then
+			Tier.workTill = debugprofilestop() + max(0, Close.Now() - spent)
+		end
 		local shorts = Bend.shorts
 		local way, state = Tier.AskWayNow(world, north, west, a, b, reach, level, lead, up)
-		if look then spent, Tier.looking = had, nil else ask.tried = now end
-		Tier.Answered(ask, way, state, Bend.shorts ~= shorts)
+		Tier.workTill, Tier.wanting = hadTill, wanting
+		if look then spent, Tier.lookOnly = had, hadLook else ask.tried = now end
+		short = Bend.shorts ~= shorts
+		Tier.Answered(ask, way, state, short)
 		if state ~= "working" then return way, state end
+		if look and Tier.refused and not Tier.waitOn and not Tier.waitTask and not Tier.waitClose and not Tier.waitPocket then
+			Tier.refused = false
+		end
+		Tier.CaptureWait(ask, short)
 	end
 	if not ask.queued then
 		ask.queued = true
@@ -7560,7 +8101,7 @@ function T.AskWay(world, north, west, a, b, reach, level, lead, up, done)
 		driver:Show()
 	end
 	if done then
-		Tier.Wait(done, true, world, north, west, a, b, level, up, nil, reach, lead)
+		Tier.Wait(done, true, world, north, west, a, b, level, up, nil, reach, lead, short)
 	end
 	return ask.way, "working"
 end
@@ -7696,24 +8237,24 @@ Tier.Rim = {
 -- Every tier's links out count, not only a tier 0's to the tiers 0 round it: a knob may be a tier of its own,
 -- left only by a link to the ground under it.
 Tier.rimOuts = {}
+function Tier.RimOff(search, data, rim, climb, beside, up, on)
+	if CostAt(search, beside) ~= nil then return end
+	local north, west, swum, _, low, _, what = Tier.Place(data, beside)
+	if not north then return end
+	local list = swum and rim.wet or (floor(what / REACHED) % 2 == 1 and rim.open or rim.shut)
+	local drop = max(0, (up or 0) - (low or 0))
+	local step = list[beside]
+	if step and step.on + step.drop * climb <= on + drop * climb then return end
+	if not step then
+		local base = beside % Tier.SPAN
+		step = { key = beside, north = north, west = west, up = low, row = floor(base / STRIDE), col = base % STRIDE }
+		list[beside] = step
+	end
+	step.on, step.drop = on, drop
+end
 function Tier.RimOf(search)
 	local rim = { open = {}, shut = {}, wet = {} }
 	local data, outs, climb = search.data, Tier.rimOuts, Tier.Rim.CLIMB
-	local function Off(beside, up, on)
-		if CostAt(search, beside) ~= nil then return end
-		local north, west, swum, _, low, _, what = Tier.Place(data, beside)
-		if not north then return end
-		local list = swum and rim.wet or (floor(what / REACHED) % 2 == 1 and rim.open or rim.shut)
-		local drop = max(0, (up or 0) - (low or 0))
-		local step = list[beside]
-		if step and step.on + step.drop * climb <= on + drop * climb then return end
-		if not step then
-			local base = beside % Tier.SPAN
-			step = { key = beside, north = north, west = west, up = low, row = floor(base / STRIDE), col = base % STRIDE }
-			list[beside] = step
-		end
-		step.on, step.drop = on, drop
-	end
 	for node, have in Tier.Costs(search) do
 		if have % 2 == 1 then
 			local on = floor(have / KEPT)
@@ -7722,10 +8263,10 @@ function Tier.RimOf(search)
 				local row, col = floor(node / STRIDE), node % STRIDE
 				local tile, at = Record(data, row, col)
 				for way = 1, tile and 8 or 0 do
-					if byte(tile, at + 2 + way) > 0 then Off(node + ROW[way] * STRIDE + COL[way], up, on) end
+					if byte(tile, at + 2 + way) > 0 then Tier.RimOff(search, data, rim, climb, node + ROW[way] * STRIDE + COL[way], up, on) end
 				end
 			end
-			for index = 1, Tier.Outs(data, node, outs), 2 do Off(outs[index], up, on) end
+			for index = 1, Tier.Outs(data, node, outs), 2 do Tier.RimOff(search, data, rim, climb, outs[index], up, on) end
 		end
 	end
 	return rim
@@ -7942,11 +8483,21 @@ function Tier.Trim()
 	while held > Tier.KEPT do
 		local most
 		for _, search in pairs(searches) do
-			if not pending[search] and now - search.asked >= T.RINSE and (not most or search.looked > most.looked) then most = search end
+			if not pending[search] and not Tier.Wanted(search, now) and now - search.asked >= T.RINSE and (not most or search.looked > most.looked) then most = search end
 		end
 		if not most then break end
 		held = held - most.looked
 		Drop(most)
+	end
+	for index = #jobs, 1, -1 do
+		if #jobs <= 4 then break end
+		local job = jobs[index]
+		local asked = job.asked or (job.search and job.search.asked) or 0
+		if not closePending[job] and now - asked >= T.RINSE then
+			table.remove(jobs, index)
+			if job.search and job.search.job == job then job.search.job = nil end
+			job.near, job.heap = nil, nil
+		end
 	end
 end
 -- Whether anything has been read or grown since the last rinse: a tile read anew or used again (it is in the

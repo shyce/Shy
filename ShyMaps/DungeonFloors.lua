@@ -543,8 +543,8 @@ function Floors.Pane(parent)
 		shadow:SetPoint(across and (side[1] .. "RIGHT") or ("BOTTOM" .. side[1]))
 		if across then shadow:SetHeight(L.sunk) else shadow:SetWidth(L.sunk) end
 		-- (Dark at the sheet's edge: a gradient's first color is its foot, or its left.)
-		local dark, clear = CreateColor(0, 0, 0, L.shadow), CreateColor(0, 0, 0, 0)
-		shadow:SetGradient(side[2], side[3] and dark or clear, side[3] and clear or dark)
+		local a0, a1 = side[3] and L.shadow or 0, side[3] and 0 or L.shadow
+		Shy.Gradient(shadow, side[2], 0, 0, 0, a0, 0, 0, 0, a1)
 	end
 	sheet:SetClipsChildren(true)
 	sheet:EnableMouse(true)
@@ -579,7 +579,7 @@ function Floors.Pane(parent)
 	shade:SetPoint("BOTTOMLEFT", 1, 1)
 	shade:SetPoint("BOTTOMRIGHT", -1, 1)
 	shade:SetColorTexture(1, 1, 1, 1)
-	shade:SetGradient("VERTICAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0))
+	Shy.Gradient(shade, "VERTICAL", 0, 0, 0, UI.UNDER_WORDS, 0, 0, 0, 0)
 	local caption = UI.Words(over, UI.NameFont(L.caption), C.text)
 	caption:SetText("IN THE ORDER YOU MEET THEM")
 	pane.art, pane.shade, pane.caption = art, shade, caption

@@ -111,9 +111,17 @@ local function Send(packet, channel, target)
 	end
 end
 
+-- Encoded byte width of a non-negative integer in Wire.lua's binary format.
+local function NumBytes(n)
+	if n < 222 then return 1 end
+	if n < 255 then return 2 end
+	if n < 65530 then return 3 end
+	return 5
+end
+
 -- The whole log in messages of about BLOCK bytes, as 12 or (older) 10.
 local function SendLog(channel, target, older)
-	local block, count
+	local block, count, size
 	local function Close()
 		if not block then return end
 		local packet = Packet(older and 10 or 12)
@@ -124,10 +132,19 @@ local function SendLog(channel, target, older)
 			packet[1] = block
 		end
 		Send(packet, channel, target)
-		block = nil
+		block, size = nil, 0
 	end
-	local function Add(quest)
-		if not block then block, count = older and {} or { 0 }, 0 end
+	local function QuestBytes(quest)
+		if older then return 24 + 28 * #quest.objectives end
+		-- 1-byte safety slack per quest for Wire's 237/238 byte escapes.
+		local bytes = NumBytes(quest.id) + 2
+		for _, o in ipairs(quest.objectives) do
+			bytes = bytes + NumBytes(o.id or 0) + 1 + NumBytes(o.ful) + NumBytes(o.req)
+		end
+		return bytes
+	end
+	local function Add(quest, add)
+		if not block then block, count, size = older and {} or { 0 }, 0, older and 6 or 8 end
 		count = count + 1
 		if older then
 			block[quest.id] = quest
@@ -141,12 +158,14 @@ local function SendLog(channel, target, older)
 				block[#block + 1] = objective.req
 			end
 		end
+		size = size + add
 	end
 	for _, entry in ipairs(L.order) do
 		local quest = Quest(entry)
 		if quest then
-			if block and #Wire.Encode({ block }) + #Wire.Encode({ quest }) > BLOCK then Close() end
-			Add(quest)
+			local add = QuestBytes(quest)
+			if block and size + add > BLOCK then Close() end
+			Add(quest, add)
 		end
 	end
 	Close()
@@ -363,6 +382,7 @@ end
 
 -- Who else is on a quest: { { name, unit, complete, have, need, finished }, ... }, sorted by name.
 -- With `index`, have and need are that objective's; `finished` is that objective or the quest done.
+local function ByName(a, b) return a.name < b.name end
 function P.On(id, index)
 	local out
 	for name, member in pairs(members) do
@@ -375,7 +395,7 @@ function P.On(id, index)
 				finished = quest.complete or (goal ~= nil and goal ~= false and goal.done) or false }
 		end
 	end
-	if out then table.sort(out, function(a, b) return a.name < b.name end) end
+	if out then table.sort(out, ByName) end
 	return out
 end
 
@@ -447,6 +467,18 @@ local function Named(kind, id)
 	return thing and thing.name or nil
 end
 
+local EMPTY = {}
+local markSeen = {}
+local function ByKey(a, b) return a.stop.key < b.stop.key end
+local function OnMap(lists, map)
+	for _, places in ipairs(lists) do
+		for _, place in ipairs(places) do
+			if place.map == map then return true end
+		end
+	end
+	return false
+end
+
 -- One mark per open objective of a member's quest that isn't in our own log (ours have marks of their
 -- own), where a stop for it would stand (Route.lua's R.BestOf: at the heart of the best camp, as many
 -- left as the member has), or at its spawn nearest the player on a map they aren't on; members on the
@@ -455,7 +487,7 @@ end
 -- (Kept for the map while nothing it was made from changed and you've stayed within made.MOVE yards: a walk asks
 -- the maps again at every step, and each mark weighs every camp of its ground.)
 function P.Marks(map)
-	if not map or not Grouped() or not next(members) then return {} end
+	if not map or not Grouped() or not next(members) then return EMPTY end
 	local W, D = ns.World, ns.Data
 	local fresh = Fresh()
 	local kept = made.maps[map]
@@ -465,38 +497,44 @@ function P.Marks(map)
 	end
 	local out = {}
 	made.maps[map] = { version = made.version, zone = W.map, north = W.north, west = W.west, out = out }
-	local here = W.map == map and C_Map.GetPlayerMapPosition(map, "player")
+	local onMap = W.map == map and W.x ~= nil and W.y ~= nil
 	local px, py
-	if here then px, py = here:GetXY() end
-	local seen = {}
+	if onMap then px, py = W.x / 10000, W.y / 10000 end
+	wipe(markSeen)
 	for _, member in pairs(members) do
 		for id, quest in pairs(member.quests) do
 			if not quest.complete and not L.Has(id) then
 				for index, goal in ipairs(quest.goals) do
-					local kind, key = TOKEN[goal.typ or ""], id .. ":" .. index
-					if not goal.done and goal.about and kind and not seen[key] then
-						seen[key] = true
-						local lists, from = Ground(kind, goal.about)
-						local spot = here and ns.Route.BestOf(lists, from, "party" .. key, (goal.need or 1) - (goal.have or 0))
-						local x, y
-						if spot and spot.map == map then
-							x, y = spot.x, spot.y
-						else
-							local points, least = Spots(kind, goal.about, map), nil
-							for i = 1, #points, 2 do
-								local far = px and ((points[i] / 10000 - px) ^ 2 + (points[i + 1] / 10000 - py) ^ 2) or i
-								if not least or far < least then x, y, least = points[i], points[i + 1], far end
+					local kind = TOKEN[goal.typ or ""]
+					if not goal.done and goal.about and kind then
+						local key = id .. ":" .. index
+						if not markSeen[key] then
+							markSeen[key] = true
+							local lists, from = Ground(kind, goal.about)
+							-- Skip BestOf and Spots entirely for objectives with no spawns on this map.
+							if OnMap(lists, map) then
+								local spot = onMap and ns.Route.BestOf(lists, from, "party" .. key, (goal.need or 1) - (goal.have or 0))
+								local x, y
+								if spot and spot.map == map then
+									x, y = spot.x, spot.y
+								else
+									local points, least = Spots(kind, goal.about, map), nil
+									for i = 1, #points, 2 do
+										local far = px and ((points[i] / 10000 - px) ^ 2 + (points[i + 1] / 10000 - py) ^ 2) or i
+										if not least or far < least then x, y, least = points[i], points[i + 1], far end
+									end
+								end
+								if x then
+									local data = D.Quest(id)
+									local stop = { kind = "goal", map = map, x = x, y = y, yards = W.Distance(map, x, y),
+										tone = kind == "c" and "kill" or kind == "o" and "gather" or ns.ItemKind(goal.about),
+										key = "party" .. key, party = { index = index, what = Named(kind, goal.about) },
+										actions = { { kind = "goal", id = id, level = data and data.level or 0,
+											title = data and data.name or C_QuestLog.GetTitleForQuestID(id) or "A quest" } } }
+									stop.continent, stop.north, stop.west = W.ToWorld(map, x, y)
+									out[#out + 1] = { stop = stop, x = x / 10000, y = y / 10000, kind = "goal" }
+								end
 							end
-						end
-						if x then
-							local data = D.Quest(id)
-							local stop = { kind = "goal", map = map, x = x, y = y, yards = W.Distance(map, x, y),
-								tone = kind == "c" and "kill" or kind == "o" and "gather" or ns.ItemKind(goal.about),
-								key = "party" .. key, party = { index = index, what = Named(kind, goal.about) },
-								actions = { { kind = "goal", id = id, level = data and data.level or 0,
-									title = data and data.name or C_QuestLog.GetTitleForQuestID(id) or "A quest" } } }
-							stop.continent, stop.north, stop.west = W.ToWorld(map, x, y)
-							out[#out + 1] = { stop = stop, x = x / 10000, y = y / 10000, kind = "goal" }
 						end
 					end
 				end
@@ -504,7 +542,7 @@ function P.Marks(map)
 		end
 	end
 	-- (Members are kept by name in no order: the marks keep one, so they don't trade places.)
-	table.sort(out, function(a, b) return a.stop.key < b.stop.key end)
+	if #out > 1 then table.sort(out, ByKey) end
 	return out
 end
 
@@ -540,20 +578,28 @@ local function MarksText()
 end
 
 -- Asked at each pulse: the maps draw the group's marks again once what they stand for changed.
+local redrawing = false
+local function FlushPins()
+	redrawing = false
+	if T.db.goals and ns.ApplyPins then ns.ApplyPins() end
+end
 local function Redraw()
 	if not drawn.stale or GetTime() - drawn.at < DRAW_GAP then return end
 	drawn.stale = false
 	local text = MarksText()
 	if text == drawn.text then return end
 	drawn.text, drawn.at = text, GetTime()
-	if T.db.goals and ns.ApplyPins then ns.ApplyPins() end
+	if T.db.goals and ns.ApplyPins and not redrawing then
+		redrawing = true
+		C_Timer.After(0, FlushPins)
+	end
 end
 
 -- "Clara 3/8", "Clara done", in class color.
 function P.Text(who)
 	local color
 	local _, class = UnitClass(who.unit)
-	if class and not issecretvalue(class) then color = C_ClassColor.GetClassColor(class) end
+	if class and not issecretvalue(class) then color = Shy.ClassColor(class) end
 	local name = who.name:match("^[^%s%-]+") or who.name
 	if color then name = ("|cff%02x%02x%02x%s|r"):format(math.floor(color.r * 255 + 0.5), math.floor(color.g * 255 + 0.5), math.floor(color.b * 255 + 0.5), name) end
 	if who.finished then return name .. " done" end
@@ -596,7 +642,7 @@ Shy:On("SHY_LOGIN", function()
 	ns.OnApply(ns.ApplyParty)
 	ns.OnRoute(function(rebuilt)
 		if rebuilt and Grouped() and next(roster) and not tellAll then SendChanges() end
-		Drain()
-		Redraw()
+		if askAt or queue[1] or next(answers) then Drain() end
+		if drawn.stale then Redraw() end
 	end)
 end)

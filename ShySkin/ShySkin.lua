@@ -157,7 +157,7 @@ local heldOwn = setmetatable({}, { __mode = "k" })   -- kit -> regions it showed
 local function BeginOwn(kit)
 	local held = heldOwn[kit]
 	if held then
-		for region in pairs(worn[kit] or {}) do held[region] = true end
+		for region in pairs(worn[kit] or NONE) do held[region] = true end
 	else
 		heldOwn[kit] = worn[kit] or {}
 	end
@@ -175,13 +175,16 @@ end
 
 -- opts: key (for a second gloss on one frame), over (region to cover; defaults to owner),
 -- x, y or inset = { l, t, r, b }, layer, sublevel, alpha.
+local glossLayer, glossSub
+local function MakeGloss(owner)
+	local t = owner:CreateTexture(nil, glossLayer or "ARTWORK", nil, glossSub or 0)
+	UI.Mipped(t, UI.GLOSS)
+	return t
+end
 function ns.Gloss(kit, owner, opts)
-	opts = opts or {}
-	local gloss = ns.Own(kit, owner, opts.key or "gloss", function()
-		local t = owner:CreateTexture(nil, opts.layer or "ARTWORK", nil, opts.sublevel or 0)
-		UI.Mipped(t, UI.GLOSS)
-		return t
-	end)
+	opts = opts or NONE
+	glossLayer, glossSub = opts.layer, opts.sublevel
+	local gloss = ns.Own(kit, owner, opts.key or "gloss", MakeGloss)
 	local over = opts.over or owner
 	local x, y = opts.x or 0, opts.y or 0
 	local inset = opts.inset
@@ -367,7 +370,7 @@ local function Glows(kit, ...)
 			local key = rawget(frame, "FocusFrameParent")
 			local root = key and rawget(frame, key) or frame
 			local glow = type(root) == "table" and rawget(root, "FrameGlow") or nil
-			for _, t in ipairs(type(glow) == "table" and rawget(glow, "glowTextures") or {}) do kit:Hide(t) end
+			for _, t in ipairs(type(glow) == "table" and rawget(glow, "glowTextures") or NONE) do kit:Hide(t) end
 		end
 	end
 end
@@ -443,6 +446,8 @@ local function Heap() return Shy.ClockDetail() and collectgarbage("count") or ni
 -- pcall: one module's error must not stop the others. A part painted whole owes a change of theme nothing (Themed),
 -- nor the login (Begin).
 local themeDue, loginDue = {}, {}
+local SILVER_KEY = {}
+local silverOver = false
 function ModuleMixin:Refresh(over)
 	themeDue[self], loginDue[self] = nil, nil
 	local from, heap = debugprofilestop(), Heap()
@@ -564,38 +569,49 @@ function ns.Theirs(...)
 end
 
 function T:Apply()
+	themeDue[SILVER_KEY] = nil
 	if ns.Silver then ns.Silver(true) end   -- (the silver lets go first: the parts may dress what it held)
 	for _, m in ipairs(ns.modules) do m:Refresh() end
 	if ns.Silver then ns.Silver() end
 	if ns.WearAll then ns.WearAll() end
 end
 
--- Whether anything a part dresses is on screen: what its kit changed or made, what it showed of its own.
+-- Check visibility safely when sealed scriptless frames exist during aura restriction.
+local function RegionSeen(region, secret)
+	if not region then return false end
+	if secret then
+		local ok, v = pcall(region.IsVisible, region)
+		return not ok or issecretvalue(v) or v
+	end
+	local v = region:IsVisible()
+	return issecretvalue(v) or v
+end
+
+-- Whether any region a module dresses is visible on screen.
 local function InSight(kit)
+	local secret = Shy.AnyScriptless and Shy.AnyScriptless() and C_Secrets.ShouldAurasBeSecret()
 	for region in pairs(kit.seen) do
-		local v = region:IsVisible()
-		if issecretvalue(v) or v then return true end
+		if RegionSeen(region, secret) then return true end
 	end
 	for set in pairs(kit.own) do
-		local region = set[1]
-		local v = region and region:IsVisible()
-		if issecretvalue(v) or v then return true end
+		if RegionSeen(set[1], secret) then return true end
 	end
-	for region in pairs(worn[kit] or {}) do
-		local v = region:IsVisible()
-		if issecretvalue(v) or v then return true end
+	for region in pairs(worn[kit] or NONE) do
+		if RegionSeen(region, secret) then return true end
 	end
 	return false
 end
 
--- A part out of sight (all it dresses in shut windows) waits for one to open (Shy.WhenSeen). Each window it stands in
--- is asked once; any that can't wait (a protected one in a fight) has it paint now.
--- A part letting go (the new look keeps the game's art) never waits: it gives the window back while it is shut. The
--- game lays a window out as it opens, before a wait would end, and would lay it out round what we had changed.
--- A part that names its windows (`opens`) is asked of those alone, not of every region it dresses.
+-- Defer hidden module regions to Shy.WhenSeen; scriptless frames are handled by WhenSeen without adding scripts.
 local asked = {}   -- frame -> true, for the part being asked (wiped after)
 local function Ask(region, job)
-	local frame = region.HookScript and region or region:GetParent()
+	local frame = region
+	if not frame.HookScript then
+		if not frame.GetParent then return true end
+		local ok, parent = pcall(frame.GetParent, frame)
+		if not ok then return Shy.WhenSeen(region, region, job) end
+		frame = parent
+	end
 	if not frame or asked[frame] then return true end
 	asked[frame] = true
 	return Shy.WhenSeen(frame, frame, job)
@@ -627,12 +643,8 @@ local function Wait(m)
 	return waits
 end
 
--- The theme changed: every part paints again over itself, one out of sight as it comes into sight; and the windows
--- made new in a look of their own wear it again (in the theme's look, the theme dresses them itself). The silver lets
--- go first only into or out of a look keeping the game's art: the bars part may dress what it held then, so all of it
--- goes at once. Otherwise each part is a job of its own in the family's turns (Shy.Turns), in the order they stand,
--- shared with every other listener's work on the change.
--- A part with a Recolor of its own that stays on takes the new colors through it instead of a whole paint.
+-- Queue module theme updates through Shy.Turns so look swaps (including native gameArt transitions) never hitch.
+-- When gameArt flips, Silver releases first, modules run at RANK.piece, and Silver re-applies at RANK.late.
 local gameArt
 local TURN = 4   -- ms of the login's dressing a frame
 local function Recolor(m, fn)
@@ -640,16 +652,14 @@ local function Recolor(m, fn)
 	local ok, err = pcall(fn or m.Recolor, m, m.kit)
 	if not ok then geterrorhandler()(err) else Lap(m, from, heap) end
 end
-local function Dress(m, hands)
+local function Dress(m)
 	if Wait(m) then return end
-	-- (A part may say its colors alone won't do for this change: Recolors.)
-	if m.Recolor and not hands and m.on and m:IsOn() and not (m.Recolors and not m:Recolors()) then
+	if m.Recolor and m.on and m:IsOn() and not (m.Recolors and not m:Recolors()) then
 		Recolor(m)
 	else
 		m:Refresh(true)
 	end
 end
--- (A part painted whole since it was asked has nothing left to do: Refresh let its due go.)
 local function Served(m)
 	if not themeDue[m] then return end
 	themeDue[m] = nil
@@ -659,24 +669,53 @@ local function Due(m)
 	themeDue[m] = true
 	Shy.Turns.Do(Served, m, Shy.Turns.RANK.piece)
 end
+local SILVER_RELEASE_KEY, WEAR_KEY = {}, {}
+local function ReleaseSilver()
+	if not themeDue[SILVER_RELEASE_KEY] then return end
+	themeDue[SILVER_RELEASE_KEY] = nil
+	if ns.Silver then ns.Silver(true) end
+end
+local function ServeWearAll()
+	if not themeDue[WEAR_KEY] then return end
+	themeDue[WEAR_KEY] = nil
+	if ns.WearAll then ns.WearAll(true) end
+end
+local function ServeSilver()
+	if not themeDue[SILVER_KEY] then return end
+	themeDue[SILVER_KEY] = nil
+	if ns.Silver then ns.Silver(false, silverOver) end
+end
 local function Themed()
 	local art = ns.GameArt()
 	local hands = art ~= gameArt
 	gameArt = art
 	if hands then
-		for _, m in ipairs(ns.modules) do
-			themeDue[m] = nil
-			Shy.Turns.Drop(Served, m)
+		if ns.Silver then
+			themeDue[SILVER_RELEASE_KEY] = true
+			Shy.Turns.Do(ReleaseSilver, SILVER_RELEASE_KEY, Shy.Turns.RANK.first)
 		end
-		if ns.Silver then ns.Silver(true) end
-		for _, m in ipairs(ns.modules) do Dress(m, true) end
-		if ns.Silver then ns.Silver(false) end
-		if ns.WearAll then ns.WearAll(true) end
-		return
+		silverOver = false
+	elseif not themeDue[SILVER_KEY] then
+		silverOver = true
 	end
-	if ns.Silver then ns.Silver(false, true) end
-	if ns.WearAll then ns.WearAll(true) end
-	for _, m in ipairs(ns.modules) do Due(m) end
+	if ns.WearAll then
+		themeDue[WEAR_KEY] = true
+		Shy.Turns.Do(ServeWearAll, WEAR_KEY, Shy.Turns.RANK.piece)
+	end
+	for _, m in ipairs(ns.modules) do
+		local on = m:IsOn()
+		if m.on or on then
+			if m.on and on and m.hooked and m.opens and Closed(m) then
+				m.owed = true
+			else
+				Due(m)
+			end
+		end
+	end
+	if ns.Silver then
+		themeDue[SILVER_KEY] = true
+		Shy.Turns.Do(ServeSilver, SILVER_KEY, Shy.Turns.RANK.late)
+	end
 end
 
 -- A bar fill picked alone: the regions the kit tiles take it by themselves (Skin.Hatch). Only a part that lays the
@@ -782,7 +821,7 @@ local function Rewear(box) Shy.UI.SetLook(box, box.shyLookFixed) end
 local function Wear(id, themed)
 	local look = ns.WindowLook(id)
 	if themed and look == nil then return end
-	for _, box in ipairs(worn[id] or {}) do
+	for _, box in ipairs(worn[id] or NONE) do
 		if not (themed and Shy.WhenSeen(box, box, Rewear)) then Shy.UI.SetLook(box, look) end
 	end
 end
@@ -814,8 +853,9 @@ ns.WearAll = WearAll
 -- Shared painters
 
 -- Dividers are pooled and created as the bar lays out.
+local DIVIDER_POOLS = { "HorizontalDividersPool", "VerticalDividersPool" }
 function ns.HideDividers(kit, bar)
-	for _, key in ipairs({ "HorizontalDividersPool", "VerticalDividersPool" }) do
+	for _, key in ipairs(DIVIDER_POOLS) do
 		local pool = bar[key]
 		if pool then
 			for divider in pool:EnumerateActive() do kit:Hide(divider) end
@@ -836,6 +876,7 @@ end
 -- size of its header's controls and their glyph (UI.HEAD: "window" unless told; a console piece's is "piece")
 -- whatever the button's own. inset = { l, t, r, b }: where in the button the square stands (its middle the middle
 -- of that rect). glyph: the cross unless told; size: the glyph's, the header's unless told.
+local NO_INSET = { 0, 0, 0, 0 }
 function ns.Close(kit, button, inset, glyph, size, head)
 	kit:Hide(button:GetNormalTexture())
 	kit:Hide(button:GetPushedTexture())
@@ -844,7 +885,7 @@ function ns.Close(kit, button, inset, glyph, size, head)
 	local make = UI.HEAD[head or "window"]
 	local slot = make.control
 	button:SetSize(slot, slot)
-	return kit:Key(button, { inset = { 0, 0, 0, 0 }, size = slot, icon = glyph or UI.CLOSE_GLYPH, iconSize = size or make.glyph, own = true })
+	return kit:Key(button, { inset = NO_INSET, size = slot, icon = glyph or UI.CLOSE_GLYPH, iconSize = size or make.glyph, own = true })
 end
 
 function T:OnLoad()
@@ -898,10 +939,8 @@ function T:Everything()
 	Shy.Settings.Refresh()
 end
 
--- The login's dressing, under the loading screen: what the eye lands on first (FIRST) at once, the rest in turns
--- (TURN ms a frame), and whatever is left when the screen comes down all at once then, before you see a frame. The
--- silver and the windows' looks follow the parts, as in T:Apply.
-local FIRST = { units = true, bars = true }
+-- Dress action bars first during login, then slice remaining modules across frames under the loading screen.
+local FIRST = { bars = true }
 local login = { later = false, owed = false }
 local function ServeLogin(all)
 	local from = debugprofilestop()

@@ -308,25 +308,26 @@ Lay = function()
 end
 
 local function Build()
-	card = CreateFrame("Frame", "ShyChanges", UIParent)
-	card:SetPoint("CENTER", UIParent, "CENTER", 0, LOOK.y)
-	card:SetFrameStrata("HIGH")
-	card:EnableMouse(true)   -- so clicks don't fall through to the world
-	card:Hide()
-	card.head = UI.Head(card, { title = SAY.title, close = CH.Hide })
-	local body = UI.Body(card)
-	card.body, card.heads, card.says, card.notes, card.boxes = body, {}, {}, {}, {}
-	card.yes = UI.Button(body, SAY.yes, LOOK.YES, function() Go() end)
-	card.yes:SetPoint("BOTTOMRIGHT", -LOOK.EDGE, LOOK.EDGE)
-	UI.SetFill(card.yes, C.fill)
+	local f = CreateFrame("Frame", "ShyChanges", UIParent)
+	f:SetPoint("CENTER", UIParent, "CENTER", 0, LOOK.y)
+	f:SetFrameStrata("HIGH")
+	f:EnableMouse(true)   -- so clicks don't fall through to the world
+	f:Hide()
+	f.head = UI.Head(f, { title = SAY.title, close = CH.Hide })
+	local body = UI.Body(f)
+	f.body, f.heads, f.says, f.notes, f.boxes = body, {}, {}, {}, {}
+	f.yes = UI.Button(body, SAY.yes, LOOK.YES, function() Go() end)
+	f.yes:SetPoint("BOTTOMRIGHT", -LOOK.EDGE, LOOK.EDGE)
+	UI.SetFill(f.yes, C.fill)
 	-- (A ticked row a reload finishes: the click reloads too, every job done first.)
-	Shy.HUD.ReloadKey(card.yes, function() return card.ends == "reload" end, Go)
-	card.keep = UI.Button(body, SAY.keep, LOOK.KEEP, Keep)
-	card.keep:SetPoint("RIGHT", card.yes, "LEFT", -LOOK.GAP, 0)
-	card.note = UI.Text(body, "", UI.TYPE.small, false, C.dim)
-	card.note:SetPoint("BOTTOMLEFT", LOOK.IN, LOOK.NOTE)
+	Shy.HUD.ReloadKey(f.yes, function() return f.ends == "reload" end, Go)
+	f.keep = UI.Button(body, SAY.keep, LOOK.KEEP, Keep)
+	f.keep:SetPoint("RIGHT", f.yes, "LEFT", -LOOK.GAP, 0)
+	f.note = UI.Text(body, "", UI.TYPE.small, false, C.dim)
+	f.note:SetPoint("BOTTOMLEFT", LOOK.IN, LOOK.NOTE)
 	-- (On a gamepad: the pad on the button, B as the ×.)
-	UI.PadCard(card, card.yes, CH.Hide)
+	UI.PadCard(f, f.yes, CH.Hide)
+	card = f
 end
 
 -- Another of the windows that come up by themselves is up (Your addons, What's new): the card waits for it.

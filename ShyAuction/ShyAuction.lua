@@ -9,8 +9,9 @@
 --   T:Scan()                scans the whole auction house now. Returns true, or false and why
 --   T:Scanning()            nil, or { state ("asked" | "reading"), done, of }
 --   T:Cut()                 the share of a sale the auction house keeps (0.05 at a faction's, 0.15 at a goblin's)
---   T:Show(page)            opens the window on "buy" | "gear" | "sell" | "auctions" | "farm". Returns true, or false
---                           while the auction house isn't open or the window isn't ours
+--   T:Show(page)            opens the window on "buy" | "gear" | "sell" | "auctions" | "watch" | "farm". Returns true,
+--                           or false while the auction house isn't open or the window isn't ours
+--   T:Track([toggle])       opens the Track tab while at the auction house, or the standalone Auction Track window away from it
 --   T:Find(item)            opens Buy with that item ID picked and searched. Returns as T:Show
 --   T:FindGear([slot, id])  opens Upgrades for a slot ("head", INVSLOT_HEAD, "all"), weighing gear for a build id, a
 --                           role or "spec:N" (nil: your active talents). Returns false without ShyGear or the window
@@ -24,7 +25,7 @@
 --   T:CraftPlan(r)          what a recipe is worth to make here (Craft.lua describes r and the answer)
 --   T:CraftUnit(item)       copper to get one, and from where ("vendor" | "auction" | nil, "none")
 --   T:CraftRank(plans)      plans sorted best profit first, unpriced last
--- Bus: SHY_AUCTION (why, ...): "scan" (count), "price" (item), "refused", "shown", "closed",
+-- Bus: SHY_AUCTION (why, ...): "scan" (count), "price" (item), "watch" (item), "refused", "shown", "closed",
 --      "quote" (item, count, total), "bought" (item, count), "failed" (item).
 
 local ADDON, ns = ...
@@ -37,12 +38,14 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = "Interface\\AddOns\\ShyAuction\\Media\\ShyAuctionSmall",
 	savedVariables = "ShyAuctionDB",
 	-- What a shared setup code carries. `mine` stays personal.
-	share = { settings = "window autoScan spacePosts floor undercut duration deals tooltip", mine = "page trace filter favorites" },
+	share = { settings = "window autoScan spacePosts floor undercut duration deals tooltip", mine = "page trace filter favorites watchlist recent" },
 	defaults = {
 		window = true,        -- our window instead of the game's auction house
 		page = "buy",         -- the page it opens on (the last one you had open)
 		filter = { usable = false, quality = 0, min = 0, max = 0 },   -- Buy's search filters (quality: lowest shown)
 		favorites = {},       -- [itemID] = true: items starred on Buy for quick price checks
+		watchlist = {},       -- [itemID] = { mode, target, qty, note, at }: buy & sell watchlist
+		recent = {},          -- recent search strings on Buy (newest first, capped at 6)
 		autoScan = false,     -- scan the whole auction house when it opens, if the server allows
 		spacePosts = true,    -- Space posts while the Sell page is open
 		floor = 70,           -- Sell won't undercut below this percent of market (below it, posts at market)
@@ -54,7 +57,7 @@ local T = Shy:NewAddon(ADDON, {
 		share = {},           -- [market key] = your own prices, packed for the companion app to upload
 		trace = {},           -- the auction house's recent messages and our requests, for debugging
 	},
-	keep = { markets = true, share = true, favorites = true },
+	keep = { markets = true, share = true, favorites = true, watchlist = true },
 })
 ns.T = T
 
@@ -64,22 +67,26 @@ end
 
 -- The auction house's recent messages and our requests, saved with your settings for debugging.
 local TRACE = 400
+local noteParts, shownOut = {}, {}
 local function Shown(v)
 	if issecretvalue(v) then return "?" end
 	if type(v) ~= "table" then return tostring(v) end
-	local out = {}
+	wipe(shownOut)
 	for k, x in pairs(v) do
-		if type(x) ~= "table" and #out < 8 then out[#out + 1] = tostring(k) .. "=" .. (issecretvalue(x) and "?" or tostring(x)) end
+		if type(x) ~= "table" and #shownOut < 8 then shownOut[#shownOut + 1] = tostring(k) .. "=" .. (issecretvalue(x) and "?" or tostring(x)) end
 	end
-	table.sort(out)
-	return "{" .. table.concat(out, ",") .. "}"
+	table.sort(shownOut)
+	return "{" .. table.concat(shownOut, ",") .. "}"
 end
 function ns.Note(what, ...)
 	local log = T.db and T.db.trace
 	if not log then return end
-	local parts = { ("%.2f"):format(GetTime()), what, C_AuctionHouse.IsThrottledMessageSystemReady() and "ready" or "busy" }
-	for i = 1, select("#", ...) do parts[#parts + 1] = Shown((select(i, ...))) end
-	log[#log + 1] = table.concat(parts, " ")
+	wipe(noteParts)
+	noteParts[1] = ("%.2f"):format(GetTime())
+	noteParts[2] = what
+	noteParts[3] = C_AuctionHouse.IsThrottledMessageSystemReady() and "ready" or "busy"
+	for i = 1, select("#", ...) do noteParts[3 + i] = Shown((select(i, ...))) end
+	log[#log + 1] = table.concat(noteParts, " ")
 	-- Trimmed a hundred at a time, so the oldest go in one move, not one per message.
 	local n = #log
 	if n > TRACE + 100 then
@@ -172,21 +179,27 @@ function ns.OnReady(key, fn)
 	Keep()
 end
 
--- Cheapest first, the way the game's window searches.
-function ns.Search(key)
+-- Cheapest first, the way the game's window searches. Key info is read when sent, so async info arrived while queued counts.
+local searchKey
+local function SendSearch()
+	local key = searchKey
+	if not key then return end
 	local info = C_AuctionHouse.GetItemKeyInfo(key)
 	local sorts = (info and info.isCommodity) and ns.SORTS.commodities or ns.SORTS.items
-	ns.WhenReady("search", function()
-		ns.Note("SendSearchQuery", key, info and info.isCommodity)
-		C_AuctionHouse.SendSearchQuery(key, sorts, false)
-	end)
+	ns.Note("SendSearchQuery", key, info and info.isCommodity)
+	C_AuctionHouse.SendSearchQuery(key, sorts, false)
+end
+function ns.Search(key)
+	searchKey = key
+	ns.WhenReady("search", SendSearch)
 end
 
+local function SendOwned()
+	ns.Note("QueryOwnedAuctions")
+	C_AuctionHouse.QueryOwnedAuctions(ns.SORTS.owned)
+end
 function ns.Owned()
-	ns.WhenReady("owned", function()
-		ns.Note("QueryOwnedAuctions")
-		C_AuctionHouse.QueryOwnedAuctions(ns.SORTS.owned)
-	end)
+	ns.WhenReady("owned", SendOwned)
 end
 
 -- Drops a request no longer wanted. With no key, drops them all.
@@ -200,10 +213,14 @@ do
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
 	events:RegisterEvent("AUCTION_HOUSE_CLOSED")
+	events:RegisterEvent("BAG_UPDATE_DELAYED")
 	events:SetScript("OnEvent", function(_, event)
 		if event == "AUCTION_HOUSE_CLOSED" then
 			wipe(watching)
 			return ns.Forget()
+		elseif event == "BAG_UPDATE_DELAYED" then
+			if ns.Watchlist and ns.Watchlist.OnBags then ns.Watchlist.OnBags() end
+			return
 		end
 		Send(true)
 	end)
@@ -211,6 +228,10 @@ end
 
 function T:Price(item)
 	return ns.Book.Price(item)
+end
+
+function T:MarketPrice(item)
+	return ns.Book.MarketPrice(item)
 end
 
 function T:Scan()
@@ -224,15 +245,24 @@ function T:Show(page)
 	return ns.Window.Open(page)
 end
 
-function T:Find(item)
-	if type(item) ~= "number" or not self:Show("buy") then return false end
-	ns.BuyPage.Pick(item)
+function T:Track(toggle)
+	if not (ns.WatchPage and ns.WatchPage.Open) then return false end
+	return ns.WatchPage.Open(toggle)
+end
+
+function T:Find(item, key)
+	if type(item) ~= "number" or not (ns.Scan.IsOpen() and ns.Window.IsUp()) then return false end
+	ns.BuyPage.Find(item, key)
+	if not self:Show("buy") then return false end
+	if Shy.UI and Shy.UI.PadOn and Shy.UI.PadOn() then ns.Window.Aim() end
 	return true
 end
 
 function T:FindGear(slot, buildID)
 	if not (ns.Scan.IsOpen() and ns.Window.IsUp() and ns.GearPage and Shy.addons.Gear) then return false end
-	return ns.GearPage.Open(slot, buildID)
+	local ok = ns.GearPage.Open(slot, buildID)
+	if ok and Shy.UI and Shy.UI.PadOn and Shy.UI.PadOn() then ns.Window.Aim() end
+	return ok
 end
 
 function T:IsOpen()
@@ -270,10 +300,15 @@ function T:CraftRank(plans) return ns.Craft.Rank(plans) end
 
 function T:OnLogin()
 	ns.Book.Start()
+	if ns.Watchlist then ns.Watchlist.Start() end
 	ns.Scan.Start()
 	ns.Window.Start()
 	ns.Tooltip.Init()
 end
+
+T:Command("track", "open your buy and sell watchlist", function()
+	T:Track()
+end)
 
 T:Command("scan", "scan the whole auction house (it has to be open)", function()
 	local ok, why = ns.Scan.Full()

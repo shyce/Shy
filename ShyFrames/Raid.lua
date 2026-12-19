@@ -1184,7 +1184,7 @@ local function Picture(card, a)
 	for i, s in ipairs(list) do
 		local x = left + ((i - 1) % across) * (cw + CARD.seam)
 		local y = CARD.pad + floor((i - 1) / across) * (ch + CARD.seam)
-		local color = C_ClassColor.GetClassColor(s.class)
+		local color = Shy.ClassColor(s.class)
 		local healer = a.power == "auto" and s.role == "HEALER"
 		local line = (a.power ~= "none" and healer and ch >= 6) and 1 or 0
 		local share = s.hp / s.max

@@ -222,14 +222,17 @@ local function Fade(dt)
 	if next(fading) == nil then fader:SetScript("OnUpdate", nil) end
 end
 
+local OnFade = Shy.Clocked("indoors: room fade", function(_, dt) Fade(dt) end)
+
 local function Ease(p, t, want)
 	t.want = want
 	if t.alpha == want then
 		fading[t] = nil
 		return
 	end
+	local wasEmpty = next(fading) == nil
 	fading[t] = p
-	fader:SetScript("OnUpdate", function(_, dt) Fade(dt) end)
+	if wasEmpty then fader:SetScript("OnUpdate", OnFade) end
 end
 
 -- A picture where its corners are: its rect the box round all four (the game culls a region by its rect),
@@ -291,10 +294,10 @@ function Rooms.Clear(p)
 		Free(p, t)
 	end
 	wipe(p.roomsSeen)
-	p.roomsMap, p.roomsStamp, p.roomsSlack = nil, nil, nil
+	p.roomsMap, p.roomsStamp, p.roomsSlack, p.roomsShort = nil, nil, nil, nil
 end
 
-function Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, nearBy)
+function Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, nearBy, from, share)
 	local size = SizeFor(nearBy)
 	local list = size and ns.indoors and ns.indoors[world]
 	if not p.roomsLaid then
@@ -302,7 +305,7 @@ function Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, n
 	end
 	if not list then
 		if next(p.roomsLaid) then Rooms.Clear(p) end
-		return
+		return false
 	end
 	if not lookedAt or GetTime() - lookedAt >= LOOK then Rooms.Look() end
 	-- Laid again where they stand when the map changes (the canvas is the map's art), and what shows when
@@ -323,12 +326,13 @@ function Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, n
 	-- the furthest of the edges it is past is.)
 	local nT, nB, wL, wR = northT + tall, northB - tall, westL + wide, westR - wide
 	local slack = p.roomsSlack
-	if slack and not (moved or swapped) and near == p.roomsNear
+	if slack and not p.roomsShort and not (moved or swapped) and near == p.roomsNear
 		and math.abs(nT - p.roomsNT) < slack and math.abs(nB - p.roomsNB) < slack
 		and math.abs(wL - p.roomsWL) < slack and math.abs(wR - p.roomsWR) < slack then
-		return
+		return false
 	end
 	slack = math.huge
+	local short, created = false, 0
 	for i = 1, #list do
 		local b = list[i]
 		if not b.rooms then Ready(b) end
@@ -345,14 +349,21 @@ function Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, n
 		local close = inView and b[7] == KIND.cave and near
 		local state = inView and (close and 2 or 1) or false
 		local was = seen[b] or false
-		if moved or swapped or state ~= was then
+		if moved or swapped or state ~= was or (p.roomsShort and inView) then
 			local eased = soft or (not moved and inView and was ~= false and b[7] == KIND.cave)
-			seen[b] = state
-			for _, pic in ipairs(b.pictures) do
+			local pics = b.pictures
+			local complete = true
+			for j = 1, #pics do
+				local pic = pics[j]
 				local t = laid[pic]
 				if inView and Wanted(b, pic.r, close) then
 					if not t then
+						if from and created > 0 and debugprofilestop() - from >= share then
+							short, complete = true, false
+							break
+						end
 						t = Take(p, pic, size)
+						created = created + 1
 						laid[pic] = t
 						Stand(p, t, kx, ky, n0, w0)
 						t.alpha = eased and 0 or 1
@@ -371,10 +382,15 @@ function Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, n
 					end
 				end
 			end
+			if complete then seen[b] = state end
 		end
 	end
-	p.roomsMap, p.roomsWorld, p.roomsStamp = id, world, here.stamp
-	p.roomsSlack, p.roomsNear, p.roomsNT, p.roomsNB, p.roomsWL, p.roomsWR = slack, near, nT, nB, wL, wR
+	p.roomsShort = short
+	if not short then
+		p.roomsMap, p.roomsWorld, p.roomsStamp = id, world, here.stamp
+		p.roomsSlack, p.roomsNear, p.roomsNT, p.roomsNB, p.roomsWL, p.roomsWR = slack, near, nT, nB, wL, wR
+	end
+	return short
 end
 
 -- The buildings of the world you are in made ready ahead of the map's first opening, a few at a time.

@@ -355,7 +355,7 @@ local function Build()
 	strip.squares = {}
 	tray.strip = strip
 	-- Escape closes it, and so does a click anywhere but on it or the lens.
-	table.insert(UISpecialFrames, "ShySkinTracking")
+	UI.EscClose(tray)
 	tray:SetScript("OnShow", function(self) self:RegisterEvent("GLOBAL_MOUSE_DOWN") end)
 	tray:SetScript("OnHide", function(self)
 		self:UnregisterEvent("GLOBAL_MOUSE_DOWN")

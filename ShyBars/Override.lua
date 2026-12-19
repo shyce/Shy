@@ -88,7 +88,8 @@ function Override.Add(bar)
 	told[bar.frame] = n
 	controller:SetFrameRef("bar" .. n, bar.frame)
 	controller:SetAttribute("count", n)
-	SecureHandlerExecute(controller, TELL)
+	-- Before Override.Apply registers the driver at login, skip per-bar SecureHandlerExecute; Override.Apply runs TELL once for all bars.
+	if driven then SecureHandlerExecute(controller, TELL) end
 end
 
 ---------------------------------------------------------------------------

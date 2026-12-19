@@ -469,7 +469,7 @@ local function StepAgain() if Undo() then Undo().Again() end end
 local function Step(text, fn)
 	local b = Button(text, fn)
 	b:HookScript("OnEnter", function(self)
-		if self.step and self:IsEnabled() then UI.Tip(self, self.step) end
+		if self.step and not self.dimmed and self:IsEnabled() then UI.Tip(self, self.step) end
 	end)
 	b:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	-- step: the hover's words ("Undo: moved Buffs"); says: the step alone ("moved Buffs").
@@ -1128,10 +1128,11 @@ end)
 -- Out of the way
 ---------------------------------------------------------------------------
 
--- A piece in your hand: the rail steps back to a quarter strength, and comes back as you let go.
+-- Fades the Edit Mode toolbar while a piece is dragged or sized, restoring on release.
 local hand = CreateFrame("Frame")
 local function Back(on)
 	on = on and true or false
+	if on and not bar:IsShown() then return end
 	if Bar.stepped == on then return end
 	Bar.stepped = on
 	bar:SetAlpha(on and L.BACK or 1)
@@ -1139,14 +1140,14 @@ local function Back(on)
 	if on then hand:RegisterEvent("GLOBAL_MOUSE_UP") else hand:UnregisterEvent("GLOBAL_MOUSE_UP") end
 end
 hand:SetScript("OnEvent", function() Back(false) end)
+bar:HookScript("OnHide", function() Back(false) end)
 local function Taken(box)
-	if type(box) == "table" and HUD.InHand and HUD.InHand() then Back(true) end
+	if bar:IsShown() and type(box) == "table" and HUD.InHand and HUD.InHand() then Back(true) end
 end
 Shy:On("SHY_HUD_MOVING", Taken)
 Shy:On("SHY_HUD_SIZING", Taken)
-Shy:On("SHY_HUD_DRAGGING", function() Back(true) end)
 Shy:On("SHY_HUD_MOVED", function()
-	if not (HUD.InHand and HUD.InHand()) then Back(false) end
+	if Bar.stepped and not (HUD.InHand and HUD.InHand()) then Back(false) end
 end)
 
 ---------------------------------------------------------------------------

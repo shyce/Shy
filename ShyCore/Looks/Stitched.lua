@@ -286,7 +286,9 @@ local function Line(owner, line)
 	set.gleam:SetAllPoints(set.lozenge)
 	lines[line] = set
 	-- Laid again when the line has a width (a piece made before it is placed) and whenever it changes.
-	if owner.HookScript and owner:HasScript("OnSizeChanged") then owner:HookScript("OnSizeChanged", function() LayLine(set) end) end
+	if owner.HookScript and owner:HasScript("OnSizeChanged") and not (Shy.IsScriptless and Shy.IsScriptless(owner)) then
+		owner:HookScript("OnSizeChanged", function() LayLine(set) end)
+	end
 	C_Timer.After(0, function() LayLine(set) end)
 	LayLine(set)
 	return { set.scar, set.thread, set.braid, set.ruleLeft, set.ruleRight, set.lozenge, set.gleam }, function() LayLine(set) end

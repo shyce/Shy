@@ -344,6 +344,8 @@ function D.Start()
 		MinimapCluster:HookScript("OnShow", D.Look)
 		MinimapCluster:HookScript("OnHide", D.Look)
 	end
+	local Theme = Shy.Theme
+	head.worn, head.stamp = Theme.Look(), Theme.LookStamp()
 	Shy:On("SHY_THEME", D.Relook)
 end
 
@@ -352,15 +354,13 @@ function D.Look()
 	if look then look:Wake() end
 end
 
--- The theme changed: in another look the header and the column's line are laid in it. Nothing else of the deck
--- changes with it.
+-- Re-lay the deck header and fold line only when the look or its stamp changed.
 function D.Relook()
 	local Theme = Shy.Theme
 	local worn, stamp = Theme.Look(), Theme.LookStamp()
-	if worn ~= head.worn or stamp ~= head.stamp then
-		head.worn, head.stamp = worn, stamp
-		looks = looks + 1
-	end
+	if worn == head.worn and stamp == head.stamp then return end
+	head.worn, head.stamp = worn, stamp
+	looks = looks + 1
 	if up and D.boxes then
 		ShowHead(D.boxes)
 		if stood.rise then D.Stand(stood.rise, stood.edges, stood.right, stood.hung) end

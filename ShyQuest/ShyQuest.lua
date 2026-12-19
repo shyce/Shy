@@ -657,15 +657,49 @@ local function ReadLog()
 	end
 end
 
--- The errands fitted again on the route as it stands (within the build's share of the ground: W.Budgeted). Told only
--- where that changed something: most fits put back the errands that were there.
-local function Refit(W, R, bagsOnly)
-	local was = R.built
-	R.bagsOnly = bagsOnly or nil
-	local ok, err = pcall(W.Budgeted, R.RefitErrands)
+-- Building in turns: TURN.ms per frame (TURN.urgent when the player acted), builder's driver advances turns.
+local TURN = { ms = 3, urgent = 6 }
+local job                    -- the build under way: what it was asked for, where it is, and what it has spent
+local builder = CreateFrame("Frame")
+
+-- The errands fitted again on the route as it stands (within the build's share of the ground: W.Budgeted).
+-- Yields across frames via builder.driver if errand warmers or finders exceed TURN.ms, so Pulse never spikes.
+local refitJob
+local turn = { start = 0, budget = 0, J = nil, over = nil, done = nil, same = nil }
+local function TurnOver()
+	return debugprofilestop() - turn.start >= turn.budget
+end
+local function RunRefit()
+	if ns.Route.RefitStep(refitJob.state, refitJob.over) then
+		ns.Route.RefitErrands(refitJob.state)
+		refitJob.done = true
+	end
+end
+local function RefitTurn(budget)
+	local rj = refitJob
+	if not rj then return false end
+	local R, W = ns.Route, ns.World
+	idle.busy = GetTime()
+	turn.start = debugprofilestop()
+	turn.budget = budget or ns.turnMs or TURN.ms
+	rj.over = turn.budget ~= math.huge and TurnOver or nil
+	rj.done = false
+	R.bagsOnly = rj.bagsOnly
+	local ok, err = pcall(W.Budgeted, RunRefit, rj.asked)
 	R.bagsOnly = nil
-	if not ok then error(err, 0) end
-	if R.built ~= was then Tell(true) end
+	rj.asked = (rj.asked or 0) + (debugprofilestop() - turn.start)
+	if not ok then
+		refitJob = nil
+		error(err, 0)
+	end
+	if not rj.done then return true end
+	refitJob = nil
+	if R.built ~= rj.was then Tell(true) end
+	return false
+end
+local function Refit(W, R, bagsOnly)
+	refitJob = { was = R.built, bagsOnly = bagsOnly or nil, state = R.RefitBegin(), asked = 0 }
+	if RefitTurn() then builder.driver:Wake() end
 end
 
 -- A long piece of a build that can stop partway and go on in the next turn.
@@ -726,9 +760,6 @@ end
 -- What you did yourself is built sooner: a quest turned in or taken, a death, a new zone (TURN.urgent a frame);
 -- a click on a step, all of it in the frame you clicked (ns.RefreshNow).
 -- (ns.turnMs: a test cuts at every step with 0, or none with math.huge.)
-local TURN = { ms = 3, urgent = 6 }
-local job                    -- the build under way: what it was asked for, where it is, and what it has spent
-local builder = CreateFrame("Frame")
 
 -- What the last choosing said (Choice.lua), kept with the route it stands under: one that changed nothing, with
 -- nothing it reads moved since (R.Same), would choose the same. built: R.built then, false for none; forgotten:
@@ -762,6 +793,7 @@ end
 
 -- The end of a build: what it cost, told to the clocks, and what it made, to the listeners.
 local function Built(J)
+	refitJob = nil
 	local R = ns.Route
 	R.Prepare(nil)
 	-- (A choosing on a walk alone weighs nothing: it stands for nothing.)
@@ -800,6 +832,43 @@ local function Built(J)
 	end
 end
 
+-- Hoisted runners for STEP.* so Turn allocates zero closures per frame.
+local function DoChoiceSame()
+	turn.J.weighed = ns.Route.Same(turn.J)
+end
+local function DoPrepare()
+	turn.done = ns.Route.Prepare(turn.over)
+end
+local function DoGoals()
+	local J = turn.J
+	if J.weighed == nil or J.fresh then
+		if J.weighed == nil then J.weighed = ns.Route.Same(J) end
+		J.fresh = nil
+		turn.same = J.weighed and not (J.loose or J.chose or ns.applied)
+		if turn.same then return end
+	end
+	ns.World.Budgeted(DoPrepare, J.asked)
+end
+local function DoProbeRun()
+	turn.done = ns.Route.Probe(turn.J.assembly, turn.over)
+end
+local function DoProbe()
+	ns.World.Budgeted(DoProbeRun, turn.J.asked)
+end
+local function DoRouteRun()
+	turn.done = ns.Route.Assemble(turn.J.assembly, turn.over)
+end
+local function DoRoute()
+	ns.World.Budgeted(DoRouteRun, turn.J.asked)
+end
+local function DoPublishRun()
+	local R, A = ns.Route, turn.J.assembly
+	;(A.rides and R.Rejourney or R.Build)(A)
+end
+local function DoPublish()
+	ns.World.Budgeted(DoPublishRun, turn.J.asked)
+end
+
 -- Each step of a build, as one turn takes them. A step that fails ends the build: the route that stands stays.
 local STEP = {}
 function STEP.guide(J, Over)
@@ -807,23 +876,18 @@ function STEP.guide(J, Over)
 	return "choice"
 end
 function STEP.choice(J, Over)
-	-- (A poor far trip is set aside before the route is built on it: Choice.lua. The route is then built whole, the
-	-- guide read again first.)
-	-- (Nothing it reads moved since a choosing that changed nothing, under the route that stands: it would choose
-	-- the same, so it isn't asked. What the build reads is then read here, once.)
 	local R = ns.Route
 	if ns.Choice and not J.decided and J.weighed == nil and not (J.loose or ns.applied) and chosen.built == R.built
 		and chosen.forgotten == R.forgotten and not ns.Choice.Pending() then
-		ns.World.From(J.origin, function() J.weighed = R.Same(J) end)
+		turn.J = J
+		ns.World.From(J.origin, DoChoiceSame)
 		J.fresh = true
 		if J.weighed then J.decided, J.unasked = true, true end
 	end
 	if ns.Choice and not J.decided then
-		-- (Asked: what was chosen before stands for nothing until this one is done.)
 		chosen.built = false
 		J.deciding = J.deciding or {}
 		local changed = ns.Choice.Decide(J.held, not J.whole and Over or nil, J.deciding)
-		-- (nil once it has begun choosing: not done yet.)
 		if changed == nil and J.deciding.me then return "choice" end
 		J.decided = true
 		if changed then
@@ -836,29 +900,18 @@ function STEP.choice(J, Over)
 	return J.rides and "route" or "goals"
 end
 function STEP.goals(J, Over)
-	local done, same
-	ns.World.From(J.origin, function()
-		-- (Nothing the route reads has moved since the last build, as far as it can see: the errands alone are asked again.)
-		-- (Read by the choosing already, or here: once a build, the first time it comes here.)
-		if J.weighed == nil or J.fresh then
-			if J.weighed == nil then J.weighed = ns.Route.Same(J) end
-			J.fresh = nil
-			same = J.weighed and not (J.loose or J.chose or ns.applied)
-			if same then return end
-		end
-		ns.World.Budgeted(function() done = ns.Route.Prepare(Over) end, J.asked)
-	end)
-	if same then return "probe" end
-	return done and "route" or "goals"
+	turn.J, turn.over, turn.done, turn.same = J, Over, false, false
+	ns.World.From(J.origin, DoGoals)
+	if turn.same then return "probe" end
+	return turn.done and "route" or "goals"
 end
 -- (The errands asked again on the route as it stands: the same, and it stands; else it is all built.)
 function STEP.probe(J, Over)
-	local R, done = ns.Route, false
+	local R = ns.Route
 	J.assembly = J.assembly or R.Assembly()
-	ns.World.From(J.origin, function()
-		ns.World.Budgeted(function() done = R.Probe(J.assembly, not J.whole and Over or nil) end, J.asked)
-	end)
-	if not done then return "probe" end
+	turn.J, turn.over, turn.done = J, not J.whole and Over or nil, false
+	ns.World.From(J.origin, DoProbe)
+	if not turn.done then return "probe" end
 	if R.Kept(J.assembly) then
 		J.kept = true
 		return "done"
@@ -867,37 +920,33 @@ function STEP.probe(J, Over)
 	return "goals"
 end
 function STEP.route(J, Over)
-	local R, done = ns.Route, false
-	-- (The rides alone, where only a journey came to be known: R.Rejourney. In the air, from where it lands.)
+	local R = ns.Route
 	J.assembly = J.assembly or R.Assembly(J.rides)
-	ns.World.From(J.origin, function()
-		-- (All of it in one turn: what is only worked out ahead for turns to come is left to the build itself.)
-		ns.World.Budgeted(function() done = R.Assemble(J.assembly, not J.whole and Over or nil) end, J.asked)
-	end)
-	return done and "publish" or "route"
+	turn.J, turn.over, turn.done = J, not J.whole and Over or nil, false
+	ns.World.From(J.origin, DoRoute)
+	return turn.done and "publish" or "route"
 end
 function STEP.publish(J)
-	local R, A = ns.Route, J.assembly
-	ns.World.From(J.origin, function() ns.World.Budgeted(function() (A.rides and R.Rejourney or R.Build)(A) end, J.asked) end)
+	turn.J = J
+	ns.World.From(J.origin, DoPublish)
 	return "done"
 end
 
 -- One turn of the build under way: true while there is more of it. With `budget`, that many ms.
 local function Turn(budget)
 	local J = job
-	if not J then return false end
+	if not J then
+		if refitJob then return RefitTurn(budget) end
+		return false
+	end
 	local G, R, L = ns.Guide, ns.Route, ns.Log
 	local start = debugprofilestop()
-	-- (What waits for a quiet frame, ns.Idle, waits for one without a turn too.)
 	idle.busy = GetTime()
 	budget = budget or ns.turnMs or (J.urgent and TURN.urgent or TURN.ms)
-	local function Over() return debugprofilestop() - start >= budget end
+	turn.start, turn.budget = start, budget
 	J.whole = budget == math.huge
-	-- In place for the turn: the build's guide steps, what it was asked for, the build it is (R.making), and
-	-- the log asked once a quest (L.Building).
 	G.Take(J.stood)
 	if not J.guide then
-		-- (The build's walk down the guide has lists of its own from the first: the route that stands keeps its own.)
 		J.guide = G.Take({})
 		J.guide.walkLists = nil
 	end
@@ -909,23 +958,21 @@ local function Turn(budget)
 	local ok, err
 	repeat
 		local phase, from = J.phase, debugprofilestop()
-		ok, err = pcall(STEP[phase], J, Over)
+		ok, err = pcall(STEP[phase], J, TurnOver)
 		local spent = debugprofilestop() - from
 		if phase == "goals" or phase == "probe" or phase == "route" or phase == "publish" then
 			J.asked, J.routeMs = J.asked + spent, J.routeMs + spent
 		else
 			J.guideMs = J.guideMs + spent
 		end
-		-- (A step stays where it is only when the turn is spent. Otherwise it would be asked again for ever.)
-		if ok and err == phase and not Over() then ok, err = false, "route build: no progress at " .. tostring(phase) end
+		if ok and err == phase and not TurnOver() then ok, err = false, "route build: no progress at " .. tostring(phase) end
 		if ok then J.phase = err end
-	until not ok or J.phase == "done" or Over()
+	until not ok or J.phase == "done" or TurnOver()
 	if L.Building then L.Building(false) end
 	R.reuse, R.held, R.making = reuse, held, nil
 	local spent = debugprofilestop() - start
 	J.work, J.turns, J.longest = J.work + spent, J.turns + 1, math.max(J.longest, spent)
 	if not ok then
-		-- (Nothing of it was put in place: the guide's steps go back to those the route stands on.)
 		G.Put(J.stood)
 		G.held, G.owed = nil, nil
 		R.Prepare(nil)
@@ -950,6 +997,7 @@ builder.driver = Shy.Driver(builder, "frame: the route built in turns", function
 
 -- A build begun: its first turn now, the rest a frame at a time. at: all of it now.
 local function Begin(J, at)
+	refitJob = nil
 	job = J
 	ns.Route.Prepare(nil)
 	Shy.Way.Mark(marks[1])
@@ -957,6 +1005,7 @@ local function Begin(J, at)
 end
 -- The build under way let go, before any of it was put in place (a click asks for one now).
 local function Drop()
+	refitJob = nil
 	if not job then return end
 	job = nil
 	ns.Guide.held, ns.Guide.owed = nil, nil
@@ -964,9 +1013,12 @@ local function Drop()
 end
 -- (Whether a build is under way, the step it is at, and whether it is urgent: for a test that drives the frames itself.)
 function ns.Building()
-	if not job then return false end
-	local A = job.phase == "route" and job.assembly
-	return true, job.phase .. (A and (" " .. A.stage .. (A.sub and ("." .. A.sub) or "")) or ""), job.urgent or false
+	if job then
+		local A = job.phase == "route" and job.assembly
+		return true, job.phase .. (A and (" " .. A.stage .. (A.sub and ("." .. A.sub) or "")) or ""), job.urgent or false
+	end
+	if refitJob then return true, "errands", false end
+	return false
 end
 
 local function Pulse()
@@ -1037,10 +1089,13 @@ local function Pulse()
 			stale = true
 			R.held = true
 		end
-		-- ... or onto the ground the leading stop stands on, or off it (Route.lua, "Areas").
-		if not stale and R.Wandered() then
-			Asked("onto or off the leading ground")
-			stale, guideStale = true, true
+		-- ... or onto the ground the leading stop stands on, or off it (cached while position and route stand).
+		if not stale and (W.north ~= turn.wNorth or W.west ~= turn.wWest or R.built ~= turn.wBuilt) then
+			turn.wNorth, turn.wWest, turn.wBuilt = W.north, W.west, R.built
+			if R.Wandered() then
+				Asked("onto or off the leading ground")
+				stale, guideStale = true, true
+			end
 		end
 	elseif known ~= (builtNorth ~= nil) then
 		Asked("where you are came to be known")
@@ -1291,6 +1346,7 @@ function T:OnLogin()
 	-- turned off, wake it too: the pulse finds out for itself whether it is still in the air.)
 	-- (Told only as you go up or come down: the game and ShyWay each say so, and an early landing changes neither.)
 	local up = ns.Flying()
+	local lastFlying, lastFlightTo, flightPending = up, false, false
 	local function Heard()
 		if ns.Flying() == up then return end
 		up = not up
@@ -1299,11 +1355,24 @@ function T:OnLogin()
 			if not ok then geterrorhandler()(err) end
 		end
 	end
-	Shy:On("SHY_FLIGHT", function()
+	local function FlushFlight()
+		flightPending = false
+		Heard()
+	end
+	local function DeferHeard()
+		if flightPending then return end
+		flightPending = true
+		C_Timer.After(0, FlushFlight)
+	end
+	Shy:On("SHY_FLIGHT", function(flight)
+		local flyingNow = ns.Flying()
+		local to = flight and (flight.to or true) or false
+		if flyingNow == lastFlying and to == lastFlightTo then return end
+		lastFlying, lastFlightTo = flyingNow, to
 		aloft.built = false
 		ns.Refresh(nil, "a flight took off or landed")
 		aloft.Wake()
-		Heard()
+		DeferHeard()
 	end)
 	Shy:On("SHY_SLEPT", aloft.Wake)
 	local control = CreateFrame("Frame")
@@ -1311,7 +1380,7 @@ function T:OnLogin()
 	control:RegisterEvent("PLAYER_CONTROL_LOST")
 	control:SetScript("OnEvent", Shy.Clocked("flight: control taken or given back", function()
 		aloft.Wake()
-		Heard()
+		DeferHeard()
 	end))
 	-- The guide's words have the theme's colors written into them: on a theme change they are colored again and
 	-- the route told again, for whatever writes colors into its words. The stops stand: nothing a color changes
@@ -1569,9 +1638,18 @@ end
 -- T:FindFarm([opts])       opens the finder on what to farm: the best farms for you, your favorites and a search of
 --                          what you could farm. opts.pick(kind, id): told what was picked, in place of farming it
 --                          (the finder closes); opts.close: it closes after a pick anyway
+local EMPTY = {}
+local npcCache, npcCount, NPC_MOST = {}, 0, 2000
+if Shy.Memory then
+	Shy.Memory.Cache("Quest API: creature records", function()
+		wipe(npcCache)
+		npcCount = 0
+	end, function() return npcCount end)
+end
+
 function T:Farmable(text, kinds)
 	local farmable = ns.Farmable
-	return farmable and farmable.Search(text, kinds) or {}
+	return farmable and farmable.Search(text, kinds) or EMPTY
 end
 
 function T:FindFarm(opts)
@@ -1582,15 +1660,44 @@ end
 --                          R.CampsOf): { map, x, y, continent, north, west, supply, spawns } each; empty where it stands nowhere
 function T:CampsOf(npc)
 	local route = ns.Route
-	return route and route.CampsOf and route.CampsOf(npc) or {}
+	return route and route.CampsOf and route.CampsOf(npc) or EMPTY
 end
 
 -- T:Npc(npc)               what the data says of a creature: { name, minLevel, maxLevel, rank, title, quests } or nil
 function T:Npc(npc)
-	local thing = ns.Data and ns.Data.Npc(npc)
-	if not thing then return nil end
-	return { name = thing.name, minLevel = thing.minLevel, maxLevel = thing.maxLevel, rank = thing.rank, title = thing.title,
-		quests = (thing.gives and #thing.gives > 0) or (thing.takes and #thing.takes > 0) or false }
+	local cached = npcCache[npc]
+	if cached ~= nil then return cached or nil end
+	local name, minLevel, maxLevel, rank, title, quests
+	if ns.Data and ns.Data.NpcBrief then
+		name, minLevel, maxLevel, rank, title, quests = ns.Data.NpcBrief(npc)
+	end
+	if not name then
+		if npcCount < NPC_MOST then
+			npcCache[npc] = false
+			npcCount = npcCount + 1
+		end
+		return nil
+	end
+	if npcCount >= NPC_MOST then
+		wipe(npcCache)
+		npcCount = 0
+	end
+	local rec = { name = name, minLevel = minLevel, maxLevel = maxLevel, rank = rank, title = title, quests = quests }
+	npcCache[npc] = rec
+	npcCount = npcCount + 1
+	return rec
+end
+
+-- T:NpcBrief(npc)          returns name, minLevel, maxLevel, rank, title, hasQuests without allocating a wrapper table
+function T:NpcBrief(npc)
+	local cached = npcCache[npc]
+	if cached ~= nil then
+		if not cached then return nil end
+		return cached.name, cached.minLevel, cached.maxLevel, cached.rank, cached.title, cached.quests
+	end
+	local data = ns.Data
+	if data and data.NpcBrief then return data.NpcBrief(npc) end
+	return nil
 end
 
 -- T:Yards(map, x, y)      how far a place (x, y shares of the map) is from you, straight; nil on another continent

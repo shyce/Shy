@@ -124,10 +124,9 @@ Shy:On("SHY_LOGIN", function()
 	end
 	if air then air.ferries, air.rides, air.rideRuns = nil, nil, nil end
 	ns.char.flying, ns.char.ride = nil, nil
-	-- Take-off and landing, boarding and coming off: the route is worked out from where it lands, and then
-	-- from where the character is again.
-	Shy:On("SHY_FLIGHT", function() ns.Refresh() end)
-	Shy:On("SHY_RIDE", function() ns.Refresh() end)
+	-- Boarding or leaving a ride (boats, zeppelins, trams): rebuild from landing/current position.
+	-- SHY_FLIGHT is already handled by ShyQuest.lua.
+	Shy:On("SHY_RIDE", function() ns.Refresh(nil, "a ride began or ended") end)
 	ns.OnRoute(function(rebuilt)
 		if rebuilt then Watch() end
 	end, true)

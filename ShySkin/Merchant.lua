@@ -47,6 +47,7 @@ local ADDON, ns = ...
 local UI = Shy.UI
 local Theme = Shy.Theme
 local Slot = Shy.Slot
+local Skin = Shy.Skin
 local C = UI.colors
 local Shop = ns.Shop
 local Talk = Shy.Talk
@@ -127,7 +128,55 @@ local own = { cards = {}, swaps = {}, rows = {}, sellHeads = {}, sellRows = {}, 
 local visit = {}     -- this visit: mode, pick, count, find, orders, swaps, owed, known, sold, repaired, selling, repairing, role, waiting, keyWide
 local SWAP = { none = {} }   -- older food and drink swapped for better (below)
 local goods = {}     -- the vendor's items, as last read
-local Refresh, Stale, Draw
+local SCRATCH = {
+	parts = {}, said = {}, facts = {}, factPool = {}, list = {}, nodes = {},
+	goodsPool = {}, wallet = { has = {} }, walletPool = {},
+	answers = {}, words = {}, sellList = {},
+	rowSlot = { size = L.rowSlot, hover = false },
+	sellSlot = { size = Slot.SIZES.compact, hover = false },
+	sellTip = { WORDS.sellKey, WORDS.sellTip },
+	choreTip = { "", "" }, allTip = { "", "" },
+	badge = { text = "", color = nil }, badges = {},
+	widestCoins = { COPPER_PER_GOLD, L.silver },
+	qualityColor = {},
+}
+SCRATCH.badges[1] = SCRATCH.badge
+local themeGen = 0
+local Refresh, Stale, Draw, DrawSellFoot, OnSellScroll
+
+local function Ink(fs, c)
+	fs:SetTextColor(c[1], c[2], c[3])
+end
+
+-- Lightweight row FontString without per-row UI.Words opts table or Theme.Wear watcher (recolored in RecolorMerchant).
+local function RowText(parent, font, color)
+	local t = parent:CreateFontString(nil, "OVERLAY")
+	t:SetFontObject(font)
+	t:SetJustifyH("LEFT")
+	t:SetWordWrap(false)
+	Ink(t, color or C.text)
+	return t
+end
+
+local function QualityRGB(quality)
+	if not quality then return nil end
+	local cached = SCRATCH.qualityColor[quality]
+	if cached == nil then
+		local color = ColorManager.GetColorDataForItemQuality(quality)
+		cached = color and { color.r, color.g, color.b } or false
+		SCRATCH.qualityColor[quality] = cached
+	end
+	if cached then return cached[1], cached[2], cached[3] end
+	return nil
+end
+
+local function MarkDirty(goodsD, saleD, wantsD, servD, haveD)
+	if goodsD then visit.goodsDirty = true end
+	if saleD then visit.saleDirty = true end
+	if wantsD then visit.wantsDirty = true end
+	if servD then visit.servicesDirty = true end
+	if haveD then visit.haveDirty = true end
+end
 
 local function Text(parent, font, color)
 	return Shop.Text(parent, font, color)
@@ -200,28 +249,57 @@ local function Costs(g)
 			if not wallet.has[id] then
 				local about = C_CurrencyInfo.GetCurrencyInfo(id)
 				wallet.has[id] = true
-				wallet[#wallet + 1] = { id = id, icon = texture or (about and about.iconFileID), have = about and about.quantity or 0 }
+				local wi = #wallet + 1
+				local entry = SCRATCH.walletPool[wi]
+				if not entry then
+					entry = {}
+					SCRATCH.walletPool[wi] = entry
+				end
+				entry.id, entry.icon, entry.have = id, texture or (about and about.iconFileID), about and about.quantity or 0
+				wallet[wi] = entry
 			end
 		end
 	end
 end
 
 local function ReadGoods()
-	wipe(goods)
-	visit.wallet = { has = {} }
-	visit.waiting = nil
+	local wallet = SCRATCH.wallet
+	wipe(wallet.has)
+	for i = 1, #wallet do wallet[i] = nil end
+	visit.wallet = wallet
+	local hadGoods = visit.goodsRead == true
+	local rejudge = visit.gearDirty == true or visit.waiting == true or not hadGoods
+	visit.waiting, visit.gearDirty = nil, nil
+	local gn = 0
 	for index = 1, GetMerchantNumItems() do
 		local info = C_MerchantFrame.GetItemInfo(index)
 		if info then
 			if info.currencyID then
 				info.name, info.texture, info.numAvailable = CurrencyContainerUtil.GetCurrencyContainerInfo(info.currencyID, info.numAvailable, info.name, info.texture, nil)
 			end
-			local g = { index = index, info = info, id = GetMerchantItemID(index), link = GetMerchantItemLink(index) }
-			Insight(g)
+			gn = gn + 1
+			local g = SCRATCH.goodsPool[gn]
+			local id, link = GetMerchantItemID(index), GetMerchantItemLink(index)
+			local same = not rejudge and g ~= nil and g.index == index and g.id == id and g.link == link
+				and g.info ~= nil and g.info.isUsable == info.isUsable
+			if not g then
+				g = {}
+				SCRATCH.goodsPool[gn] = g
+			end
+			g.index, g.info, g.id, g.link = index, info, id, link
+			g.spend, g.wanted, g.stock, g.swap = nil, nil, nil, nil
+			if same then
+				g.have = id and C_Item.GetItemCount(id) or 0
+			else
+				g.have, g.wearable, g.verdict, g.gear, g.level = nil, nil, nil, nil, nil
+				g.known, g.learn, g.recipe, g.skill, g.skillAt = nil, nil, nil, nil, nil
+				Insight(g)
+			end
 			Costs(g)
-			goods[#goods + 1] = g
+			goods[gn] = g
 		end
 	end
+	for i = gn + 1, #goods do goods[i] = nil end
 end
 
 -- An item's quality and its color, or nil while the item isn't cached.
@@ -232,15 +310,21 @@ local function Quality(link)
 		visit.waiting = true   -- until GET_ITEM_INFO_RECEIVED
 		return nil
 	end
-	local color = ColorManager.GetColorDataForItemQuality(quality)
-	if color then return quality, color.r, color.g, color.b end
+	local r, g, b = QualityRGB(quality)
+	if r then return quality, r, g, b end
 	return quality
 end
 
 -- An item's name in its quality's color, and its slot saying the quality.
 local function Dress(text, slot, link)
 	local quality, r, g, b = Quality(link)
-	if r then UI.Ink(text, r, g, b) else UI.Ink(text, C.text) end
+	if r then
+		text:SetTextColor(r, g, b)
+		text.hasQuality = true
+	else
+		Ink(text, C.text)
+		text.hasQuality = nil
+	end
 	slot:Quality(quality)
 end
 
@@ -248,14 +332,21 @@ end
 local function Price(g)
 	local info = g.info
 	local price = info.price or 0
-	local parts = {}
-	if price > 0 or not info.hasExtendedCost then parts[1] = Shop.Money(price) end
+	local parts, n = SCRATCH.parts, 0
+	if price > 0 or not info.hasExtendedCost then
+		n = n + 1
+		parts[n] = Shop.Money(price)
+	end
 	if info.hasExtendedCost then
 		for i = 1, MAX_ITEM_COST do
 			local texture, value = GetMerchantItemCostItem(g.index, i)
-			if texture and value and value > 0 then parts[#parts + 1] = ("%d|T%s:10:10:2:0|t"):format(value, texture) end
+			if texture and value and value > 0 then
+				n = n + 1
+				parts[n] = ("%d|T%s:10:10:2:0|t"):format(value, texture)
+			end
 		end
 	end
+	for i = n + 1, #parts do parts[i] = nil end
 	return table.concat(parts, " ")
 end
 
@@ -417,15 +508,20 @@ end
 -- The game's tooltip at the picture's top right corner.
 local function RowEnter(self)
 	UI.GameTipAt(self, self.icon)
+	local id = self:GetID()
 	if self.kind == "back" then
-		GameTooltip:SetBuybackItem(self:GetID())
-		ShowBuybackSellCursor(self:GetID())
+		GameTooltip:SetBuybackItem(id)
+		ShowBuybackSellCursor(id)
 	else
-		GameTooltip:SetMerchantItem(self:GetID())
-		GameTooltip_ShowCompareItem(GameTooltip)
-		SetCursor(CanAffordMerchantItem(self:GetID()) == false and "BUY_ERROR_CURSOR" or "BUY_CURSOR")
+		GameTooltip:SetMerchantItem(id)
+		-- SetMerchantItem already triggers GameTooltip_ShowCompareItem when ShouldDoItemComparison is true; avoid duplicating it.
+		if self.good and self.good.wearable and not (TooltipUtil and TooltipUtil.ShouldDoItemComparison(GameTooltip))
+			and not (ShoppingTooltip1 and ShoppingTooltip1:IsShown()) then
+			GameTooltip_ShowCompareItem(GameTooltip)
+		end
+		SetCursor(CanAffordMerchantItem(id) == false and "BUY_ERROR_CURSOR" or "BUY_CURSOR")
 	end
-	GameTooltip:Show()
+	if not GameTooltip:IsShown() then GameTooltip:Show() end
 end
 
 local function RowLeave()
@@ -440,39 +536,49 @@ local function Covered(self)
 	return b ~= nil and b.widget == self and b:IsShown() and b:IsMouseOver()
 end
 
--- (The clock is the row's own work: what fills the tooltip is the game's, and whoever adds to it, on clocks of theirs.)
-local Lit = Shy.Clocked("skin: a vendor's row pointed at", function(self)
+local Pointed = Shy.Clocked("skin: a vendor's row pointed at", function(self)
+	local tipUp = GameTooltip:IsOwned(self) and GameTooltip:IsShown()
+	if not tipUp then RowEnter(self) end
 	self.hot:Show()
 	-- A good is dragged off its row by the game's own code: a secure button under the mouse takes the drag, and
 	-- hands the click back. (Not for the gamepad's highlight: it drags nothing, and the button would stay.)
-	if UI.PadOn() then return end
+	if UI.PadOn() or (tipUp and Covered(self)) then return end
 	self.over = own.carry:Under(self, own.area)
 end)
-local function Pointed(self)
-	if not (GameTooltip:IsOwned(self) and GameTooltip:IsShown()) then RowEnter(self) end
-	Lit(self)
-end
 
-local function Left(self)
+local Left = Shy.Clocked("skin: a vendor's row left", function(self)
 	if Covered(self) then return end
 	self.hot:Hide()
 	RowLeave()
+end)
+
+local function RowDragStart(self)
+	if self.kind ~= "back" and not InCombatLockdown() then MerchantItemButton_OnClick(self, "LeftButton") end
+end
+
+local function RowHide(self)
+	if self.hasStackSplit == 1 then StackSplitFrame:Hide() end
 end
 
 -- What n of a good cost, in words: its gold and what else it takes.
 local function Cost(g, n)
 	local info = g.info
 	local stack = math.max(1, info.stackCount or 1)
-	local parts = {}
-	if (info.price or 0) > 0 then parts[1] = Shop.Money(math.floor(info.price * n / stack + 0.5)) end
+	local parts, pn = SCRATCH.parts, 0
+	if (info.price or 0) > 0 then
+		pn = 1
+		parts[1] = Shop.Money(math.floor(info.price * n / stack + 0.5))
+	end
 	if info.hasExtendedCost then
 		for i = 1, MAX_ITEM_COST do
 			local texture, value = GetMerchantItemCostItem(g.index, i)
 			if texture and value and value > 0 then
-				parts[#parts + 1] = ("%d|T%s:10:10:2:0|t"):format(math.floor(value * n / stack + 0.5), texture)
+				pn = pn + 1
+				parts[pn] = ("%d|T%s:10:10:2:0|t"):format(math.floor(value * n / stack + 0.5), texture)
 			end
 		end
 	end
+	for i = pn + 1, #parts do parts[i] = nil end
 	return table.concat(parts, " ")
 end
 
@@ -589,7 +695,11 @@ end
 local function Ask(key, sum, amount)
 	visit[key] = { at = GetTime(), sum = sum, amount = amount }
 	visit[sum] = (visit[sum] or 0) + amount
-	C_Timer.After(L.asked + 0.1, function() Stale() end)
+	visit.servicesDirty = true
+	C_Timer.After(L.asked + 0.1, function()
+		visit.servicesDirty = true
+		Stale()
+	end)
 end
 
 local function Asked(key)
@@ -648,29 +758,67 @@ local function ToggleSell()
 	PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
 	visit.page = visit.page ~= SELL and SELL or nil
 	own.area:SetVerticalScroll(0)
-	Refresh()
+	Stale()
 end
 
 -- The ticked rows sold, a few a second (ShyBags).
 local function SellTicked()
 	local bags, sale = Bags(), visit.sale
 	if not (bags and sale) then return end
-	local rows = {}
+	local rows, rn = SCRATCH.sellList, 0
 	for _, g in ipairs(sale.groups) do
 		for _, r in ipairs(g.rows) do
-			if r.checked then rows[#rows + 1] = r end
+			if r.checked then
+				rn = rn + 1
+				rows[rn] = r
+			end
 		end
 	end
-	if #rows > 0 then bags:Sell(rows) end
+	for i = rn + 1, #rows do rows[i] = nil end
+	if rn > 0 then bags:Sell(rows) end
+	visit.saleDirty = true
 	Stale()
 end
 
+-- Toggle one sell row in place (no full SaleList rescan or DrawSell rebuild).
 local function TickRow(r)
 	local bags = Bags()
 	if not (bags and r) then return end
 	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-	bags:SaleCheck(r.id, not r.checked, r.kind)
-	Refresh()
+	local was = r.checked == true
+	bags:SaleCheck(r.id, not was, r.kind)
+	local now = not was
+	r.checked = now
+	local sale = visit.sale
+	if sale then
+		local count, value = 0, 0
+		for gi, g in ipairs(sale.groups) do
+			local ticked, worth = 0, 0
+			for _, item in ipairs(g.rows) do
+				if item.checked then
+					ticked, worth = ticked + 1, worth + (item.value or 0)
+					count, value = count + 1, value + (item.value or 0)
+				end
+			end
+			local h = own.sellHeads[gi]
+			if h and h:IsShown() then
+				SCRATCH.badge.text = ticked > 0 and (ticked .. DOT .. Shop.Money(worth)) or #g.rows
+				SCRATCH.badge.color = g.key == "house" and C.good or C.dim
+				h:SetBadges(SCRATCH.badges)
+			end
+		end
+		sale.count, sale.value = count, value
+	end
+	for i = 1, #own.sellRows do
+		local row = own.sellRows[i]
+		if row and row:IsShown() and row.r == r then
+			row.icon:SetDesaturated(not now)
+			row.tick:Refresh()
+			row:SetAlpha(now and 1 or 0.75)
+			break
+		end
+	end
+	if visit.across then DrawSellFoot(visit.across) end
 end
 
 -- Building
@@ -759,6 +907,7 @@ function SWAP.Click(self)
 		-- (Full bags take the new ones once the old are gone.)
 		if selling and Room() == 0 then visit.owed = { id = g.id, qty = n } else SWAP.Buy(g, n) end
 	end
+	MarkDirty(false, true, true, true, true)
 	Stale()
 end
 
@@ -885,13 +1034,14 @@ local function Row(i)
 	row.lit:Hide()
 	row.hot = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 	row.hot:SetAllPoints()
-	UI.Paint(row.hot, C.row, 0.95)
+	row.hot:SetColorTexture(C.row[1], C.row[2], C.row[3], 0.95)
 	row.hot:Hide()
 	local rule = row:CreateTexture(nil, "BORDER")
 	rule:SetPoint("TOPLEFT", row, "BOTTOMLEFT", 0, 0)
 	rule:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, 0)
 	rule:SetHeight(1)
-	UI.Paint(rule, C.rowEdge, 0.7)
+	rule:SetColorTexture(C.rowEdge[1], C.rowEdge[2], C.rowEdge[3], 0.7)
+	row.rule = rule
 	-- A bar at its edge: a good that is wanted in the order's tone, the one picked in your color.
 	row.bar = row:CreateTexture(nil, "ARTWORK")
 	row.bar:SetSize(2, L.row - 12)
@@ -901,38 +1051,32 @@ local function Row(i)
 	row.icon:SetSize(L.rowSlot, L.rowSlot)
 	row.icon:SetPoint("LEFT", L.rowPad, 0)
 	row.icon:SetTexCoord(unpack(Shop.ICON))
-	row.slot = Slot.New(row, { to = row.icon, icon = row.icon, size = L.rowSlot, hover = false })
+	SCRATCH.rowSlot.to, SCRATCH.rowSlot.icon = row.icon, row.icon
+	row.slot = Slot.New(row, SCRATCH.rowSlot)
 	row.stack = row:CreateFontString(nil, "OVERLAY")
 	row.stack:SetFontObject(NumberFontNormal)
 	row.stack:SetPoint("BOTTOMRIGHT", row.icon, "BOTTOMRIGHT", 1, 0)
 	row.slot:Count(row.stack)
-	row.title = Text(row, UI.TitleFont(UI.TYPE.body))
+	row.title = RowText(row, UI.TitleFont(UI.TYPE.body))
 	row.title:SetPoint("TOPLEFT", L.rowLeft, -6)
-	row.cost = Text(row, UI.NameFont(UI.TYPE.note), C.dim)
+	row.cost = RowText(row, UI.NameFont(UI.TYPE.note), C.dim)
 	row.cost:SetPoint("BOTTOMLEFT", L.rowLeft, 6)
-	row.tag = Text(row, UI.NameFont(UI.TYPE.small), C.dim)
+	row.tag = RowText(row, UI.NameFont(UI.TYPE.small), C.dim)
 	row.tag:SetPoint("BOTTOMRIGHT", -L.rowEnd, 6)
 	row.tag:SetJustifyH("RIGHT")
-	row.tag:SetWordWrap(false)
-	row.sub = Text(row, UI.NameFont(UI.TYPE.small), C.dim)
+	row.sub = RowText(row, UI.NameFont(UI.TYPE.small), C.dim)
 	row.sub:SetPoint("LEFT", row.cost, "RIGHT", 7, 0)
 	-- (Cut short at the word, never run under it.)
 	row.sub:SetPoint("RIGHT", row.tag, "LEFT", -8, 0)
-	row.sub:SetWordWrap(false)
 
 	row.SplitStack = SplitStack
-	row.UpdateTooltip = RowEnter
 	row:SetScript("OnEnter", Pointed)
 	row:SetScript("OnLeave", Left)
 	row:SetScript("OnClick", RowClick)
 	-- (With no such button over the row, the drag is the row's own, out of a fight.)
-	row:SetScript("OnDragStart", function(self)
-		if self.kind ~= "back" and not InCombatLockdown() then MerchantItemButton_OnClick(self, "LeftButton") end
-	end)
+	row:SetScript("OnDragStart", RowDragStart)
 	row:SetScript("OnReceiveDrag", Drop)
-	row:SetScript("OnHide", function(self)
-		if self.hasStackSplit == 1 then StackSplitFrame:Hide() end
-	end)
+	row:SetScript("OnHide", RowHide)
 	own.rows[i] = row
 	own.yield[#own.yield + 1] = row
 	return row
@@ -943,7 +1087,7 @@ end
 --   Y        Repair all
 --   LB, RB   All, For you and Buyback; on the foot, one purchase fewer or more
 local function Usable(b)
-	return b ~= nil and b:IsVisible() and not b.off and (not b.SetUsable or b:IsEnabled()) and b or nil
+	return b ~= nil and b:IsVisible() and not b.off and not b.dimmed and (not b.SetUsable or b:IsEnabled()) and b or nil
 end
 
 -- The strip's choice that way that is offered, or nil.
@@ -1089,6 +1233,7 @@ local function Build()
 	area:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", 0, -L.stripFoot)
 	area:SetPoint("BOTTOMRIGHT", shell.foot, "TOPRIGHT", -6, 2)
 	area:SetFrameLevel(box:GetFrameLevel() + 3)
+	area:HookScript("OnVerticalScroll", function() OnSellScroll() end)
 	own.area, own.sheet = area, area.content
 	own.stock = CreateFrame("Frame", nil, own.sheet)
 	own.stock:SetPoint("TOPLEFT")
@@ -1499,8 +1644,12 @@ end
 
 -- The words over the swaps: what is bettered here.
 function SWAP.Caption(swaps)
-	local words = {}
-	for _, swap in ipairs(swaps) do words[#words + 1] = swap.word:upper() end
+	local words, wn = SCRATCH.words, 0
+	for _, swap in ipairs(swaps) do
+		wn = wn + 1
+		words[wn] = swap.word:upper()
+	end
+	for i = wn + 1, #words do words[i] = nil end
 	return WORDS.swapCap:format(table.concat(words, WORDS.swapAnd))
 end
 
@@ -1530,7 +1679,7 @@ end
 local function Lit(row, on)
 	if on then
 		local r, g, b = Theme.Accent()
-		row.lit:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.24), CreateColor(r, g, b, 0.02))
+		Shy.Gradient(row.lit, "HORIZONTAL", r, g, b, 0.24, r, g, b, 0.02)
 	end
 	row.lit:SetShown(on)
 end
@@ -1557,19 +1706,20 @@ local function FillGood(row, g)
 	GearMark(row, g.gear)
 	-- What a food or drink restores for you (ShyQuest's word), what is left, and what you carry.
 	local out = info.numAvailable == 0
-	local said = {}
+	local said, sn = SCRATCH.said, 0
 	local quest = Shy.addons.Quest
 	if g.id and quest and quest.Restores then
 		local health, mana = quest:Restores(g.id)
-		if health and health > 0 then said[#said + 1] = WORDS.health:format(health) end
-		if mana and mana > 0 then said[#said + 1] = WORDS.mana:format(mana) end
+		if health and health > 0 then sn = sn + 1; said[sn] = WORDS.health:format(health) end
+		if mana and mana > 0 then sn = sn + 1; said[sn] = WORDS.mana:format(mana) end
 	end
 	if out then
-		said[#said + 1] = UI.Wrap(C.bad, WORDS.out)
+		sn = sn + 1; said[sn] = UI.Wrap(C.bad, WORDS.out)
 	elseif info.numAvailable and info.numAvailable > 0 then
-		said[#said + 1] = WORDS.left:format(info.numAvailable)
+		sn = sn + 1; said[sn] = WORDS.left:format(info.numAvailable)
 	end
-	if g.have > 0 then said[#said + 1] = WORDS.have:format(g.have) end
+	if g.have > 0 then sn = sn + 1; said[sn] = WORDS.have:format(g.have) end
+	for i = sn + 1, #said do said[i] = nil end
 	row.sub:SetText(table.concat(said, DOT))
 	-- The word that matters most, and its color: a quest's gold, your supplies' accent, an upgrade's green.
 	local word, tone = "", C.dim
@@ -1589,16 +1739,26 @@ local function FillGood(row, g)
 	elseif g.learn then word, tone = WORDS.learn, C.hot
 	elseif g.known then word = WORDS.known end
 	row.tag:SetText(word)
-	UI.Ink(row.tag, tone)
+	row.tagTone = tone
+	Ink(row.tag, tone)
 	local picked = visit.pick == g.index
 	Lit(row, picked)
 	row.bar:SetShown(picked or g.wanted or g.stock or g.swap or false)
-	UI.Paint(row.bar, picked and Theme.Accent or (g.wanted and C.alert or C.hot))
+	if picked then
+		local r, gc, b = Theme.Accent()
+		row.bar:SetColorTexture(r, gc, b, 1)
+		row.barTone = nil
+	else
+		local bc = g.wanted and C.alert or C.hot
+		row.bar:SetColorTexture(bc[1], bc[2], bc[3], 1)
+		row.barTone = bc
+	end
 	row.cost:SetText(Price(g))
 	-- As default: red for unusable, dim for unaffordable or out of stock; a recipe you know is dim too.
 	local afford = CanAffordMerchantItem(g.index) ~= false
 	local usable = info.isPurchasable and info.isUsable
-	UI.Ink(row.cost, afford and C.dim or C.bad)
+	row.costTone = afford and C.dim or C.bad
+	Ink(row.cost, row.costTone)
 	if usable then row.icon:SetVertexColor(1, 1, 1) else row.icon:SetVertexColor(0.9, 0, 0) end
 	local faint = (out or not afford or g.known) and 0.5 or 1
 	row.icon:SetAlpha(faint)
@@ -1621,11 +1781,13 @@ local function FillBack(row, index)
 	GearMark(row, nil)
 	row.sub:SetText("")
 	row.tag:SetText("")
+	row.tagTone = C.dim
 	Lit(row, false)
 	row.bar:Hide()
 	row.cost:SetText(Shop.Money(price or 0))
 	local afford = GetMoney() >= (price or 0)
-	UI.Ink(row.cost, afford and C.dim or C.bad)
+	row.costTone = afford and C.dim or C.bad
+	Ink(row.cost, row.costTone)
 	if usable then row.icon:SetVertexColor(1, 1, 1) else row.icon:SetVertexColor(0.9, 0, 0) end
 	row.icon:SetAlpha(afford and 1 or 0.5)
 	row.title:SetAlpha(afford and 1 or 0.5)
@@ -1668,100 +1830,165 @@ end
 
 local SELLROW = { tall = 36, gap = 2, box = 16, slot = Slot.SIZES.compact, head = 26, between = 6, indent = 22, coins = 11, edge = 6, apart = 10 }
 
+local function SellHeadTip(self) return self.name, self.say end
+local function SellHeadClick(self, button)
+	if button ~= "LeftButton" or not self.key then return end
+	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+	visit.sellFolds = visit.sellFolds or {}
+	visit.sellFolds[self.key] = not visit.sellFolds[self.key] or nil
+	Refresh()
+end
+local SELL_HEAD_OPTS = {
+	height = SELLROW.head, rail = 13, gutter = 26, right = 6, foldSize = 18, line = true,
+	tip = SellHeadTip, click = SellHeadClick,
+}
+
 local function SellHead(i)
 	local h = own.sellHeads[i]
 	if h then return h end
-	h = UI.GroupHead(own.sellPage, { height = SELLROW.head, rail = 13, gutter = 26, right = 6, foldSize = 18, line = true,
-		tip = function(self) return self.name, self.say end,
-		click = function(self, button)
-			if button ~= "LeftButton" or not self.key then return end
-			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-			visit.sellFolds = visit.sellFolds or {}
-			visit.sellFolds[self.key] = not visit.sellFolds[self.key] or nil
-			Refresh()
-		end })
+	h = UI.GroupHead(own.sellPage, SELL_HEAD_OPTS)
 	own.sellHeads[i] = h
 	return h
+end
+
+local function SellRowClick(self) TickRow(self.r) end
+local SellRowEnter = Shy.Clocked("skin: a sell row pointed at", function(self)
+	self.hot:Show()
+	if not (self.r and self.r.link) then return end
+	if GameTooltip:IsOwned(self) and GameTooltip:IsShown() then return end
+	UI.GameTipAt(self)   -- off the row's top right corner, clear of its name
+	GameTooltip:SetHyperlink(self.r.link)
+	if not GameTooltip:IsShown() then GameTooltip:Show() end
+end)
+local SellRowLeave = Shy.Clocked("skin: a sell row left", function(self)
+	self.hot:Hide()
+	GameTooltip:Hide()
+end)
+
+-- Lightweight checkbox visual matching UI.Checkbox without per-row button/Theme.Wear overhead.
+local function TickRefresh(self)
+	local row = self:GetParent()
+	local on = row ~= nil and row.r ~= nil and row.r.checked == true
+	if self.ticked == on and self.themeAt == themeGen then return end
+	self.ticked, self.themeAt = on, themeGen
+	local fill = on and C.fill or C.bg
+	local edge = on and C.hot or Skin.colors.metal
+	local mark = C.onFill
+	self.fill:SetColorTexture(fill[1], fill[2], fill[3], 1)
+	self.edge:SetVertexColor(edge[1], edge[2], edge[3], 1)
+	self.check:SetVertexColor(mark[1], mark[2], mark[3], 1)
+	self.check:SetShown(on)
+end
+
+local function MakeTick(row)
+	local box = CreateFrame("Frame", nil, row)
+	box:SetSize(SELLROW.box, SELLROW.box)
+	box:SetPoint("LEFT", 2, 0)
+	box.fill = box:CreateTexture(nil, "BACKGROUND")
+	box.fill:SetAllPoints()
+	box.edge = box:CreateTexture(nil, "BORDER")
+	box.edge:SetTexture(Skin.FRAME)
+	box.edge:SetTextureSliceMargins(Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE)
+	box.edge:SetAllPoints()
+	box.check = box:CreateTexture(nil, "OVERLAY")
+	UI.Mipped(box.check, Shy.MEDIA .. "GlyphCheck")
+	box.check:SetSize(SELLROW.box - 4, SELLROW.box - 4)
+	box.check:SetPoint("CENTER")
+	box.check:Hide()
+	box.Refresh = TickRefresh
+	return box
 end
 
 -- A thing to sell: its tick, its picture (its count on it), its name in its quality's color and under it why; at the
 -- right, what a vendor pays and under it what the auction house would, the better one lit. A click ticks it.
 local function SellRow(i)
 	local row = own.sellRows[i]
-	if row then return row end
+	if row then return row, false end
 	row = CreateFrame("Button", nil, own.sellPage)
 	row:SetHeight(SELLROW.tall)
 	row.hot = row:CreateTexture(nil, "BACKGROUND")
 	row.hot:SetAllPoints()
-	UI.Paint(row.hot, C.hot, UI.HOVER.row)
+	row.hot:SetColorTexture(C.hot[1], C.hot[2], C.hot[3], UI.HOVER.row)
 	row.hot:Hide()
-	row.tick = UI.Checkbox(row, "", function() return row.r ~= nil and row.r.checked == true end, function() TickRow(row.r) end,
-		{ box = SELLROW.box })
-	row.tick:SetPoint("LEFT", 2, 0)
+	row.tick = MakeTick(row)
 	row.pic = CreateFrame("Frame", nil, row)
 	row.pic:SetSize(SELLROW.slot, SELLROW.slot)
 	row.pic:SetPoint("LEFT", SELLROW.box + 10, 0)
 	row.icon = row.pic:CreateTexture(nil, "ARTWORK")
 	row.icon:SetAllPoints()
 	row.icon:SetTexCoord(unpack(Shop.ICON))
-	row.slot = Slot.New(row.pic, { icon = row.icon, size = SELLROW.slot, hover = false })
+	SCRATCH.sellSlot.icon = row.icon
+	row.slot = Slot.New(row.pic, SCRATCH.sellSlot)
 	row.count = row.pic:CreateFontString(nil, "OVERLAY")
 	row.slot:Count(row.count)
 	local left = SELLROW.box + 10 + SELLROW.slot + 9
 	-- Two prices, the sums at the right; their words and the name stand where the page's widest sum leaves room.
-	row.money = Text(row, UI.TextFont(SELLROW.coins), C.dim)
+	local coinFont = UI.TextFont(SELLROW.coins)
+	row.money = RowText(row, coinFont, C.dim)
 	row.money:SetPoint("TOPRIGHT", -SELLROW.edge, -5)
 	row.money:SetJustifyH("RIGHT")
-	row.house = Text(row, UI.TextFont(SELLROW.coins), C.dim)
+	row.house = RowText(row, coinFont, C.dim)
 	row.house:SetPoint("BOTTOMRIGHT", -SELLROW.edge, 5)
 	row.house:SetJustifyH("RIGHT")
-	row.moneyWord = Text(row, UI.TextFont(SELLROW.coins), C.dim)
-	row.houseWord = Text(row, UI.TextFont(SELLROW.coins), C.dim)
-	row.name = Text(row, UI.NameFont(UI.TYPE.body), C.text)
+	row.moneyWord = RowText(row, coinFont, C.dim)
+	row.moneyWord:SetText(WORDS.vendorPays)
+	row.houseWord = RowText(row, coinFont, C.dim)
+	row.houseWord:SetText(WORDS.housePays)
+	row.name = RowText(row, UI.NameFont(UI.TYPE.body), C.text)
 	row.name:SetPoint("TOPLEFT", left, -5)
-	row.name:SetWordWrap(false)
-	row.why = Text(row, UI.TextFont(UI.TYPE.small), C.dim)
+	row.why = RowText(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.why:SetPoint("BOTTOMLEFT", left, 6)
-	row.why:SetWordWrap(false)
-	row:SetScript("OnClick", function(self) TickRow(self.r) end)
-	row:SetScript("OnEnter", function(self)
-		self.hot:Show()
-		if not (self.r and self.r.link) then return end
-		UI.GameTipAt(self)   -- off the row's top right corner, clear of its name
-		GameTooltip:SetHyperlink(self.r.link)
-		GameTooltip:Show()
-	end)
-	row:SetScript("OnLeave", function(self)
-		self.hot:Hide()
-		GameTooltip:Hide()
-	end)
+	row:SetScript("OnClick", SellRowClick)
+	row:SetScript("OnEnter", SellRowEnter)
+	row:SetScript("OnLeave", SellRowLeave)
 	own.sellRows[i] = row
-	return row
+	return row, true
 end
 
--- One price line: its word, then the sum. The one it fetches more at in full, the other quiet.
-local function PriceLine(label, at, word, copper, lit)
-	label:SetText(word)
-	UI.Ink(label, lit and C.text or C.dim)
-	at:SetText(copper and UI.Money(copper, false, SELLROW.coins, at) or WORDS.noPrice)
-	UI.Ink(at, lit and C.hot or C.dim)
+local function InkSellPrices(row, auction)
+	Ink(row.moneyWord, not auction and C.text or C.dim)
+	Ink(row.money, not auction and C.hot or C.dim)
+	if row.house:IsShown() then
+		Ink(row.houseWord, auction and C.text or C.dim)
+		Ink(row.house, auction and C.hot or C.dim)
+	end
+	row.litAuction, row.priceTheme = auction, themeGen
 end
 
 local function FillSell(row, r)
+	local same = row.r == r and row.wasChecked == r.checked and row.wasCount == r.count
+		and row.wasValue == r.value and row.wasHouse == r.house and row.wasBest == r.best
+		and row.wasAuction == r.auctionable and row.priceTheme == themeGen
+	if same then return end
 	row.r = r
+	row.wasChecked, row.wasCount, row.wasValue, row.wasHouse = r.checked, r.count, r.value, r.house
+	row.wasBest, row.wasAuction = r.best, r.auctionable
 	row.icon:SetTexture(r.icon or 134400)
 	row.icon:SetDesaturated(not r.checked)
 	row.slot:Quality(r.quality)
 	row.count:SetText(r.count > 1 and r.count or "")
 	row.name:SetText(r.name or "")
-	local color = r.quality and ColorManager.GetColorDataForItemQuality(r.quality)
-	if color then row.name:SetTextColor(color.r, color.g, color.b) else UI.Ink(row.name, C.text) end
+	local qr, qg, qb = QualityRGB(r.quality)
+	if qr then
+		row.name:SetTextColor(qr, qg, qb)
+		row.name.hasQuality = true
+	else
+		Ink(row.name, C.text)
+		row.name.hasQuality = nil
+	end
 	row.why:SetText(r.why or "")
 	local auction = r.best == "auction"
-	PriceLine(row.moneyWord, row.money, WORDS.vendorPays, r.value or 0, not auction)
-	row.house:SetShown(r.auctionable == true)
-	row.houseWord:SetShown(r.auctionable == true)
-	if r.auctionable then PriceLine(row.houseWord, row.house, WORDS.housePays, r.house, auction) end
+	row.money:SetText(UI.Money(r.value or 0, false, SELLROW.coins, row.money))
+	local showHouse = r.auctionable == true
+	row.house:SetShown(showHouse)
+	row.houseWord:SetShown(showHouse)
+	if showHouse then
+		row.house:SetText(r.house and UI.Money(r.house, false, SELLROW.coins, row.house) or WORDS.noPrice)
+	end
+	if row.litAuction ~= auction or row.priceTheme ~= themeGen or showHouse ~= row.wasHouseShown then
+		row.wasHouseShown = showHouse
+		InkSellPrices(row, auction)
+	end
 	row.tick:Refresh()
 	row:SetAlpha(r.checked and 1 or 0.75)
 end
@@ -1772,32 +1999,119 @@ local function Wide(text)
 	return (issecretvalue(w) or not w) and 0 or w
 end
 
--- The prices as one column down the page: as wide as its widest sum, the words lined up at its left.
-local function LayPrices(count)
-	local sums, words = 0, 0
-	for i = 1, count do
+-- Align price columns for pooled rows in [first..last] only when the column width changed.
+local function LayPricesRange(first, last, at)
+	for i = first, last do
 		local row = own.sellRows[i]
-		sums = math.max(sums, Wide(row.money), Wide(row.house))
-		words = math.max(words, Wide(row.moneyWord), Wide(row.houseWord))
-	end
-	local at = SELLROW.edge + sums + SELLROW.apart + words
-	for i = 1, count do
-		local row = own.sellRows[i]
-		row.moneyWord:SetPoint("TOPLEFT", row, "TOPRIGHT", -at, -5)
-		row.houseWord:SetPoint("BOTTOMLEFT", row, "BOTTOMRIGHT", -at, 5)
-		row.name:SetPoint("RIGHT", row, "RIGHT", -(at + SELLROW.apart), 0)
-		row.why:SetPoint("RIGHT", row, "RIGHT", -(at + SELLROW.apart), 0)
+		if row.priceAt ~= at then
+			row.priceAt = at
+			row.moneyWord:SetPoint("TOPLEFT", row, "TOPRIGHT", -at, -5)
+			row.houseWord:SetPoint("BOTTOMLEFT", row, "BOTTOMRIGHT", -at, 5)
+			row.name:SetPoint("RIGHT", row, "RIGHT", -(at + SELLROW.apart), 0)
+			row.why:SetPoint("RIGHT", row, "RIGHT", -(at + SELLROW.apart), 0)
+		end
 	end
 end
+
+-- Virtualize SellRows to the visible scroll window in mouse mode (capped at ~14 pooled rows regardless of bag size),
+-- and materialize all rows across sliced frames in gamepad mode so D-pad navigation reaches every item.
+local SELL_BUDGET, SELL_MAKE, SELL_BUF = 2, 2, 1
+local sellState = {
+	gen = 0, at = 1, first = 1, last = 0, total = 0, shown = 0,
+	sums = 0, words = 0, pending = false, pad = false, plan = {},
+}
+
+local function SellWindow()
+	local total = sellState.total
+	if total == 0 then return 1, 0 end
+	if UI.PadOn() then return 1, total end
+	local scroll = own.area.At and own.area:At() or (own.area:GetVerticalScroll() or 0)
+	local viewH = own.area:GetHeight()
+	if issecretvalue(viewH) or not viewH or viewH <= 0 then viewH = WIN.h end
+	local pad = SELL_BUF * (SELLROW.tall + SELLROW.gap)
+	local topY, botY = scroll - pad, scroll + viewH + pad
+	local plan = sellState.plan
+	local first, last = nil, 0
+	for i = 1, total do
+		local y = plan[i].y
+		if y + SELLROW.tall >= topY and y <= botY then
+			if not first then first = i end
+			last = i
+		elseif first then
+			break
+		end
+	end
+	if not first then return 1, 0 end
+	return first, last
+end
+
+local StepSell
+local ContinueSell = Shy.Clocked("skin: vendor sell rows continued", function()
+	sellState.pending = false
+	if not (M and M.on and MerchantFrame:IsShown() and visit.page == SELL) then return end
+	if sellState.at <= sellState.shown then StepSell() end
+end)
+
+StepSell = function()
+	local page = own.sellPage
+	local from = sellState.at
+	local oldSums, oldWords = sellState.sums, sellState.words
+	local start = debugprofilestop()
+	local done, made = from - 1, 0
+	local base = sellState.first - 1
+	while sellState.at <= sellState.shown do
+		local k = sellState.at
+		local item = sellState.plan[base + k]
+		local row, isNew = SellRow(k)
+		if isNew then made = made + 1 end
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", page, "TOPLEFT", SELLROW.indent, -item.y)
+		row:SetWidth(item.w)
+		FillSell(row, item.r)
+		row:Show()
+		sellState.sums = math.max(sellState.sums, Wide(row.money), Wide(row.house))
+		sellState.words = math.max(sellState.words, Wide(row.moneyWord), Wide(row.houseWord))
+		done = k
+		sellState.at = k + 1
+		if sellState.at <= sellState.shown and (made >= SELL_MAKE or debugprofilestop() - start >= SELL_BUDGET) then break end
+	end
+	if done >= from then
+		local at = SELLROW.edge + sellState.sums + SELLROW.apart + sellState.words
+		if sellState.sums ~= oldSums or sellState.words ~= oldWords then
+			LayPricesRange(1, done, at)
+		else
+			LayPricesRange(from, done, at)
+		end
+	end
+	if sellState.at <= sellState.shown and not sellState.pending then
+		sellState.pending = true
+		C_Timer.After(0, ContinueSell)
+	end
+end
+
+OnSellScroll = Shy.Clocked("skin: vendor sell rows scrolled", function()
+	if not (M and M.on and MerchantFrame:IsShown() and visit.page == SELL and sellState.total > 0) then return end
+	if UI.PadOn() then return end
+	local first, last = SellWindow()
+	if first == sellState.first and last == sellState.last then return end
+	local count = last >= first and (last - first + 1) or 0
+	sellState.first, sellState.last, sellState.shown, sellState.at = first, last, count, 1
+	for i = count + 1, #own.sellRows do own.sellRows[i]:Hide() end
+	if count > 0 then StepSell() end
+end)
 
 local function DrawSell(width)
 	local page, sale = own.sellPage, visit.sale
 	own.stock:Hide()
 	page:Show()
 	page:SetWidth(width)
+	sellState.gen = sellState.gen + 1
+	sellState.at, sellState.total, sellState.shown, sellState.sums, sellState.words = 1, 0, 0, 0, 0
+	sellState.pad = UI.PadOn() and true or false
 	local y, hi, ri = L.top, 0, 0
-	local folds = visit.sellFolds or {}
-	for _, g in ipairs(sale and sale.groups or {}) do
+	local folds = visit.sellFolds or SWAP.none
+	local plan, nodes = sellState.plan, SCRATCH.nodes
+	for _, g in ipairs(sale and sale.groups or SWAP.none) do
 		hi = hi + 1
 		local h = SellHead(hi)
 		h.key, h.name, h.say = g.key, WORDS.sellGroups[g.key], WORDS.sellSays[g.key]
@@ -1809,40 +2123,76 @@ local function DrawSell(width)
 		for _, r in ipairs(g.rows) do
 			if r.checked then ticked, worth = ticked + 1, worth + (r.value or 0) end
 		end
-		local tone = g.key == "house" and C.good or C.dim
-		h:SetBadges({ { text = ticked > 0 and (ticked .. DOT .. Shop.Money(worth)) or #g.rows, color = tone } })
+		SCRATCH.badge.text = ticked > 0 and (ticked .. DOT .. Shop.Money(worth)) or #g.rows
+		SCRATCH.badge.color = g.key == "house" and C.good or C.dim
+		h:SetBadges(SCRATCH.badges)
 		h:SetAccent(g.key == "house" and C.good or nil)
 		local open = not folds[g.key]
 		h:SetOpen(open)
 		h:Show()
 		y = y + SELLROW.head
 		if open then
-			local top = y
-			local nodes = {}
+			local top, nn = y, 0
+			local rowW = width - 4 - SELLROW.indent
 			for _, r in ipairs(g.rows) do
 				ri = ri + 1
-				local row = SellRow(ri)
-				row:ClearAllPoints()
-				row:SetPoint("TOPLEFT", page, "TOPLEFT", SELLROW.indent, -y)
-				row:SetWidth(width - 4 - SELLROW.indent)
-				FillSell(row, r)
-				row:Show()
-				nodes[#nodes + 1] = y - top + SELLROW.head + SELLROW.tall / 2
+				local slot = plan[ri]
+				if not slot then
+					slot = {}
+					plan[ri] = slot
+				end
+				slot.r, slot.y, slot.w = r, y, rowW
+				nn = nn + 1
+				nodes[nn] = y - top + SELLROW.head + SELLROW.tall / 2
 				y = y + SELLROW.tall + SELLROW.gap
 			end
+			for k = nn + 1, #nodes do nodes[k] = nil end
 			h:Hang(y - top, nodes)
 		else
 			h:Hang()
 		end
 		y = y + SELLROW.between
 	end
-	LayPrices(ri)
+	sellState.total = ri
 	for i = hi + 1, #own.sellHeads do own.sellHeads[i]:Hide() end
-	for i = ri + 1, #own.sellRows do own.sellRows[i]:Hide() end
 	own.sellNone:SetShown(hi == 0)
 	page:SetHeight(math.max(1, y))
 	own.sheet:SetHeight(y + L.under)
 	own.area:Update()
+	local first, last = SellWindow()
+	local count = last >= first and (last - first + 1) or 0
+	sellState.first, sellState.last, sellState.shown, sellState.at = first, last, count, 1
+	for i = count + 1, #own.sellRows do own.sellRows[i]:Hide() end
+	if count > 0 then StepSell() end
+end
+
+-- Reusable helpers for DrawBand/DrawFoot (zero per-draw closures or temp tables).
+local function PlaceChore(band, button, shown, text, off, x)
+	button:SetShown(shown)
+	if not shown then return x end
+	button:Say(text)
+	button:SetOff(off)
+	if off then
+		SCRATCH.choreTip[1], SCRATCH.choreTip[2] = text, WORDS.short .. "."
+		button.tip = SCRATCH.choreTip
+	else
+		button.tip = nil
+	end
+	button:ClearAllPoints()
+	button:SetPoint("TOPLEFT", band, "TOPLEFT", x, L.pills)
+	return x + button:GetWidth() + WIN.pillGap
+end
+
+local function AddFact(facts, fn, text, tone)
+	fn = fn + 1
+	local entry = SCRATCH.factPool[fn]
+	if not entry then
+		entry = {}
+		SCRATCH.factPool[fn] = entry
+	end
+	entry.text, entry.tone = text, tone
+	facts[fn] = entry
+	return fn
 end
 
 -- The band: who the vendor is; under it the chores still to do as buttons, then pills of what was done and what
@@ -1859,15 +2209,16 @@ local function DrawBand(s, repairs, wide)
 		local text = key.text
 		local sell = UI.MoneyFit(sale.count > 0 and (WORDS.sellKey .. " " .. sale.count .. DOT .. Shop.Money(sale.value)) or WORDS.sellKey, text)
 		local most = visit.keyWide or 0
-		for _, words in ipairs({ sell, WORDS.goodsKey }) do
-			text:SetText(words)
-			local w = text:GetUnboundedStringWidth()
-			most = math.max(most, (issecretvalue(w) or not w) and 0 or math.ceil(w) + L.buyPad)
-		end
+		text:SetText(sell)
+		local w = text:GetUnboundedStringWidth()
+		most = math.max(most, (issecretvalue(w) or not w) and 0 or math.ceil(w) + L.buyPad)
+		text:SetText(WORDS.goodsKey)
+		w = text:GetUnboundedStringWidth()
+		most = math.max(most, (issecretvalue(w) or not w) and 0 or math.ceil(w) + L.buyPad)
 		visit.keyWide = most
 		key:SetWidth(most)
 		key:SetLabel(visit.page == SELL and WORDS.goodsKey or sell)
-		key.tip = visit.page ~= SELL and { WORDS.sellKey, WORDS.sellTip } or nil
+		key.tip = visit.page ~= SELL and SCRATCH.sellTip or nil
 		key:ClearAllPoints()
 		key:SetPoint("TOPRIGHT", shell.band, "TOPRIGHT", -WIN.pad, -10)
 		keyRoom = most + 10
@@ -1875,41 +2226,31 @@ local function DrawBand(s, repairs, wide)
 	local words = math.max(80, wide - shell.left - WIN.pad - keyRoom)
 	shell.role:SetWidth(words)
 
-	local x = shell.left
-	local function Chore(button, shown, text, off)
-		button:SetShown(shown)
-		if not shown then return end
-		button:Say(text)
-		button:SetOff(off)
-		button.tip = off and { text, WORDS.short .. "." } or nil
-		button:ClearAllPoints()
-		button:SetPoint("TOPLEFT", shell.band, "TOPLEFT", x, L.pills)
-		x = x + button:GetWidth() + WIN.pillGap
-	end
-	Chore(own.repair, s.cost ~= nil, WORDS.repair .. DOT .. Shop.Money(s.cost or 0), s.short)
-	Chore(own.junk, s.junk ~= nil, WORDS.sell .. DOT .. Shop.Money(s.junkValue or 0), false)
+	local x = PlaceChore(shell.band, own.repair, s.cost ~= nil, WORDS.repair .. DOT .. Shop.Money(s.cost or 0), s.short, shell.left)
+	x = PlaceChore(shell.band, own.junk, s.junk ~= nil, WORDS.sell .. DOT .. Shop.Money(s.junkValue or 0), false, x)
 
 	-- What was done first, then what to know; how worn your gear is comes last (the button beside it says there is
 	-- mending to do), so it is the one left out where the band runs short.
-	local facts = {}
+	local facts, fn = SCRATCH.facts, 0
 	if not s.cost and s.repaired then
-		facts[#facts + 1] = { text = (visit.byGuild and WORDS.guild or WORDS.repaired) .. DOT .. Shop.Money(s.repaired), tone = "good" }
+		fn = AddFact(facts, fn, (visit.byGuild and WORDS.guild or WORDS.repaired) .. DOT .. Shop.Money(s.repaired), "good")
 	elseif not s.cost and repairs then
-		facts[#facts + 1] = { text = WORDS.repairs }
+		fn = AddFact(facts, fn, WORDS.repairs, nil)
 	end
 	if not s.junk and s.sold then
-		facts[#facts + 1] = { text = WORDS.soldJunk .. DOT .. Shop.Money(s.sold), tone = "good" }
+		fn = AddFact(facts, fn, WORDS.soldJunk .. DOT .. Shop.Money(s.sold), "good")
 	end
 	local free = Room()
 	if free == 0 then
-		facts[#facts + 1] = { text = WORDS.full, tone = "bad" }
+		fn = AddFact(facts, fn, WORDS.full, "bad")
 	elseif free <= L.tight then
-		facts[#facts + 1] = { text = WORDS.room:format(free), tone = "alert" }
+		fn = AddFact(facts, fn, WORDS.room:format(free), "alert")
 	end
 	if s.cost then
 		local gear = Gear()
-		facts[#facts + 1] = { text = gear and WORDS.gear:format(gear) or WORDS.worn, tone = "alert" }
+		fn = AddFact(facts, fn, gear and WORDS.gear:format(gear) or WORDS.worn, "alert")
 	end
+	for i = fn + 1, #facts do facts[i] = nil end
 	local shown = shell:Pills(facts, L.pills, x)
 	local bare = shown == 0 and x == shell.left
 	shell.sub:SetShown(bare)
@@ -1949,6 +2290,42 @@ local function DrawStrip(width, mode, backs, forYou)
 	own.strip:SetHeight(tall)
 	return tall
 end
+
+-- Slice brand-new Row(i) creation past the first screen across frames so huge vendors never spike on first open.
+-- Rows are created sequentially (1..n) so own.rows stays dense with no nil holes.
+local ROW_SYNC, ROW_MAKE, ROW_BUDGET = 14, 2, 2
+local stockState = { pending = false, at = 1, total = 0 }
+
+local function PlaceStockRow(i)
+	local existed = own.rows[i] ~= nil
+	local row = Row(i)
+	local column, at = math.floor((i - 1) / stockState.per), (i - 1) % stockState.per
+	row:ClearAllPoints()
+	row:SetPoint("TOPLEFT", own.stock, "TOPLEFT", column * (stockState.colW + L.colGap), -(stockState.y + at * (L.row + L.rowGap)))
+	row:SetWidth(stockState.colW)
+	if stockState.mode == BACK then FillBack(row, stockState.list[i]) else FillGood(row, stockState.list[i]) end
+	LayRow(row, stockState.colW)
+	row.line = stockState.line + at
+	row:Show()
+	return not existed
+end
+
+local ContinueStock
+ContinueStock = Shy.Clocked("skin: vendor stock rows continued", function()
+	stockState.pending = false
+	if not (M and M.on and MerchantFrame:IsShown() and visit.page ~= SELL) then return end
+	local start, made = debugprofilestop(), 0
+	while stockState.at <= stockState.total do
+		local i = stockState.at
+		if stockState.list[i] ~= nil and PlaceStockRow(i) then made = made + 1 end
+		stockState.at = i + 1
+		if stockState.at <= stockState.total and (made >= ROW_MAKE or debugprofilestop() - start >= ROW_BUDGET) then break end
+	end
+	if stockState.at <= stockState.total and not stockState.pending then
+		stockState.pending = true
+		C_Timer.After(0, ContinueStock)
+	end
+end)
 
 -- The sheet: what to buy as cards, then the goods the strip asks for (or what you sold) in columns, down the first
 -- and then the next.
@@ -1999,8 +2376,15 @@ local function DrawSheet(orders, list, mode, width, room, swaps)
 			local buys, cost, asks = All()
 			own.all:Say(#buys > 0 and (WORDS.all .. DOT .. Shop.Money(cost)) or WORDS.all)
 			own.all:SetOff(#buys == 0)
-			own.all.tip = (#buys == 0 and { WORDS.all, asks and WORDS.asksAll or WORDS.short .. "." })
-				or (asks and { WORDS.all, WORDS.asksSome }) or nil
+			if #buys == 0 then
+				SCRATCH.allTip[1], SCRATCH.allTip[2] = WORDS.all, asks and WORDS.asksAll or WORDS.short .. "."
+				own.all.tip = SCRATCH.allTip
+			elseif asks then
+				SCRATCH.allTip[1], SCRATCH.allTip[2] = WORDS.all, WORDS.asksSome
+				own.all.tip = SCRATCH.allTip
+			else
+				own.all.tip = nil
+			end
 			own.all:ClearAllPoints()
 			own.all:SetPoint("TOPRIGHT", stock, "TOPLEFT", width, -y)
 		end
@@ -2037,18 +2421,22 @@ local function DrawSheet(orders, list, mode, width, room, swaps)
 	local cols = math.max(1, math.min(most, math.ceil(n / fit)))
 	local colW = math.floor((width - (cols - 1) * L.colGap) / cols)
 	local per = math.max(1, math.ceil(n / cols))
-	for i = 1, n do
-		local row = Row(i)
-		local column, at = math.floor((i - 1) / per), (i - 1) % per
-		row:ClearAllPoints()
-		row:SetPoint("TOPLEFT", stock, "TOPLEFT", column * (colW + L.colGap), -(y + at * (L.row + L.rowGap)))
-		row:SetWidth(colW)
-		if mode == BACK then FillBack(row, list[i]) else FillGood(row, list[i]) end
-		LayRow(row, colW)
-		row.line = line + at
-		row:Show()
+	stockState.total, stockState.at = n, 1
+	stockState.list, stockState.mode, stockState.cols, stockState.colW, stockState.per, stockState.y, stockState.line = list, mode, cols, colW, per, y, line
+	local made = 0
+	while stockState.at <= stockState.total do
+		local i = stockState.at
+		if PlaceStockRow(i) then made = made + 1 end
+		stockState.at = i + 1
+		if stockState.at <= stockState.total and made >= ROW_SYNC then break end
 	end
-	for i = n + 1, #own.rows do own.rows[i]:Hide() end
+	if stockState.at <= stockState.total and not stockState.pending then
+		stockState.pending = true
+		C_Timer.After(0, ContinueStock)
+	end
+	for i = n + 1, #own.rows do
+		if own.rows[i] then own.rows[i]:Hide() end
+	end
 	own.none:SetShown(n == 0)
 	if n == 0 then
 		own.none:SetText(visit.find and WORDS.noFind or mode == BACK and WORDS.noBack or mode == FOR_YOU and WORDS.noneForYou or WORDS.none)
@@ -2065,7 +2453,7 @@ end
 -- The widest a sum up to `most` copper is written: every coin it can have, full under its largest (a round sum
 -- drops its small coins, so the sums on the way to it are the wider).
 local function Widest(most)
-	for _, coin in ipairs({ COPPER_PER_GOLD, L.silver }) do
+	for _, coin in ipairs(SCRATCH.widestCoins) do
 		if most >= coin then return most - most % coin + coin - 1 end
 	end
 	return most
@@ -2075,11 +2463,14 @@ end
 -- left, right: what stands at each end (0: nothing), from the foot's edges.
 -- Your gold, and what you have of each currency this vendor takes (Merchant's Favor) before it.
 local function Purse()
-	local parts = {}
-	for _, c in ipairs(visit.wallet or {}) do
-		parts[#parts + 1] = ("|T%s:12:12:0:0|t %s"):format(tostring(c.icon or ""), BreakUpLargeNumbers(c.have))
+	local parts, n = SCRATCH.parts, 0
+	for _, c in ipairs(visit.wallet or SWAP.none) do
+		n = n + 1
+		parts[n] = ("|T%s:12:12:0:0|t %s"):format(tostring(c.icon or ""), BreakUpLargeNumbers(c.have))
 	end
-	parts[#parts + 1] = UI.Money(GetMoney(), nil, 12)
+	n = n + 1
+	parts[n] = UI.Money(GetMoney(), nil, 12)
+	for i = n + 1, #parts do parts[i] = nil end
 	return table.concat(parts, DOT)
 end
 
@@ -2122,7 +2513,7 @@ local function DrawFoot(mode, wide)
 	local n = visit.count
 	if not n then
 		n = stack
-		for _, order in ipairs(visit.orders or {}) do
+		for _, order in ipairs(visit.orders or SWAP.none) do
 			if order.good == g and order.missing > 0 then n = math.max(stack, (Plan(g, order.missing))) end
 		end
 	end
@@ -2131,26 +2522,24 @@ local function DrawFoot(mode, wide)
 	visit.count = n
 	-- (The count stands beside it, so Buy says only the sum.)
 	local price = g.info.price or 0
-	local function Words(count)
-		return WORDS.buyIt .. (price > 0 and (DOT .. Shop.Money(math.floor(price * count / stack + 0.5))) or "")
-	end
 	local top = math.floor(price * math.max(most, n) / stack + 0.5)
 	B.buy.text:SetText(UI.MoneyFit(WORDS.buyIt .. (price > 0 and (DOT .. Shop.Money(Widest(top))) or ""), B.buy.text))
 	local widest = B.buy.text:GetUnboundedStringWidth()
 	widest = (issecretvalue(widest) or not widest) and 0 or math.ceil(widest)
 	visit.wide = math.max(visit.wide or 0, widest + L.buyPad)
 	B.buy.keep = visit.wide
-	B.buy.text:SetText(Words(n))
+	B.buy.text:SetText(WORDS.buyIt .. (price > 0 and (DOT .. Shop.Money(math.floor(price * n / stack + 0.5))) or ""))
 	B.buy:SetUsable(most >= n)
 	-- Buy at the right end; the count keeps its place at the left; your gold between them.
-	local right = shell:Answers({ B.buy }, L.count + gold + 2 * L.apart)
+	SCRATCH.answers[1] = B.buy
+	local right = shell:Answers(SCRATCH.answers, L.count + gold + 2 * L.apart)
 	LayGold(gold, foot, WIN.button + L.count, -right - WIN.between)
 	if Shy.Hover.Owner() == own.deal then Tell() end
 end
 
 -- The sell page's foot: your gold at the left, Sell at the right (the ticked, how many and what they come to).
 -- The way back is the key up top.
-local function DrawSellFoot(wide)
+DrawSellFoot = function(wide)
 	local B, shell = own.b, own.shell
 	B.buy:Hide()
 	own.count:Hide()
@@ -2167,13 +2556,14 @@ local function DrawSellFoot(wide)
 		or (sale and sale.count > 0 and (WORDS.sellIt .. " " .. sale.count .. DOT .. Shop.Money(sale.value))) or WORDS.sellIt
 	B.sell.text:SetText(UI.MoneyFit(words, B.sell.text))
 	B.sell:SetUsable(not selling and sale ~= nil and sale.count > 0)
-	local right = shell:Answers({ B.sell }, gold + 2 * L.apart)
+	SCRATCH.answers[1] = B.sell
+	local right = shell:Answers(SCRATCH.answers, gold + 2 * L.apart)
 	own.gold:ClearAllPoints()
 	own.gold:SetPoint("LEFT", own.foot, "LEFT", WIN.button, 0)
 	own.gold:SetShown(WIN.button + gold + L.apart <= wide + right + WIN.between)
 end
 
-Draw = function()
+Draw = Shy.Clocked("skin: vendor drawn", function()
 	local f = MerchantFrame
 	-- (Created the first time a vendor takes a currency other than gold.)
 	for i = 1, MAX_MERCHANT_CURRENCIES do Shop.PutAway(f, _G["MerchantToken" .. i]) end
@@ -2188,47 +2578,76 @@ Draw = function()
 	-- (The band, the strip, the sheet and the foot stand inside the look's frame, however thick: UI.BodyFlush.)
 	local inL, inR = UI.BodyFlush(box)
 	local across = wide - inL - inR
+	visit.across = across
 
-	ReadGoods()
-	-- A currency's vendor (Merchant's Favor's): sorted for you. Any other keeps its own order.
-	visit.gearVendor = #visit.wallet > 0
-	local backs = GetNumBuybackItems()
-	-- What to sell, with ShyBags; its page only while there is a sale list to show.
-	local bags = Bags()
-	visit.sale = bags and bags:SaleList() or nil
-	if not visit.sale then visit.page = nil end
-	SWAP.Owed()
-	local swaps = SWAP.Read()
-	local orders = ReadOrders()
-	local forYou = 0
-	for _, g in ipairs(goods) do
-		if ForYou(g) then forYou = forYou + 1 end
+	-- Re-read merchant stock, bag counts, sale list, swaps/orders, and repair/junk services only when invalidated.
+	if not visit.goodsRead or visit.goodsDirty then
+		ReadGoods()
+		visit.goodsRead, visit.goodsDirty, visit.haveDirty = true, nil, nil
+		visit.gearVendor = #visit.wallet > 0
+		visit.wantsDirty = true
+	elseif visit.haveDirty then
+		for _, g in ipairs(goods) do g.have = g.id and C_Item.GetItemCount(g.id) or 0 end
+		visit.haveDirty = nil
 	end
+	local backs = GetNumBuybackItems()
+	local bags = Bags()
+	if not visit.saleRead or visit.saleDirty or visit.bags ~= bags then
+		visit.bags = bags
+		visit.sale = bags and bags:SaleList() or nil
+		visit.saleRead, visit.saleDirty = true, nil
+		visit.wantsDirty = true
+	end
+	if not visit.sale then visit.page = nil end
+	if visit.owed then SWAP.Owed() end
+	if not visit.wantsRead or visit.wantsDirty then
+		for _, g in ipairs(goods) do g.wanted, g.stock, g.swap = nil, nil, nil end
+		visit.swapsNow = SWAP.Read()
+		visit.ordersNow = ReadOrders()
+		local forYou = 0
+		for _, g in ipairs(goods) do
+			if ForYou(g) then forYou = forYou + 1 end
+		end
+		visit.forYou = forYou
+		visit.wantsRead, visit.wantsDirty = true, nil
+	end
+	local swaps, orders, forYou = visit.swapsNow or SWAP.none, visit.ordersNow or SWAP.none, visit.forYou or 0
 	-- A choice with nothing left in it gives way to the goods.
 	local mode = visit.mode or ALL
 	if (mode == BACK and backs == 0) or (mode == FOR_YOU and forYou == 0) then mode = ALL end
 	visit.mode = mode
 	-- What the strip asks for, by the search.
 	local find = visit.find and visit.find:lower()
-	local list = {}
+	local list, ln = SCRATCH.list, 0
 	if mode == BACK then
 		for i = 1, backs do
 			local name = GetBuybackItemInfo(i)
-			if not find or (name and name:lower():find(find, 1, true)) then list[#list + 1] = i end
+			if not find or (name and name:lower():find(find, 1, true)) then
+				ln = ln + 1
+				list[ln] = i
+			end
 		end
 	else
 		for _, g in ipairs(goods) do
 			local name = g.info.name
-			if (mode == ALL or ForYou(g)) and (not find or (name and name:lower():find(find, 1, true))) then list[#list + 1] = g end
+			if (mode == ALL or ForYou(g)) and (not find or (name and name:lower():find(find, 1, true))) then
+				ln = ln + 1
+				list[ln] = g
+			end
 		end
-		-- A gear vendor's goods in the sort picked; any other's in the vendor's own order.
-		if visit.gearVendor then table.sort(list, SORTS[visit.sort or BEST]) end
 	end
+	for i = ln + 1, #list do list[i] = nil end
+	if mode ~= BACK and visit.gearVendor then table.sort(list, SORTS[visit.sort or BEST]) end
 
 	local selling = visit.page == SELL
 
 	local repairs = CanMerchantRepair() and true or false
-	DrawBand(Services(repairs), repairs, across)
+	if not visit.servicesRead or visit.servicesDirty or visit.repairs ~= repairs then
+		visit.repairs = repairs
+		visit.services = Services(repairs)
+		visit.servicesRead, visit.servicesDirty = true, nil
+	end
+	DrawBand(visit.services, repairs, across)
 	-- The sheet's width (the band's, less the strip's inset, the area's and the scroll bar's) and the area's height.
 	local width = math.floor(across - (WIN.pad - 2) - 6 - L.bar)
 	local room = tall - (UI.HEAD.window.line + UI.LINE) - WIN.band - WIN.foot - 6 - L.stripTop - L.stripFoot
@@ -2241,9 +2660,12 @@ Draw = function()
 	end
 	own.area:SetPoint("BOTTOMRIGHT", own.shell.foot, "TOPRIGHT", -6, 2)
 	if selling then
+		stockState.at = stockState.total + 1
 		DrawSell(width)
 		DrawSellFoot(across)
 	else
+		sellState.gen = sellState.gen + 1
+		sellState.at = sellState.shown + 1
 		own.sellPage:Hide()
 		own.stock:Show()
 		own.b.sell:Hide()
@@ -2252,7 +2674,7 @@ Draw = function()
 		DrawFoot(mode, across)
 	end
 	desk:Motion()
-end
+end)
 
 Refresh = function()
 	if not (M and M.on and own.box) then return end
@@ -2263,6 +2685,9 @@ end
 Stale = Shop.Later(function() Refresh() end)
 
 local function EndVisit()
+	sellState.gen = sellState.gen + 1
+	sellState.at, sellState.total, sellState.shown, sellState.first, sellState.last = 1, 0, 0, 1, 0
+	stockState.at, stockState.total = 1, 0
 	wipe(visit)
 	if not desk then return end
 	if desk.motion then desk:Rest() end
@@ -2279,7 +2704,10 @@ local EVENTS = { "MERCHANT_UPDATE", "MERCHANT_CLOSED", "BAG_UPDATE_DELAYED", "PL
 local function Hook()
 	-- Blizzard updates its hidden cells whenever the vendor's data changes.
 	hooksecurefunc("MerchantFrame_Update", function()
-		if M.on then Stale() end
+		if M.on then
+			MarkDirty(true, not visit.saleRead, true, true)
+			Stale()
+		end
 	end)
 	MerchantFrame:HookScript("OnShow", function()
 		if not (M.on and desk) then return end
@@ -2288,7 +2716,7 @@ local function Hook()
 			own.area:SetVerticalScroll(0)
 			desk:Begin("npc")
 		end)
-		Refresh()
+		if not visit.goodsRead then Refresh() end
 	end)
 	MerchantFrame:HookScript("OnHide", EndVisit)
 	local watch = CreateFrame("Frame")
@@ -2297,13 +2725,25 @@ local function Hook()
 		if event == "MERCHANT_CLOSED" then
 			EndVisit()
 		elseif M.on and MerchantFrame:IsShown() and (event ~= "GET_ITEM_INFO_RECEIVED" or visit.waiting) then
+			if event == "MERCHANT_UPDATE" or event == "GET_ITEM_INFO_RECEIVED" then
+				MarkDirty(true, not visit.saleRead, true, true)
+			elseif event == "BAG_UPDATE_DELAYED" then
+				MarkDirty(false, true, true, true, true)
+			elseif event == "PLAYER_MONEY" or event == "UPDATE_INVENTORY_DURABILITY" then
+				MarkDirty(false, false, false, true)
+			elseif event == "QUEST_LOG_UPDATE" then
+				MarkDirty(false, false, true, false)
+			end
 			Stale()
 			-- ShyQuest reads the quest log a moment after it changes, so ask again once it has.
 			if (event == "BAG_UPDATE_DELAYED" or event == "QUEST_LOG_UPDATE") and visit.orders and #visit.orders > 0 and not visit.again then
 				visit.again = true
 				C_Timer.After(L.lag, function()
 					visit.again = nil
-					if M.on and MerchantFrame:IsShown() then Stale() end
+					if M.on and MerchantFrame:IsShown() then
+						MarkDirty(false, false, true, false)
+						Stale()
+					end
 				end)
 			end
 		end
@@ -2311,23 +2751,39 @@ local function Hook()
 	-- ShyBags sells junk and repairs as the vendor opens, possibly before the window shows.
 	Shy:On("SHY_BAGS_SOLD", function(copper)
 		visit.sold = (visit.sold or 0) + (copper or 0)
-		if M.on then Stale() end
+		if M.on then
+			MarkDirty(false, true, true, true, true)
+			Stale()
+		end
 	end)
 	Shy:On("SHY_BAGS_REPAIRED", function(copper, byGuild)
 		visit.repaired = (visit.repaired or 0) + (copper or 0)
 		visit.byGuild = byGuild and true or nil
-		if M.on then Stale() end
+		if M.on then
+			MarkDirty(false, false, false, true)
+			Stale()
+		end
 	end)
 	-- ShyGear's word on something changed (an item it waited on, your gear, your level).
 	Shy:On("SHY_GEAR", function()
-		if M.on then Stale() end
+		if M.on then
+			visit.gearDirty = true
+			MarkDirty(true, true, false, false)
+			Stale()
+		end
 	end)
 	-- A sale going on (ShyBags), and the auction house's prices changing what is worth listing.
 	Shy:On("SHY_BAGS_SALE", function()
-		if M.on and MerchantFrame:IsShown() then Stale() end
+		if M.on and MerchantFrame:IsShown() then
+			MarkDirty(false, true, true, false)
+			Stale()
+		end
 	end)
 	Shy:On("SHY_AUCTION", function(why)
-		if (why == "scan" or why == "price") and M.on and MerchantFrame:IsShown() then Stale() end
+		if (why == "scan" or why == "price") and M.on and MerchantFrame:IsShown() then
+			MarkDirty(false, true, true, false)
+			Stale()
+		end
 	end)
 end
 
@@ -2337,6 +2793,7 @@ local function Paint(m, kit)
 		Shy.HUD.Update(own.box)
 		Shop.Empty(kit, MerchantFrame, own.box)
 		Shop.Theirs(own.box, MerchantFrame, own.yield)
+		MarkDirty(true, true, true, true)
 		Refresh()
 	end)
 end
@@ -2350,6 +2807,38 @@ local function Clear(m)
 	if own.box then Shy.HUD.Update(own.box) end
 end
 
+local function RecolorMerchant()
+	themeGen = themeGen + 1
+	local r, g, b = Theme.Accent()
+	for i = 1, #own.sellRows do
+		local row = own.sellRows[i]
+		if row then
+			row.hot:SetColorTexture(C.hot[1], C.hot[2], C.hot[3], UI.HOVER.row)
+			if row.tick then row.tick:Refresh() end
+			Ink(row.why, C.dim)
+			if not row.name.hasQuality then Ink(row.name, C.text) end
+			if row.r then InkSellPrices(row, row.r.best == "auction") end
+		end
+	end
+	for i = 1, #own.rows do
+		local row = own.rows[i]
+		if row then
+			row.hot:SetColorTexture(C.row[1], C.row[2], C.row[3], 0.95)
+			if row.rule then row.rule:SetColorTexture(C.rowEdge[1], C.rowEdge[2], C.rowEdge[3], 0.7) end
+			Ink(row.sub, C.dim)
+			if not row.title.hasQuality then Ink(row.title, C.text) end
+			if row.tagTone then Ink(row.tag, row.tagTone) end
+			if row.costTone then Ink(row.cost, row.costTone) end
+			if row:IsShown() and row.good and visit.pick == row.good.index then
+				Lit(row, true)
+				row.bar:SetColorTexture(r, g, b, 1)
+			elseif row.barTone then
+				row.bar:SetColorTexture(row.barTone[1], row.barTone[2], row.barTone[3], 1)
+			end
+		end
+	end
+end
+
 M = ns.Module({
 	id = "merchant",
 	title = "Vendors",
@@ -2360,6 +2849,7 @@ M = ns.Module({
 	opens = function() return MerchantFrame end,
 	Hook = Hook,
 	Paint = Paint,
+	Recolor = RecolorMerchant,
 	Clear = Clear,
 	own = own,   -- exposed for inspection
 })

@@ -987,6 +987,7 @@ local function Page(parent, width, plan, bare)
 			f:Glance()
 		end)
 		f.starts[i] = tile
+		if bare then Shy.HubTurn() end
 	end
 	-- (Gamepad: the pad starts on the start that is lit.)
 	UI.PadFirst(f, function() return f.lit end)
@@ -1019,6 +1020,7 @@ local function Page(parent, width, plan, bare)
 		f.data = UI.Text(f.foot, "", UI.TYPE.note, false, C.dim)
 		f.data:SetPoint("RIGHT")
 		Shy.Hub.dataLine = f.data
+		Shy.HubTurn()
 	end
 
 	-- A group at once: every row to its last choice (ours, or on), or, once all are there, to its first (the game's, or off).
@@ -1156,7 +1158,7 @@ local function Page(parent, width, plan, bare)
 	-- cut: laid by the room's own build, which may end its turn between two rows (Shy.HubTurn).
 	local function Step(stop, seen, cut)
 		while upto <= #queue do
-			if cut and upto > 1 then Shy.HubTurn() end
+			if cut then Shy.HubTurn() end
 			local may = not stop or (seen and y < sight) or debugprofilestop() < stop
 			if not One(queue[upto], may) then break end
 			upto = upto + 1
@@ -1364,6 +1366,7 @@ end
 Shy.HubSection("home", function(page, top)
 	local f = Page(page, page.width, now, true)
 	Shy.HubPlace(page, f, top)
+	if Shy.HubSized then Shy.HubSized(f) end
 	-- (Read again only once something it shows may have changed: Stale. Who you are playing, each time: a level
 	-- gained or the profile changed since.)
 	return f, function()

@@ -250,7 +250,7 @@ local function Boss(_, event, ...)
 		player = Plain(player)
 		if player then
 			row.right = Ambiguate(player, "short")
-			local tone = Plain(class) and C_ClassColor.GetClassColor(class)
+			local tone = Plain(class) and Shy.ClassColor(class)
 			if tone then row.rightColor = { tone:GetRGB() } end
 		end
 		boss.loot[#boss.loot + 1] = row

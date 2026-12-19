@@ -764,7 +764,7 @@ local function Dress(card, guide, width, reach)
 		foot:SetPoint("TOPLEFT", art, "BOTTOMLEFT")
 		foot:SetPoint("TOPRIGHT", art, "BOTTOMRIGHT")
 		foot:SetHeight(BANNER.fade)
-		foot:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, BANNER.art))
+		Shy.Gradient(foot, "VERTICAL", 1, 1, 1, 0, 1, 1, 1, BANNER.art)
 	end
 	art:Show()
 	foot:Show()
@@ -977,7 +977,7 @@ local function Create(card)
 	b.shade:SetPoint("TOPLEFT", 1, -1)
 	b.shade:SetPoint("BOTTOMRIGHT", -1, 1)
 	b.shade:SetColorTexture(1, 1, 1, 1)
-	b.shade:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, BANNER.shade), CreateColor(0, 0, 0, 0.25))
+	Shy.Gradient(b.shade, "HORIZONTAL", 0, 0, 0, BANNER.shade, 0, 0, 0, 0.25)
 	b.stripe = b:CreateTexture(nil, "OVERLAY")
 	b.stripe:SetPoint("TOPLEFT", 1, -1)
 	b.stripe:SetPoint("BOTTOMLEFT", 1, 1)
@@ -1059,7 +1059,7 @@ local function Create(card)
 	for i, from in ipairs({ { 0, 0.42 }, { 0.42, 0 } }) do
 		local half = b.sheen:CreateTexture(nil, "OVERLAY")
 		half:SetColorTexture(1, 1, 1, 1)
-		half:SetGradient("HORIZONTAL", CreateColor(1, 1, 1, from[1]), CreateColor(1, 1, 1, from[2]))
+		Shy.Gradient(half, "HORIZONTAL", 1, 1, 1, from[1], 1, 1, 1, from[2])
 		half:SetSize(BANNER.sheen / 2, BANNER.tall)
 		half:SetPoint(i == 1 and "LEFT" or "RIGHT")
 	end
@@ -1123,9 +1123,9 @@ function Run.Banner(card, y, width, host, offset)
 	if b.wash ~= wash then
 		b.wash = wash
 		if wash then
-			b.shade:SetGradient("HORIZONTAL", CreateColor(wash[1], wash[2], wash[3], 0.30), CreateColor(wash[1], wash[2], wash[3], 0.03))
+			Shy.Gradient(b.shade, "HORIZONTAL", wash[1], wash[2], wash[3], 0.30, wash[1], wash[2], wash[3], 0.03)
 		else
-			b.shade:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, BANNER.shade), CreateColor(0, 0, 0, 0.25))
+			Shy.Gradient(b.shade, "HORIZONTAL", 0, 0, 0, BANNER.shade, 0, 0, 0, 0.25)
 		end
 	end
 	do

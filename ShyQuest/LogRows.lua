@@ -127,11 +127,12 @@ local function RouteStop(id)
 	end
 end
 
+local EMPTY = {}
 -- The numbered place of the route a quest is next done at, if it has one.
 local function PlaceOf(id)
-	for _, place in ipairs(ns.RoutePlaces and ns.RoutePlaces() or {}) do
+	for _, place in ipairs(ns.RoutePlaces and ns.RoutePlaces() or EMPTY) do
 		if place.own then
-			for _, action in ipairs(place.own.actions or {}) do
+			for _, action in ipairs(place.own.actions or EMPTY) do
 				if action.id == id and action.kind ~= "pickup" then return place end
 			end
 		else
@@ -148,7 +149,7 @@ end
 local function Leading()
 	local ids = {}
 	local stop = R.Lead()
-	for _, action in ipairs(stop and (stop.view and stop.view.actions or stop.actions) or {}) do
+	for _, action in ipairs(stop and (stop.view and stop.view.actions or stop.actions) or EMPTY) do
 		if action.kind ~= "pickup" and not action.done then ids[action.id] = true end
 	end
 	return ids
@@ -1932,8 +1933,6 @@ end))
 
 ns.OnRoute(Safe(function(rebuilt)
 	if not rebuilt then return end
-	-- (A quest whose page is up and has left the log, or one not yet in it the route no longer goes to: back to the
-	-- list. One just taken is its log's page now.)
 	if listPage and not L.entries[listPage] and list then
 		local nextStop = listAhead and RouteStop(listPage) or nil
 		if not nextStop then
@@ -1947,4 +1946,4 @@ ns.OnRoute(Safe(function(rebuilt)
 		AheadGo()
 	end
 	if listPage then PageFill() else ListFill() end
-end))
+end), true)

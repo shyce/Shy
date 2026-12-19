@@ -162,9 +162,9 @@ local KEY = { HALO = 6, HALO_SLICE = 12, BRACKET = 4, FACE_IN = 1.5,
 	RIVET = { row = 6, sew = 4.5, wide = 40, tall = 20 }, FOOT = 7,
 	-- round: the theme's changes so far; painted: frame -> the round it was last painted whole in.
 	-- AHEAD: buttons made out of sight, dressed at rest. WAIT seconds after logging in (past what others begin at
-	-- five: a frame never pays for both); SHARE ms a frame.
+	-- five: a frame never pays for both); SHARE ms and MOST buttons a frame.
 	round = 0, painted = setmetatable({}, { __mode = "k" }),
-	AHEAD = { WAIT = 6, SHARE = 1, list = {}, first = 1, last = 0, due = setmetatable({}, { __mode = "k" }) } }
+	AHEAD = { WAIT = 6, SHARE = 1, MOST = 2, list = {}, first = 1, last = 0, due = setmetatable({}, { __mode = "k" }) } }
 
 local KeyFit   -- what goes by a piece's size: its corners, its rivets (below)
 
@@ -223,6 +223,11 @@ function UI.LookGloss()
 	return (select(5, UI.LookStrip(Theme.Look(), 0, 0, 0, 1))) == true
 end
 
+local function LightBeforeFade(t)
+	local r, g, b = Color(Theme.light)
+	t:SetVertexColor(r, g, b, 1)
+end
+
 -- edge: its edge's art when not the buttons' (UI.KEY_WELL, a box).
 function UI.Keyed(f, edge)
 	f.fill = KeySliced(f, UI.KEY_FACE, "BACKGROUND", 0)
@@ -239,10 +244,7 @@ function UI.Keyed(f, edge)
 	UI.Mipped(f.light, UI.LIGHT)
 	f.light:SetBlendMode("ADD")
 	Theme.Tint(f.light, Theme.light)
-	f.light.shyTintBeforeFade = function()
-		local r, g, b = Color(Theme.light)
-		f.light:SetVertexColor(r, g, b, 1)
-	end
+	f.light.shyTintBeforeFade = LightBeforeFade
 	f.light:SetPoint("TOPLEFT", 3, 1)
 	f.light:SetPoint("TOPRIGHT", -3, 1)
 	f.light:SetHeight(9)
@@ -474,7 +476,7 @@ do
 		local art, spec = h.shyArt, ART.LATER[key]
 		local t, made = h[key], false
 		if not t then
-			t, made = h.shyArtNew(key, spec[1]), true
+			t, made = h.shyArtNew(key, spec[1], h), true
 			h[key] = t
 		end
 		UI.Mipped(t, UI.KeyArtFile(art, spec[2]))
@@ -493,7 +495,7 @@ do
 	local function Part(h, key, kind, part, wrapH, wrapV)
 		local t = h[key]
 		if not t then
-			t = h.shyArtNew(key, kind)
+			t = h.shyArtNew(key, kind, h)
 			h[key] = t
 		end
 		UI.Mipped(t, UI.KeyArtFile(h.shyArt, part), wrapH, wrapV)
@@ -709,12 +711,12 @@ local fader, FadeStep
 local FADE = UI.MOTION.fade   -- hover/press blend and texture fades (seconds)
 
 local function EaseBlend(s, key, to, now)
-	s.blend = s.blend or { hov = 0, press = 0 }
-	local cur = s.blend[key]
+	local field = key == "hov" and "blendHov" or "blendPress"
+	local cur = s[field] or 0
 	if now or abs(cur - to) < 0.004 then
 		local anims = blendAnims[s]
 		if anims then anims[key] = nil end
-		s.blend[key] = to
+		s[field] = to
 		return
 	end
 	local anims = blendAnims[s]
@@ -736,7 +738,7 @@ local function BlendStep(s, dt)
 		f.t = f.t + dt
 		local k = min(1, f.t / FADE)
 		local e = 1 - (1 - k) ^ 3
-		s.blend[key] = f.from + (f.to - f.from) * e
+		s[key == "hov" and "blendHov" or "blendPress"] = f.from + (f.to - f.from) * e
 		if k >= 1 then
 			anims[key] = nil
 		else
@@ -752,19 +754,12 @@ end
 -- or one of its options changed. Returns the make.
 KEY.ART_LAYER = { form = { "BACKGROUND", 4 }, prime = { "BACKGROUND", 5 }, on = { "BACKGROUND", 6 }, key = { "BORDER", 1 }, run = { "BORDER", 2 },
 	off = { "BORDER", 3 }, over = { "ARTWORK", 3 } }
--- (Made once a piece and kept on it: a piece dressed again in another look asks for it again.)
-function KEY.ArtNew(f)
-	local new = f.shyKeyArtNew
-	if new then return new end
-	new = function(_, kind)
-		local at = KEY.ART_LAYER[kind]
-		local t = f:CreateTexture(nil, at[1], nil, at[2])
-		t:SetSnapToPixelGrid(true)
-		t:SetTexelSnappingBias(0)
-		return t
-	end
-	f.shyKeyArtNew = new
-	return new
+function KEY.ArtMake(_, kind, f)
+	local at = KEY.ART_LAYER[kind]
+	local t = f:CreateTexture(nil, at[1], nil, at[2])
+	t:SetSnapToPixelGrid(true)
+	t:SetTexelSnappingBias(0)
+	return t
 end
 local function KeyDress(f)
 	local look, stamp = f.shyKeyFixed or Theme.Look(), Theme.LookStamp()
@@ -775,7 +770,7 @@ local function KeyDress(f)
 	local art = UI.KeyArt(make, f)
 	f.edge.shyMargin = make.edge[2]
 	UI.KeyArtSlice(f, "edge", art, "Edge", make.edge[1])
-	UI.KeyArtWear(f, art, art and KEY.ArtNew(f))
+	UI.KeyArtWear(f, art, art and KEY.ArtMake)
 	if art then KEY.studded[f] = true end   -- (laid again at a new scale)
 	-- The face's texture: the make's own, the hide's grain, brushed steel, frost.
 	local file = (make.face and make.face()) or (make.grain and LOOK.GRAIN) or (make.brushed and LOOK.BRUSHED) or (make.frost and UI.FROST) or nil
@@ -955,13 +950,24 @@ end)
 --   UI.KeyWords(frame, measure, key)   -- measure(frame) when the font changes; one per key ("words" when none)
 do
 	local worded = setmetatable({}, { __mode = "k" })   -- frame -> { key -> function(frame) that measures it again }
+	local function MeasureWorded(f)
+		local list = worded[f]
+		if not list then return end
+		for _, measure in pairs(list) do measure(f) end
+	end
 	function UI.KeyWords(f, measure, key)
 		worded[f] = worded[f] or {}
 		worded[f][key or "words"] = measure
 	end
 	Shy:On("SHY_FONT", function()
-		for f, list in pairs(worded) do
-			for _, measure in pairs(list) do measure(f) end
+		local turns = Shy.Turns
+		local rank = turns and turns.RANK.piece
+		for f in pairs(worded) do
+			if turns then
+				turns.Seen(f, MeasureWorded, f, rank)
+			elseif not Shy.WhenSeen(f, f, MeasureWorded) then
+				MeasureWorded(f)
+			end
 		end
 	end)
 end
@@ -1369,8 +1375,9 @@ do
 
 	local function Redress(ring) ring:Dress() end
 	Shy:On("SHY_THEME", function()
+		local rank = Shy.Turns.RANK.piece
 		for ring in pairs(rings) do
-			if not Shy.WhenSeen(ring.dial, ring, Redress) then ring:Dress() end
+			Shy.Turns.Seen(ring.dial, Redress, ring, rank)
 		end
 	end)
 end
@@ -1606,23 +1613,24 @@ end
 -- fill and whether it is the primary, kept on its state `s`: a press eased paints every frame and makes nothing.
 KEY.PRESS_STEPS = 16
 -- (Shared by every button of a make, a fill and a part: the ramp learns each color made from yours once.)
-KEY.faceSets = setmetatable({}, { __mode = "k" })   -- make -> fill -> primary -> its faces
+-- (Weak values down the chain and back-refs on `f` keep the path live while any button holds `f`, and let Lua 5.1
+-- collect `make`, `c` and `f` once none does.)
+KEY.faceSets = setmetatable({}, { __mode = "kv" })   -- make -> fill -> primary -> its faces
 function KEY.FaceSet(make, c, primary)
 	local byFill = KEY.faceSets[make]
 	if not byFill then
-		byFill = setmetatable({}, { __mode = "k" })
+		byFill = setmetatable({}, { __mode = "kv" })
 		KEY.faceSets[make] = byFill
 	end
 	local byPart = byFill[c or KEY]
 	if not byPart then
-		-- (Weak by value: a set holds its make and fill, and the game's Lua keeps a weak key its own value holds.
-		-- Every button wearing a set holds it on its state.)
 		byPart = setmetatable({}, { __mode = "v" })
 		byFill[c or KEY] = byPart
 	end
 	local f = byPart[primary and true or false]
 	if not f then
-		f = { make = make, c = c, primary = primary, up = KeyFace(make, c, primary, false), down = KeyFace(make, c, primary, true) }
+		f = { make = make, c = c, primary = primary, _byFill = byFill, _byPart = byPart,
+			up = KeyFace(make, c, primary, false), down = KeyFace(make, c, primary, true) }
 		byPart[primary and true or false] = f
 	end
 	return f
@@ -1632,14 +1640,6 @@ local function KeyFacePress(s, make, c, primary, press)
 	if not (f and f.make == make and f.c == c and f.primary == primary) then
 		f = KEY.FaceSet(make, c, primary)
 		s.faces = f
-		-- (Every set the button has worn is held by it: a look worn again finds its faces, and the colors made from
-		-- them (KEY.SeenOf, KEY.FloorOf), instead of making them anew. At most one a look and fill.)
-		local kept = s.facesKept
-		if not kept then
-			kept = {}
-			s.facesKept = kept
-		end
-		kept[f] = true
 	end
 	local step = floor(press * KEY.PRESS_STEPS + 0.5)
 	if step <= 0 then return f.up end
@@ -1778,16 +1778,27 @@ local function FaceDress(fs)
 	if abs(Lc(ir, ig, ib, fr, fg, fb)) < Theme.LC_LABEL then ir, ig, ib = Theme.InkOn(fr, fg, fb) end
 	local lc = Lc(ir, ig, ib, fr, fg, fb)
 	local h, s, l = Theme.ToHSL(fr, fg, fb)
+	local shade = w.shade
+	if not shade then
+		shade = {}
+		w.shade = shade
+	end
 	if lc < 0 then
 		local short = max(0, min(1, (S.firm + lc) / S.short))
 		local sr, sg, sb = Theme.FromHSL(h, s * S.keep, min(l, S.deep))
-		w.shade = { sr, sg, sb, S.least + (S.most - S.least) * short, light = true }
+		shade[1], shade[2], shade[3], shade[4], shade.light = sr, sg, sb, S.least + (S.most - S.least) * short, true
 	else
 		local pr, pg, pb = Theme.FromHSL(h, s * S.keep, l + (1 - l) * S.pale)
-		w.shade = { pr, pg, pb, S.lift, light = false }
+		shade[1], shade[2], shade[3], shade[4], shade.light = pr, pg, pb, S.lift, false
+	end
+	w.ir, w.ig, w.ib = ir, ig, ib
+	local inkFn = w.inkFn
+	if not inkFn then
+		inkFn = function() return w.ir, w.ig, w.ib, 1 end
+		w.inkFn = inkFn
 	end
 	-- (Inked through the theme, so it holds; the shadow through the text effect, so the setting is kept.)
-	Theme.Ink(fs, function() return ir, ig, ib, 1 end)
+	Theme.Ink(fs, inkFn)
 	Theme.ShadeOn(fs, FaceShade)
 end
 
@@ -2055,12 +2066,10 @@ local function GlyphShade(glyph)
 	else
 		local file = glyph:GetTexture()
 		local a, b, c, d, e, f, g, h = glyph:GetTexCoord()
-		local cut = t.shyCut
-		if t.shyAtlas or t.shyFile ~= file or not cut or cut[1] ~= a or cut[2] ~= b or cut[3] ~= c or cut[4] ~= d
-			or cut[5] ~= e or cut[6] ~= f or cut[7] ~= g or cut[8] ~= h then
-			cut = cut or {}
-			cut[1], cut[2], cut[3], cut[4], cut[5], cut[6], cut[7], cut[8] = a, b, c, d, e, f, g, h
-			t.shyAtlas, t.shyFile, t.shyCut, t.shyTurn = nil, file, cut, nil
+		if t.shyAtlas or t.shyFile ~= file or t.shyC1 ~= a or t.shyC2 ~= b or t.shyC3 ~= c or t.shyC4 ~= d
+			or t.shyC5 ~= e or t.shyC6 ~= f or t.shyC7 ~= g or t.shyC8 ~= h then
+			t.shyC1, t.shyC2, t.shyC3, t.shyC4, t.shyC5, t.shyC6, t.shyC7, t.shyC8 = a, b, c, d, e, f, g, h
+			t.shyAtlas, t.shyFile, t.shyTurn = nil, file, nil
 			UI.Mipped(t, file)
 			t:SetTexCoord(a, b, c, d, e, f, g, h)
 		end
@@ -2076,8 +2085,9 @@ end
 -- The glyphs on a keyed piece lifted off its face as its make says: each its dark copy. (Its words take the
 -- theme's text effect, as all words do.)
 local function Lifted(make, glyphs, shown)
+	if not glyphs then return end
 	local a = Lift(make)
-	for _, glyph in ipairs(glyphs or {}) do
+	for _, glyph in ipairs(glyphs) do
 		if a > 0 or glyph.shyShade then
 			local t = GlyphShade(glyph)
 			-- (Only what changed: a state flipped touches nothing here.)
@@ -2131,8 +2141,8 @@ local function Marks(f, make, plate, lit, down, primary, now, over, easing, off)
 	f.shyPlate = plate
 	local hover = UI.KeyHover(make)
 	local s = f.shyButton
-	local hb = s and s.blend and s.blend.hov or ((plate and over and not down and not (s and s.on)) and 1 or 0)
-	local pb = s and s.blend and s.blend.press or ((plate and down and not make.own) and 1 or 0)
+	local hb = s and s.blendHov or ((plate and over and not down and not (s and s.on)) and 1 or 0)
+	local pb = s and s.blendPress or ((plate and down and not make.own) and 1 or 0)
 	-- The hover's lift over the face (a slice of the face's own shape), eased: made as it is first hovered.
 	local liftA = (hover.lift or 0) * hb * (1 - pb)
 	if primary and not tone and liftA > 0 then liftA = min(0.22, liftA * 1.35) end
@@ -2209,9 +2219,19 @@ function UI.KeyMarks(f, lit, down, primary, rim, now)
 	Marks(f, make, true, lit, down, primary, now, lit)
 end
 
--- The colors a button's ink is worked out from, kept on the button by what each was made from: painted again in a
--- state it had, it hands the theme the same color as before (a new one each time is new work for the theme).
+-- The colors a button's ink is worked out from: shared globally whenever they do not depend on a button's
+-- screen position (resting Seen with wash == 0, and every Floor), and kept on the button only for washed states.
+KEY.seenZero = setmetatable({}, { __mode = "k" })
+KEY.floorGlobal = setmetatable({}, { __mode = "k" })
 function KEY.SeenOf(s, b, face, wash)
+	if not wash or wash <= 0 then
+		local fn = KEY.seenZero[face]
+		if not fn then
+			fn = UI.KeySeen(nil, face, 0)
+			KEY.seenZero[face] = fn
+		end
+		return fn
+	end
 	local by = s.seenBy
 	if not by then
 		by = setmetatable({}, { __mode = "k" })
@@ -2230,22 +2250,17 @@ function KEY.SeenOf(s, b, face, wash)
 	return fn
 end
 function KEY.FloorOf(s, ink, seen, lc, polar)
-	local by = s.floorBy
-	if not by then
-		by = setmetatable({}, { __mode = "k" })
-		s.floorBy = by
-	end
-	local at = by[seen]
+	local at = KEY.floorGlobal[seen]
 	if not at then
-		at = {}
-		by[seen] = at
+		at = setmetatable({}, { __mode = "k" })
+		KEY.floorGlobal[seen] = at
 	end
 	local of = at[ink]
 	if not of then
 		of = {}
 		at[ink] = of
 	end
-	local key = polar == "light" and lc or -lc
+	local key = (polar == "light" and 1 or polar == "dark" and -1 or 0) * 1000 + (lc or 0)
 	local fn = of[key]
 	if not fn then
 		fn = UI.KeyFloor(ink, seen, lc, polar)
@@ -2283,13 +2298,12 @@ function P.KeyLook(b, now, easing)
 	local primary, tone = s.fill == C.fill, s.tone
 	-- Bare: the plate only while lit or held.
 	local plate = not s.bare or lit or down or false
-	s.blend = s.blend or { hov = 0, press = 0 }
 	-- (A button in a meaning color lifts and sinks as any other: its face stays in its color.)
 	local hovTarget = (plate and not make.own and over and not down and not s.on) and 1 or 0
 	local pressTarget = (plate and down and not make.own) and 1 or 0
 	EaseBlend(s, "hov", hovTarget, now)
 	EaseBlend(s, "press", pressTarget, now)
-	local hb, pb = s.blend.hov, s.blend.press
+	local hb, pb = s.blendHov or 0, s.blendPress or 0
 	if tone then
 		-- At rest dark in its color, brighter under the mouse (steady while on), darkest held.
 		local rest, hot, held = Shade(tone, s.on and KEY.TONE.hot or KEY.TONE.rest), Shade(tone, KEY.TONE.hot), Shade(tone, KEY.TONE.held)
@@ -2357,7 +2371,7 @@ function P.KeyLook(b, now, easing)
 	local lightTo = lightIdle + (lightHov - lightIdle) * hb * (1 - pb) + (lightPress - lightIdle) * pb
 	-- (A look's own art lights itself: what comes up under the mouse is drawn for it.)
 	if b.shyArt then lightTo = 0 end
-	if lightTo > 0.004 and b.light.shyTintBeforeFade then b.light.shyTintBeforeFade() end
+	if lightTo > 0.004 and b.light.shyTintBeforeFade then b.light.shyTintBeforeFade(b.light) end
 	b.light:SetAlpha(lightTo)
 	-- (On its way between two states only its face and lights move: the ink is laid as the state changes, and
 	-- again as it gets there.)
@@ -2421,15 +2435,18 @@ do
 	local frame = CreateFrame("Frame")
 	A.driver = Shy.Driver(frame, "ui: buttons dressed ahead", function()
 		if not A.begun or InCombatLockdown() then return false end
-		local list, from = A.list, debugprofilestop()
+		local list, from, done = A.list, debugprofilestop(), 0
 		while A.first <= A.last do
 			local b = list[A.first]
 			list[A.first] = nil
 			A.first = A.first + 1
 			if A.due[b] then
 				A.due[b] = nil
-				if not b.shyKeyMake then Dress(b) end
-				if debugprofilestop() - from >= A.SHARE then break end
+				if not b.shyKeyMake then
+					Dress(b)
+					done = done + 1
+				end
+				if done >= A.MOST or debugprofilestop() - from >= A.SHARE then break end
 			end
 		end
 		if A.first <= A.last then return true end

@@ -2257,7 +2257,7 @@ local function MenuBuild(parent)
 	f:SetScript("OnHide", function(self)
 		self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
 		Fly.Shut(self)
-		UI.PadHide(self)
+		UI.PadHideSoon(self)
 		if not self.parent then
 			secureRows:Clear()
 			MENU.PadFree()

@@ -294,10 +294,21 @@ end
 -- on is another width too: a title kept at the old one would be cut short.
 do
 	local function Place(head) head:Place() end
-	-- (A head out of sight is placed as its house next shows.)
+	local lastLook, lastStamp, lastFont
+	-- (A head out of sight is placed as its house next shows; in sight, sliced in turns. Skips accent-only swaps.)
 	local function All()
+		local T = Shy.Theme
+		local look, stamp, font = T.Look(), T.LookStamp(), T.FontShown()
+		if look == lastLook and stamp == lastStamp and font == lastFont then return end
+		lastLook, lastStamp, lastFont = look, stamp, font
+		local turns = Shy.Turns
+		local rank = turns and turns.RANK.piece
 		for head in pairs(heads) do
-			if not Shy.WhenSeen(head.house, head, Place) then Place(head) end
+			if turns then
+				turns.Seen(head.house, Place, head, rank)
+			elseif not Shy.WhenSeen(head.house, head, Place) then
+				Place(head)
+			end
 		end
 	end
 	Shy:On("SHY_THEME", All)
@@ -550,6 +561,8 @@ function UI.HeadTools(house, tools, x, wide)
 	local gap = UI.HeadToolGap()
 	local room = ToolRoom(house, x, wide)
 	local fits = room and RanksThatFit(tools, room, gap) or math.huge
+	local ox = x or 0
+	local look = house.shyLook and house.shyLook.look or nil
 	local last
 	for _, b in ipairs(tools) do
 		local want = Wanted(b)
@@ -563,11 +576,15 @@ function UI.HeadTools(house, tools, x, wide)
 		end
 		b.roomless = (want and not up) or nil
 		if b:IsShown() ~= up then b:SetShown(up) end
-		if last then
-			b:ClearAllPoints()
-			b:SetPoint("RIGHT", last, "LEFT", -gap, 0)
-		else
-			UI.OnPiece(b, "RIGHT", house, "RIGHT", (x or 0) - TOOL.inset)
+		if b.shyToolHouse ~= house or b.shyToolLast ~= last or b.shyToolGap ~= gap
+			or b.shyToolX ~= ox or b.shyToolLook ~= look then
+			b.shyToolHouse, b.shyToolLast, b.shyToolGap, b.shyToolX, b.shyToolLook = house, last, gap, ox, look
+			if last then
+				b:ClearAllPoints()
+				b:SetPoint("RIGHT", last, "LEFT", -gap, 0)
+			else
+				UI.OnPiece(b, "RIGHT", house, "RIGHT", ox - TOOL.inset)
+			end
 		end
 		if up then last = b end
 	end

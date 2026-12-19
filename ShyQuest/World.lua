@@ -141,18 +141,21 @@ function W.Spare(straight)
 	return debugprofilestop() < W.askUntil
 end
 
--- Ways a build had no time for: { continent, north, west, toNorth, toWest } by "goal>from", asked after it a
--- frame's share at a time. The goals asked so far (warm) are kept by "continent:north:west".
+-- Ways a build had no time for: pooled leg records keyed numerically by goal and origin, asked after
+-- the build one frame's share (and at most one cold ask) at a time.
 local LATER = {
 	most = 24,       -- ways waiting at once, at most: the rest are asked when a build next comes to them
 	ms = 2,          -- milliseconds a frame for them
 	warmMost = 600,  -- goals kept as asked before, at most (then let go, all at once)
 }
-local later, laterOrder, waiting, warm, warmCount = {}, {}, 0, {}, 0
+local later, laterOrder, laterPool, waiting, warm, warmCount = {}, {}, {}, false, {}, 0
 local laterFrame = CreateFrame("Frame")
 laterFrame:Hide()
 local function Goal(continent, north, west)
-	return ("%d:%.0f:%.0f"):format(continent, north, west)
+	return ((continent * 65536 + math.floor(north + 0.5) + 32768) * 65536) + math.floor(west + 0.5) + 32768
+end
+local function Origin(north, west)
+	return (math.floor(north + 0.5) + 32768) * 65536 + math.floor(west + 0.5) + 32768
 end
 local function Warm(key)
 	if warm[key] then return end
@@ -161,32 +164,47 @@ local function Warm(key)
 end
 local function Later(continent, north, west, toNorth, toWest)
 	local goal = Goal(continent, toNorth, toWest)
-	local key = goal .. (">%.0f:%.0f"):format(north, west)
-	if later[key] or #laterOrder >= LATER.most then return end
-	later[key] = { continent, north, west, toNorth, toWest, goal = goal }
-	laterOrder[#laterOrder + 1] = key
+	local from = Origin(north, west)
+	local byGoal = later[goal]
+	if (byGoal and byGoal[from]) or #laterOrder >= LATER.most then return end
+	if not byGoal then
+		byGoal = {}
+		later[goal] = byGoal
+	end
+	local leg = table.remove(laterPool) or {}
+	leg[1], leg[2], leg[3], leg[4], leg[5] = continent, north, west, toNorth, toWest
+	leg.goal, leg.from = goal, from
+	byGoal[from] = leg
+	laterOrder[#laterOrder + 1] = leg
 	laterFrame:Show()
 end
--- (Told once the ground knows a way it was still working out: one more of them in.)
+-- Shared callback so Tier.Wait deduplicates by function identity instead of retaining per-leg closures.
 local function Settled()
-	waiting = waiting - 1
-	if waiting == 0 and #laterOrder == 0 and ns.RefreshErrands then ns.RefreshErrands() end
+	waiting = false
+	if not laterOrder[1] and ns.RefreshErrands then ns.RefreshErrands() end
 end
 laterFrame:SetScript("OnUpdate", Shy.Clocked("world: ways a build had no time for", function(self)
 	local upTo = debugprofilestop() + LATER.ms
+	local cold = 0
 	while laterOrder[1] and debugprofilestop() < upTo do
-		local key = table.remove(laterOrder, 1)
-		local leg = later[key]
-		later[key] = nil
+		local leg = table.remove(laterOrder, 1)
+		local byGoal = later[leg.goal]
+		if byGoal then byGoal[leg.from] = nil end
 		Warm(leg.goal)
-		-- (A function of its own for each: the ground waits once for each function it is given.)
-		local _, state = Shy.Way.Ask(leg[1], leg[2], leg[3], leg[4], leg[5], nil, nil, function() Settled() end)
-		if state == "working" then waiting = waiting + 1 end
+		local c, n, w, tn, tw = leg[1], leg[2], leg[3], leg[4], leg[5]
+		laterPool[#laterPool + 1] = leg
+		local _, state = Shy.Way.Ask(c, n, w, tn, tw, nil, nil, Settled)
+		if state == "working" then
+			waiting = true
+			cold = cold + 1
+			if cold >= 1 then break end
+		end
 	end
 	if laterOrder[1] then return end
+	wipe(later)
 	self:Hide()
-	-- (Every one answered at once: the errands are weighed again with them.)
-	if waiting == 0 and ns.RefreshErrands then ns.RefreshErrands() end
+	-- Every leg answered immediately: re-weigh errands with the new distances.
+	if not waiting and ns.RefreshErrands then ns.RefreshErrands() end
 end))
 if Shy.Memory then
 	Shy.Memory.Cache("Quest world: ways asked after a build", function()

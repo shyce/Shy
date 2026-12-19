@@ -454,7 +454,7 @@ Text.__index = Text
 local WORDS = {
 	DIGIT = 48, TAB = 9, LINE = 10, SPACE = 32, COMMA = 44, STAR = 42, EQUALS = 61,
 	MOST = 2048,    -- words of a text kept
-	FLUSH = 4000,   -- letters made before they are put in a string (the game's Lua makes one of 8000 at most)
+	FLUSH = 255,    -- bytes batched per string.char call (multiple of 3, fits inside Lua's 512-byte buffer)
 	STEP = 5000,    -- numbers a step of Seal writes
 	WORD = 6,       -- ... a word or text costs as many more
 	PLACE = 3,      -- ... and a word placed as many
@@ -466,28 +466,36 @@ local WORDS = {
 	DOLLAR = 36, QUOTE = 39,
 }
 
+-- Packing stride for per-thing tables: mark holds gen*STRIDE + count (or LISTED), seen holds tick*STRIDE + (field*4 + fl),
+-- why holds bestField*STRIDE + onlyField (0 when none), and flags holds ft*4 + fl.
+local STRIDE, LISTED = 4096, 4095
+
 function Search.Text(fields)
 	local self = setmetatable({
-		names = {}, weights = {}, asked = {}, of = {},   -- by number: a field's name, weight, asked; by name: its number
+		names = {}, weights = {}, scores = {}, asked = {}, of = {},   -- by number: a field's name, weight, scores, asked; by name: its number
 		sources = {}, cleans = {},             -- by number: a field's source and its clean, or false
 		told = {}, nTold = 0,                  -- by field and thing: a text told, made plain (WORDS.TOLD at most)
 		lp = {}, sp = {}, wp = {}, mp = {}, marked = {}, nMarked = 0,   -- the words typed as patterns (Patterns)
 		loose = false, strict = false, starts = false, marking = false,
 		ids = {}, at = {},                     -- by number: a thing's id; by id: its number
 		parts = {},                            -- by field: its words as they are added (Place); then { str }
-		mark = {}, count = {}, score = {}, why = {}, whyBest = {}, one = {}, out = {}, listed = {},   -- by thing: the last Find's
-		seen = {}, best = {}, field = {}, touched = {},                                     -- by thing: one term's
-		flagAt = {}, flags = {}, ft = 0,       -- by thing: how one word stands in one field (whole 2, first 1), and for which
+		mark = {}, score = {}, why = {}, whyBest = {}, out = {},   -- by thing: the last Find's
+		seen = {}, touched = {},                                   -- by thing: one term's (seen packs tick, field, and fl)
+		flags = {}, ft = 0,                                        -- by thing: how one word stands in one field (whole 2, first 1), packed with ft
 		rankAt = {}, rankWhole = {}, want = {}, pc = {}, ds = {}, lastB = {}, lastM = 0,   -- by rank: a word typed begins it (ft), is it
 		hits = {}, cands = {}, gen = 0, tick = 0, n = 0,
-		leadInto = { seen = {}, best = {}, field = {}, touched = {} },   -- by thing: the longest word's finds
+		leadInto = { seen = {}, touched = {} },                    -- by thing: the longest word's finds
 		docsA = {}, docsB = {},                -- what an answer listed: the last one's, and the one being made
 		job = { alone = {} },                  -- the Find being made (Start, Go)
 		alone = {},                            -- by field: how many the last answer found with every word there
 	}, Text)
-	self.into = { seen = self.seen, best = self.best, field = self.field, touched = self.touched }
+	self.into = { seen = self.seen, touched = self.touched }
 	for f, entry in ipairs(fields) do
-		self.names[f], self.weights[f], self.asked[f], self.of[entry[1]] = entry[1], entry[2] or 1, entry[3] == true, f
+		local w = entry[2] or 1
+		local base = f * 4
+		self.names[f], self.weights[f], self.asked[f], self.of[entry[1]] = entry[1], w, entry[3] == true, f
+		self.scores[base], self.scores[base + 1] = RANK.BEGINS * w, RANK.BEGINS * RANK.FIRST * w
+		self.scores[base + 2], self.scores[base + 3] = RANK.WHOLE * w, RANK.WHOLE * RANK.FIRST * w
 		self.sources[f], self.cleans[f] = entry[4] or false, entry[5] or false
 		self.parts[f] = { words = {}, wid = {}, occ = {}, count = {}, uses = {}, lastDoc = {}, flat = {}, nflat = 0,
 			tdoc = {}, tstop = {}, ntext = 0, pieces = {}, stage = 0, next = 1, lines = 0, plains = {}, pdoc = {} }
@@ -609,15 +617,27 @@ function Search.Numbers(list, n, steps)
 end
 -- ... read back into `into`: how many.
 function Search.ReadNumbers(text, into, steps)
-	local n, last = 0, 0
-	for digits in gmatch(text, "%d+") do
-		local v = tonumber(digits)
-		if steps then
-			v = v + last
-			last = v
+	local n, last, at, len = 0, 0, 1, #text
+	local DIGIT = WORDS.DIGIT
+	while at <= len do
+		local c = byte(text, at)
+		if c >= DIGIT and c <= 57 then
+			local v = c - DIGIT
+			at = at + 1
+			c = byte(text, at)
+			while c and c >= DIGIT and c <= 57 do
+				v = v * 10 + c - DIGIT
+				at = at + 1
+				c = byte(text, at)
+			end
+			if steps then
+				v = v + last
+				last = v
+			end
+			n = n + 1
+			into[n] = v
 		end
-		n = n + 1
-		into[n] = v
+		at = at + 1
 	end
 	return n
 end
@@ -667,8 +687,9 @@ local function Record(pieces, word, r, o, c)
 end
 
 -- By thing, where its text begins in seq (part.at), from each text's thing and place (tdoc, at: in order of things).
+local spotsSink = {}
 local function Spots(part, tdoc, at, n)
-	sink = {}
+	sink = spotsSink
 	local doc = 0
 	for t = 1, n do
 		for _ = doc + 1, tdoc[t] - 1 do PutAt(0) end
@@ -677,7 +698,29 @@ local function Spots(part, tdoc, at, n)
 	end
 	Flush()
 	part.at = Join(sink, #sink)
+	wipe(spotsSink)
 	sink = nil
+end
+
+-- Pre-size the per-thing tables as dense arrays 1..n so searches never grow them as hash tables.
+-- When `step` is given (1..5), pre-sizes one array per turn to avoid a single-frame allocation spike.
+local DENSE_FIELDS = { "mark", "score", "why", "seen", "flags" }
+local function Dense(self, step)
+	local n = #self.ids
+	if self.sized == n then return true end
+	if step then
+		local t = self[DENSE_FIELDS[step]]
+		for i = 1, n do t[i] = 0 end
+		if step < #DENSE_FIELDS then return false end
+		self.sized = n
+		return true
+	end
+	self.sized = n
+	local mark, score, why, seen, flags = self.mark, self.score, self.why, self.seen, self.flags
+	for i = 1, n do
+		mark[i], score[i], why[i], seen[i], flags[i] = 0, 0, 0, 0, 0
+	end
+	return true
 end
 
 -- By rank, where its word's line begins in str (part.lineAt: three bytes a word, kept, not shipped): a text's
@@ -812,9 +855,22 @@ local function Seal(self, most)
 			if left then return false end
 		end
 	end
-	wipe(written)
-	wipe(starred)
-	wipe(items)
+	if not self.denseAt then
+		wipe(written)
+		wipe(starred)
+		wipe(items)
+	end
+	if most then
+		local step = (self.denseAt or 0) + 1
+		if not Dense(self, step) then
+			self.denseAt = step
+			return false
+		end
+		self.denseAt = nil
+	else
+		Dense(self)
+		self.denseAt = nil
+	end
 	self.sealed = true
 	return true
 end
@@ -954,11 +1010,24 @@ function Text:Take(packed, most)
 			f = f + 1
 			self.taking = f
 		end
-		if most and (not done or f <= #self.parts) then return false end
+		if most then return false end
 	end
-	wipe(starts)
-	wipe(tdoc)
-	wipe(tat)
+	if not self.denseAt then
+		wipe(starts)
+		wipe(tdoc)
+		wipe(tat)
+	end
+	if most then
+		local step = (self.denseAt or 0) + 1
+		if not Dense(self, step) then
+			self.denseAt = step
+			return false
+		end
+		self.denseAt = nil
+	else
+		Dense(self)
+		self.denseAt = nil
+	end
 	self.taking = nil
 	self.sealed = true
 	return true
@@ -1242,15 +1311,16 @@ local function Fits(self, f, part, doc, k, ft)
 	end
 end
 
--- A thing found in field f: s as Scan has it. Returns how many the term has found.
-local function Found(into, doc, s, f, tick, n)
-	local seen, best = into.seen, into.best
-	if seen[doc] ~= tick then
-		seen[doc], best[doc], into.field[doc] = tick, s, f
+-- A thing found in field f: code = f * 4 + fl. Returns how many the term has found.
+local function Found(into, scores, doc, code, tickBase, n)
+	local seen = into.seen
+	local was = seen[doc]
+	if not was or was < tickBase then
+		seen[doc] = tickBase + code
 		n = n + 1
 		into.touched[n] = doc
-	elseif s > best[doc] then
-		best[doc], into.field[doc] = s, f
+	elseif scores[code] > scores[was - tickBase] then
+		seen[doc] = tickBase + code
 	end
 	return n
 end
@@ -1386,9 +1456,11 @@ end
 -- each of those things' texts (the things of a phrase's rarest whole word, or the few). need: only things every
 -- word before was found in count (job.need of them, job.gen's).
 local function Scan(self, term, tick, job, into)
-	local seen, best, field, touched, n = into.seen, into.best, into.field, into.touched, job.n
-	local flagAt, flags = self.flagAt, self.flags
-	local need, mark, count, gen = job.need, self.mark, self.count, job.gen
+	local seen, touched, n, scores = into.seen, into.touched, job.n, self.scores
+	local flags = self.flags
+	local need, mark = job.need, self.mark
+	local wantMark = need and (job.gen * STRIDE + need)
+	local tickBase = tick * STRIDE
 	local only = term.field and self.of[term.field]
 	local parts, alts, till, left = self.parts, term.alts, job.till, Leash(job)
 	local fromF, fromI = job.f, job.i
@@ -1397,8 +1469,8 @@ local function Scan(self, term, tick, job, into)
 		local part = parts[f]
 		local str = part.str
 		if str ~= "" and (only == f or (not only and not self.asked[f])) then
-			local weight = self.weights[f]
-			local most = RANK.WHOLE * RANK.FIRST * weight
+			local fieldBase = f * 4
+			local most = scores[fieldBase + 3]
 			for i = f == fromF and fromI or 1, #alts do
 				local list = term.words[i]
 				-- (Looked for in the texts of things: a phrase, or a word among few. Gone on with: job.pos is true there,
@@ -1452,14 +1524,13 @@ local function Scan(self, term, tick, job, into)
 						end
 						local doc = cands[c]
 						-- (A thing this term already found as well as this field could: not looked in again.)
-						if (not need or (mark[doc] == gen and count[doc] == need))
-							and not (seen[doc] == tick and best[doc] >= most) then
+						local wasSeen = seen[doc]
+						if (not wantMark or mark[doc] == wantMark)
+							and not (wasSeen and wasSeen >= tickBase and scores[wasSeen - tickBase] >= most) then
 							left = left - TURN.READ
 							local fl = Fits(self, f, part, doc, k, ft)
 							if fl then
-								local s = fl >= 2 and RANK.WHOLE or RANK.BEGINS
-								if fl % 2 == 1 then s = s * RANK.FIRST end
-								n = Found(into, doc, s * weight, f, tick, n)
+								n = Found(into, scores, doc, fieldBase + fl, tickBase, n)
 							end
 						end
 						c = c + 1
@@ -1476,6 +1547,7 @@ local function Scan(self, term, tick, job, into)
 						ft = self.ft + 1
 						self.ft = ft
 					end
+					local flagBase = ft * 4
 					while true do
 						left = left - 1
 						if left <= 0 then
@@ -1513,22 +1585,22 @@ local function Scan(self, term, tick, job, into)
 							end
 							if c == COMMA then at = at + 1 end
 							doc = doc + v
-							local fresh = flagAt[doc] ~= ft
-							local had = fresh and 0 or flags[doc]
+							local prev = flags[doc]
+							local fresh = prev < flagBase
+							local had = fresh and 0 or prev - flagBase
 							local fl = had
 							if whole and fl < 2 then fl = fl + 2 end
 							if first == 1 and fl % 2 == 0 then fl = fl + 1 end
-							if (fresh or fl ~= had) and (not need or (mark[doc] == gen and count[doc] == need)) then
-								flagAt[doc], flags[doc] = ft, fl
-								local s = fl >= 2 and RANK.WHOLE or RANK.BEGINS
-								if fl % 2 == 1 then s = s * RANK.FIRST end
-								s = s * weight
-								if seen[doc] ~= tick then
-									seen[doc], best[doc], field[doc] = tick, s, f
+							if (fresh or fl ~= had) and (not wantMark or mark[doc] == wantMark) then
+								flags[doc] = flagBase + fl
+								local code = fieldBase + fl
+								local was = seen[doc]
+								if not was or was < tickBase then
+									seen[doc] = tickBase + code
 									n = n + 1
 									touched[n] = doc
-								elseif s > best[doc] then
-									best[doc], field[doc] = s, f
+								elseif scores[code] > scores[was - tickBase] then
+									seen[doc] = tickBase + code
 								end
 							end
 						end
@@ -1596,7 +1668,7 @@ STEP[STAGE.LEAD] = function(self, job)
 	local docs = lead.touched
 	for i = #docs, n + 1, -1 do docs[i] = nil end
 	if n <= job.few then sort(docs) end
-	job.leadN, job.list, job.nc, job.narrow, job.stage = n, docs, n, true, STAGE.TERM
+	job.leadN, job.leadTick, job.list, job.nc, job.narrow, job.stage = n, job.tick, docs, n, true, STAGE.TERM
 	return true
 end
 STEP[STAGE.TERM] = function(self, job)
@@ -1607,7 +1679,7 @@ STEP[STAGE.TERM] = function(self, job)
 			job.t, job.term, job.positive, job.at, job.kept = t, term, job.positive + 1, 1, 0
 			if term == job.lead then
 				local lead = self.leadInto
-				job.found, job.docs, job.bests, job.fields = job.leadN, lead.touched, lead.best, lead.field
+				job.found, job.docs, job.seens, job.scanBase = job.leadN, lead.touched, lead.seen, job.leadTick * STRIDE
 				job.stage = STAGE.ADD
 			else
 				Begin(self, job, true, job.positive > 1 and job.positive - 1 or nil)
@@ -1622,13 +1694,14 @@ end
 STEP[STAGE.SCAN] = function(self, job)
 	local n = Look(self, job, job.term, self.into)
 	if not n then return false end
-	job.found, job.docs, job.bests, job.fields, job.stage = n, self.touched, self.best, self.field, STAGE.ADD
+	job.found, job.docs, job.seens, job.scanBase, job.stage = n, self.touched, self.seen, job.tick * STRIDE, STAGE.ADD
 	return true
 end
 STEP[STAGE.ADD] = function(self, job)
-	local mark, count, score, why, whyBest, one, cands = self.mark, self.count, self.score, self.why, self.whyBest,
-		self.one, self.cands
-	local docs, bests, fields, gen, positive, kept = job.docs, job.bests, job.fields, job.gen, job.positive, job.kept
+	local mark, score, why, whyBest, cands, scores = self.mark, self.score, self.why, self.whyBest, self.cands, self.scores
+	local docs, seens, scanBase = job.docs, job.seens, job.scanBase
+	local genBase, positive, kept = job.gen * STRIDE, job.positive, job.kept
+	local wantMark, nextMark = genBase + positive - 1, genBase + positive
 	local left, till = Leash(job), job.till
 	for i = job.at, job.found do
 		left = left - 1
@@ -1641,16 +1714,24 @@ STEP[STAGE.ADD] = function(self, job)
 		end
 		local doc = docs[i]
 		if positive == 1 then
-			local b, f = bests[doc], fields[doc]
-			mark[doc], count[doc], score[doc], why[doc], whyBest[doc], one[doc] = gen, 1, b, f, b, f
+			local code = seens[doc] - scanBase
+			local b, f = scores[code], (code - code % 4) / 4
+			mark[doc], score[doc], why[doc] = nextMark, b, f * STRIDE + f
 			kept = kept + 1
 			cands[kept] = doc
-		elseif mark[doc] == gen and count[doc] == positive - 1 then
-			local b, f = bests[doc], fields[doc]
-			count[doc], score[doc] = positive, score[doc] + b
-			if b > whyBest[doc] then why[doc], whyBest[doc] = f, b end
+		elseif mark[doc] == wantMark then
+			local code = seens[doc] - scanBase
+			local b, f = scores[code], (code - code % 4) / 4
+			local prev = score[doc]
+			local wb = positive == 2 and prev or whyBest[doc]
+			local w = why[doc]
+			local oneF = w % STRIDE
+			local whyF = (w - oneF) / STRIDE
+			if b > wb then whyF, wb = f, b end
+			whyBest[doc] = wb
 			-- (0: the words were best found in more than one field.)
-			if f ~= one[doc] then one[doc] = 0 end
+			if f ~= oneF then oneF = 0 end
+			mark[doc], score[doc], why[doc] = nextMark, prev + b, whyF * STRIDE + oneF
 			kept = kept + 1
 			cands[kept] = doc
 		end
@@ -1700,10 +1781,10 @@ STEP[STAGE.OUT] = function(self, job)
 end
 -- (No words asked for: everything, as the caller keeps it. Words asked for: what every one was found in.)
 STEP[STAGE.LIST] = function(self, job)
-	local mark, count, out, listed, hits, ids, score, why, one = self.mark, self.count, self.out, self.listed, self.hits,
-		self.ids, self.score, self.why, self.one
+	local mark, out, hits, ids, score, why = self.mark, self.out, self.hits, self.ids, self.score, self.why
 	local docs, alone = self.lastDocs == self.docsA and self.docsB or self.docsA, job.alone
 	local positive, gen, keep, list, n = job.positive, job.gen, job.keep, job.list, job.n
+	local wantMark, listedMark = gen * STRIDE + positive, gen * STRIDE + LISTED
 	local last = positive == 0 and #ids or job.nc
 	local left, till = Leash(job), job.till
 	for i = job.at, last do
@@ -1716,14 +1797,17 @@ STEP[STAGE.LIST] = function(self, job)
 			left = TURN.CHECK
 		end
 		local doc = positive == 0 and i or list[i]
-		if (positive == 0 or (mark[doc] == gen and count[doc] == positive)) and out[doc] ~= gen
+		if (positive == 0 or mark[doc] == wantMark) and out[doc] ~= gen
 			and (not keep or keep(ids[doc])) then
-			if positive == 0 then score[doc], why[doc] = 0, nil end
-			listed[doc] = gen
+			if positive == 0 then score[doc], why[doc] = 0, 0 end
+			mark[doc] = listedMark
 			n = n + 1
 			hits[n], docs[n] = doc, doc
 			local w = why[doc]
-			if w and one[doc] == w then alone[w] = alone[w] + 1 end
+			if w > 0 then
+				local oneF = w % STRIDE
+				if oneF > 0 and (w - oneF) / STRIDE == oneF then alone[oneF] = alone[oneF] + 1 end
+			end
 		end
 	end
 	for i = #hits, n + 1, -1 do hits[i] = nil end
@@ -1846,7 +1930,7 @@ end
 
 function Text:Score(id)
 	local doc = self.at[id]
-	if doc and self.listed[doc] == self.gen then return self.score[doc] end
+	if doc and self.mark[doc] == self.gen * STRIDE + LISTED then return self.score[doc] end
 	return nil
 end
 
@@ -1858,9 +1942,11 @@ end
 
 function Text:Field(id)
 	local doc = self.at[id]
-	local f = doc and self.listed[doc] == self.gen and self.why[doc]
-	if not f then return nil, false end
-	return self.names[f], self.one[doc] == f
+	local w = doc and self.mark[doc] == self.gen * STRIDE + LISTED and self.why[doc]
+	if not w or w == 0 then return nil, false end
+	local oneF = w % STRIDE
+	local f = (w - oneF) / STRIDE
+	return self.names[f], oneF == f
 end
 
 -- Where the last Find's words stand in a text as it is written, in order and apart: from the first letter of a
@@ -1968,11 +2054,25 @@ end
 
 -- A piece of a term: its words as searched (found where a word begins), one by one, and as a word of a field's list
 -- begins (a line break before it).
+local parsePieces = {}
 local function Alt(term, piece)
 	local plain = Plain(piece)
 	if plain == "" then return end
-	local list = {}
-	for word in gmatch(plain, "%S+") do list[#list + 1] = word end
+	local list
+	local stop = find(plain, " ", 1, true)
+	if not stop then
+		list = { plain }
+	else
+		list = {}
+		local pos, m = 1, 0
+		while true do
+			m = m + 1
+			list[m] = sub(plain, pos, stop and stop - 1 or nil)
+			if not stop then break end
+			pos = stop + 1
+			stop = find(plain, " ", pos, true)
+		end
+	end
 	local n = #term.alts + 1
 	term.alts[n], term.lines[n], term.words[n] = plain, "\n" .. plain, list
 end
@@ -1981,16 +2081,26 @@ function Search.Parse(typed, names)
 	local query = { terms = {} }
 	local terms, s = query.terms, typed or ""
 	local len, i, join = #s, 1, false
+	if len == 0 then return query end
+	local hasColon = names and find(s, ":", 1, true) ~= nil or false
 	while true do
 		i = find(s, "%S", i)
 		if not i then break end
 		local neg = false
-		if byte(s, i) == 45 and find(s, "^[^%s%-]", i + 1) then neg, i = true, i + 1 end
+		if byte(s, i) == 45 then
+			local b2 = byte(s, i + 1)
+			if b2 and b2 ~= 45 and b2 ~= 32 and (b2 < 9 or b2 > 13) then neg, i = true, i + 1 end
+		end
 		local field
-		local name, after = match(s, "^(%a+):()", i)
-		if name and names and names[lower(name)] then field, i = names[lower(name)], after end
+		if hasColon then
+			local name, after = match(s, "^(%a+):()", i)
+			if name then
+				local mapped = names[lower(name)]
+				if mapped then field, i = mapped, after end
+			end
+		end
 		-- (Its pieces: a|b|"c d".)
-		local pieces, quoted = {}, false
+		local pn, quoted = 0, false
 		repeat
 			local piece
 			if byte(s, i) == 34 then
@@ -2000,27 +2110,27 @@ function Search.Parse(typed, names)
 				local stop = find(s, '[%s|"]', i) or len + 1
 				piece, i = sub(s, i, stop - 1), stop
 			end
-			pieces[#pieces + 1] = piece
+			pn = pn + 1
+			parsePieces[pn] = piece
 			local more = byte(s, i) == 124
 			if more then i = i + 1 end
 		until not more
-		if not (neg or field or quoted) and #pieces == 1 and pieces[1] == "OR" then
+		if not (neg or field or quoted) and pn == 1 and parsePieces[1] == "OR" then
 			join = true
 		else
-			local term = { field = field, neg = neg, value = lower(concat(pieces, "|")), alts = {}, lines = {}, words = {} }
-			for _, piece in ipairs(pieces) do Alt(term, piece) end
-			local last = terms[#terms]
-			if join and last and last.field == term.field and last.neg == term.neg then
-				for k = 1, #term.alts do
-					local n = #last.alts + 1
-					last.alts[n], last.lines[n], last.words[n] = term.alts[k], term.lines[k], term.words[k]
-				end
-				last.value = last.value .. "|" .. term.value
-			elseif term.alts[1] or field then
-				terms[#terms + 1] = term
+			local val = lower(pn == 1 and parsePieces[1] or concat(parsePieces, "|", 1, pn))
+			local last = join and terms[#terms]
+			if last and last.field == field and last.neg == neg then
+				for k = 1, pn do Alt(last, parsePieces[k]) end
+				last.value = last.value .. "|" .. val
+			else
+				local term = { field = field, neg = neg, value = val, alts = {}, lines = {}, words = {} }
+				for k = 1, pn do Alt(term, parsePieces[k]) end
+				if term.alts[1] or field then terms[#terms + 1] = term end
 			end
 			join = false
 		end
+		for k = pn, 1, -1 do parsePieces[k] = nil end
 	end
 	return query
 end

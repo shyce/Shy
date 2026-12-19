@@ -125,6 +125,7 @@ local function ShowKind(kit, button)
 end
 
 local function PaintButton(m, kit, button)
+	Shy.Scriptless(button)
 	if not hooked[button] then
 		hooked[button] = true
 		hooksecurefunc(button, "Update", function(self)
@@ -169,6 +170,9 @@ end
 -- 17 or 21 px buttons. A debuff's dispel border, which Blizzard colors, becomes the slot's colored
 -- piece; where that piece is the frame itself, the slot's steel frame is hidden.
 local function DressUnitAura(kit, button)
+	Shy.Scriptless(button)
+	local cd = button:GetCooldown()
+	if cd then Shy.Scriptless(cd) end
 	ns.Number(kit, button:GetCount())
 	local tile = kit:Tile(button, { x = -1, y = -1, well = false, hover = false, icon = button:GetIcon() })
 	if button.GetDispelBorder then
@@ -176,7 +180,7 @@ local function DressUnitAura(kit, button)
 		tile:Bare(not Shy.Slot.MarkApart())
 		apart[button], bared[button] = tile, finish
 	end
-	kit:Swipe(button:GetCooldown())
+	kit:Swipe(cd)
 end
 
 -- A new finish: a dispel border's slot goes bare or not, as the finish says (Shy.Slot.MarkApart). Those in sight now;
@@ -236,6 +240,9 @@ ns.Module({
 	slotStyle = Refinished,
 
 	Hook = function(m)
+		for _, frame in ipairs({ BuffFrame, DebuffFrame, ExternalDefensivesFrame, DeadlyDebuffFrame, BuffFrame.CollapseAndExpandButton }) do
+			if frame then Shy.Scriptless(frame) end
+		end
 		borders = {}
 		for kind, info in pairs(AuraUtil.GetDebuffDisplayInfoTable()) do
 			borders[info.basicAtlas:lower()] = { kind = kind }

@@ -263,6 +263,7 @@ ns.mods = {
 	[6057] = { 126, 13 },   -- Wand Specialization
 	[7000] = { 1, -10 },   -- Tamed Pet Passive (DND)
 	[7376] = { 127, -10 },   -- Defensive Stance Passive
+	[10060] = { 126, 20 },   -- Power Infusion
 	[12163] = { 1, 1 },   -- Two-Handed Weapon Specialization
 	[12328] = { 1, 20 },   -- Death Wish
 	[12880] = { 1, 10 },   -- Enrage
@@ -478,6 +479,6 @@ ns.mods = {
 	[1334174] = { 127, 15 },   -- Might of the Alliance
 	[1334175] = { 127, 15 },   -- Might of the Horde
 	[1334297] = { 1, 20 },   -- Avatar
-	[1335347] = { 1, -35 },   -- [DNT] Attack Speed
+	[1335347] = { 1, -50 },   -- [DNT] Attack Speed
 	[1335469] = { 127, 500 },   -- Berserk
 }

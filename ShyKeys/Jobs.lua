@@ -427,20 +427,56 @@ end
 -- Mounts are the account's: another class's own (a paladin's warhorse) is collected on every character, and the
 -- game doesn't hide it. Data/ClassMounts.lua says whose each such mount is. Only one you can ride counts: here, or
 -- once you're out of doors. Below riding level none is, and the key waits (the keys look again as you level).
+-- Cache the selected mount macro until mount collection, usability, level, zone, spells, or key layout changes.
+local mountCache = { dirty = true }
+local function InvalidateMount()
+	mountCache.dirty = true
+end
+do
+	local watch = CreateFrame("Frame")
+	for _, event in ipairs({ "NEW_MOUNT_ADDED", "MOUNT_JOURNAL_USABILITY_CHANGED", "PLAYER_LEVEL_UP", "ZONE_CHANGED_NEW_AREA" }) do
+		watch:RegisterEvent(event)
+	end
+	watch:SetScript("OnEvent", InvalidateMount)
+	Shy:On("SHY_SPELLS", InvalidateMount)
+end
+
 local function Mount()
-	local pick, name, icon, worth
 	local class = select(2, UnitClass("player"))
-	for _, id in ipairs(C_MountJournal.GetMountIDs()) do
+	local level = UnitLevel("player")
+	local gen = Keys.gen or 0
+	if not mountCache.dirty and mountCache.class == class and mountCache.level == level and mountCache.gen == gen then
+		return mountCache.lines, mountCache.icon
+	end
+	local pick, name, icon, worth
+	for i, id in ipairs(C_MountJournal.GetMountIDs()) do
+		if i % 32 == 0 then
+			if ns.Pause then ns.Pause() elseif Shy.HubTurn then Shy.HubTurn() end
+		end
 		local called, _, picture, _, usable, _, favorite, _, _, hidden, collected = C_MountJournal.GetMountInfoByID(id)
-		local whose = ns.ClassMounts and ns.ClassMounts[id]
-		local rides = usable or C_MountJournal.GetMountUsabilityByID(id, false) == true
-		local value = (favorite and 2 or 0) + (usable and 1 or 0)
-		if collected and not hidden and rides and (not whose or whose[class]) and (not worth or value > worth) then
-			pick, name, icon, worth = id, called, picture, value
+		if collected and not hidden then
+			local whose = ns.ClassMounts and ns.ClassMounts[id]
+			if not whose or whose[class] then
+				local value = (favorite and 2 or 0) + (usable and 1 or 0)
+				if not worth or value > worth then
+					local rides = usable or C_MountJournal.GetMountUsabilityByID(id, false) == true
+					if rides then
+						pick, name, icon, worth = id, called, picture, value
+						if worth == 3 then break end
+					end
+				end
+			end
 		end
 	end
-	if not pick then return nil end
-	return { "#showtooltip " .. name, ("/run if IsMounted() then Dismount() else C_MountJournal.SummonByID(%d) end"):format(pick) }, icon
+	local lines
+	if pick then
+		lines = { "#showtooltip " .. name, ("/run if IsMounted() then Dismount() else C_MountJournal.SummonByID(%d) end"):format(pick) }
+	else
+		icon = nil
+	end
+	mountCache.dirty, mountCache.class, mountCache.level, mountCache.gen = false, class, level, gen
+	mountCache.lines, mountCache.icon = lines, icon
+	return lines, icon
 end
 
 -- Your people's two abilities, and your mount on Shift + 3 (page 1's d-pad left on the gamepad). Added to a class's
@@ -644,6 +680,42 @@ local function Known(id, known)
 	return known[id] or nil
 end
 
+-- Parsed macro #showtooltip / /cast chains, cached by chain string so Does never re-runs regexes or table.sort.
+local parsedChains = {}
+local doesMet = {}
+
+local function ParseChain(chain)
+	local parsed = parsedChains[chain]
+	if parsed then return parsed end
+	parsed = {}
+	for clause in (chain .. ";"):gmatch("%s*(.-);") do
+		local groups = {}
+		for group in clause:gmatch("%b[]") do
+			local checks, rest = {}, {}
+			for cond in group:sub(2, -2):gmatch("[^,]+") do
+				local no, id = cond:match("^%s*(n?o?)known:{?(%d+)}?%s*$")
+				if id then
+					checks[#checks + 1] = id
+					checks[#checks + 1] = (no == "no")
+				elseif not cond:match("^%s*@") then   -- (whom it is cast on is no condition)
+					rest[#rest + 1] = strtrim(cond)
+				end
+			end
+			table.sort(rest)
+			groups[#groups + 1] = { checks = checks, others = table.concat(rest, ",") }
+		end
+		local id = clause:match("{(%d+)}%s*$")
+		parsed[#parsed + 1] = {
+			clause = clause,
+			id = id,
+			numId = id and tonumber(id) or nil,
+			groups = #groups > 0 and groups or false,
+		}
+	end
+	parsedChains[chain] = parsed
+	return parsed
+end
+
 -- What a job can cast now, as names: the spells its macro could come to (the line its button shows: a written
 -- "#showtooltip ...", else its first /cast), with what is learned decided and every other condition (a stance,
 -- a fight, a target) left open; a spell not known yet, and one in `shifts` (a stance the key only passes
@@ -667,43 +739,44 @@ local function Does(job, known, shifts, every)
 		if chain then break end
 	end
 	if not chain then return nil end
+	local parsed = ParseChain(chain)
 	local does, ids, whens = {}, {}, {}   -- (and each one's spell, by ID, and the clause it comes from)
-	local met = {}           -- the other conditions an earlier clause already answers: the same again is never come to
-	for clause in (chain .. ";"):gmatch("%s*(.-);") do
-		-- A clause can be come to when one of its bracketed groups holds on what is learned (its other
-		-- conditions may or may not hold, unless an earlier clause took those very ones); it is sure, and
-		-- ends the line, when one holds on what is learned alone.
-		local open, sure, groups = false, false, 0
-		for group in clause:gmatch("%b[]") do
-			groups = groups + 1
-			local holds, rest = true, {}
-			for cond in group:sub(2, -2):gmatch("[^,]+") do
-				local no, id = cond:match("^%s*(n?o?)known:{?(%d+)}?%s*$")
-				if id then
-					if (Known(id, known) ~= nil) == (no == "no") then holds = false end
-				elseif not cond:match("^%s*@") then   -- (whom it is cast on is no condition)
-					rest[#rest + 1] = strtrim(cond)
+	wipe(doesMet)           -- the other conditions an earlier clause already answers: the same again is never come to
+	for ci = 1, #parsed do
+		local entry = parsed[ci]
+		local open, sure = false, false
+		local groups = entry.groups
+		if not groups then
+			open, sure = true, true
+		else
+			for gi = 1, #groups do
+				local group = groups[gi]
+				local checks = group.checks
+				local holds = true
+				for ki = 1, #checks, 2 do
+					if (Known(checks[ki], known) ~= nil) == checks[ki + 1] then
+						holds = false
+						break
+					end
 				end
-			end
-			if holds then
-				table.sort(rest)
-				local others = table.concat(rest, ",")
-				if others == "" then
-					open, sure = true, true
-				elseif not met[others] then
-					met[others] = true
-					open = true
+				if holds then
+					local others = group.others
+					if others == "" then
+						open, sure = true, true
+					elseif not doesMet[others] then
+						doesMet[others] = true
+						open = true
+					end
 				end
 			end
 		end
-		if groups == 0 then open, sure = true, true end
 		if open then
-			local id = clause:match("{(%d+)}%s*$")
+			local id = entry.id
 			local name = id and Known(id, known)
-			if name and not (shifts and shifts[tonumber(id)]) then
+			if name and not (shifts and shifts[entry.numId]) then
 				does[#does + 1] = name
-				ids[#ids + 1] = tonumber(id)
-				whens[#whens + 1] = clause
+				ids[#ids + 1] = entry.numId
+				whens[#whens + 1] = entry.clause
 			end
 			if sure then break end
 		end
@@ -729,9 +802,9 @@ local function Ready(job, best, learns, known, shifts)
 		if not makes then return false end
 	end
 	if not learns then return true end
-	local does = Does(job, known, shifts)
+	local does, ids, whens = Does(job, known, shifts)
 	if not does then return true end
-	return #does > 0, does
+	return #does > 0, does, ids, whens
 end
 
 -- The action slots a binding's button holds: one, or the main bar's on each stance's page.  -> { slot, ... } or nil

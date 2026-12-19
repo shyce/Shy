@@ -307,7 +307,7 @@ end
 
 local function Color(who, harmful)
 	if who.player then
-		local color = who.class and C_ClassColor.GetClassColor(who.class)
+		local color = who.class and Shy.ClassColor(who.class)
 		if color then return color:GetRGB() end
 		return 1, 1, 1
 	end

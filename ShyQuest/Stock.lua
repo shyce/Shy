@@ -601,18 +601,36 @@ local function Talker()
 	return kind == "Creature" and tonumber(id) or nil
 end
 
+local EMPTY = {}
+local wanted, left = {}, {}
+
 local function Read()
-	local npc, count = Talker(), GetMerchantNumItems()
+	local npc = Talker()
 	if not npc or not ns.char then return end
-	local left = {}      -- item -> how many are left (-1: as many as you like), for every row
+	local ties = I.Npc(npc)
+	if not ties then return end
+	wipe(wanted)
+	local any = false
+	for _, tie in ipairs(ties) do
+		local item = tie.kind == "sells" and not tie.done and tie.item and tie.item.id
+		if item then
+			wanted[item] = true
+			any = true
+		end
+	end
+	if not any then return end
+	local count = GetMerchantNumItems()
+	wipe(left)
 	for index = 1, count do
 		local id = GetMerchantItemID(index)
-		local info = id and C_MerchantFrame.GetItemInfo(index)
-		if info then left[id] = info.numAvailable or -1 end
+		if id and wanted[id] then
+			local info = C_MerchantFrame.GetItemInfo(index)
+			if info then left[id] = info.numAvailable or -1 end
+		end
 	end
 	local filtered = GetMerchantFilter() ~= LE_LOOT_FILTER_ALL
 	local records, changed = Records(), false
-	for _, tie in ipairs(I.Npc(npc) or {}) do
+	for _, tie in ipairs(ties) do
 		local item = tie.kind == "sells" and not tie.done and tie.item and tie.item.id
 		if item then
 			local have = left[item]
@@ -655,7 +673,7 @@ end
 -- When the soonest of the vendors you found out of something is a place for it again (math.huge: none is out).
 function Stock.Expires()
 	local soonest, now = math.huge, time()
-	for _, items in pairs(T.db and T.db.sold or {}) do
+	for _, items in pairs(T.db and T.db.sold or EMPTY) do
 		for _, at in pairs(items) do
 			local back = at + Stock.OUT_FOR
 			if back > now and back < soonest then soonest = back end
@@ -682,22 +700,31 @@ Shy:On("SHY_AUCTION", function(why, item)
 	end
 	if why == "scan" then
 		for _, stop in ipairs(R.stops) do
-			for _, ware in ipairs(stop.buys or {}) do Listed(ware.item) end
+			for _, ware in ipairs(stop.buys or EMPTY) do Listed(ware.item) end
 		end
 		return
 	end
 	if why ~= "shown" or not auction.Find then return end
+	local wanted
 	for item, record in pairs(records) do
 		if record.how == "auction" and T:Wanted(item) then
-			auction:Find(item)
-			return
+			wanted = item
+			break
 		end
 	end
-	for _, stop in ipairs(R.stops) do
-		local ware = stop.buys and stop.buys[1]
-		if ware and T:Wanted(ware.item) then
-			auction:Find(ware.item)
-			return
+	if not wanted then
+		for _, stop in ipairs(R.stops) do
+			local ware = stop.buys and stop.buys[1]
+			if ware and T:Wanted(ware.item) then
+				wanted = ware.item
+				break
+			end
 		end
+	end
+	if wanted then
+		C_Timer.After(0, function()
+			local house = Shy.addons.Auction
+			if house and house.Find and (not house.IsOpen or house:IsOpen()) then house:Find(wanted) end
+		end)
 	end
 end)

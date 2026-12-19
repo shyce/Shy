@@ -50,7 +50,7 @@ local function BookHeight()
 	return math.max(list, BOOK.PANE)
 end
 
-local function Phrasebook(parent, width)
+local function Phrasebook(parent, width, step)
 	local f = CreateFrame("Frame", nil, parent)
 	local wide = width
 	-- The one on the pane: a message (at.key) or a reply (at.reply, its place in the list).
@@ -140,6 +140,7 @@ local function Phrasebook(parent, width)
 		ns.Changed()
 	end)
 	W.Tip(reset, "Reset replies", "Puts the replies you started with back in place of yours.")
+	if step then step() end
 
 	-- The pane
 	local pane = CreateFrame("Frame", nil, f)
@@ -172,6 +173,7 @@ local function Phrasebook(parent, width)
 		-- (Its mark in the list and the line that says what it does follow.)
 		f:Refresh()
 	end, { width = BOOK.SEGMENT })
+	if step then step() end
 
 	-- Its wordings, a box each, and the button that takes one out (while there is another).
 	local boxes, lay = {}, nil
@@ -193,6 +195,7 @@ local function Phrasebook(parent, width)
 		end, { glyph = 8, tip = { "Take it out", "One way of saying it fewer." } })
 		box.out:SetPoint("TOPLEFT", box, "TOPRIGHT", 4, -2)
 		boxes[i] = box
+		if step then step() end
 	end
 	local another = W.Button(pane, "Another way to say it", 170, function()
 		Settle()
@@ -211,6 +214,7 @@ local function Phrasebook(parent, width)
 		end)(root)
 	end, "Each word in braces and what it says right now. Click one to put it in.")
 	words:SetHeight(BOOK.BUTTON)
+	if step then step() end
 	local restore = W.Button(pane, "Reset", 58, function()
 		Settle()
 		T.db.templates[at.key] = T.defaults.templates[at.key]
@@ -229,6 +233,7 @@ local function Phrasebook(parent, width)
 		if #T.db.replies == 0 then Pick(MESSAGES[1].value) else Pick(nil, math.min(at.reply, #T.db.replies)) end
 		ns.Changed()
 	end)
+	if step then step() end
 
 	-- The pane top down: its boxes are as tall as their words, and what follows stands under them.
 	lay = function()

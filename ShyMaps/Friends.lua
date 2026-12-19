@@ -75,6 +75,7 @@ local SEND = {
 	HELD = 300,             -- ... for this many seconds
 	BURST = 6,              -- this many at once, of the ten the game lets: the rest is the family's other words'
 	WAIT = 1.5,             -- seconds held off after the game drops one
+	IDLE = 2,               -- seconds between idle beats while the map stays open with nothing queued
 }
 -- Your place said to the guild, on its channel.
 local CAST = {
@@ -111,8 +112,8 @@ local asked = {}            -- name -> { at (the last ask the game took), count 
 local able = {}             -- name -> their copy hears places said on the guild's channel (it asked with "watch")
 local pending = {}          -- name or game account -> when a look came from someone not listed yet
 local queue = {}            -- what waits to be said: { text, to, kind ("look", "watch", "done", "place") }
-local budget = { room = SEND.BURST, at = 0, wait = 0, dropped = 0, lost = 0 }   -- how many may be said now (Drain)
-local pace = { rate = SEND.RATE, clean = 0, cap = SEND.MOST, capUntil = 0 }      -- how fast, by the game's own answers
+local budget = { room = SEND.BURST, at = 0, wait = 0, dropped = 0, lost = 0, pool = {} }   -- how many may be said now (Drain)
+local pace = { rate = SEND.RATE, clean = 0, cap = SEND.MOST, capUntil = 0, ticker = nil }   -- how fast, by the game's own answers
 local cast = {              -- your place said to the guild
 	watched = 0,            -- until when someone of the guild looks
 	on = false,             -- we are saying it
@@ -121,7 +122,7 @@ local cast = {              -- your place said to the guild
 	sharers = 0, most = 0,  -- how many of them now, and at the most this session
 	counted = 0,            -- when they were last counted
 }
-local ask = { every = ASK } -- seconds between asks now (longer with many friends to ask)
+local ask = { every = ASK, known = {}, others = {} } -- seconds between asks now (longer with many friends to ask)
 local roster = {            -- the lists
 	dirty = true,           -- the friends lists changed: read when something wants it (Needed), READ after the last
 	wowDirty = true,        -- ... the friends list (FRIENDLIST_UPDATE)
@@ -133,13 +134,15 @@ local roster = {            -- the lists
 	at = -math.huge,        -- when the lists were last read
 	read = 0,               -- how many reads so far (Entry)
 	READ = 1,               -- seconds between reads at the least, however often the game says they changed
-	bn = {},                -- Battle.net friends the game says changed, by their index: looked at alone (Changed)
+	bn = {},                -- Battle.net friends the game says changed, by their index: looked at alone (UpdateBN)
 	byIndex = {},           -- index -> who a Battle.net friend was in this game at the last read (false: nobody)
+	bnetByIndex = {},       -- index -> record in roster.bnet (false: not in this game)
 }
 local plan = {              -- who stands where on the map shown (Plan), laid as the map moves (Lay)
-	dirty = true, expires = math.huge,
+	dirty = true, expires = math.huge, laid = false, nextFade = math.huge,
 	people = {}, n = 0,     -- { name, e, at (their place while it holds), friend, x, y, r, g, b, rank, zone }
 	badges = {}, nb = 0,    -- { zone, title, names, x, y }
+	zones = {}, zonePool = {},
 	stood = {},             -- name -> their pin on the map
 	free = {},              -- pins nobody stands on
 	out = {},               -- those out of view, this lay
@@ -219,6 +222,9 @@ local guildmates = {}
 local guild = {
 	club = nil, ids = nil,   -- the guild's club and its members' ids, as last listed (nil: to list again)
 	on = {},                 -- id -> true: in the game at the last word of them
+	byId = {},               -- id -> index in guildmates
+	dirtyIds = {},           -- id -> true (came online) | false (went offline), for incremental presence updates
+	fullDirty = false,       -- full online refresh owed (GUILD_ROSTER_UPDATE)
 	at = -math.huge,         -- when they were last listed
 	SWEEP = 300,
 	classes = {},            -- classID -> the game's class info (the same all session)
@@ -235,41 +241,91 @@ function guild.Class(classID)
 	end
 	return class or nil
 end
+local function FillGuildMate(m, id, info, full)
+	local classID = Plain(info.classID)
+	local class = classID and guild.Class(classID)
+	m.id = id
+	if m.full ~= full then m.full, m.name = full, Short(full) end
+	m.level, m.zone, m.note = Plain(info.level), Plain(info.zone), Plain(info.memberNote)
+	m.class, m.className = class and class.classFile, class and class.className
+end
+local function DropGuildMate(id)
+	local idx = guild.byId[id]
+	if not idx then return end
+	local lastIdx = #guildmates
+	guild.byId[id] = nil
+	if idx < lastIdx then
+		local moved = guildmates[lastIdx]
+		guildmates[idx] = moved
+		if moved.id ~= nil then guild.byId[moved.id] = idx end
+	end
+	guildmates[lastIdx] = nil
+end
 local function ReadGuild()
 	if not (T.db.guild and IsInGuild()) then
 		wipe(guildmates)
-		guild.ids = nil
+		wipe(guild.byId)
+		wipe(guild.dirtyIds)
+		guild.ids, guild.fullDirty = nil, false
 		return
 	end
 	local club = Plain(C_Club.GetGuildClubId())
 	if not club then return end
 	local now = GetTime()
 	local sweep = club ~= guild.club or not guild.ids or now - guild.at >= guild.SWEEP
+	if not sweep and not guild.fullDirty and next(guild.dirtyIds) ~= nil then
+		for id, came in pairs(guild.dirtyIds) do
+			guild.dirtyIds[id] = nil
+			if not came then
+				DropGuildMate(id)
+			else
+				local info = Given(C_Club.GetMemberInfo(club, id))
+				local full = info and Plain(info.name)
+				local presence = info and Plain(info.presence)
+				if info then guild.on[id] = guild.Shows(presence) or nil end
+				if type(full) == "string" and full ~= "" and info.isSelf ~= true and guild.Shows(presence) then
+					local idx = guild.byId[id]
+					local m = idx and guildmates[idx]
+					if not m then
+						idx = #guildmates + 1
+						m = {}
+						guildmates[idx] = m
+						guild.byId[id] = idx
+					end
+					FillGuildMate(m, id, info, full)
+				else
+					DropGuildMate(id)
+				end
+			end
+		end
+		return
+	end
 	if sweep then
 		local ids = Given(C_Club.GetClubMembers(club))
 		if not ids then return end
 		guild.club, guild.ids, guild.at = club, ids, now
 		wipe(guild.on)
 	end
+	wipe(guild.byId)
+	wipe(guild.dirtyIds)
+	guild.fullDirty = false
 	-- (Each member online in a record kept from read to read.)
 	local n = 0
-	for _, id in ipairs(guild.ids) do
+	for i = 1, #guild.ids do
+		local id = guild.ids[i]
 		local info = (sweep or guild.on[id]) and Given(C_Club.GetMemberInfo(club, id))
 		local full = info and Plain(info.name)
 		local presence = info and Plain(info.presence)
 		if info then guild.on[id] = guild.Shows(presence) or nil end
 		if type(full) == "string" and full ~= "" and info.isSelf ~= true and guild.Shows(presence) then
-			local classID = Plain(info.classID)
-			local class = classID and guild.Class(classID)
 			n = n + 1
 			local m = guildmates[n]
 			if not m then
 				m = {}
 				guildmates[n] = m
 			end
-			if m.full ~= full then m.full, m.name = full, Short(full) end
-			m.level, m.zone, m.note = Plain(info.level), Plain(info.zone), Plain(info.memberNote)
-			m.class, m.className = class and class.classFile, class and class.className
+			FillGuildMate(m, id, info, full)
+			guild.byId[id] = n
 		end
 	end
 	for i = #guildmates, n + 1, -1 do guildmates[i] = nil end
@@ -332,10 +388,20 @@ local function ReadWow()
 end
 
 -- The Battle.net friends list: who is in this game, and through which game account.
+local function FillBN(r, account, game, name)
+	r.name, r.bnet, r.account = name, game.gameAccountID, Plain(account.accountName)
+	r.bnetAccount = Plain(account.bnetAccountID)
+	r.guid, r.level = Plain(game.playerGuid), Plain(game.characterLevel)
+	r.className, r.class, r.area = Plain(game.className), Plain(game.classFilename), Plain(game.areaName)
+	r.note = Plain(account.note)
+	r.afk = Plain(account.isAFK) == true or Plain(game.isGameAFK) == true
+	r.dnd = Plain(account.isDND) == true or Plain(game.isGameBusy) == true
+end
 local function ReadBN()
 	wipe(byAccount)
 	wipe(roster.bn)
 	wipe(roster.byIndex)
+	wipe(roster.bnetByIndex)
 	local n = 0
 	if C_BattleNet.IsBattleNetFriendsListEnabled() and BNConnected() then
 		for i = 1, BNGetNumFriends() or 0 do
@@ -346,14 +412,12 @@ local function ReadBN()
 			if name then
 				n = n + 1
 				local r = Record(roster.bnet, n)
-				r.name, r.bnet, r.account = name, game.gameAccountID, Plain(account.accountName)
-				r.bnetAccount = Plain(account.bnetAccountID)
-				r.guid, r.level = Plain(game.playerGuid), Plain(game.characterLevel)
-				r.className, r.class, r.area = Plain(game.className), Plain(game.classFilename), Plain(game.areaName)
-				r.note = Plain(account.note)
-				r.afk = Plain(account.isAFK) == true or Plain(game.isGameAFK) == true
-				r.dnd = Plain(account.isDND) == true or Plain(game.isGameBusy) == true
+				FillBN(r, account, game, name)
+				r.bnIndex = i
+				roster.bnetByIndex[i] = n
 				byAccount[game.gameAccountID] = name
+			else
+				roster.bnetByIndex[i] = false
 			end
 		end
 	end
@@ -403,8 +467,10 @@ local function Roster(force)
 		ReadBN()
 	end
 	if force or (roster.guildDirty and now - roster.guildAt >= GUILD_READ) then
-		roster.guildDirty, roster.guildAt = false, now
-		ReadGuild()
+		if force or not (UnitOnTaxi and UnitOnTaxi("player") == true and guild.ids and guild.fullDirty and next(guild.dirtyIds) == nil) then
+			roster.guildDirty, roster.guildAt = false, now
+			ReadGuild()
+		end
 	end
 	Join()
 	-- (No longer on the lists or online: let go.)
@@ -428,28 +494,68 @@ local function Owe(which)
 	roster.dirty = true
 end
 
--- A Battle.net friend the game says changed: their list is read again only if they are, or were, in this game.
--- (Most such changes are friends in other games, and a whole read for each was most of what the beat made.)
--- One who was in this game at the last read, or who is new, is owed a read without asking the game.
-local function Changed(i)
-	if roster.byIndex[i] ~= false then return Owe("bnDirty") end
+-- A Battle.net friend the game says changed: only that index is read from Battle.net and updated in place,
+-- never re-reading the entire Battle.net friends list unless the index is new.
+local function UpdateBN(i)
+	if roster.byIndex[i] == nil then
+		Owe("bnDirty")
+		return false
+	end
 	local account = C_BattleNet.GetFriendAccountInfo(i)
 	local game = account and GameAccount(i, account)
-	if game and Short(game.characterName) then Owe("bnDirty") end
+	local name = game and Short(game.characterName)
+	local prev = roster.byIndex[i]
+	if not prev and not name then return false end
+	local slot = roster.bnetByIndex[i]
+	if slot and roster.bnet[slot] and roster.bnet[slot].bnet then
+		byAccount[roster.bnet[slot].bnet] = nil
+	end
+	roster.byIndex[i] = name or false
+	if name then
+		local r
+		if slot then
+			r = roster.bnet[slot]
+		else
+			roster.nb = roster.nb + 1
+			slot = roster.nb
+			r = Record(roster.bnet, slot)
+			roster.bnetByIndex[i] = slot
+		end
+		FillBN(r, account, game, name)
+		r.bnIndex = i
+		byAccount[game.gameAccountID] = name
+	elseif slot then
+		local lastSlot = roster.nb
+		roster.bnetByIndex[i] = false
+		if slot < lastSlot then
+			local moved = roster.bnet[lastSlot]
+			roster.bnet[slot], roster.bnet[lastSlot] = moved, roster.bnet[slot]
+			if moved.bnIndex then roster.bnetByIndex[moved.bnIndex] = slot end
+		end
+		roster.nb = lastSlot - 1
+	end
+	return true
 end
 
 -- The lists read again if they changed since, no sooner than READ after the last read.
 local function Current()
+	local bnUpdated = false
 	if not roster.bnDirty and next(roster.bn) and BNConnected() then
 		for i in pairs(roster.bn) do
-			Changed(i)
+			if UpdateBN(i) then bnUpdated = true end
 			if roster.bnDirty then break end
 		end
 		wipe(roster.bn)
 	end
 	local now = GetTime()
-	local due = roster.dirty or (roster.guildDirty and now - roster.guildAt >= GUILD_READ)
-	if due and now - roster.at >= roster.READ then Roster() end
+	local guildDue = roster.guildDirty and now - roster.guildAt >= GUILD_READ
+		and not (UnitOnTaxi and UnitOnTaxi("player") == true and guild.ids and guild.fullDirty and next(guild.dirtyIds) == nil)
+	if (roster.dirty or guildDue) and now - roster.at >= roster.READ then
+		Roster()
+	elseif bnUpdated then
+		roster.dirty = true
+		if now - roster.at >= roster.READ then Roster() end
+	end
 end
 
 -- Asks the server for the list (the game fills it only when its own window asks).
@@ -466,25 +572,39 @@ end
 -- One word of a kind waits for each friend: a place said again takes the place of the one still waiting, and an
 -- ask and a goodbye don't wait together (the later one stands).
 local OPPOSITE = { look = "done", done = "look" }
+local function RecycleItem(item)
+	item.text, item.to, item.kind = nil, nil, nil
+	budget.pool[#budget.pool + 1] = item
+end
 local function Send(text, to, kind)
 	local at
 	for i = #queue, 1, -1 do
 		local item = queue[i]
 		if item.to == to then
-			if item.kind == kind then at = item elseif item.kind == OPPOSITE[kind] then table.remove(queue, i) end
+			if item.kind == kind then
+				at = item
+			elseif item.kind == OPPOSITE[kind] then
+				table.remove(queue, i)
+				RecycleItem(item)
+			end
 		end
 	end
 	if at then
 		at.text = text
 	else
-		queue[#queue + 1] = { text = text, to = to, kind = kind }
+		local item = table.remove(budget.pool) or {}
+		item.text, item.to, item.kind = text, to, kind
+		queue[#queue + 1] = item
 	end
 end
 
 -- What waits for someone, of a kind, let go.
 local function Unsay(to, kind)
 	for i = #queue, 1, -1 do
-		if queue[i].to == to and queue[i].kind == kind then table.remove(queue, i) end
+		if queue[i].to == to and queue[i].kind == kind then
+			local item = table.remove(queue, i)
+			RecycleItem(item)
+		end
 	end
 end
 
@@ -556,6 +676,7 @@ local function Drain()
 				if item.kind == "look" and item.to ~= GUILD then Asked(item.to, now) end
 			end
 		end
+		RecycleItem(item)
 	end
 end
 
@@ -649,7 +770,8 @@ local function Ask(only)
 	local now = GetTime()
 	if not only then askedAt = now end
 	local watch = not only and T.db.guild == true and IsInGuild() == true and #guildmates > 0
-	local known, others = {}, {}
+	local known, others = ask.known, ask.others
+	local nk, no = 0, 0
 	for name, e in pairs(online) do
 		if only == name or (not only and e.friend and T.db.friends) then
 			local a, at = asked[name], places[name]
@@ -658,23 +780,30 @@ local function Ask(only)
 			-- (Heard on the guild's channel, where our own ask keeps them saying it.)
 			local covered = watch and only ~= name and at ~= nil and at.guild == true and now - at.at < (at.keep or STALE)
 			if not quiet and not covered then
-				local list = a and a.says and known or others
-				list[#list + 1] = name
+				if a and a.says then
+					nk = nk + 1
+					known[nk] = name
+				else
+					no = no + 1
+					others[no] = name
+				end
 			end
 		end
 	end
-	if not only then ask.every = math.max(ASK, #known / (pace.rate * 0.5)) end
+	for i = nk + 1, #known do known[i] = nil end
+	for i = no + 1, #others do others[i] = nil end
+	if not only then ask.every = math.max(ASK, nk / (pace.rate * 0.5)) end
 	local hold = math.ceil(Clamp(ask.every * 2 + 5, LOOKED, HOLD_MOST))
 	-- (The guild's words first: they reach the most. "look" is for copies from before the guild's word.)
 	if watch then
 		Send("watch\t" .. hold, GUILD, "watch")
 		Send("look", GUILD, "look")
 	end
-	table.sort(known)
-	table.sort(others)
+	if nk > 1 then table.sort(known) end
+	if no > 1 then table.sort(others) end
 	local text = hold > LOOKED and ("look\t" .. hold) or "look"
-	for _, name in ipairs(known) do Send(text, name, "look") end
-	for _, name in ipairs(others) do Send(text, name, "look") end
+	for i = 1, nk do Send(text, known[i], "look") end
+	for i = 1, no do Send(text, others[i], "look") end
 end
 
 local function Done()
@@ -1002,7 +1131,7 @@ end
 local function Tip(owner)
 	local name, e, at = Who(owner)
 	if not e then return end
-	local color = e.class and C_ClassColor.GetClassColor(e.class)
+	local color = e.class and Shy.ClassColor(e.class)
 	local content = { title = name }
 	if color then content.titleColor = { color.r, color.g, color.b } end
 	if e.level and e.className then content.sub = ("Level %d %s"):format(e.level, e.className) end
@@ -1236,7 +1365,7 @@ local function BadgeTip(badge)
 			break
 		end
 		local e = online[name]
-		local color = e and e.class and C_ClassColor.GetClassColor(e.class)
+		local color = e and e.class and Shy.ClassColor(e.class)
 		rows[#rows + 1] = { text = name, name = true, color = color and { color.r, color.g, color.b } or nil,
 			right = e and e.level and tostring(e.level) or nil }
 	end
@@ -1289,7 +1418,7 @@ local function Plan()
 					p = {}
 					people[n] = p
 				end
-				local color = e.class and C_ClassColor.GetClassColor(e.class)
+				local color = e.class and Shy.ClassColor(e.class)
 				p.name, p.e, p.at, p.friend, p.zone = name, e, at, friend, nil
 				p.r, p.g, p.b = 1, 1, 1
 				if color then p.r, p.g, p.b = color.r, color.g, color.b end
@@ -1306,7 +1435,7 @@ local function Plan()
 				end
 			end
 		end
-		local zones = {}
+		local zones, zonePool = plan.zones, plan.zonePool
 		local gather = wide and crowd > CROWD
 		for i = 1, n do
 			local p = people[i]
@@ -1315,10 +1444,12 @@ local function Plan()
 				if p.zone then
 					local z = zones[p.zone]
 					if not z then
-						z = { names = {}, sx = 0, sy = 0, k = 0 }
+						z = table.remove(zonePool) or { names = {} }
+						z.n, z.sx, z.sy, z.k = 0, 0, 0, 0
 						zones[p.zone] = z
 					end
-					z.names[#z.names + 1] = p.name
+					z.n = z.n + 1
+					z.names[z.n] = p.name
 					if p.x then z.sx, z.sy, z.k = z.sx + p.x, z.sy + p.y, z.k + 1 end
 					p.x, p.y = nil, nil
 				end
@@ -1334,19 +1465,26 @@ local function Plan()
 				if world then x, y = ns.OnMap(map, world, (n0 + n1) / 2, (w0 + w1) / 2) end
 			end
 			if x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-				table.sort(z.names)
+				for i = z.n + 1, #z.names do z.names[i] = nil end
+				if z.n > 1 then table.sort(z.names) end
 				nb = nb + 1
 				local b = plan.badges[nb]
 				if not b then
-					b = {}
+					b = { names = {} }
 					plan.badges[nb] = b
 				end
+				local bn = b.names
+				for i = 1, z.n do bn[i] = z.names[i] end
+				for i = z.n + 1, #bn do bn[i] = nil end
 				local named = Shy.MapInfo(zone)
-				b.zone, b.title, b.names, b.x, b.y = zone, named and named.name or "", z.names, x, y
+				b.zone, b.title, b.x, b.y = zone, named and named.name or "", x, y
 			end
+			for i = 1, z.n do z.names[i] = nil end
+			zones[zone] = nil
+			zonePool[#zonePool + 1] = z
 		end
 	end
-	plan.n, plan.nb = n, nb
+	plan.n, plan.nb, plan.laid = n, nb, false
 end
 
 local function Fade(pin, alpha)
@@ -1362,7 +1500,7 @@ local function Lay()
 	local port = View.Port()
 	local now = GetTime()
 	plan.gen = plan.gen + 1
-	local gen, waiting, shown = plan.gen, 0, 0
+	local gen, waiting, shown, nextFade = plan.gen, 0, 0, math.huge
 	if port and plan.n + plan.nb > 0 then
 		-- (A place has run out: who stands where is worked out again at the next beat.)
 		if now >= plan.expires then plan.dirty = true end
@@ -1376,8 +1514,16 @@ local function Lay()
 			if p.x then
 				local alpha = DIM
 				if p.at then
-					local left = p.at.at + (p.at.keep or STALE) - now
-					alpha = left < FADE and math.max(0.25, left / FADE) or 1
+					local till = p.at.at + (p.at.keep or STALE)
+					local left = till - now
+					if left < FADE then
+						alpha = math.max(0.25, left / FADE)
+						nextFade = now
+					else
+						local fadeAt = till - FADE
+						if fadeAt < nextFade then nextFade = fadeAt end
+						alpha = 1
+					end
 				end
 				local px, py = View.ToPort(p.x, p.y)
 				if px >= 0 and px <= pw and py >= 0 and py <= ph then
@@ -1442,6 +1588,7 @@ local function Lay()
 	end
 	for i = waiting + 1, #rims do rims[i]:Hide() end
 	for i = shown + 1, #badges do badges[i]:Hide() end
+	plan.laid, plan.nextFade = true, nextFade
 end
 
 -- Worked out and laid at once (the map opened, closed or turned; a setting changed).
@@ -1490,18 +1637,35 @@ local function Beat()
 	Drain()
 	if View.IsOpen() then
 		if plan.dirty then Plan() end
-		Lay()
+		if not plan.laid or now >= plan.nextFade or now >= plan.expires then Lay() end
 	end
 	local idle = #queue == 0 and next(lookers) == nil and next(pending) == nil and not View.IsOpen() and not followed
 		and now >= wanted and not cast.on
 	if idle and ticker then
 		ticker:Cancel()
-		ticker = nil
+		ticker, pace.ticker = nil, nil
+	elseif not idle and ticker then
+		local guildDue = roster.guildDirty and now - roster.guildAt >= GUILD_READ
+			and not (UnitOnTaxi and UnitOnTaxi("player") == true and guild.ids and guild.fullDirty and next(guild.dirtyIds) == nil)
+		local fast = #queue > 0 or next(lookers) ~= nil or next(pending) ~= nil or cast.on
+			or roster.dirty or guildDue or next(roster.bn) ~= nil
+			or (View.IsOpen() and now >= plan.nextFade)
+		local target = fast and PACE or SEND.IDLE
+		if pace.ticker ~= target then
+			ticker:Cancel()
+			pace.ticker = target
+			ticker = C_Timer.NewTicker(target, pace.clocked)
+		end
 	end
 end
 
+pace.clocked = Shy.Clocked("friends: the beat", Beat)
 Wake = function()
-	if not ticker then ticker = C_Timer.NewTicker(PACE, Shy.Clocked("friends: the beat", Beat)) end
+	if not ticker or pace.ticker ~= PACE then
+		if ticker then ticker:Cancel() end
+		pace.ticker = PACE
+		ticker = C_Timer.NewTicker(PACE, pace.clocked)
+	end
 end
 
 -- What is going on, for the copy box (/shy maps friends).
@@ -1634,10 +1798,14 @@ events:SetScript("OnEvent", function(_, event, index, member, presence)
 		if issecretvalue(index) or index == nil or index ~= guild.club then return end
 		if event ~= "CLUB_MEMBER_PRESENCE_UPDATED" then
 			guild.ids = nil
+			guild.fullDirty = true
 		elseif not issecretvalue(member) and not issecretvalue(presence) and member ~= nil then
-			guild.on[member] = guild.Shows(presence) or nil
+			local shows = guild.Shows(presence)
+			guild.on[member] = shows or nil
+			guild.dirtyIds[member] = shows and true or false
 		else
 			guild.ids = nil
+			guild.fullDirty = true
 		end
 		roster.guildDirty = true
 		if Needed() then Wake() end
@@ -1651,6 +1819,7 @@ events:SetScript("OnEvent", function(_, event, index, member, presence)
 	else
 		-- (Each list owed its own read: a guild that changes all the time never reads the friends lists again.)
 		if event == "GUILD_ROSTER_UPDATE" then
+			guild.fullDirty = true
 			roster.guildDirty = true
 		elseif event == "FRIENDLIST_UPDATE" then
 			Owe("wowDirty")

@@ -97,7 +97,7 @@ end
 
 local function ClassColor(class)
 	if class == nil then return nil end
-	local color = C_ClassColor.GetClassColor(class)
+	local color = Shy.ClassColor(class)
 	if issecretvalue(color) or not color then return nil end
 	return color.r, color.g, color.b
 end

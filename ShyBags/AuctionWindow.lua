@@ -12,10 +12,11 @@ local Store, Takeover, Window, Views = ns.Store, ns.Takeover, ns.Window, ns.View
 
 local AuctionWindow = {}
 ns.AuctionWindow = AuctionWindow
+T.defaults.pins = {}   -- window -> kept up whether the bags are open or not ("auctions")
 
 local L = {
 	w = 320, edge = 8, top = 35,           -- the window's default width, its margin, the list's top under the head
-	least = { 300, 220 },                  -- the smallest you can size it to
+	least = { 0, 0 },                      -- the smallest you can size its body to: what it shows needs (Lay measures)
 	figures = 48, figGap = 10,             -- the three figures' band: a word, the figure, a line under it
 	row = 36, slot = 26, most = 9,         -- a row, its picture, the most rows before the list scrolls
 	head = 26, between = 4,                -- a group's head, and the gap after a group
@@ -50,8 +51,14 @@ local function Coins(copper, size, at)
 end
 
 -- Returns the character the bags window shows, while the window is up and asked for.
+-- Pinned, it stays up whether the bags are open or not, until unpinned or closed.
+local function Pinned()
+	return T.db.pins and T.db.pins.auctions == true
+end
+
 local function Showing()
-	if not (wanted and Takeover.IsOn() and Takeover.Visible()) then return nil end
+	if not Takeover.IsOn() then return nil end
+	if not (Pinned() or (wanted and Takeover.Visible())) then return nil end
 	return Window.Looked()
 end
 
@@ -201,41 +208,54 @@ local function Head(i)
 	return h
 end
 
+-- A row's words: its name, its price line, and its right column (its money drawn at `at`'s size).
+local function Texts(r, key, at)
+	local _, _, _, name = Store.Fact(r.id or 0)
+	local each, all = Coins(r.each, 10, at), Coins(r.all, 10, at)
+	local price = key == "under" and WORDS.yours:format(each, Coins(r.cheapest, 10, at))
+		or (r.n > 1 and WORDS.each:format(each, all) or each)
+	local a, right = r.a, nil
+	if key == "sold" then
+		right = a.soldAt and WORDS.soldAgo:format(ns.Ago(a.soldAt)) or WORDS.inMail
+	elseif key == "back" then
+		right = WORDS.back
+	else
+		right = Views.Left(a.exp or ns.Now())
+	end
+	return name or C_Item.GetItemNameByID(r.id or 0) or "", price, right
+end
+
 local function FillRow(row, r, key)
 	row.id = r.id
 	local _, _, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(r.id or 0)
-	local q, _, _, name = Store.Fact(r.id or 0)
+	local q = Store.Fact(r.id or 0)
 	quality = quality or q
 	row.icon:SetTexture(icon or C_Item.GetItemIconByID(r.id or 0) or 134400)
 	row.slot:Quality(quality)
 	row.count:SetText(r.n > 1 and r.n or "")
-	row.name:SetText(name or C_Item.GetItemNameByID(r.id or 0) or "")
+	local name, price, right = Texts(r, key, row.sub)
+	row.name:SetText(name)
 	local color = quality and ColorManager.GetColorDataForItemQuality(quality)
 	if color then row.name:SetTextColor(color.r, color.g, color.b) else UI.Ink(row.name, C.text) end
 	local a = r.a
 	local live = key == "up" or key == "under"
 	row.track:SetShown(live)
 	row.fill:SetShown(live)
-	local each, all = Coins(r.each, 10, row.sub), Coins(r.all, 10, row.sub)
-	local price = r.n > 1 and WORDS.each:format(each, all) or each
+	row.sub:SetText(price)
 	if key == "under" then
-		row.sub:SetText(WORDS.yours:format(each, Coins(r.cheapest, 10, row.sub)))
 		UI.Ink(row.sub, C.bad)
 	else
-		row.sub:SetText(price)
 		UI.Ink(row.sub, key == "sold" and C.alert or C.dim)
 	end
+	row.right:SetText(right)
 	if key == "sold" then
-		row.right:SetText(a.soldAt and WORDS.soldAgo:format(ns.Ago(a.soldAt)) or WORDS.inMail)
 		UI.Ink(row.right, C.alert)
 	elseif key == "back" then
-		row.right:SetText(WORDS.back)
 		UI.Ink(row.right, C.dim)
 	else
 		local left = a.exp and (a.exp - ns.Now()) or 0
-		local words, soon = Views.Left(a.exp or ns.Now())
+		local _, soon = Views.Left(a.exp or ns.Now())
 		local tone = key == "under" and C.bad or ((soon and left < 3 * 3600) and C.alert or C.good)
-		row.right:SetText(words)
 		UI.Ink(row.right, key == "under" and C.bad or C.dim)
 		row.fill:SetWidth(math.max(1, L.meter * math.max(0, math.min(1, left / L.day))))
 		UI.Paint(row.fill, tone, 0.9)
@@ -243,39 +263,82 @@ local function FillRow(row, r, key)
 	row:SetAlpha(key == "back" and 0.7 or 1)
 end
 
+-- The three figures' words: { label, value, sub } each, the value's money drawn at `at`'s size.
+local function Told(sums, at)
+	return {
+		{ WORDS.soldHead, sums.sold > 0 and Coins(sums.sold, 15, at) or "0", sums.sold > 0 and WORDS.inMail or WORDS.nothingSold },
+		{ WORDS.upHead, Coins(sums.up, 15, at), sums.listed == 1 and WORDS.listing or WORDS.listings:format(sums.listed) },
+		{ WORDS.underHead, sums.priced and tostring(sums.under) or "\226\128\147",
+			not sums.priced and WORDS.noPrices or (sums.under > 0 and WORDS.toCancel or WORDS.allCheapest) },
+	}
+end
+
 local function Figures(sums, width)
-	local w = width
-	local each = math.floor((w - 2 * L.figGap) / 3)
+	local each = math.floor((width - 2 * L.figGap) / 3)
 	for i, f in ipairs(P.figures) do
 		f:ClearAllPoints()
 		f:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", L.edge + (i - 1) * (each + L.figGap), -L.top)
 		f:SetWidth(each)
 		f.rule:SetShown(i > 1)
+		local told = Told(sums, f.value)[i]
+		f.label:SetText(told[1])
+		f.value:SetText(told[2])
+		f.sub:SetText(told[3])
 	end
-	local sold, up, under = P.figures[1], P.figures[2], P.figures[3]
-	sold.label:SetText(WORDS.soldHead)
-	sold.value:SetText(sums.sold > 0 and Coins(sums.sold, 15, sold.value) or "0")
-	UI.Ink(sold.value, sums.sold > 0 and C.alert or C.dim)
-	sold.sub:SetText(sums.sold > 0 and WORDS.inMail or WORDS.nothingSold)
-	up.label:SetText(WORDS.upHead)
-	up.value:SetText(Coins(sums.up, 15, up.value))
-	UI.Ink(up.value, C.text)
-	up.sub:SetText(sums.listed == 1 and WORDS.listing or WORDS.listings:format(sums.listed))
-	under.label:SetText(WORDS.underHead)
-	under.value:SetText(sums.priced and tostring(sums.under) or "\226\128\147")
-	UI.Ink(under.value, sums.under > 0 and C.bad or (sums.priced and C.good or C.dim))
-	under.sub:SetText(not sums.priced and WORDS.noPrices or (sums.under > 0 and WORDS.toCancel or WORDS.allCheapest))
+	UI.Ink(P.figures[1].value, sums.sold > 0 and C.alert or C.dim)
+	UI.Ink(P.figures[2].value, C.text)
+	UI.Ink(P.figures[3].value, sums.under > 0 and C.bad or (sums.priced and C.good or C.dim))
+end
+
+-- The least its body can be (in L.least, which its grip reads) for what it shows, measured in its own fonts: every
+-- row's price line whole and its name's first word, the figures, the footer, the title, the empty-state words
+-- wrapped. Folded groups count too, so opening one never needs a wider window.
+local function Least(groups, sums, none, seen, side)
+	local Wide, Lead = Views.Wide, Views.Lead
+	local R = P.rulers
+	local text = 0
+	for _, g in ipairs(GROUPS) do
+		for _, r in ipairs(groups[g.key]) do
+			local name, price = Texts(r, g.key, R.sub)
+			text = math.max(text, Lead(R.name, name), Wide(R.sub, price))
+		end
+	end
+	local need = text > 0 and (22 + 6 + L.slot + 10 + text + L.side + 10) or 0
+	local fig = 0
+	for _, told in ipairs(Told(sums, P.figures[1].value)) do
+		local f = P.figures[1]
+		fig = math.max(fig, Wide(f.label, told[1]), Wide(f.value, told[2]), Wide(f.sub, told[3]))
+	end
+	-- (Each figure is a third of what the gaps leave, rounded down, and its words stand 2 in from its right.)
+	need = math.max(need, 3 * (fig + 2) + 2 * L.figGap + 2)
+	-- (The footer: when it was seen at its left, 6 in; the link or the hint at its right, taking `side`.)
+	need = math.max(need, 6 + Wide(P.seen, seen) + (side > 0 and (10 + side) or 0))
+	local widest = Views.Wrapped(P.none, none, 1)
+	need = math.max(need, widest + 8)
+	local l, _, r = UI.BodyIn(win)
+	local named = (P.head.x or 0) + Wide(P.head.title, P.head.title:GetText()) + 10 + (P.head.right or 0) - l - r
+	L.least[1] = math.max(need + 2 * L.edge, named)
+	local _, tall = Views.Wrapped(P.none, none, L.least[1] - 2 * L.edge - 8)
+	L.least[2] = L.top + L.figures + 6 + math.max(L.row, tall > 0 and (8 + tall + 4) or 0) + 6 + L.foot + L.edge
 end
 
 local function Lay()
 	local c, guid, isMe = Showing()
 	if not c then return end
+	P.pin.Paint()
 	local name = Store.Name(c)
 	P.head.title:SetText(isMe and WORDS.title or WORDS.theirs:format(name .. (name:sub(-1) == "s" and "'" or "'s")))
 	local groups, sums = Read(c, isMe)
-	-- Width: yours, else the default. Height: the bags' beside them, else yours, else what the list needs.
+	local at = Shy.addons.Auction
+	local open = isMe and ns.Auctions.IsOpen() and at and at.Show
+	local hint = not open and isMe and c.auctions ~= nil
+	local none = c.auctions and WORDS.none or WORDS.notSeen:format(name)
+	local seen = isMe and ns.Auctions.IsOpen() and WORDS.live or (c.auctions and c.auctions.at and WORDS.seen:format(ns.Ago(c.auctions.at)) or "")
+	Least(groups, sums, none, seen, open and (P.go:GetWidth() + 2) or (hint and (Views.Wide(P.hint, WORDS.visit) + 6)) or 0)
+	-- Width: yours, else the default, and never under what it shows needs. Height: the bags' beside them, else
+	-- yours, else what the list needs.
 	local l, t, r, b = UI.BodyIn(win)
-	local bodyW = math.max(L.least[1], P.hand and P.hand[1] or L.w) - l - r
+	local bodyW = math.max(L.least[1], (P.hand and P.hand[1] or L.w) - l - r)
 	local width = bodyW - 2 * L.edge
 	Figures(sums, width)
 	local listTop = L.top + L.figures + 6
@@ -321,10 +384,11 @@ local function Lay()
 	for i = headAt + 1, #P.heads do P.heads[i]:Hide() end
 	for i = rowAt + 1, #P.rows do P.rows[i]:Hide() end
 	P.none:SetShown(headAt == 0)
-	P.none:SetText(c.auctions and WORDS.none or WORDS.notSeen:format(name))
+	P.none:SetText(none)
 	local below = 6 + L.foot + L.edge
 	local given = Shy.HUD.DockTall(box) or (P.hand and P.hand[2])
-	local tall = given and math.max(L.row, given - t - b - listTop - below) or math.max(L.row * 2, math.min(y, L.most * L.row))
+	local least = L.least[2] - listTop - below
+	local tall = given and math.max(least, given - t - b - listTop - below) or math.max(least, L.row * 2, math.min(y, L.most * L.row))
 	P.list.content:SetSize(width, math.max(1, y))
 	P.list:ClearAllPoints()
 	P.list:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", L.edge, -listTop)
@@ -333,14 +397,12 @@ local function Lay()
 	P.none:ClearAllPoints()
 	P.none:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", L.edge + 4, -(listTop + 8))
 	P.none:SetPoint("RIGHT", UI.Body(win), "RIGHT", -(L.edge + 4), 0)
-	local at = Shy.addons.Auction
-	local open = isMe and ns.Auctions.IsOpen() and at and at.Show
 	P.foot:ClearAllPoints()
 	P.foot:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", L.edge, -(listTop + tall + 6))
 	P.foot:SetSize(width, L.foot)
-	P.seen:SetText(isMe and ns.Auctions.IsOpen() and WORDS.live or (c.auctions and c.auctions.at and WORDS.seen:format(ns.Ago(c.auctions.at)) or ""))
+	P.seen:SetText(seen)
 	P.go:SetShown(open and true or false)
-	P.hint:SetShown(not open and isMe and c.auctions ~= nil)
+	P.hint:SetShown(hint)
 	-- Its content goes on its body (UI.Body), and the window grows by the body's margin.
 	local W, H = bodyW + l + r, listTop + tall + below + t + b
 	if math.abs(W - box:GetWidth()) > 0.5 or math.abs(H - box:GetHeight()) > 0.5 then Shy.HUD.Resize(box, W, H) end
@@ -369,6 +431,7 @@ end
 
 local function Close()
 	wanted = false
+	if Pinned() then T.db.pins.auctions = nil end   -- (closing it unpins it)
 	AuctionWindow.Refresh()
 	Window.Refresh()
 end
@@ -389,11 +452,20 @@ local function Build()
 	win:SetAllPoints(box)
 	win:SetToplevel(true)
 	win:EnableMouse(true)
-	P.head = UI.Head(win, { size = "window", title = WORDS.title, close = Close, panel = { glazed = true } })
+	P.head = UI.Head(win, { size = "window", title = WORDS.title, close = Close, panel = { glazed = true },
+		icon = Shy.Skin.GLYPH.unpinned })
+	P.pin = UI.PinHead(P.head, Pinned, function()
+		T.db.pins = T.db.pins or {}
+		T.db.pins.auctions = not Pinned() or nil
+		AuctionWindow.Refresh()
+	end, "Keeps it up when your bags close. Dock it anywhere on the HUD.")
 	Shy.HUD.DragHandle(box, win)
 	P.figures = { Figure(win), Figure(win), Figure(win) }
 	P.list = UI.ScrollArea(win, L.w - 2 * L.edge, 200, { quiet = true, smooth = true })
 	P.rows, P.heads = {}, {}
+	-- Hidden, in a row's fonts, to measure rows that aren't drawn (Least).
+	P.rulers = { name = Window.Rounded(win, 12), sub = Window.Rounded(win, 10) }
+	for _, fs in pairs(P.rulers) do fs:Hide() end
 	P.none = Window.Rounded(win, 11, C.dim)
 	P.none:SetWordWrap(true)
 	P.foot = Window.Plate(win)

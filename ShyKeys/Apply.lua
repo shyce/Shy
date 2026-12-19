@@ -698,16 +698,22 @@ function Keys.Displaces(addon, jobs, opts, surface)
 	local book = before and (pad and before.pad or before)
 	local pinned, last = book and book.pinned or EMPTY, before and before.last or EMPTY
 	jobs = Keys.Jobs(jobs, opts.build and (opts.build()), pad and "pad" or nil)
+	if Shy.HubTurn then Shy.HubTurn() end
 	local best, known = Bags(), {}
+	if Shy.HubTurn then Shy.HubTurn() end
 	local learns = Learns(opts.knows)
 	local seats = Seat(jobs, opts, made, best, learns, known, pinned, last, pad and S or nil)
+	if Shy.HubTurn then Shy.HubTurn() end
 	local does, carried = {}, {}
+	local nSeats = 0
 	for job in pairs(seats) do
 		for _, name in ipairs(learns and Does(job, known, nil, true) or EMPTY) do does[name] = true end
 		for _, kind in ipairs(job.supply or EMPTY) do carried[kind] = true end
+		nSeats = nSeats + 1
+		if nSeats % 4 == 0 and Shy.HubTurn then Shy.HubTurn() end
 	end
 	local names, seen, rows = {}, {}, {}
-	for _, job in ipairs(jobs) do
+	for ji, job in ipairs(jobs) do
 		local seat = seats[job]
 		local command = seat and not pinned[job.name] and S.Pressable(seat, opts, seat == job.key and job.spare or nil)
 		for _, slot in ipairs(command and S.Slots(command, opts) or EMPTY) do
@@ -733,6 +739,7 @@ function Keys.Displaces(addon, jobs, opts, surface)
 					icon = C_ActionBar.GetActionTexture(slot) }
 			end
 		end
+		if ji % 4 == 0 and Shy.HubTurn then Shy.HubTurn() end
 	end
 	HOT.moves = { at = GetTime(), gen = Keys.gen, look = Keys.look, addon = addon, pad = pad, list = names, rows = rows }
 	return names, rows

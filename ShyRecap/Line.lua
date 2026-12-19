@@ -245,7 +245,23 @@ function ns.SetupLine()
 		Rise()
 		C_Timer.After(0.5, Rise)
 	end)
-	Shy:On("SHY_THEME", ns.Refresh)
+	local function RecolorLedger()
+		if not ledger then return end
+		local w0, h0 = ledger:GetWidth(), ledger:GetHeight()
+		ledger:Recolor()
+		if ledger:GetWidth() ~= w0 or ledger:GetHeight() ~= h0 then Hang() end
+	end
+	local function OnTheme()
+		if not box then return end
+		if Shy.WhenSeen(box, "theme", OnTheme) then return end
+		if line.view then line:Light() end
+		if ledger:IsShown() then
+			RecolorLedger()
+		else
+			Shy.WhenSeen(ledger, "theme", RecolorLedger)
+		end
+	end
+	Shy:On("SHY_THEME", OnTheme)
 	ns.OnApply(function()
 		if not T:IsOn() then test = nil end   -- switched off, a sample goes too
 		Rise()

@@ -54,6 +54,7 @@ local function State(quest)
 end
 
 -- A goal's next step for you: { id, state, step, steps }, or nil when it is done or can't be yours.
+local seenNames, doneNames = {}, {}
 local function Next(goal)
 	local yours = false
 	for _, id in ipairs(goal.ends) do
@@ -64,14 +65,34 @@ local function Next(goal)
 		end
 	end
 	if not yours then return nil end
-	-- (Steps by name: a quest given in several towns is one step.)
-	local best, names, done, step = nil, {}, {}, nil
+	local chainMod = ns.Chain
+	if chainMod then
+		local list = chainMod.Steps(goal.chain)
+		local best, finished = nil, 0
+		for i = 1, #list do
+			local step = list[i]
+			local state = step.state
+			if state == "done" then
+				finished = finished + 1
+			elseif ORDER[state] and (not best or ORDER[state] < ORDER[best.state]) then
+				best = { id = step.id, state = state, name = step.name }
+			end
+		end
+		if not best then return nil end
+		local steps = #list
+		best.steps, best.step = steps, math.min(finished + 1, steps)
+		return best
+	end
+	-- Fallback when Chain.lua is not loaded: deduplicate steps by quest name.
+	wipe(seenNames)
+	wipe(doneNames)
+	local best
 	for _, id in ipairs(goal.chain) do
 		local quest = D.Quest(id)
 		local state = quest and State(quest)
 		if state then
-			names[quest.name] = true
-			if state == "done" then done[quest.name] = true end
+			seenNames[quest.name] = true
+			if state == "done" then doneNames[quest.name] = true end
 			if ORDER[state] and (not best or ORDER[state] < ORDER[best.state]) then
 				best = { id = id, state = state, name = quest.name }
 			end
@@ -79,18 +100,9 @@ local function Next(goal)
 	end
 	if not best then return nil end
 	local steps, finished = 0, 0
-	local list = ns.Chain and ns.Chain.Steps(goal.chain)
-	if list then
-		-- (As the chain's own steps are counted: Chain.lua.)
-		steps = #list
-		for _, step in ipairs(list) do
-			if step.state == "done" then finished = finished + 1 end
-		end
-	else
-		for name in pairs(names) do
-			steps = steps + 1
-			if done[name] then finished = finished + 1 end
-		end
+	for name in pairs(seenNames) do
+		steps = steps + 1
+		if doneNames[name] then finished = finished + 1 end
 	end
 	best.steps, best.step = steps, math.min(finished + 1, steps)
 	return best
@@ -129,10 +141,16 @@ function Must.List()
 	end
 	table.sort(now, Order)
 	table.sort(later, Order)
-	for _, list in ipairs({ now, later }) do
-		for _, each in ipairs(list) do parts[#parts + 1] = each.id .. each.state .. each.step end
-		parts[#parts + 1] = "|"
+	for i = 1, #now do
+		local each = now[i]
+		parts[#parts + 1] = each.id .. each.state .. each.step
 	end
+	parts[#parts + 1] = "|"
+	for i = 1, #later do
+		local each = later[i]
+		parts[#parts + 1] = each.id .. each.state .. each.step
+	end
+	parts[#parts + 1] = "|"
 	sig = table.concat(parts, ",")
 	return now, later
 end

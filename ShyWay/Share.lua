@@ -117,7 +117,7 @@ function Share.Color(class)
 	if not class then return nil end
 	local color = colors[class]
 	if color == nil then
-		local found = C_ClassColor.GetClassColor(class)
+		local found = Shy.ClassColor(class)
 		color = found and { found.r, found.g, found.b } or false
 		colors[class] = color
 	end

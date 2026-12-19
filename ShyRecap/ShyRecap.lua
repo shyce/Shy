@@ -100,7 +100,7 @@ function ns.NameColor(a)
 	if a.class then
 		local c = classColors[a.class]
 		if c == nil then
-			local color = C_ClassColor.GetClassColor(a.class)
+			local color = Shy.ClassColor(a.class)
 			c = color and { color.r, color.g, color.b } or false
 			classColors[a.class] = c
 		end

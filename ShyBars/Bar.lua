@@ -223,6 +223,8 @@ end
 
 local function Mouse(bar)
 	local takes = bar.mouse ~= false and not Set(bar).through
+	if bar.mouseTakes == takes then return end
+	bar.mouseTakes = takes
 	for _, cell in ipairs(bar.cells) do cell.button:EnableMouse(takes) end
 end
 
@@ -354,7 +356,7 @@ function Bar.Art(bar)
 end
 
 -- (Out of a fight only: every call here touches a secure frame.)
-local function Lay(bar)
+local function Lay(bar, deferTouch)
 	bar.pending = nil
 	local set = Set(bar)
 	local n = Count(set)
@@ -362,37 +364,43 @@ local function Lay(bar)
 	local flyout = Bar.Flyout(bar)
 	local opts = Dress()
 	opts.empty = set.empty
+	local resized = false
 	for i, cell in ipairs(bar.cells) do
 		local button = cell.button
 		if i <= n then
-			ns.Button.Size(button, set.size)
+			if ns.Button.Size(button, set.size, true) then resized = true end
 			local point, x, y = Bar.Place(set, i, columns, rows)
 			button:ClearAllPoints()
 			button:SetPoint(point, bar.frame, point, x, y)
 			if button:GetAttribute("flyoutDirection") ~= flyout then button:SetAttribute("flyoutDirection", flyout) end
 			ns.Button.Apply(button, opts)
-			button:Show()
+			if not button:IsShown() then button:Show() end
 		else
-			button:Hide()
+			if button:IsShown() then button:Hide() end
 		end
 	end
+	if resized then Shy.Skin.Reword() end
 	Mouse(bar)
 	HUD.Resize(bar.box, width, height)
 	HUD.Update(bar.box)
 	if bar.id == "bar1" and ns.Pager then ns.Pager.Apply() end
 	Bar.Art(bar)
 	if ns.Paging then ns.Paging.Apply(bar) end
-	Shy.Bars.Touch()
+	if not deferTouch then Shy.Bars.Touch() end
 end
 
-function Bar.Apply(bar)
-	-- (Shown or hidden through the piece: the core waits for the fight's end itself.)
-	HUD.Update(bar.box)
-	if not ns.Safe(bar, function() Lay(bar) end) then bar.pending = true end
+function Bar.Apply(bar, deferTouch)
+	-- In combat, HUD.Update handles box visibility now and Lay waits for combat end.
+	-- Out of combat, Lay runs immediately and calls HUD.Update itself.
+	if not ns.Safe(bar, function() Lay(bar, deferTouch) end) then
+		HUD.Update(bar.box)
+		bar.pending = true
+	end
 end
 
 function Bar.ApplyAll()
-	for _, bar in ipairs(list) do Bar.Apply(bar) end
+	for _, bar in ipairs(list) do Bar.Apply(bar, true) end
+	Shy.Bars.Touch()
 end
 
 -- The game's bar art again as the look, the layout or the console changes.
@@ -529,10 +537,10 @@ local function Make(id)
 	frame:SetAllPoints(bar.box)
 	bar.frame = frame
 	RegisterStateDriver(frame, "visibility", Bar.HIDE)
-	-- (Its buttons dressed once, with the bar art they wear already known.)
+	-- Build buttons at the bar's configured size so Apply/Lay does not rebuild each slot.
 	bar.row = Bar.Row(bar)
 	for i = 1, NUM_ACTIONBAR_BUTTONS do
-		local button = ns.Button.New(bar, i)
+		local button = ns.Button.New(bar, i, set.size)
 		local command, at = ns.Slots.Command(id, i), ns.Slots.Slot(id, i)
 		button.command = command
 		ns.Button.SetSlot(button, at)
@@ -541,9 +549,10 @@ local function Make(id)
 	if ns.Paging then ns.Paging.Attach(bar) end
 	made[id] = bar
 	list[#list + 1] = bar
-	table.sort(list, function(a, b) return a.id < b.id end)
 	return bar
 end
+
+local function ById(a, b) return a.id < b.id end
 
 -- (Made now, the caller lays them next, T:Apply. Made at a fight's end, they are laid here.)
 function Bar.Build()
@@ -556,6 +565,7 @@ function Bar.Build()
 				any = true
 			end
 		end
+		if any then table.sort(list, ById) end
 		if any and later then
 			Bar.ApplyAll()
 			if ns.Keys then ns.Keys.Bind() end

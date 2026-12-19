@@ -173,7 +173,8 @@ function T:Apply()
 	ns.Bar.Provide()
 	ns.Bar.ApplyAll()
 	ns.Override.Apply()
-	if ns.Pager then ns.Pager.Apply() end
+	local main = ns.Bar.Get("bar1")
+	if ns.Pager and not (main and not main.pending) then ns.Pager.Apply() end
 	ns.Keys.Bind()
 end
 
@@ -193,8 +194,9 @@ end
 function T:OnLogin()
 	Migrate(self.db)
 	ns.Import.Mend()
-	if self:IsOn() then self:Apply() end
-	ns.Keys.Start()
+	local on = self:IsOn()
+	if on then self:Apply() end
+	ns.Keys.Start(on)
 	-- (The game's bars are laid out by the time the loading screen comes down.)
 	Shy.AfterLoading(ns.Import.Again)
 end

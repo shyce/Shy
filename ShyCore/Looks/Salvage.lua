@@ -169,7 +169,9 @@ local function Line(owner, line)
 	local u = (lined * 0.618) % 1
 	local function Again() Lay(line, parts, u) end
 	line.salvageLay = Again   -- laid again with the housing (its art given back, its texcoords with it)
-	if owner.HookScript and owner:HasScript("OnSizeChanged") then owner:HookScript("OnSizeChanged", Again) end
+	if owner.HookScript and owner:HasScript("OnSizeChanged") and not (Shy.IsScriptless and Shy.IsScriptless(owner)) then
+		owner:HookScript("OnSizeChanged", Again)
+	end
 	Again()
 	C_Timer.After(0, Again)   -- laid again once the line has a width (a piece made before it is placed)
 	return { base, parts.paint, parts.paintLeft, parts.paintRight, parts.bare, parts.bareLeft, parts.bareRight }, Again
@@ -552,7 +554,9 @@ local function KeyBuild(f)
 		s.bolts[i] = f:CreateTexture(nil, "BORDER", nil, i > 2 and 3 or 2)
 		if i > 2 then BoltRust(s.bolts[i], kin.rust, function() return s.tone end) end
 	end
-	f:HookScript("OnSizeChanged", KeyLay)
+	if not (InCombatLockdown() and f:IsProtected()) and not (Shy.IsScriptless and Shy.IsScriptless(f)) then
+		f:HookScript("OnSizeChanged", KeyLay)
+	end
 	local all = { s.grime }
 	for _, list in ipairs({ s.chips, s.bolts }) do
 		for _, t in ipairs(list) do all[#all + 1] = t end

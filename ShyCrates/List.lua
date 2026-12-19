@@ -15,7 +15,8 @@ local Plan = ns.Plan
 
 -- row: a crate's; money: its column of gold; act: its button's.
 -- The columns, the same on every row: the crate, its name (name), its bundles from one place, the status (status: the
--- headline over the detail), and Fill (act).
+-- headline over the detail), and Fill (act). name and status are the least those columns take: each is as wide as
+-- the most any row says in it (Meta:Draw measures), so nothing is cut.
 local L = { row = 44, pad = 8, gap = 6, name = 176, status = 76, act = 58, actHeight = 22, between = 12,
 	pin = 20, pinIn = 2 }   -- (a crate's turn: the family's numbered pin on its picture's top left corner)
 local DOT = " \194\183 "
@@ -180,7 +181,6 @@ local function Row(list, fills)
 	row.sub = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, 1)
 	row.sub:SetWidth(L.name)
-	row.strip = L.pad + Slot.SIZES.medium + 8 + L.name + L.between   -- where the bundles start, from the left
 	row.bundles = {}
 	row:SetScript("OnEnter", function(self)
 		self.hot:Show()
@@ -241,6 +241,7 @@ local function FillUnread(row, at)
 	row.name:SetText(Name(at.item))
 	row.sub:SetText("Open it to see what it needs")
 	for _, b in ipairs(row.bundles) do b:Hide() end
+	row.many = 0
 	Column(row, nil, nil, nil)
 	Act(row, "Open", Attrs(row, "read", at.item, at.bag, at.slot))
 end
@@ -274,17 +275,14 @@ local function FillLabel(row, at)
 	local bundles = Plan.Of(crate)
 	local pick = Plan.Pick(crate)
 	row.pick = pick
-	-- The strip from one place on every row, the plan's order left to right: the first bundle under the first.
-	local step = Slot.SIZES.small + L.gap
 	for i, bundle in ipairs(bundles) do
 		local b = row.bundles[i] or Bundle(row)
 		row.bundles[i] = b
-		b:ClearAllPoints()
-		b:SetPoint("LEFT", row, "LEFT", row.strip + (i - 1) * step, 0)
 		b:Set(bundle, bundle == pick)
 		b:Show()
 	end
 	for i = #bundles + 1, #row.bundles do row.bundles[i]:Hide() end
+	row.many = #bundles
 	row.sub:SetText(Says(pick))
 	Status(row, pick, at.count)
 
@@ -326,6 +324,7 @@ function Meta:Draw(width, height)
 		row:Show()
 	end
 	for i = #entries + 1, #self.rows do self.rows[i]:Hide() end
+	self:Columns(#entries)
 	-- Where you fill them, each crate's turn in the order Fill next takes them (the ones ready to fill, then the ones
 	-- to open): the family's numbered pin on its picture's corner, the next one lit in your color.
 	local turn = 0
@@ -360,6 +359,50 @@ function Meta:Draw(width, height)
 	self.content:SetHeight(math.max(1, #entries * L.row))
 	self.scroll:Update()
 	self.empty:SetShown(#entries == 0)
+end
+
+-- The name and status columns as wide as the most a row says in them, and the bundles' strip after the names, from
+-- one place on every row, in the plan's order: the first bundle under the first.
+local function Wide(fs)
+	local w = fs:GetUnboundedStringWidth()
+	return (w and not issecretvalue(w)) and math.ceil(w) or 0
+end
+function Meta:Columns(n)
+	local name, status = L.name, L.status
+	for i = 1, n do
+		local row = self.rows[i]
+		name = math.max(name, Wide(row.name), Wide(row.sub))
+		status = math.max(status, Wide(row.money), Wide(row.word))
+	end
+	self.name, self.status = name, status
+	local strip = L.pad + Slot.SIZES.medium + 8 + name + L.between   -- where the bundles start, from the left
+	local step = Slot.SIZES.small + L.gap
+	for i = 1, n do
+		local row = self.rows[i]
+		row.name:SetWidth(name)
+		row.sub:SetWidth(name)
+		row.money:SetWidth(status)
+		row.word:SetWidth(status)
+		for k = 1, row.many or 0 do
+			local b = row.bundles[k]
+			b:ClearAllPoints()
+			b:SetPoint("LEFT", row, "LEFT", strip + (k - 1) * step, 0)
+		end
+	end
+end
+
+-- The least width the list takes for what it shows: every row's name, bundles, status and button whole, side by
+-- side, and its bar; the empty words where it shows none.
+function Meta:Least()
+	local step = Slot.SIZES.small + L.gap
+	local most = 0
+	for _, row in ipairs(self.rows) do
+		if row:IsShown() then most = math.max(most, row.many or 0) end
+	end
+	local strip = most > 0 and (most * step - L.gap + L.between) or 0
+	local rows = L.pad + Slot.SIZES.medium + 8 + (self.name or L.name) + L.between + strip + (self.status or L.status)
+		+ (self.fills and (L.between + L.act) or 0) + L.pad
+	return math.max(rows + 10, self.empty:IsShown() and Wide(self.empty) or 0)   -- (10: its bar)
 end
 
 -- A cast's every tenth: only the crate being filled is drawn again, its countdown.

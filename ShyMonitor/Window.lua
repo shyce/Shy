@@ -45,7 +45,10 @@ local box, inside, body, crumbs, rail, rule, driver
 local open, current, currentKey = false, nil, nil
 local trail = {}   -- the crumbs: { view, key }, home first
 local crumbPool = {}
-local since, slowAt = 0, 0
+local slowAt = 0
+local bodyW, bodyH = 0, 0
+local layPending = false
+local EMPTY = {}
 
 function W.View(name, def)
 	views[name] = def
@@ -97,6 +100,8 @@ function ns.Spark(parent, n, color, title)
 		s.bars[i] = t
 	end
 	function s:Lay(w, h)
+		if self.laidW == w and self.laidH == h then return end
+		self.laidW, self.laidH = w, h
 		self:SetSize(w, h)
 		local step = (w - inset * 2) / n
 		self.step = step
@@ -126,7 +131,7 @@ function ns.Spark(parent, n, color, title)
 		if self.marked == key or not self.step then return end
 		self.marked = key
 		local shown = 0
-		for i, each in ipairs(list or {}) do
+		for i, each in ipairs(list or EMPTY) do
 			local back = each.back or 0
 			if back < n then
 				shown = shown + 1
@@ -148,15 +153,29 @@ function ns.Spark(parent, n, color, title)
 end
 ns.SparkColor = Theme.Accent
 
+local function LayView(view, w, h)
+	if not (view and view.frame and view.lay) then return end
+	if view.laidW == w and view.laidH == h then return end
+	view.laidW, view.laidH = w, h
+	view.lay(w, h)
+end
+
+local function FlushLayRefresh()
+	layPending = false
+	if open and current and current.refresh then current.refresh() end
+end
+
 local function Lay(_, width, height)
 	local left = RailWidth()
 	local w, h = width - W.PAD * 2 - left, height - W.TOP - W.CRUMBS - W.PAD * 2
+	bodyW, bodyH = w, h
 	body:SetSize(w, h)
 	if rail and left > 0 then rail:SetHeight(math.max(40, height - W.TOP)) end
-	for _, view in pairs(views) do
-		if view.frame and view.lay then view.lay(w, h) end
+	LayView(current, w, h)
+	if open and current and current.refresh and not layPending then
+		layPending = true
+		C_Timer.After(0, FlushLayRefresh)
 	end
-	if open and current and current.refresh then current.refresh() end
 end
 
 -- The crumbs, as the map's: the home, then the way down to the view shown, each a split button. Its words
@@ -189,6 +208,10 @@ local function Crumb(i)
 		UI.Ink(self.text, color)
 	end
 	c.button = b
+	c.click = function()
+		local step = trail[i]
+		if step then W.Open(step.view, step.key) end
+	end
 	if i > 1 then
 		c.slash = UI.Words(crumbs, UI.NameFont(CRUMB_FONT), Shy.Skin.colors.idle)
 		c.slash:SetText("/")
@@ -204,7 +227,7 @@ local function LayCrumbs()
 		local here = i == #trail
 		local b = c.button
 		b.rest = here and C.text or C.dim
-		b:SetAction(not here and function() W.Open(step.view, step.key) end or nil)
+		b:SetAction(not here and c.click or nil)
 		local kids = view.kids and view.kids(step.key)
 		b:SetChoices(kids ~= nil and #kids > 0)
 		b:SetLabel(view.title and view.title(step.key) or view.name)
@@ -368,11 +391,8 @@ function W.RoomsChanged()
 	end
 end
 
-local function Tick(elapsed)
+local function Tick()
 	if not (open and current and current.refresh) or Quiet() then return false end
-	since = since + elapsed
-	if since < BEAT then return true end
-	since = 0
 	local now = GetTime()
 	if CostlyDue(now) then W.costly(now) end
 	W.beat(now)
@@ -414,14 +434,16 @@ local function Create()
 	crumbs = CreateFrame("Frame", nil, inside)
 	crumbs:SetHeight(W.CRUMBS - 4)
 	body = CreateFrame("Frame", nil, inside)
-	body:SetSize(width - W.PAD * 2 - (rooms and W.RAIL or 0), height - W.TOP - W.CRUMBS - W.PAD * 2)
+	bodyW = width - W.PAD * 2 - (rooms and W.RAIL or 0)
+	bodyH = height - W.TOP - W.CRUMBS - W.PAD * 2
+	body:SetSize(bodyW, bodyH)
 	Place()
 	Rail()
 
-	-- The refresh: a driver on the window's own frame, so a hidden window runs nothing, and it rests while the view
-	-- shown is quiet. The clocks time the beats, so they say what a refresh costs and how often one runs.
+	-- The refresh: a paced driver on the window's own frame, so a hidden window runs nothing, and it rests while the
+	-- view shown is quiet. The clocks time the beats, so they say what a refresh costs and how often one runs.
 	W.beat, W.costly = Shy.Clocked("monitor: refresh", Beat), Shy.Clocked("monitor: memory", Costly)
-	driver = Shy.Driver(box, "monitor: beats", Tick)
+	driver = Shy.Driver(box, "monitor: beats", Tick, false, BEAT)
 	Shy:On("SHY_THEME", function() if open and current and current.refresh then current.refresh() end end)
 end
 
@@ -430,7 +452,7 @@ local function Build(view)
 	view.frame = CreateFrame("Frame", nil, body)
 	view.frame:SetAllPoints()
 	view.build(view.frame)
-	if view.lay then view.lay(body:GetWidth(), body:GetHeight()) end
+	LayView(view, bodyW > 0 and bodyW or body:GetWidth(), bodyH > 0 and bodyH or body:GetHeight())
 end
 
 -- The way down to a view: the home (its room's view while there are rooms), then what the view stands under,
@@ -464,6 +486,7 @@ function W.Open(view, key)
 	local def = views[view] or views.addons
 	if not box then Create() end
 	Build(def)
+	LayView(def, bodyW > 0 and bodyW or body:GetWidth(), bodyH > 0 and bodyH or body:GetHeight())
 	if current and current ~= def then Hide(current) end
 	open = true
 	for _, each in pairs(views) do
@@ -483,7 +506,7 @@ function W.Open(view, key)
 	Shy.ClockDetail(true)
 	Shy.HUD.Update(box)
 	box:Raise()
-	since = 0
+	layPending = false
 	if driver then driver:Wake() end
 	Refresh()
 end

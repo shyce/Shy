@@ -31,6 +31,11 @@ local APART = { weapon = true, versus = true, skill = true, resist = true }
 -- MATTERS: a family worth less than this share of the best one is left to Every stat.
 local MATTERS = 0.05
 
+local function FamilyCmp(a, b)
+	if a.worth ~= b.worth then return a.worth > b.worth end
+	return a.key < b.key
+end
+
 -- The stats that matter, as families, best first: { key, name, room (of its first stat), auto and worth (per
 -- room on an item: worked out, and what counts), own (any of it is yours), members (its rows), cap }.
 local function Families(scale)
@@ -53,10 +58,7 @@ local function Families(scale)
 			fam.members[#fam.members + 1] = data
 		end
 	end
-	table.sort(list, function(a, b)
-		if a.worth ~= b.worth then return a.worth > b.worth end
-		return a.key < b.key
-	end)
+	table.sort(list, FamilyCmp)
 	local best = list[1] and list[1].worth or 0
 	local out = {}
 	for _, fam in ipairs(list) do
@@ -66,16 +68,22 @@ local function Families(scale)
 end
 
 -- A spec's best stats in order, each a step dimmer than the last: "Strength › Crit › Hit".
+local priInk = { 0, 0, 0 }
+local priOut = {}
+
 local function Priority(scale)
-	local out = {}
-	for n, fam in ipairs(Families(scale)) do
-		local t = (n - 1) / max(1, L.FIRST - 1)
-		local ink = { C.text[1] + (C.dim[1] - C.text[1]) * t, C.text[2] + (C.dim[2] - C.text[2]) * t,
-			C.text[3] + (C.dim[3] - C.text[3]) * t }
-		out[n] = UI.Wrap(ink, fam.name)
-		if n == L.FIRST then break end
+	local n = 0
+	for i, fam in ipairs(Families(scale)) do
+		local t = (i - 1) / max(1, L.FIRST - 1)
+		priInk[1] = C.text[1] + (C.dim[1] - C.text[1]) * t
+		priInk[2] = C.text[2] + (C.dim[2] - C.text[2]) * t
+		priInk[3] = C.text[3] + (C.dim[3] - C.text[3]) * t
+		n = i
+		priOut[n] = UI.Wrap(priInk, fam.name)
+		if i == L.FIRST then break end
 	end
-	return table.concat(out, UI.Wrap(C.dim, "  ›  "))
+	if n == 0 then return "" end
+	return table.concat(priOut, UI.Wrap(C.dim, "  ›  "), 1, n)
 end
 
 -- A weight's figure: two digits that mean something (4.7, 0.46, 0.033), whole from ten up.
@@ -86,11 +94,13 @@ local function Figure(v)
 end
 local function Format() return Figure end
 
+local ROUND_STEPS = { 1, 1.5, 2, 3, 5, 7.5, 10 }
+
 -- A round top for a slider: 1, 1.5, 2, 3, 5 or 7.5 times a power of ten, at or over what it must reach.
 local function Round(need)
 	if need <= 0 then return 1 end
 	local ten = 10 ^ floor(math.log(need) / math.log(10))
-	for _, k in ipairs({ 1, 1.5, 2, 3, 5, 7.5, 10 }) do
+	for _, k in ipairs(ROUND_STEPS) do
 		if k * ten >= need - 1e-9 then return k * ten end
 	end
 	return need
@@ -122,25 +132,19 @@ local function Lead(scale, target)
 	return first .. unit
 end
 
+local function Turn()
+	if Shy.HubTurn then Shy.HubTurn() end
+end
+
 function ns.WeightsSection(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, 1)
 	f.byKey = {}
+	f.byFamily = {}
+	f.captions = {}
 	local wide = width >= L.WIDE
 	local column = wide and floor((width - L.GAP) / 2) or width
-
-	-- The widest stat name sets the names' column: none is ever cut.
-	local nameW = 0
-	do
-		local ruler = UI.Text(f, "", UI.TYPE.note)
-		for _, entry in ipairs(ns.STATS) do
-			ruler:SetText(ns.StatOf(entry.key))
-			nameW = max(nameW, ruler:GetUnboundedStringWidth() or 0)
-		end
-		ruler:Hide()
-		nameW = math.ceil(nameW) + L.NAME_AIR
-	end
-	local sliderW = column - nameW - L.UNDO - 4
+	local nameW, sliderW = 0, column - L.UNDO - 4
 
 	-- Which build or role is open: its target, or nil for what gear is weighed for now.
 	f.target = nil
@@ -155,13 +159,14 @@ function ns.WeightsSection(parent, width)
 			head:Lay(head.open, "Gear is off", 0)
 			return head.open
 		end
-		local scale = ns.Scale(nil)
-		local specs = {}
+		local scale = ns.Scale(nil, true)
 		local _, icon = ns.WeighedFor()
-		specs[1] = icon or 134400   -- (a role has no tree: the game's question mark)
+		local s1 = icon or 134400   -- (a role has no tree: the game's question mark)
 		local other = ns.OtherSpec()
-		if other then specs[2] = other.icon or 134400 end
-		for i, file in ipairs(specs) do
+		local s2 = other and (other.icon or 134400) or nil
+		local count = s2 and 2 or 1
+		for i = 1, count do
+			local file = i == 1 and s1 or s2
 			local t = head:Mark(i)
 			if t.file ~= file then
 				t.file = file
@@ -170,43 +175,63 @@ function ns.WeightsSection(parent, width)
 			end
 		end
 		-- (Lay first: marks it lays out are shown, and only then lit or faint.)
-		head:Lay(head.open, scale and Priority(scale) or "", #specs)
-		for i = 1, #specs do head:Light(i, i == 1) end
+		head:Lay(head.open, scale and Priority(scale) or "", count)
+		for i = 1, count do head:Light(i, i == 1) end
 		return head.open
 	end
-	f.tabs = UI.Tabs(f, { "" }, function(i)
-		local t = f.targets[i]
-		if f.laying then return end   -- (the open tab selected as the tabs are laid)
-		if t and t.target ~= f.target then
-			f.target = t.target
-			f:Refresh()
+
+	-- Body controls are built on first open refresh so a folded section costs no widgets when Play opens.
+	local function EnsureBody(self)
+		if self.bodyReady then return end
+		-- The widest stat name sets the names' column: none is ever cut.
+		local ruler = UI.Text(self, "", UI.TYPE.note)
+		nameW = 0
+		for _, entry in ipairs(ns.STATS) do
+			ruler:SetText(ns.StatOf(entry.key))
+			nameW = max(nameW, ruler:GetUnboundedStringWidth() or 0)
 		end
-	end, nil, UI.TYPE.label)
-	f.tabs:SetPoint("TOPLEFT")
-	f.tabs:SetPoint("RIGHT")
-	f.tabs:SetRoom(width)
+		ruler:Hide()
+		nameW = math.ceil(nameW) + L.NAME_AIR
+		sliderW = column - nameW - L.UNDO - 4
+		Turn()
 
-	f.lead = UI.Text(f, "", UI.TYPE.note, false, C.dim)
-	f.lead:SetJustifyH("LEFT")
-	f.reset = UI.Button(f, "Reset all", L.RESET, function() ns.ResetScale(f:Target()) end)
+		self.tabs = UI.Tabs(self, { "" }, function(i)
+			local t = self.targets[i]
+			if self.laying then return end   -- (the open tab selected as the tabs are laid)
+			if t and t.target ~= self.target then
+				self.target = t.target
+				self:Refresh()
+			end
+		end, nil, UI.TYPE.label)
+		self.tabs:SetPoint("TOPLEFT")
+		self.tabs:SetPoint("RIGHT")
+		self.tabs:SetRoom(width)
 
-	f.find = UI.SearchBox(f, L.FIND, { placeholder = "Find a stat", onChange = function(text)
-		f.query = text and text ~= "" and text:lower() or nil
-		f:Refresh()
-	end })
-	f.show = UI.Segmented(f, SHOW, function() return f.every and 2 or 1 end, function(i)
-		f.every = i == 2
-		f:Refresh()
-	end, { width = L.SHOW })
+		self.lead = UI.Text(self, "", UI.TYPE.note, false, C.dim)
+		self.lead:SetJustifyH("LEFT")
+		self.reset = UI.Button(self, "Reset all", L.RESET, function() ns.ResetScale(self:Target()) end)
+		Turn()
 
-	f.captions = {}
-	for i, group in ipairs(ns.STAT_GROUPS) do
-		f.captions[group.key] = Shy.Hub.Caption(f, column, group.name)
+		self.find = UI.SearchBox(self, L.FIND, { placeholder = "Find a stat", onChange = function(text)
+			self.query = text and text ~= "" and text:lower() or nil
+			self:Refresh()
+		end })
+		self.show = UI.Segmented(self, SHOW, function() return self.every and 2 or 1 end, function(i)
+			self.every = i == 2
+			self:Refresh()
+		end, { width = L.SHOW })
+		Turn()
+
+		for _, group in ipairs(ns.STAT_GROUPS) do
+			self.captions[group.key] = Shy.Hub.Caption(self, column, group.name)
+			Turn()
+		end
+		self.none = UI.Text(self, "No stat matches.", UI.TYPE.note, false, C.dim)
+		self.foot = UI.Text(self, "", UI.TYPE.small, false, C.dim)
+		self.foot:SetJustifyH("LEFT")
+		self.foot:SetWidth(width)
+		self.bodyReady = true
 	end
-	f.none = UI.Text(f, "No stat matches.", UI.TYPE.note, false, C.dim)
-	f.foot = UI.Text(f, "", UI.TYPE.small, false, C.dim)
-	f.foot:SetJustifyH("LEFT")
-	f.foot:SetWidth(width)
 
 	-- A stat's row, made when first shown and again when its slider needs a longer reach.
 	local function Row(entry, top)
@@ -267,7 +292,6 @@ function ns.WeightsSection(parent, width)
 
 	-- A family's row in What matters. Every bar is on one scale (worth per room on an item), so a longer bar is
 	-- worth more; the figure is one point's worth. Moving a knob scales every stat of the family alike.
-	f.byFamily = {}
 	local function FamilyRow(key, top)
 		local row = CreateFrame("Frame", nil, f)
 		row:SetSize(column, L.ROW)
@@ -386,11 +410,12 @@ function ns.WeightsSection(parent, width)
 		return split
 	end
 
-	function f:Refresh()
+	local function RunRefresh(self)
 		local asleep = Shy.Asleep(T)
 		-- Folded: the head says it all. (The room hides it then, and shows it as it opens: OnShow reads it again.)
 		if not Head(self, asleep) then return end
-		local scale = not asleep and ns.Scale(self.target) or nil
+		EnsureBody(self)
+		local scale = not asleep and ns.Scale(self.target, not self.every and not self.query) or nil
 		local target = not asleep and Tabs(self) or nil
 		self.tabs:SetShown(not asleep)
 		local why = asleep and "Gear marks are off. Turn Gear on in Parts to weigh your upgrades."
@@ -434,6 +459,7 @@ function ns.WeightsSection(parent, width)
 				local row = self.byFamily[fam.key]
 				if not row or row.top ~= top then
 					if row then row:Hide() end
+					Turn()
 					row = FamilyRow(fam.key, top)
 					self.byFamily[fam.key] = row
 				end
@@ -495,6 +521,7 @@ function ns.WeightsSection(parent, width)
 					local row = self.byKey[data.key]
 					if not row or row.top < top then
 						if row then row:Hide() end
+						Turn()
 						row = Row(entry, top)
 						self.byKey[data.key] = row
 					end
@@ -523,6 +550,19 @@ function ns.WeightsSection(parent, width)
 			self:SetHeight(y)
 			if Shy.Hub and Shy.Hub.Grew then Shy.Hub.Grew() end
 		end
+	end
+
+	function f:Refresh()
+		if self.refreshing then
+			self.dirty = true
+			return
+		end
+		self.refreshing = true
+		repeat
+			self.dirty = false
+			RunRefresh(self)
+		until not self.dirty
+		self.refreshing = false
 	end
 
 	-- Your stats, gear, talents or what gear is weighed for changed: read again while it (or its head) shows.
@@ -554,6 +594,7 @@ Shy.HubSection("play", function(page, top)
 	section.target, ns.asked = ns.asked, nil
 	head:Hold(section)
 	ns.weights = section
+	Turn()
 	section:Refresh()
 	return holder, function() section:Refresh() end
 -- (Right under what you play, folded: its head is your priority, its weights open in place.)

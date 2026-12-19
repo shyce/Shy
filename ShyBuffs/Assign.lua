@@ -17,7 +17,7 @@ local function ClassName(class)
 end
 
 local function ClassColor(class)
-	local color = C_ClassColor.GetClassColor(class)
+	local color = Shy.ClassColor(class)
 	if not color then return nil end
 	local r, g, b = color:GetRGB()
 	return { r, g, b }

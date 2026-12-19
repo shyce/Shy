@@ -26,8 +26,9 @@ local ToneFill, WashVertex, keyed = P.ToneFill, P.WashVertex, P.keyed
 -- asks the control first (OnSmartNavClick, SmartNavigation's Click): ours click themselves there, inside the A
 -- press, which is yours. Not a secure button (its click from our code would be blocked): the game's press stands.
 -- (A button out of use takes no click: the game's Click does nothing on it.)
+local function KeyLookNow(self) P.KeyLook(self, true) end
 local function NavClick(self)
-	if self:IsVisible() and self:GetScript("OnClick") then self:Click("LeftButton") end
+	if self:IsVisible() and not self.dimmed and self:GetScript("OnClick") then self:Click("LeftButton") end
 end
 function UI.KeyPress(b, opts)
 	opts = opts or {}
@@ -105,7 +106,7 @@ function UI.KeyPress(b, opts)
 		s.rest = c
 		P.KeyLook(self, true)
 	end
-	keyed[b] = function(self) P.KeyLook(self, true) end
+	keyed[b] = KeyLookNow
 	P.KeyLook(b, true)
 	return b
 end
@@ -120,33 +121,45 @@ function UI.ButtonFace(b, text, fill, plain)
 	return UI.KeyPress(b, { fill = fill, words = b.text, sink = { b.text }, plain = plain })
 end
 
+local function ButtonEnter(self)
+	if (self.dimmed or not self:IsEnabled()) and self.why then UI.Tip(self, self.text:GetText(), self.why, { side = "RIGHT" }) end
+end
+local function ButtonLeave(self)
+	if self.why then UI.TipHide(self) end
+end
+local ButtonClick = Shy.Clocked("ui: a button clicked", function(self)
+	if self.dimmed then return end
+	Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
+	if self.shyOnClick then self.shyOnClick(self) end
+end)
+local function ButtonIsUsable(self)
+	return not self.dimmed
+end
+local function ButtonSetUsable(self, on, why)
+	on = on and true or false
+	self.why = (not on and why) or nil
+	local was = not self.dimmed
+	self.dimmed = not on
+	local alpha = on and 1 or 0.4
+	if self:GetAlpha() ~= alpha then self:SetAlpha(alpha) end
+	if was ~= on then P.KeyLook(self, true) end
+end
+
 function UI.Button(parent, text, width, onClick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(width or 120, 24)
+	b.shyOnClick = onClick
 	-- Out of use: the reason, where one was given. (Its own scripts first: the make hooks them.)
-	b:SetScript("OnEnter", function(self)
-		if not self:IsEnabled() and self.why then UI.Tip(self, self.text:GetText(), self.why, { side = "RIGHT" }) end
-	end)
-	b:SetScript("OnLeave", function(self)
-		if self.why then UI.TipHide(self) end
-	end)
-	b:SetScript("OnClick", function(self)
-		Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
-		onClick(self)
-	end)
+	b:SetScript("OnEnter", ButtonEnter)
+	b:SetScript("OnLeave", ButtonLeave)
+	b:SetScript("OnClick", ButtonClick)
 	UI.ButtonFace(b, text, nil, true)
+	-- Soft-disable via b.dimmed instead of calling the engine's Disable/Enable/SetEnabled or overriding IsEnabled:
+	-- SmartNavigation calls currentButton:IsEnabled() directly (so overriding IsEnabled taints SmartNavigation) and
+	-- hooks OnDisable/OnEnable (so calling SetEnabled taints PromptedBindingFooter -> InputBindingManager).
+	b.IsUsable = ButtonIsUsable
 	-- In use or not, and when not, why: a hover on the dimmed button says so.
-	function b:SetUsable(on, why)
-		on = on and true or false
-		self.why = (not on and why) or nil
-		if self:IsEnabled() ~= on then self:SetEnabled(on) end
-		local alpha = on and 1 or 0.4
-		if self:GetAlpha() ~= alpha then self:SetAlpha(alpha) end
-		if not self.shyMotion then
-			self.shyMotion = true
-			self:SetMotionScriptsWhileDisabled(true)
-		end
-	end
+	b.SetUsable = ButtonSetUsable
 	-- The words fit the button: cut with an ellipsis past its edges, never spilling.
 	function b:SetLabel(text)
 		text = text or ""
@@ -231,7 +244,7 @@ function UI.Checkbox(parent, label, get, set, opts)
 	local wash = KeySliced(box, UI.KEY_FACE, "ARTWORK", 1)
 	Theme.Tint(wash, Theme.AccentSolid)
 	wash:SetAlpha(0)
-	wash.shyTintBeforeFade = function() WashVertex(wash) end
+	wash.shyTintBeforeFade = WashVertex
 	local check = box:CreateTexture(nil, "OVERLAY")
 	UI.Mipped(check, Shy.MEDIA .. "GlyphCheck")
 	check:SetSize(size - 4, size - 4)
@@ -537,10 +550,28 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, opts)
 	-- A color of its own (before Look: a tint sets the glow's alpha, Look sets it back).
 	local function Color()
 		if not opts.color then return end
-		for _, t in ipairs({ fill, halo, dot }) do Theme.Tint(t, opts.color, 1) end
+		Theme.Tint(fill, opts.color, 1)
+		Theme.Tint(halo, opts.color, 1)
+		Theme.Tint(dot, opts.color, 1)
 	end
 	Color()
 	Look()
+
+	function f:SetRange(lo, hi, st)
+		st = st or 1
+		if lo == minV and hi == maxV and st == step then return end
+		minV, maxV, step = lo, hi, st
+		self.refreshing = true
+		s:SetMinMaxValues(minV, maxV)
+		s:SetValueStep(step)
+		local cur = s:GetValue()
+		if type(cur) == "number" then
+			local clamped = min(maxV, max(minV, Snap(cur)))
+			s:SetValue(clamped)
+			Show(clamped)
+		end
+		self.refreshing = false
+	end
 
 	function f:Refresh()
 		self.refreshing = true

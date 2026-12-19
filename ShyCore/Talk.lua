@@ -497,7 +497,7 @@ local function PaintWash(t, def)
 	local c = def.color
 	local r, g, b
 	if type(c) == "function" then r, g, b = c() else r, g, b = c[1], c[2], c[3] end
-	t:SetGradient(def.vertical and "VERTICAL" or "HORIZONTAL", CreateColor(r, g, b, def.alpha), CreateColor(r, g, b, 0))
+	Shy.Gradient(t, def.vertical and "VERTICAL" or "HORIZONTAL", r, g, b, def.alpha, r, g, b, 0)
 end
 
 local function Wash(parent, layer, sub, color, alpha, vertical)
@@ -559,7 +559,7 @@ local function FrameKeycap(f)
 	end
 	f.drop = f:CreateTexture(nil, "BACKGROUND", nil, -3)
 	f.drop:SetColorTexture(1, 1, 1, 1)
-	f.drop:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0.34))
+	Shy.Gradient(f.drop, "VERTICAL", 0, 0, 0, 0, 0, 0, 0, 0.34)
 	f.drop:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 1, 0)
 	f.drop:SetPoint("TOPRIGHT", f, "BOTTOMRIGHT", -1, 0)
 	f.drop:SetHeight(2)
@@ -3347,7 +3347,7 @@ local function BuildStage(box)
 	-- The world darkens toward the line, and at the foot's left corner.
 	local dusk = stage:CreateTexture(nil, "BACKGROUND", nil, -8)
 	dusk:SetColorTexture(1, 1, 1, 1)
-	dusk:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0.28), CreateColor(0, 0, 0, 0))
+	Shy.Gradient(dusk, "VERTICAL", 0, 0, 0, 0.28, 0, 0, 0, 0)
 	dusk:SetPoint("BOTTOMLEFT", line, "TOPLEFT")
 	dusk:SetPoint("BOTTOMRIGHT", line, "TOPRIGHT")
 	dusk:SetHeight(STAGE.vignette)
@@ -3772,7 +3772,7 @@ function Build()
 	box:SetToplevel(true)
 	-- The rest of the screen fades while a talk is up; this stays.
 	box:SetIgnoreParentAlpha(true)
-	table.insert(UISpecialFrames, "ShyTalkDialog")
+	UI.EscClose(box)
 	-- Esc (or anything else) closed it: the talk ends, as the game's window ends it. Hidden with the
 	-- whole interface, it is still up.
 	box:SetScript("OnHide", function(self)
@@ -5447,7 +5447,7 @@ function W.Build()
 		local sr, sg, sb = W.lightPaper and 0.12 or 0, W.lightPaper and 0.07 or 0, W.lightPaper and 0.02 or 0
 		local botStrength = min(1, max(0, (maxScroll - cur) / 18))
 		if botStrength > 0.02 then
-			scrollFadeBottom.tex:SetGradient("VERTICAL", CreateColor(sr, sg, sb, 0.24 * botStrength), CreateColor(sr, sg, sb, 0))
+			Shy.Gradient(scrollFadeBottom.tex, "VERTICAL", sr, sg, sb, 0.24 * botStrength, sr, sg, sb, 0)
 			if W.lightPaper then
 				scrollFadeBottom.line:SetColorTexture(0.20, 0.13, 0.06, 0.22 * botStrength)
 			else
@@ -5459,33 +5459,7 @@ function W.Build()
 		end
 		local topStrength = min(1, max(0, cur / 18))
 		if topStrength > 0.02 then
-			scrollFadeTop.tex:SetGradient("VERTICAL", CreateColor(sr, sg, sb, 0), CreateColor(sr, sg, sb, 0.24 * topStrength))
-			if W.lightPaper then
-				scrollFadeTop.line:SetColorTexture(0.20, 0.13, 0.06, 0.22 * topStrength)
-			else
-				UI.Paint(scrollFadeTop.line, C.border, UI.RULE.line * topStrength)
-			end
-			scrollFadeTop:Show()
-		else
-			scrollFadeTop:Hide()
-		end
-
-		local sr, sg, sb = W.lightPaper and 0.12 or 0, W.lightPaper and 0.07 or 0, W.lightPaper and 0.02 or 0
-		local botStrength = min(1, max(0, (maxScroll - cur) / 18))
-		if botStrength > 0.02 then
-			scrollFadeBottom.tex:SetGradient("VERTICAL", CreateColor(sr, sg, sb, 0.24 * botStrength), CreateColor(sr, sg, sb, 0))
-			if W.lightPaper then
-				scrollFadeBottom.line:SetColorTexture(0.20, 0.13, 0.06, 0.22 * botStrength)
-			else
-				UI.Paint(scrollFadeBottom.line, C.border, UI.RULE.line * botStrength)
-			end
-			scrollFadeBottom:Show()
-		else
-			scrollFadeBottom:Hide()
-		end
-		local topStrength = min(1, max(0, cur / 18))
-		if topStrength > 0.02 then
-			scrollFadeTop.tex:SetGradient("VERTICAL", CreateColor(sr, sg, sb, 0), CreateColor(sr, sg, sb, 0.24 * topStrength))
+			Shy.Gradient(scrollFadeTop.tex, "VERTICAL", sr, sg, sb, 0, sr, sg, sb, 0.24 * topStrength)
 			if W.lightPaper then
 				scrollFadeTop.line:SetColorTexture(0.20, 0.13, 0.06, 0.22 * topStrength)
 			else

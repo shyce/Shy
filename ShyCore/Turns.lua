@@ -34,9 +34,9 @@ local Shy = Shy
 local Turns = {}
 Shy.Turns = Turns
 
-Turns.TURN = 4      -- ms of jobs a frame while little waits
-Turns.MOST = 10     -- ms of jobs a frame at the most
-Turns.SWEEP = 12    -- frames what waits is spread over, at most (while MOST allows)
+Turns.TURN = 3      -- ms of jobs a frame while little waits
+Turns.MOST = 4      -- ms of jobs a frame at the most
+Turns.SWEEP = 30    -- frames what waits is spread over, at most (while MOST allows)
 Turns.RANK = { first = 1, piece = 2, late = 3 }
 local RANKS = 3
 local EASE = 0.2    -- how far a job's measured time moves the running mean

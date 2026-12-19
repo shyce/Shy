@@ -77,29 +77,34 @@ local function Firsts(kind)
 	return list
 end
 
+local floor, strByte, strFind = math.floor, string.byte, string.find
 -- The string a record stands in, and where its text begins and ends there.
 local function Find(kind, id)
 	if type(id) ~= "number" then return nil end
-	local list = Firsts(kind)
+	local list = firsts[kind] or Firsts(kind)
 	local n = #list
 	if n == 0 or id < list[1] then return nil end
-	-- (Reads mostly come in ID order: the string last found is tried first.)
+	-- (Reads mostly come in ID order: the string last found, or the next, is tried first.)
 	local lo = near[kind]
-	if not (lo and list[lo] <= id and (lo == n or id < list[lo + 1])) then
-		local hi
-		lo, hi = 1, n
+	if lo and list[lo] <= id and (lo == n or id < list[lo + 1]) then
+	elseif lo and lo < n and list[lo + 1] <= id and (lo + 1 == n or id < list[lo + 2]) then
+		lo = lo + 1
+		near[kind] = lo
+	else
+		local hi = n
+		lo = 1
 		while lo < hi do
-			local mid = math.floor((lo + hi + 1) / 2)
+			local mid = floor((lo + hi + 1) / 2)
 			if list[mid] <= id then lo = mid else hi = mid - 1 end
 		end
 		near[kind] = lo
 	end
 	local chunk = rows[kind][lo]
 	local needle = "\n" .. id .. "^"
-	local at = chunk:find(needle, 1, true)
+	local at = strFind(chunk, needle, 1, true)
 	if not at then return nil end
 	local from = at + #needle
-	return chunk, from, chunk:find("\n", from, true) - 1
+	return chunk, from, strFind(chunk, "\n", from, true) - 1
 end
 
 function D.Row(kind, id)
@@ -107,6 +112,16 @@ function D.Row(kind, id)
 	if over ~= nil then return over or nil end
 	local chunk, from, to = Find(kind, id)
 	return chunk and chunk:sub(from, to) or nil
+end
+
+-- Returns the string holding the record and its byte span without copying a substring.
+function D.RowAt(kind, id)
+	local over = laid[kind] and laid[kind][id]
+	if over ~= nil then
+		if not over then return nil end
+		return over, 1, #over
+	end
+	return Find(kind, id)
 end
 
 function D.Has(kind, id)
@@ -278,7 +293,7 @@ local function Tokens(text)
 end
 
 -- Entrances marked for the other faction are skipped.
-local OTHER_SIDE = { Alliance = "h", Horde = "a" }
+local OTHER_SIDE = { Alliance = 104, Horde = 97 }
 
 -- A way into a dungeon that lies near a door ShyWay knows (the tram's) is that door: the data marks the
 -- entrance by the sign on the map, some yards from where the way in is walked through.
@@ -300,21 +315,56 @@ local function DoorFor(map, x, y)
 	return bestX or x, bestY or y
 end
 
+-- Parses packed "<map>[@<dungeon>][a|h]:<xxxxyyyy...> ; ..." place groups without intermediate strings.
 local function Places(text)
 	local places = {}
 	if not text or text == "" then return places end
 	local theirs = OTHER_SIDE[UnitFactionGroup("player")]
-	for group in text:gmatch("[^;]+") do
-		local map, dungeon, whose, digits = group:match("^(%d+)@?(%d*)([ah]?):(%d*)$")
-		if whose == "" or whose ~= theirs then
-			local points = {}
-			for across, down in digits:gmatch("(%d%d%d%d)(%d%d%d%d)") do
-				local x, y = tonumber(across), tonumber(down)
-				if dungeon ~= "" then x, y = DoorFor(tonumber(map), x, y) end
-				points[#points + 1] = x
-				points[#points + 1] = y
+	local pos, len = 1, #text
+	while pos <= len do
+		local semi = strFind(text, ";", pos, true)
+		local groupEnd = semi and semi - 1 or len
+		local at = pos
+		pos = semi and semi + 1 or len + 1
+		if at <= groupEnd then
+			local map, mapDigits = 0, false
+			while at <= groupEnd do
+				local c = strByte(text, at)
+				if c < 48 or c > 57 then break end
+				map, mapDigits, at = map * 10 + c - 48, true, at + 1
 			end
-			places[#places + 1] = { map = tonumber(map), dungeon = tonumber(dungeon), points = points }
+			local dungeon
+			if at <= groupEnd and strByte(text, at) == 64 then
+				at = at + 1
+				local d, dDigits = 0, false
+				while at <= groupEnd do
+					local c = strByte(text, at)
+					if c < 48 or c > 57 then break end
+					d, dDigits, at = d * 10 + c - 48, true, at + 1
+				end
+				if dDigits then dungeon = d end
+			end
+			local whose
+			if at <= groupEnd then
+				local c = strByte(text, at)
+				if c == 97 or c == 104 then
+					whose = c
+					at = at + 1
+				end
+			end
+			if mapDigits and at <= groupEnd and strByte(text, at) == 58 and (not whose or whose ~= theirs) then
+				at = at + 1
+				local points, pn = {}, 0
+				while at + 7 <= groupEnd do
+					local b1, b2, b3, b4, b5, b6, b7, b8 = strByte(text, at, at + 7)
+					local x = (b1 - 48) * 1000 + (b2 - 48) * 100 + (b3 - 48) * 10 + (b4 - 48)
+					local y = (b5 - 48) * 1000 + (b6 - 48) * 100 + (b7 - 48) * 10 + (b8 - 48)
+					if dungeon then x, y = DoorFor(map, x, y) end
+					points[pn + 1], points[pn + 2] = x, y
+					pn, at = pn + 2, at + 8
+				end
+				places[#places + 1] = { map = map, dungeon = dungeon, points = points }
+			end
 		end
 	end
 	return places
@@ -493,20 +543,30 @@ function D.Fighting(level, class)
 	return hundredths / 100 * speed
 end
 
--- A quest's sentence with the player written in: their name for "$n", their class for "$c", their race for
--- "$r", and for "$g his:her;" the word for their sex.
+-- Substitutes player name, class, race, and sex tokens ($n, $c, $r, $g his:her;).
 local says = { female = false }
 local function HisHer(his, her) return says.female and her or his end
--- (A word written in as it is: a "%" in it means nothing to gsub.)
 local function Plainly(word) return (word:gsub("%%", "%%%%")) end
 function D.Says(text)
-	if not text or not text:find("$", 1, true) then return text end
+	if not text or not strFind(text, "$", 1, true) then return text end
 	says.female = UnitSex("player") == 3
 	text = text:gsub("%$[gG]%s*([^:;]*):([^;]*);", HisHer)
-	if not text:find("$", 1, true) then return text end
-	if text:find("%$[nN]") then text = text:gsub("%$[nN]", Plainly(UnitName("player") or "")) end
-	if text:find("%$[cC]") then text = text:gsub("%$[cC]", Plainly((UnitClass("player") or ""):lower())) end
-	if text:find("%$[rR]") then text = text:gsub("%$[rR]", Plainly((UnitRace("player") or ""):lower())) end
+	if not strFind(text, "$", 1, true) then return text end
+	if strFind(text, "%$[nN]") then
+		local raw = UnitName("player") or ""
+		if raw ~= says.rawName then says.rawName, says.name = raw, Plainly(raw) end
+		text = text:gsub("%$[nN]", says.name)
+	end
+	if strFind(text, "%$[cC]") then
+		local raw = UnitClass("player") or ""
+		if raw ~= says.rawClass then says.rawClass, says.class = raw, Plainly(raw:lower()) end
+		text = text:gsub("%$[cC]", says.class)
+	end
+	if strFind(text, "%$[rR]") then
+		local raw = UnitRace("player") or ""
+		if raw ~= says.rawRace then says.rawRace, says.race = raw, Plainly(raw:lower()) end
+		text = text:gsub("%$[rR]", says.race)
+	end
 	return text
 end
 
@@ -555,6 +615,17 @@ function D.Npc(id)
 	return npc or nil
 end
 
+-- Object lists (places, gives, takes) are parsed lazily on first read.
+local objLists = { rows = setmetatable({}, { __mode = "k" }),
+	at = { places = { 2, Places }, gives = { 3, Numbers }, takes = { 4, Numbers } } }
+objLists.meta = { __index = function(obj, key)
+	local list = objLists.at[key]
+	local f = list and objLists.rows[obj]
+	if not f then return nil end
+	local value = list[2](f[list[1]])
+	rawset(obj, key, value)
+	return value
+end }
 function D.Object(id)
 	local object = cache.objects[id]
 	if object == nil then
@@ -564,11 +635,306 @@ function D.Object(id)
 			return nil
 		end
 		local f = Fields(text)
-		object = { id = id, name = f[1], places = Places(f[2]), gives = Numbers(f[3]), takes = Numbers(f[4]),
-			spread = f[5] ~= "" and f[5] or nil, among = Number(f[6]) }
+		object = setmetatable({ id = id, name = f[1], spread = f[5] ~= "" and f[5] or nil, among = Number(f[6]) }, objLists.meta)
+		objLists.rows[object] = f
 		cache.objects[id] = object
 	end
 	return object or nil
+end
+
+-- Direct raw-row readers for hot paths that do not need full cached NPC/object tables.
+do
+	local function Span(chunk, pos, to)
+		if not pos then return nil, nil, nil end
+		if pos > to then return pos, to, nil end
+		local stop = strFind(chunk, "^", pos, true)
+		if not stop or stop > to then return pos, to, nil end
+		return pos, stop - 1, stop + 1
+	end
+
+	local function IntAt(chunk, a, b)
+		if not a or a > b then return nil end
+		local sign, pos = 1, a
+		if strByte(chunk, pos) == 45 then
+			sign, pos = -1, pos + 1
+			if pos > b then return nil end
+		end
+		local n = 0
+		for at = pos, b do
+			local c = strByte(chunk, at)
+			if c < 48 or c > 57 then return tonumber(chunk:sub(a, b)) end
+			n = n * 10 + c - 48
+		end
+		return n * sign
+	end
+
+	-- Returns name, minLevel, maxLevel, rank, title, hasQuests without allocating Fields or cache.npcs entries.
+	function D.NpcBrief(id)
+		local npc = cache.npcs[id]
+		if npc ~= nil then
+			if not npc then return nil end
+			local gives, takes = rawget(npc, "gives"), rawget(npc, "takes")
+			local hasQuests
+			if gives ~= nil or takes ~= nil then
+				hasQuests = (gives ~= nil and #gives > 0) or (takes ~= nil and #takes > 0)
+				if not hasQuests and (gives == nil or takes == nil) then
+					local f = npcLists.rows[npc]
+					if f then
+						if gives == nil and f[8] and f[8] ~= "" then hasQuests = true end
+						if takes == nil and f[9] and f[9] ~= "" then hasQuests = true end
+					end
+				end
+			else
+				local f = npcLists.rows[npc]
+				hasQuests = f ~= nil and ((f[8] ~= nil and f[8] ~= "") or (f[9] ~= nil and f[9] ~= "")) or false
+			end
+			return npc.name, npc.minLevel, npc.maxLevel, npc.rank, npc.title, hasQuests
+		end
+		local chunk, from, to = D.RowAt("npcs", id)
+		if not chunk then return nil end
+		local a, b, pos = Span(chunk, from, to)
+		local name = a and a <= b and chunk:sub(a, b) or ""
+		a, b, pos = Span(chunk, pos, to)
+		local minLevel = IntAt(chunk, a, b) or 0
+		a, b, pos = Span(chunk, pos, to)
+		local maxLevel = IntAt(chunk, a, b) or 0
+		a, b, pos = Span(chunk, pos, to)
+		local rank = IntAt(chunk, a, b) or 0
+		_, _, pos = Span(chunk, pos, to)
+		_, _, pos = Span(chunk, pos, to)
+		a, b, pos = Span(chunk, pos, to)
+		local title = a and a <= b and chunk:sub(a, b) or nil
+		a, b, pos = Span(chunk, pos, to)
+		local hasQuests = (a ~= nil and a <= b)
+		if not hasQuests then
+			a, b = Span(chunk, pos, to)
+			hasQuests = (a ~= nil and a <= b)
+		end
+		return name, minLevel, maxLevel, rank, title, hasQuests
+	end
+
+	-- Locates the raw places field span for an NPC (field 6) or object (field 2).
+	local function PlacesSpan(of, id)
+		local chunk, from, to = D.RowAt(of == "o" and "objects" or "npcs", id)
+		if not chunk then return nil end
+		local skip = of == "o" and 1 or 5
+		local pos = from
+		for _ = 1, skip do
+			local stop = strFind(chunk, "^", pos, true)
+			if not stop or stop > to then return nil end
+			pos = stop + 1
+		end
+		local stop = strFind(chunk, "^", pos, true)
+		local fin = (stop and stop <= to) and (stop - 1) or to
+		if pos > fin then return nil end
+		return chunk, pos, fin
+	end
+
+	-- Scans non-dungeon map IDs in the raw places span; returns true on match (when `want` is given) or populates `out`.
+	local function ScanPlacesMaps(chunk, pos, fin, want, out)
+		local theirs = OTHER_SIDE[UnitFactionGroup("player")]
+		while pos <= fin do
+			local semi = strFind(chunk, ";", pos, true)
+			local groupEnd = (semi and semi <= fin) and (semi - 1) or fin
+			local at = pos
+			pos = (semi and semi <= fin) and (semi + 1) or (fin + 1)
+			if at <= groupEnd then
+				local map, mapDigits = 0, false
+				while at <= groupEnd do
+					local c = strByte(chunk, at)
+					if c < 48 or c > 57 then break end
+					map, mapDigits, at = map * 10 + c - 48, true, at + 1
+				end
+				if mapDigits and at <= groupEnd then
+					local c = strByte(chunk, at)
+					if c ~= 64 then
+						local whose
+						if c == 97 or c == 104 then
+							whose = c
+							at = at + 1
+							c = at <= groupEnd and strByte(chunk, at) or nil
+						end
+						if c == 58 and (not whose or whose ~= theirs) then
+							if want then
+								if map == want then return true end
+							else
+								out[map] = true
+							end
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	-- True when an NPC ("n") or object ("o") has a non-dungeon spawn on `map`, without parsing full records.
+	local mapNeedles = {}
+	local function MapNeedle(map)
+		local needle = mapNeedles[map]
+		if not needle then
+			needle = map .. ":"
+			mapNeedles[map] = needle
+		end
+		return needle
+	end
+	function D.OnMap(of, id, map)
+		local isObj = of == "o"
+		local cached = (isObj and cache.objects or cache.npcs)[id]
+		if cached ~= nil then
+			if not cached then return false end
+			local places = rawget(cached, "places")
+			if places then
+				for _, place in ipairs(places) do
+					if place.map == map and not place.dungeon then return true end
+				end
+				return false
+			end
+		end
+		local chunk, from, to = D.RowAt(isObj and "objects" or "npcs", id)
+		if not chunk then return false end
+		local needle = MapNeedle(map)
+		local hit = strFind(chunk, needle, from, true)
+		if not hit or hit > to then return false end
+		local _, pos, fin = PlacesSpan(of, id)
+		if not pos then return false end
+		if hit < pos then hit = strFind(chunk, needle, pos, true) end
+		while hit and hit <= fin do
+			if hit == pos or strByte(chunk, hit - 1) == 59 then return true end
+			hit = strFind(chunk, needle, hit + 1, true)
+		end
+		return false
+	end
+
+	-- Populates `out[map] = true` for every non-dungeon map an NPC ("n") or object ("o") spawns on.
+	-- Also returns the raw row span (chunk, from, to) when read directly from data chunks so callers can skip re-indexing.
+	function D.MapsOf(of, id, out)
+		local isObj = of == "o"
+		local cached = (isObj and cache.objects or cache.npcs)[id]
+		if cached ~= nil then
+			if not cached then return out end
+			local places = rawget(cached, "places")
+			if places then
+				for _, place in ipairs(places) do
+					if not place.dungeon then out[place.map] = true end
+				end
+				return out
+			end
+		end
+		local kindName = isObj and "objects" or "npcs"
+		local over = laid[kindName][id]
+		local chunk, from, to
+		if over ~= nil then
+			if not over then return out end
+			chunk, from, to = over, 1, #over
+		else
+			chunk, from, to = Find(kindName, id)
+			if not chunk then return out end
+		end
+		local pos = from
+		local skip = isObj and 1 or 5
+		for _ = 1, skip do
+			local stop = strFind(chunk, "^", pos, true)
+			if not stop or stop > to then return out end
+			pos = stop + 1
+		end
+		local stop = strFind(chunk, "^", pos, true)
+		local fin = (stop and stop <= to) and (stop - 1) or to
+		if pos <= fin then ScanPlacesMaps(chunk, pos, fin, nil, out) end
+		if over == nil then return out, chunk, from, to end
+		return out
+	end
+
+	-- Reads name, side, title and writes non-dungeon (x, y) pairs on `map` into `outPoints` without parsing full records.
+	-- Jumps directly to `map:` via C-side string.find instead of iterating unrelated map groups.
+	-- Optional (chunk, from, to) from D.MapsOf bypasses Find() binary search when no D.Put override is active.
+	-- Returns name, side, title, nPoints (or nil when not on `map`).
+	function D.ThingOnMap(of, id, map, outPoints, chunk, from, to)
+		local isObj = of == "o"
+		local kindName = isObj and "objects" or "npcs"
+		local cached = (isObj and cache.objects or cache.npcs)[id]
+		if cached ~= nil then
+			if not cached then return nil end
+			local places = rawget(cached, "places")
+			if places then
+				local n = 0
+				for _, place in ipairs(places) do
+					if place.map == map and not place.dungeon then
+						local pts = place.points
+						for i = 1, #pts, 2 do
+							n = n + 2
+							outPoints[n - 1], outPoints[n] = pts[i], pts[i + 1]
+						end
+					end
+				end
+				if n == 0 then return nil end
+				return cached.name, cached.side or "", cached.title, n
+			end
+		end
+		local over = laid[kindName][id]
+		if over ~= nil then
+			if not over then return nil end
+			chunk, from, to = over, 1, #over
+		elseif not chunk then
+			chunk, from, to = Find(kindName, id)
+			if not chunk then return nil end
+		end
+		local needle = mapNeedles[map]
+		if not needle then
+			needle = map .. ":"
+			mapNeedles[map] = needle
+		end
+		local hit = strFind(chunk, needle, from, true)
+		if not hit or hit > to then return nil end
+		local c1 = strFind(chunk, "^", from, true)
+		if not c1 or c1 > to then return nil end
+		local sideA, sideB, placesA, placesB, titleA, titleB
+		if isObj then
+			placesA = c1 + 1
+			local c2 = strFind(chunk, "^", placesA, true)
+			placesB = (c2 and c2 <= to) and (c2 - 1) or to
+		else
+			local c2 = strFind(chunk, "^", c1 + 1, true)
+			local c3 = c2 and c2 <= to and strFind(chunk, "^", c2 + 1, true)
+			local c4 = c3 and c3 <= to and strFind(chunk, "^", c3 + 1, true)
+			local c5 = c4 and c4 <= to and strFind(chunk, "^", c4 + 1, true)
+			if not c5 or c5 > to then return nil end
+			sideA, sideB = c4 + 1, c5 - 1
+			placesA = c5 + 1
+			local c6 = strFind(chunk, "^", placesA, true)
+			placesB = (c6 and c6 <= to) and (c6 - 1) or to
+			if c6 and c6 < to then
+				titleA = c6 + 1
+				local c7 = strFind(chunk, "^", titleA, true)
+				titleB = (c7 and c7 <= to) and (c7 - 1) or to
+			end
+		end
+		if placesA > placesB then return nil end
+		if hit < placesA then hit = strFind(chunk, needle, placesA, true) end
+		local n, nlen = 0, #needle
+		while hit and hit <= placesB do
+			if hit == placesA or strByte(chunk, hit - 1) == 59 then
+				local at = hit + nlen
+				local semi = strFind(chunk, ";", at, true)
+				local groupEnd = (semi and semi <= placesB) and (semi - 1) or placesB
+				while at + 7 <= groupEnd do
+					local b1, b2, b3, b4, b5, b6, b7, b8 = strByte(chunk, at, at + 7)
+					n = n + 2
+					outPoints[n - 1] = b1 * 1000 + b2 * 100 + b3 * 10 + b4 - 53328
+					outPoints[n] = b5 * 1000 + b6 * 100 + b7 * 10 + b8 - 53328
+					at = at + 8
+				end
+				hit = semi and semi < placesB and strFind(chunk, needle, semi + 1, true) or nil
+			else
+				hit = strFind(chunk, needle, hit + 1, true)
+			end
+		end
+		if n == 0 then return nil end
+		local name = c1 > from and chunk:sub(from, c1 - 1) or ""
+		local side = sideA and sideA <= sideB and chunk:sub(sideA, sideB) or ""
+		local title = titleA and titleA <= titleB and chunk:sub(titleA, titleB) or nil
+		return name, side, title, n
+	end
 end
 
 -- Every spawn of an NPC or object, in the places format (parsed on first use), for shading
@@ -987,10 +1353,15 @@ end
 -- A record's name, without parsing the record.
 function D.Name(kind, id)
 	local over = laid[kind] and laid[kind][id]
-	if over ~= nil then return over and over:match("^[^%^]+") or nil end
-	-- (Only the name is cut from the string, not the whole record.)
-	local chunk, from = Find(kind, id)
-	return chunk and chunk:match("^[^%^\n]+", from) or nil
+	if over ~= nil then
+		if not over then return nil end
+		local stop = strFind(over, "^", 1, true)
+		return stop and over:sub(1, stop - 1) or over
+	end
+	local chunk, from, to = Find(kind, id)
+	if not chunk then return nil end
+	local stop = strFind(chunk, "^", from, true)
+	return chunk:sub(from, (stop and stop <= to) and stop - 1 or to)
 end
 
 -- A name the game keeps for itself ("[DNT] Kill Credit: ...", "DNT KILL CREDIT"): an unseen creature a quest's

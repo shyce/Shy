@@ -355,7 +355,7 @@ local function Flat(on)
 	box.flat = on
 	box:SetIsFrameBuffer(on)
 end
-local function Fade(_, dt)
+local Fade = Shy.Clocked("map window: fade", function(_, dt)
 	if not (box and box:IsShown()) then
 		fader:SetScript("OnUpdate", nil)
 		return
@@ -370,7 +370,7 @@ local function Fade(_, dt)
 	end
 	Flat(true)
 	box:SetAlpha(now + (want - now) * math.min(1, dt * FADE.speed))
-end
+end)
 fader:RegisterEvent("PLAYER_STARTED_MOVING")
 fader:RegisterEvent("PLAYER_STOPPED_MOVING")
 fader:SetScript("OnEvent", function()

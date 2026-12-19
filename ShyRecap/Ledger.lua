@@ -162,10 +162,13 @@ end
 
 -- The row is lit while its ledger is closed: the killing blow's red weave across it, its light along the top full and
 -- the sign in the red. Open, it goes quiet: no weave, the light faint, the sign dim. Closed again, it's lit again.
+local LIGHT_FRESH = { sign = "kill", color = Theme.Harm, fill = Theme.Harm }
+local LIGHT_OPEN = { sign = "kill", color = Theme.Harm }
+
 local function LineLight(line)
 	local fresh = not line.open
 	local cell = line.cell
-	cell:Set({ sign = "kill", color = Theme.Harm, fill = fresh and Theme.Harm or nil })
+	cell:Set(fresh and LIGHT_FRESH or LIGHT_OPEN)
 	cell:Share(1)
 	-- (The cell's own words stand aside: the line lays its own.)
 	cell.name:Hide()
@@ -234,7 +237,7 @@ local function Row(ledger, i)
 	row.wash:SetAllPoints()
 	row.wash:SetColorTexture(1, 1, 1, 1)
 	local r, g, b = Theme.Harm()
-	row.wash:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.20), CreateColor(r, g, b, 0.04))
+	Shy.Gradient(row.wash, "HORIZONTAL", r, g, b, 0.20, r, g, b, 0.04)
 	row.mark = row:CreateTexture(nil, "BORDER")
 	row.mark:SetPoint("TOPLEFT")
 	row.mark:SetPoint("BOTTOMLEFT")
@@ -554,7 +557,20 @@ local function LedgerSet(f, view)
 	f.none:SetShown(n == 0)
 
 	Foot(f, view)
-	UI.BodyFit(f, LEDGER.w, LEDGER.top + down + math.max(n, 1) * LEDGER.step + LEDGER.foot)   -- (and the look's clearance: UI.Body)
+	f.bodyH = LEDGER.top + down + math.max(n, 1) * LEDGER.step + LEDGER.foot
+	UI.BodyFit(f, LEDGER.w, f.bodyH)   -- (and the look's clearance: UI.Body)
+end
+
+-- Repaints theme-driven colors and look clearance without rebuilding the view or rows.
+local function LedgerRecolor(f)
+	local r, g, b = Theme.Harm()
+	for _, row in ipairs(f.rows) do
+		Shy.Gradient(row.wash, "HORIZONTAL", r, g, b, 0.20, r, g, b, 0.04)
+		row.mark:SetColorTexture(r, g, b, 1)
+		if row.kill then row.slot:Mark(r, g, b) end
+		if row.blow then UI.Ink(row.amount, SchoolColor(row.blow, row.kill)) end
+	end
+	if f.bodyH then UI.BodyFit(f, LEDGER.w, f.bodyH) end
 end
 
 local function LedgerTick(f)
@@ -641,6 +657,6 @@ function ns.CreateLedger(parent)
 	f.dot:SetWidth(12)
 	f.dot:SetText("\194\183")
 
-	f.Set, f.Tick = LedgerSet, LedgerTick
+	f.Set, f.Tick, f.Recolor = LedgerSet, LedgerTick, LedgerRecolor
 	return f
 end

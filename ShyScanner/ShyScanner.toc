@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffScanner|r
 ## Notes: Rare creatures and elusive quest mobs nearby |cff888888/shy scanner|r
 ## Author: Shyce Cream
-## Version: 6.0.0
-## X-Date: 2026-12-17
+## Version: 6.1.3
+## X-Date: 2026-12-19
 ## IconTexture: Interface\AddOns\ShyScanner\Media\ShyScannerMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1

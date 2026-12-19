@@ -9,6 +9,7 @@ local Theme = Shy.Theme
 local C = UI.colors
 local Shop = Shy.Shop
 local Slot = Shy.Slot
+local P = ns.Parts
 
 local L = { row = 54, drops = 3, tile = 16, dropGap = 70, meter = 110, right = 120, go = 96, bar = 26 }
 local VIEWS = { "best", "item", "favorites" }
@@ -32,6 +33,7 @@ local WORDS = {
 local page, views, context, listWell, scroll, rows, missing, lead, finder
 local view = "best"
 local want                 -- the item For an item shows after a favorite was clicked
+local pad = { rowOrder = {}, viewH = nil }
 
 local function Farm()
 	local farm = Shy.addons.Farm
@@ -59,8 +61,18 @@ local function Where(f)
 	return table.concat(parts, "  \194\183  ")
 end
 
+local function DropEnter(self)
+	if not self.item then return end
+	UI.GameTipAt(self, self.icon)
+	GameTooltip:SetItemByID(self.item)
+	GameTooltip:Show()
+end
+local function DropLeave() GameTooltip:Hide() end
+
 local function Drop(row, d)
-	local piece = CreateFrame("Frame", nil, row)
+	local piece = row.drops[d]
+	if piece then return piece end
+	piece = CreateFrame("Frame", nil, row)
 	piece:SetSize(L.tile, L.tile)
 	piece:SetPoint("TOPLEFT", 30 + (d - 1) * L.dropGap, -35)
 	piece.icon = piece:CreateTexture(nil, "ARTWORK")
@@ -70,14 +82,21 @@ local function Drop(row, d)
 	piece.text = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	piece.text:SetPoint("LEFT", piece, "RIGHT", 5, 0)
 	piece:EnableMouse(true)
-	piece:SetScript("OnEnter", function(self)
-		if not self.item then return end
-		UI.GameTipAt(self, self.icon)
-		GameTooltip:SetItemByID(self.item)
-		GameTooltip:Show()
-	end)
-	piece:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	piece:SetScript("OnEnter", DropEnter)
+	piece:SetScript("OnLeave", DropLeave)
+	row.drops[d] = piece
 	return piece
+end
+
+local function EnsurePic(row)
+	if row.pic then return end
+	row.pic = CreateFrame("Frame", nil, row)
+	row.pic:SetSize(36, 36)
+	row.pic:SetPoint("LEFT", 30, 0)
+	row.icon = row.pic:CreateTexture(nil, "ARTWORK")
+	row.icon:SetAllPoints()
+	row.icon:SetTexCoord(unpack(UI.ICON_TRIM))
+	row.slot = Slot.New(row.pic, { icon = row.icon, size = 36, hover = false })
 end
 
 local function Go(b)
@@ -87,6 +106,26 @@ local function Go(b)
 	farm:Farm(row.item, row.goal)
 	local f = row.farm
 	if f and quest and quest.FarmAt and f.camp then quest:FarmAt(row.item, f.camp.map, f.camp.x, f.camp.y, f.name) end
+end
+
+local function RowEnter(self)
+	P.FollowItem(scroll, self, pad.viewH)
+	self.hot:Show()
+end
+local function RowLeave(self) self.hot:Hide() end
+local function RowClick(self)
+	if view == "favorites" then
+		if not self.item then return end
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		want, view = self.item, "item"
+		views:Select(2)
+		if UI.PadOn() then
+			ns.Window.Draw()
+			ns.Window.Aim()
+		end
+	elseif UI.PadOn() and self.go and self.go:IsVisible() then
+		self.go:Click()
+	end
 end
 
 local function Row(i)
@@ -105,13 +144,6 @@ local function Row(i)
 	row.rank:SetPoint("LEFT", 4, 0)
 	row.rank:SetWidth(20)
 	row.rank:SetJustifyH("CENTER")
-	row.pic = CreateFrame("Frame", nil, row)
-	row.pic:SetSize(36, 36)
-	row.pic:SetPoint("LEFT", 30, 0)
-	row.icon = row.pic:CreateTexture(nil, "ARTWORK")
-	row.icon:SetAllPoints()
-	row.icon:SetTexCoord(unpack(UI.ICON_TRIM))
-	row.slot = Slot.New(row.pic, { icon = row.icon, size = 36, hover = false })
 	row.name = Shop.Text(row, UI.NameFont(UI.TYPE.label), C.text)
 	row.name:SetPoint("TOPLEFT", 30, -8)
 	row.level = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
@@ -119,7 +151,6 @@ local function Row(i)
 	row.where = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.where:SetPoint("TOPLEFT", 30, -24)
 	row.drops = {}
-	for d = 1, L.drops do row.drops[d] = Drop(row, d) end
 	row.money = Shop.Text(row, UI.NameFont(UI.TYPE.card), C.text)
 	row.money:SetJustifyH("RIGHT")
 	row.money:SetPoint("TOPRIGHT", -L.right, -8)
@@ -137,14 +168,10 @@ local function Row(i)
 	row.go = UI.Button(row, WORDS.farmThis, L.go, Go)
 	row.go:SetHeight(24)
 	row.go:SetPoint("RIGHT", -10, 0)
-	row:SetScript("OnEnter", function(self) self.hot:Show() end)
-	row:SetScript("OnLeave", function(self) self.hot:Hide() end)
-	row:SetScript("OnClick", function(self)
-		if view ~= "favorites" or not self.item then return end
-		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-		want, view = self.item, "item"
-		views:Select(2)
-	end)
+	if UI.PadSkip then UI.PadSkip(row.go, true) end
+	row:SetScript("OnEnter", RowEnter)
+	row:SetScript("OnLeave", RowLeave)
+	row:SetScript("OnClick", RowClick)
 	rows[i] = row
 	return row
 end
@@ -175,7 +202,7 @@ end
 local function DrawFarm(row, i, f, farm, item, top)
 	row.farm, row.goal = f, nil
 	Lit(row, i == 1, i)
-	row.pic:Hide()
+	if row.pic then row.pic:Hide() end
 	row.name:SetPoint("TOPLEFT", 30, -8)
 	row.where:SetPoint("TOPLEFT", 30, -24)
 	row.name:SetText(f.name or "")
@@ -190,15 +217,18 @@ local function DrawFarm(row, i, f, farm, item, top)
 		if drop.item ~= item and #drops < L.drops then drops[#drops + 1] = drop end
 	end
 	for d = 1, L.drops do
-		local drop, piece = drops[d], row.drops[d]
-		piece:SetShown(drop ~= nil)
-		piece.text:SetShown(drop ~= nil)
-		piece.item = drop and drop.item
-		if drop then
-			piece.icon:SetTexture(C_Item.GetItemIconByID(drop.item) or 134400)
-			piece.slot:Quality(C_Item.GetItemQualityByID(drop.item))
-			piece.text:SetText(drop.per >= 0.1 and ("%.1f a kill"):format(drop.per) or ("%d%%"):format(math.max(1, math.floor(drop.per * 100 + 0.5))))
-			UI.Ink(piece.text, drop.item == item and C.text or C.dim)
+		local drop = drops[d]
+		local piece = drop and Drop(row, d) or row.drops[d]
+		if piece then
+			piece:SetShown(drop ~= nil)
+			piece.text:SetShown(drop ~= nil)
+			piece.item = drop and drop.item
+			if drop then
+				piece.icon:SetTexture(C_Item.GetItemIconByID(drop.item) or 134400)
+				piece.slot:Quality(C_Item.GetItemQualityByID(drop.item))
+				piece.text:SetText(drop.per >= 0.1 and ("%.1f a kill"):format(drop.per) or ("%d%%"):format(math.max(1, math.floor(drop.per * 100 + 0.5))))
+				UI.Ink(piece.text, drop.item == item and C.text or C.dim)
+			end
 		end
 	end
 	if item and f.items then
@@ -217,6 +247,7 @@ local function DrawFavorite(row, fav)
 	row.farm, row.item, row.goal = nil, fav.item, fav.goal
 	Lit(row, false, nil)
 	local name, quality, icon = ns.Parts.Name(fav.item)
+	EnsurePic(row)
 	row.pic:Show()
 	row.icon:SetTexture(icon or 134400)
 	row.slot:Quality(quality)
@@ -230,8 +261,11 @@ local function DrawFavorite(row, fav)
 	row.where:SetText((st.sessions or 0) > 0 and WORDS.farmed:format(st.looted or 0, st.sessions, math.floor((st.best or 0) + 0.5))
 		or WORDS.notFarmed)
 	for d = 1, L.drops do
-		row.drops[d]:Hide()
-		row.drops[d].text:Hide()
+		local piece = row.drops[d]
+		if piece then
+			piece:Hide()
+			piece.text:Hide()
+		end
 	end
 	local price = ns.Book.Price(fav.item)
 	if st.gold then
@@ -248,12 +282,12 @@ end
 
 -- Built in steps of a few widgets each, so the window can build it in turns (Window.lua). Drawn only once complete.
 local Steps = {}
-local FIRST = 15  -- rows built ahead for a whole ranking (the farm finder keeps 15), so the first pick builds none
+local FIRST = 8  -- rows built ahead for the visible viewport, so the first pick builds none without over-building
 
 Steps[1] = function(frame)
 	page = frame
 	rows = {}
-	views = UI.Segments(page, WORDS.views, function(i)
+	views = UI.Segments(page, { WORDS.views[1] }, function(i)
 		local was = view
 		view = VIEWS[i] or "best"
 		if view ~= "item" then want = nil end
@@ -261,6 +295,41 @@ Steps[1] = function(frame)
 		ns.Window.Stale()
 	end, { height = 24 })
 	views:SetPoint("TOPLEFT", 12, -4)
+	UI.PadAction(page, "A", { text = function(at)
+		if scroll and at and at:GetParent() == scroll.content then
+			return view == "favorites" and "See farms" or WORDS.farmThis
+		end
+		if at and at == finder then return "Find item" end
+		return ACTION_LABEL_SELECT
+	end })
+	UI.PadAction(page, "X", { text = function(at)
+		if scroll and at and at:GetParent() == scroll.content and at.go and at.go:IsVisible() then
+			return WORDS.farmThis
+		end
+		return nil
+	end, run = function(at)
+		if scroll and at and at:GetParent() == scroll.content and at.go and at.go:IsVisible() then
+			at.go:Click()
+		end
+	end })
+	UI.PadAction(page, "Y", { text = function()
+		return (views and views:IsVisible()) and "Next view" or nil
+	end, run = function()
+		if not (views and views:IsVisible()) then return end
+		local nxt = ((views.selected or 1) % #VIEWS) + 1
+		local was = view
+		view = VIEWS[nxt] or "best"
+		if view ~= "item" then want = nil end
+		if was ~= view then Top() end
+		views:Select(nxt)
+		ns.Window.Draw()
+		ns.Window.Aim()
+	end })
+end
+
+Steps[#Steps + 1] = function() views:Add(WORDS.views[2]) end
+Steps[#Steps + 1] = function()
+	views:Add(WORDS.views[3])
 	for i, v in ipairs(VIEWS) do
 		if v == view then views:Select(i) end
 	end
@@ -309,7 +378,10 @@ Steps[#Steps + 1] = function()
 end
 
 for i = 1, FIRST do
-	Steps[#Steps + 1] = function() Row(i):Hide() end
+	Steps[#Steps + 1] = function()
+		if not Farm() then return true end
+		Row(i):Hide()
+	end
 end
 
 -- Build runs every step at once, for anything that needs the whole page.
@@ -371,6 +443,8 @@ local function Draw(frame, width, height)
 	scroll:SetPoint("TOPLEFT", 8, -top)
 	scroll:SetShown(entries > 0)
 	local viewH = height - 40 - top - 6
+	wipe(pad.rowOrder)
+	pad.viewH = viewH
 	scroll.content:SetWidth(width - 36 - ((entries * L.row) > (viewH + 1) and 7 or 0))
 	scroll.content:SetHeight(math.max(1, entries * L.row))
 	local best = list and list[1] and (item and list[1].items or list[1].net)
@@ -378,6 +452,8 @@ local function Draw(frame, width, height)
 		local row = rows[i]
 		if i <= entries then
 			row = Row(i)
+			row.padY, row.padH = (i - 1) * L.row, L.row
+			pad.rowOrder[#pad.rowOrder + 1] = row
 			row:Zebra(i % 2 == 0)
 			row:ClearAllPoints()
 			row:SetPoint("TOPLEFT", 0, -(i - 1) * L.row)
@@ -391,7 +467,60 @@ local function Draw(frame, width, height)
 	scroll:Update()
 end
 
-ns.AddPage({ key = "farm", label = "Farm", order = 4, Steps = Steps, Build = Build, Draw = Draw })
+local function ViewTarget()
+	if not (views and views:IsVisible()) then return nil end
+	return views.buttons[views.selected or 1] or views.buttons[1]
+end
+
+local function First()
+	if pad.rowOrder[1] and pad.rowOrder[1]:IsVisible() then return pad.rowOrder[1] end
+	if finder and finder:IsVisible() then return finder end
+	return ViewTarget()
+end
+
+local function Edge(dir, at)
+	if views and P.In(at, views) then
+		if dir == "DOWN" then
+			if pad.rowOrder[1] and pad.rowOrder[1]:IsVisible() then
+				P.RevealItem(scroll, pad.rowOrder[1], pad.viewH, true)
+				return ns.Window.Focus(pad.rowOrder[1])
+			end
+			if finder and finder:IsVisible() then return ns.Window.Focus(finder) end
+			return true
+		end
+		if dir == "LEFT" or dir == "RIGHT" then
+			for i, b in ipairs(views.buttons) do
+				if b == at then
+					local to = views.buttons[dir == "RIGHT" and (i + 1) or (i - 1)]
+					if to and to:IsVisible() then return ns.Window.Focus(to) end
+					return true
+				end
+			end
+		end
+		return true
+	end
+	if scroll and at:GetParent() == scroll.content then
+		if dir == "UP" or dir == "DOWN" then
+			if P.ScrollEdge(scroll, pad.rowOrder, dir, at, pad.viewH) then return true end
+			if dir == "UP" then
+				local v = ViewTarget()
+				if v then return ns.Window.Focus(v) end
+			end
+			return true
+		end
+		return true
+	end
+	if finder and at == finder then
+		if dir == "UP" then
+			local v = ViewTarget()
+			if v then return ns.Window.Focus(v) end
+		end
+		return true
+	end
+	return false
+end
+
+ns.AddPage({ key = "farm", label = "Farm", order = 4, Steps = Steps, Build = Build, Draw = Draw, First = First, Edge = Edge })
 -- Where to farm an item (from Buy's card). Opens For an item with it.
 local function For(item)
 	if not item then return end
@@ -402,6 +531,7 @@ local function For(item)
 	end
 	ns.Window.Open("farm")
 	ns.Window.Stale()
+	if UI.PadOn() then ns.Window.Aim() end
 end
 
 -- For tests.

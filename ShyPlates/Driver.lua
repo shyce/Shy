@@ -62,7 +62,7 @@ end
 -- no more than what is left of the frame's budget (P.Left); plates needed right now go first.
 -- A step yields before a part that could run past its budget. `part` is the slowest recent part, `whole` the slowest
 -- recent plate built immediately; both decay by `forget`.
-local BUILD = { slice = 2, part = 0, whole = 0, forget = 0.9 }
+local BUILD = { slice = 1, part = 0, whole = 0, forget = 0.9 }
 local stocking, refused = false, false
 local soon = false     -- plates are queued for next frame (Soon); the store waits until they're done
 local turn             -- when this step began
@@ -100,7 +100,7 @@ local function Stock()
 		C_Timer.After(0.1, Restock)
 		return
 	end
-	if soon then
+	if soon or ns.Auras.Busy() then
 		C_Timer.After(0, Restock)
 		return
 	end
@@ -400,10 +400,10 @@ local function Dress(unit, nameplate)
 	end
 	-- Hidden behind walls, a new plate is unseen until the look's first read (Look), so one that comes up behind a
 	-- wall never flashes first. Your own pet's shows at once, and so does a player who can attack you.
-	plate.unseen = T.db.walls == "hide" or nil
+	plate.unseen = T.db.walls == "hide"
 	STEPS.dress(plate, unit)
 	if plate.unseen and (plate.minion == "mine" or (T.db.wallFoes and plate.read.Threatens(unit))) then
-		plate.unseen, plate.veil = nil, nil   -- (at once, no fade in)
+		plate.unseen, plate.veil = false, false   -- (at once, no fade in)
 		plate:Fade()
 	end
 	Index(plate)
@@ -854,7 +854,7 @@ end
 -- Just come up: the first look says. In sight it fades in; behind a wall the wall has it.
 function First(nameplate, plate, behind)
 	if behind == nil then behind = Behind(nameplate, plate) end
-	plate.unseen, plate.wallReads = nil, nil
+	plate.unseen, plate.wallReads = false, nil
 	if behind then plate:Wall(true) else plate:Fade() end
 end
 local function Look()
@@ -926,7 +926,7 @@ function D.Walls()
 	Watch()
 	for _, plate in pairs(active) do
 		if plate.unseen and T.db.walls ~= "hide" then
-			plate.unseen = nil
+			plate.unseen = false
 			plate:Fade()
 		end
 		if not look then
@@ -950,15 +950,32 @@ local function Rearrange()
 	end
 end
 
+local function RestyleOne(plate)
+	if not plate.root:IsShown() then return end
+	if plate.arranged ~= P.arranged then
+		plate.arranged = P.arranged
+		plate:Arrange()
+		if plate.unit then plate:Update() end
+	end
+	if plate.styled ~= P.styled then
+		plate.styled = P.styled
+		plate:Paint()
+	end
+end
+
 -- The plate's parts or the game's style changed: the housing's height again (P.Measure: every plate laid out again
--- where it changed), and every plate that shows painted. The rest are painted as they are given a unit (P.Fresh).
+-- where it changed), and every shown plate painted in turns. Hidden plates wait until next given a unit (P.Fresh).
 function D.Restyle()
 	P.styled = P.styled + 1
-	if P.Measure() then Rearrange() end
+	if P.Measure() then
+		ns.Auras.waiting = false
+		P.arranged = P.arranged + 1
+	end
+	local turns = Shy.Turns
+	local rank = turns and turns.RANK.piece or nil
 	for plate in pairs(P.all) do
 		if plate.root:IsShown() then
-			plate.styled = P.styled
-			plate:Paint()
+			if turns then turns.Do(RestyleOne, plate, rank) else RestyleOne(plate) end
 		end
 	end
 end
@@ -1121,14 +1138,8 @@ function D.Start()
 	rescaled:RegisterEvent("UI_SCALE_CHANGED")
 	rescaled:RegisterEvent("DISPLAY_SIZE_CHANGED")
 	rescaled:SetScript("OnEvent", Shy.Clocked("plates: laid again for the screen's scale", Rearrange))
-	-- Plates set colors directly (restricted regions), so repaint on a theme change. The spares too.
-	-- The target's mark follows the look too, when the look picks it.
-	Shy:On("SHY_THEME", function()
-		D.Restyle()   -- (a look that wears the game's art may change the housing's height)
-		if ns.T.db.target == "look" then
-			for _, plate in pairs(active) do plate:UpdateTarget() end
-		end
-	end)
+	-- Plates set colors directly (restricted regions), so repaint shown plates in turns on a theme change.
+	Shy:On("SHY_THEME", D.Restyle)
 	-- What your damage over time still has to deal on a mob changed (ShyDots).
 	Shy:On("SHY_DOTS", function(guid)
 		if not ns.Doom or guid == nil or Secret(guid) then return end

@@ -98,7 +98,7 @@ function UI.GradientRamp(parent, width, height, opts)
 			t:SetColorTexture(1, 1, 1, 1)
 			local r0, g0, b0 = Grad.Sample(g, cuts[i])
 			local r1, g1, b1 = Grad.Sample(g, cuts[i + 1])
-			t:SetGradient("HORIZONTAL", CreateColor(r0, g0, b0, 1), CreateColor(r1, g1, b1, 1))
+			Shy.Gradient(t, "HORIZONTAL", r0, g0, b0, 1, r1, g1, b1, 1)
 			t:Show()
 		end
 		for i = #cuts, #pieces do pieces[i]:Hide() end

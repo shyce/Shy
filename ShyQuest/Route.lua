@@ -581,70 +581,96 @@ local areaSets = setmetatable({}, { __mode = "k" })   -- a thing's spawns -> the
 local areasOn                -- the continent those are on
 local stood, standing = {}, 0   -- by key: the choice kept ({ ground, area, spot }), and how many
 
+AREA.defaultAsk = { need = 1, each = EFFORT.handle, fight = false }
+AREA.areaScratch = { parent = {}, cells = {}, order = {}, named = {}, pool = {} }
+AREA.tempSet = { n = 0, north = {}, west = {}, map = {}, x = {}, y = {}, area = {}, areas = 0, radius = AREA.radius }
+function AREA.AreaRoot(parent, i)
+	while parent[i] ~= i do
+		parent[i] = parent[parent[i]]
+		i = parent[i]
+	end
+	return i
+end
+
 -- A thing's spawns on the player's continent, in areas: .n of them (north, west, map, x, y), .area[i]
 -- the area spawn i is in, .areas how many areas, .radius how far a spawn's ground reaches.
---   on: a continent to build them on instead (kept by no one: R.CampsOf).
+--   on: a continent to build them on instead (reuses AREA.tempSet for R.CampsOf).
 local function Areas(ground, on)
+	local set
 	if not on then
 		if areasOn ~= W.continent then
 			wipe(areaSets)
 			areasOn = W.continent
 		end
-		local set = areaSets[ground]
+		set = areaSets[ground]
 		if set then return set end
+		set = { n = 0, north = {}, west = {}, map = {}, x = {}, y = {}, area = {}, areas = 0, radius = ground.radius or AREA.radius }
+	else
+		set = AREA.tempSet
+		set.n, set.areas, set.radius, set.squares, set.camps = 0, 0, ground.radius or AREA.radius, nil, nil
 	end
-	local set = { n = 0, north = {}, west = {}, map = {}, x = {}, y = {}, area = {}, areas = 0, radius = ground.radius or AREA.radius }
+	local want = on or areasOn
+	local sn, sw, sm, sx, sy = set.north, set.west, set.map, set.x, set.y
+	local total = 0
 	for _, place in ipairs(ground) do
 		local points = place.points
 		for i = 1, place.dungeon and 0 or #points, 2 do
 			local continent, north, west = W.ToWorld(place.map, points[i], points[i + 1])
-			if north and continent == (on or areasOn) then
-				local n = set.n + 1
-				set.n = n
-				set.north[n], set.west[n], set.map[n], set.x[n], set.y[n] = north, west, place.map, points[i], points[i + 1]
+			if north and continent == want then
+				total = total + 1
+				sn[total], sw[total], sm[total], sx[total], sy[total] = north, west, place.map, points[i], points[i + 1]
 			end
 		end
 	end
+	set.n = total
+	if total == 0 then
+		if not on then areaSets[ground] = set end
+		return set
+	end
 	-- Joined through cells small enough that any two spawns in one are within a link of each other: a cell is one
-	-- area at once, and two cells near enough are joined at the first pair of theirs within a link. (Near linear: a
-	-- creature thick on one field had every pair of it asked.)
+	-- area at once, and two cells near enough are joined at the first pair of theirs within a link.
 	local link = math.max(AREA.link, set.radius * 3)
 	local size, reach = link / AREA.cellsPerLink, link * link
-	local parent, cells, order = {}, {}, {}
-	local north, west = set.north, set.west
-	local function Root(i)
-		while parent[i] ~= i do
-			parent[i] = parent[parent[i]]
-			i = parent[i]
-		end
-		return i
-	end
-	for i = 1, set.n do
-		local column, row = math.floor(north[i] / size), math.floor(west[i] / size)
+	local scratch = AREA.areaScratch
+	local parent, cells, order, named, pool = scratch.parent, scratch.cells, scratch.order, scratch.named, scratch.pool
+	wipe(cells)
+	wipe(named)
+	local Root = AREA.AreaRoot
+	local floor = math.floor
+	local cellCount = 0
+	for i = 1, total do
+		local column, row = floor(sn[i] / size), floor(sw[i] / size)
 		local key = column * 100000 + row
 		local cell = cells[key]
 		if not cell then
-			cell = { column = column, row = row }
+			cell = table.remove(pool) or {}
+			cell.column, cell.row, cell.n = column, row, 0
 			cells[key] = cell
-			order[#order + 1] = cell
+			cellCount = cellCount + 1
+			order[cellCount] = cell
 		end
-		cell[#cell + 1] = i
+		local cn = cell.n + 1
+		cell.n = cn
+		cell[cn] = i
 		parent[i] = cell[1]
 	end
 	local span = math.ceil(AREA.cellsPerLink)
-	for _, cell in ipairs(order) do
+	for ci = 1, cellCount do
+		local cell = order[ci]
+		local cCol, cRow, cLen, cFirst = cell.column, cell.row, cell.n, cell[1]
 		for dc = 0, span do
 			for dr = dc == 0 and 1 or -span, span do
-				local other = cells[(cell.column + dc) * 100000 + cell.row + dr]
-				if other and Root(cell[1]) ~= Root(other[1]) then
+				local other = cells[(cCol + dc) * 100000 + cRow + dr]
+				if other and Root(parent, cFirst) ~= Root(parent, other[1]) then
 					local joined = false
-					for a = 1, #cell do
+					local oLen = other.n
+					for a = 1, cLen do
 						local i = cell[a]
-						local n, w = north[i], west[i]
-						for b = 1, #other do
+						local n, w = sn[i], sw[i]
+						for b = 1, oLen do
 							local k = other[b]
-							if (north[k] - n) ^ 2 + (west[k] - w) ^ 2 <= reach then
-								parent[Root(k)] = Root(i)
+							if (sn[k] - n) ^ 2 + (sw[k] - w) ^ 2 <= reach then
+								parent[Root(parent, k)] = Root(parent, i)
 								joined = true
 								break
 							end
@@ -655,15 +681,24 @@ local function Areas(ground, on)
 			end
 		end
 	end
-	local named = {}
-	for i = 1, set.n do
-		local root = Root(i)
-		if not named[root] then
-			set.areas = set.areas + 1
-			named[root] = set.areas
-		end
-		set.area[i] = named[root]
+	for ci = 1, cellCount do
+		local cell = order[ci]
+		order[ci] = nil
+		pool[#pool + 1] = cell
 	end
+	local areas = 0
+	local sa = set.area
+	for i = 1, total do
+		local root = Root(parent, i)
+		local id = named[root]
+		if not id then
+			areas = areas + 1
+			id = areas
+			named[root] = id
+		end
+		sa[i] = id
+	end
+	set.areas = areas
 	if not on then areaSets[ground] = set end
 	return set
 end
@@ -726,97 +761,161 @@ end
 --   data's spawns of what it asks for): the camps are then of those on the area, and an area with
 --   none of them on it has its middle for its one camp, as thin as one spawn.
 -- Worked out once for each set and inner.
-local function Camps(set, inner)
-	local key = ""
-	for _, ground in ipairs(inner or AREA.none) do key = key .. tostring(ground) end
-	set.camps = set.camps or {}
-	local made = set.camps[key]
-	if made then return made end
-	-- The candidates, each with the area it is on.
-	local c = { n = 0, north = {}, west = {}, map = {}, x = {}, y = {}, area = {} }
-	local function Take(from, i, area)
-		local n = c.n + 1
-		c.n = n
-		c.north[n], c.west[n], c.map[n], c.x[n], c.y[n], c.area[n] = from.north[i], from.west[i], from.map[i], from.x[i], from.y[i], area
+AREA.campScratch = {
+	c = { n = 0, north = {}, west = {}, map = {}, x = {}, y = {}, area = {} },
+	near = {}, wide = {}, dense = {}, order = {}, taken = {}, pool = {}, out = {}, outPool = {},
+}
+function AREA.CampsByDense(a, b)
+	local d = AREA.campScratch.dense
+	if d[a] ~= d[b] then return d[a] > d[b] end
+	return a < b
+end
+function AREA.BuildSquares(c, reach, into, pool)
+	local squares = into and wipe(into) or {}
+	local floor = math.floor
+	local cn, cw = c.north, c.west
+	for i = 1, c.n do
+		local cell = floor(cn[i] / reach) * 100000 + floor(cw[i] / reach)
+		local list = squares[cell]
+		if not list then
+			if pool then
+				list = table.remove(pool) or {}
+				list.n = 0
+			else
+				list = {}
+			end
+			squares[cell] = list
+		end
+		if pool then
+			local n = list.n + 1
+			list.n = n
+			list[n] = i
+		else
+			list[#list + 1] = i
+		end
 	end
+	return squares
+end
+
+-- campsOnly: true for R.CampsOf, which needs only camp coords and supply (no members, no Count closure,
+-- no caching on set.camps; reuses AREA.campScratch.out).
+local function Camps(set, inner, campsOnly)
+	local key = ""
+	if not campsOnly then
+		for _, ground in ipairs(inner or AREA.none) do key = key .. tostring(ground) end
+		set.camps = set.camps or {}
+		local made = set.camps[key]
+		if made then return made end
+	end
+	local scratch = AREA.campScratch
+	local c
 	if key ~= "" then
+		c = { n = 0, north = {}, west = {}, map = {}, x = {}, y = {}, area = {} }
+		local cn, cw, cm, cx, cy, ca = c.north, c.west, c.map, c.x, c.y, c.area
+		local total = 0
 		for _, ground in ipairs(inner) do
 			local from = Areas(ground)
 			for i = 1, from.n do
 				local area = AreaAt(set, from.north[i], from.west[i])
-				if area then Take(from, i, area) end
-			end
-		end
-	else
-		for i = 1, set.n do Take(set, i, set.area[i]) end
-	end
-	-- The candidates through squares `reach` wide; Round calls back with each of an area's within reach.
-	local function Squares(reach)
-		local squares = {}
-		for i = 1, c.n do
-			local cell = math.floor(c.north[i] / reach) * 100000 + math.floor(c.west[i] / reach)
-			local list = squares[cell]
-			if not list then
-				list = {}
-				squares[cell] = list
-			end
-			list[#list + 1] = i
-		end
-		return squares
-	end
-	local function Round(squares, reach, area, north, west, Each)
-		local column, row = math.floor(north / reach), math.floor(west / reach)
-		for cc = column - 1, column + 1 do
-			for r = row - 1, row + 1 do
-				for _, k in ipairs(squares[cc * 100000 + r] or AREA.none) do
-					local apart = (c.north[k] - north) ^ 2 + (c.west[k] - west) ^ 2
-					if c.area[k] == area and apart <= reach * reach then Each(k, apart) end
+				if area then
+					total = total + 1
+					cn[total], cw[total], cm[total], cx[total], cy[total], ca[total] =
+						from.north[i], from.west[i], from.map[i], from.x[i], from.y[i], area
 				end
 			end
 		end
+		c.n = total
+	else
+		-- Without `inner`, candidates are identical to `set`.
+		c = set
 	end
-	-- How dense each is: its neighbours on the same area.
-	-- (Round's walk written out: once a candidate, it is most of the work. The same order, so the same sums.)
 	local heart = AREA.heart
-	local near = Squares(heart)
-	local dense, order = {}, {}
+	local pool = scratch.pool
+	local near = AREA.BuildSquares(c, heart, scratch.near, pool)
+	local dense, order = scratch.dense, scratch.order
 	local cn, cw, ca, reach = c.north, c.west, c.area, heart * heart
-	for i = 1, c.n do
+	local floor = math.floor
+	local count = c.n
+	for i = 1, count do
 		local thick = 0
 		local north, west, area = cn[i], cw[i], ca[i]
-		local column, row = math.floor(north / heart), math.floor(west / heart)
+		local column, row = floor(north / heart), floor(west / heart)
 		for cc = column - 1, column + 1 do
 			for r = row - 1, row + 1 do
 				local square = near[cc * 100000 + r]
-				for s = 1, square and #square or 0 do
-					local k = square[s]
-					local apart = (cn[k] - north) ^ 2 + (cw[k] - west) ^ 2
-					if ca[k] == area and apart <= reach then thick = thick + (1 - apart / reach) ^ 2 end
+				if square then
+					for s = 1, square.n do
+						local k = square[s]
+						local apart = (cn[k] - north) ^ 2 + (cw[k] - west) ^ 2
+						if ca[k] == area and apart <= reach then thick = thick + (1 - apart / reach) ^ 2 end
+					end
 				end
 			end
 		end
 		dense[i], order[i] = thick, i
 	end
-	-- The hearts, densest first: each one a camp unless a camp of its area already stands that near.
-	table.sort(order, function(a, b)
-		if dense[a] ~= dense[b] then return dense[a] > dense[b] end
-		return a < b
-	end)
+	for k, list in pairs(near) do
+		pool[#pool + 1] = list
+		near[k] = nil
+	end
+	for i = count + 1, #order do order[i] = nil end
+	table.sort(order, AREA.CampsByDense)
 	local camp = AREA.camp
-	local wide = Squares(camp)
-	local taken = {}             -- by candidate: a camp's heart stands within AREA.camp of it
-	made = {}
-	for _, i in ipairs(order) do
-		if not taken[i] then
-			local one = { map = c.map[i], x = c.x[i], y = c.y[i], north = c.north[i], west = c.west[i], area = c.area[i], dense = dense[i],
-				supply = 0, members = {} }
-			Round(wide, camp, one.area, one.north, one.west, function(k)
-				taken[k] = true
-				one.supply = one.supply + 1
-				one.members[#one.members + 1] = k
-			end)
-			made[#made + 1] = one
+	local campSq = camp * camp
+	local wide = campsOnly and AREA.BuildSquares(c, camp, scratch.wide, pool) or AREA.BuildSquares(c, camp)
+	local taken = wipe(scratch.taken)
+	local made
+	if campsOnly then
+		made = scratch.out
+		local outPool = scratch.outPool
+		for i = #made, 1, -1 do
+			outPool[#outPool + 1] = made[i]
+			made[i] = nil
 		end
+	else
+		made = {}
+	end
+	local cm, cx, cy = c.map, c.x, c.y
+	for idx = 1, count do
+		local i = order[idx]
+		if not taken[i] then
+			local oneN, oneW, oneArea = cn[i], cw[i], ca[i]
+			local supply = 0
+			local members = not campsOnly and {} or nil
+			local column, row = floor(oneN / camp), floor(oneW / camp)
+			for cc = column - 1, column + 1 do
+				for r = row - 1, row + 1 do
+					local square = wide[cc * 100000 + r]
+					if square then
+						local slen = campsOnly and square.n or #square
+						for s = 1, slen do
+							local k = square[s]
+							if ca[k] == oneArea and (cn[k] - oneN) ^ 2 + (cw[k] - oneW) ^ 2 <= campSq then
+								taken[k] = true
+								supply = supply + 1
+								if members then members[supply] = k end
+							end
+						end
+					end
+				end
+			end
+			if campsOnly then
+				local one = table.remove(scratch.outPool) or {}
+				one.map, one.x, one.y, one.north, one.west, one.area, one.dense, one.supply =
+					cm[i], cx[i], cy[i], oneN, oneW, oneArea, dense[i], supply
+				made[#made + 1] = one
+			else
+				made[#made + 1] = { map = cm[i], x = cx[i], y = cy[i], north = oneN, west = oneW, area = oneArea,
+					dense = dense[i], supply = supply, members = members }
+			end
+		end
+	end
+	if campsOnly then
+		for k, list in pairs(wide) do
+			pool[#pool + 1] = list
+			wide[k] = nil
+		end
+		return made
 	end
 	if key ~= "" then
 		-- On the game's own area its whole ground is each camp's, and an area with nothing on it has
@@ -833,10 +932,10 @@ local function Camps(set, inner)
 		for _, one in ipairs(made) do one.members = whole[one.area] end
 		for area = 1, set.areas do
 			if not has[area] and whole[area] then
-				local count = #whole[area]
+				local wCount = #whole[area]
 				local best, least
 				for _, i in ipairs(whole[area]) do
-					local apart = (set.north[i] - sumN[area] / count) ^ 2 + (set.west[i] - sumW[area] / count) ^ 2
+					local apart = (set.north[i] - sumN[area] / wCount) ^ 2 + (set.west[i] - sumW[area] / wCount) ^ 2
 					if not least or apart < least then best, least = i, apart end
 				end
 				made[#made + 1] = { map = set.map[best], x = set.x[best], y = set.y[best], north = set.north[best], west = set.west[best],
@@ -848,16 +947,16 @@ local function Camps(set, inner)
 	for _, one in ipairs(made) do made.most = math.max(made.most, one.supply) end
 	-- (Round's own look, counted where it stands: asked at every weighing, it makes nothing.)
 	function made.Count(area, north, west)
-		local count = 0
-		local column, row = math.floor(north / camp), math.floor(west / camp)
+		local found = 0
+		local column, row = floor(north / camp), floor(west / camp)
 		for cc = column - 1, column + 1 do
 			for r = row - 1, row + 1 do
 				for _, k in ipairs(wide[cc * 100000 + r] or AREA.none) do
-					if c.area[k] == area and (c.north[k] - north) ^ 2 + (c.west[k] - west) ^ 2 <= camp * camp then count = count + 1 end
+					if ca[k] == area and (cn[k] - north) ^ 2 + (cw[k] - west) ^ 2 <= campSq then found = found + 1 end
 				end
 			end
 		end
-		return count
+		return found
 	end
 	set.camps[key] = made
 	return made
@@ -888,7 +987,7 @@ end
 local function Base(ground, inner, ask)
 	local set = Areas(ground)
 	if set.n == 0 then return nil end
-	ask = ask or Asks()
+	ask = ask or AREA.defaultAsk
 	return Takes(Camps(set, inner).most, ask.need, ask.each)
 end
 -- (Its tables are written over at each call: what it says is read before the next.)
@@ -981,7 +1080,7 @@ local function Stand(lists, key, solid, inner, asks, groups, brief)
 			-- What a camp costs over the best of them: the time its work takes beyond what the thickest
 			-- camp's would, as yards of walking. Each of a step's tasks is done somewhere in the end, so
 			-- the one quick to do is no reason to go to it first: only the walk and the waiting are.
-			local ask = asks and asks[index] or Asks()
+			local ask = asks and asks[index] or AREA.defaultAsk
 			local base = Takes(camps.most, ask.need, ask.each)
 			s.set, s.camps, s.ask, s.base = set, camps, ask, base
 			local best = s.best      -- by area: its cheapest camp
@@ -1133,25 +1232,27 @@ local function Stand(lists, key, solid, inner, asks, groups, brief)
 	end
 	if brief then return pick end
 	-- also: the other lists whose ground the player stands on as well (grounds lie over one another).
-	local also = {}
+	local also = AREA.none
 	if pick.among then
 		for _, index in ipairs(on) do
-			if index ~= pick.list then also[#also + 1] = index end
+			if index ~= pick.list then
+				if also == AREA.none then also = {} end
+				also[#also + 1] = index
+			end
 		end
 	end
-	-- cost: what the choice costs, as Price has it. Price(north, west, yards): what working at another
-	-- place `yards` off costs, by the same reckoning (the walk, and the waiting it asks where few stand).
+	-- cost: what the choice costs, as AREA.PriceOf has it.
 	local onGround = pick.solid
 	local priced = onGround and AREA.lists[pick.list]
-	local set, camps, ask, base = priced and priced.set, priced and priced.camps, priced and priced.ask, priced and priced.base
-	-- (Where a camp's ground begins: a table of its own, for the stop to keep.)
 	local entry = pick.entryNorth and { north = pick.entryNorth, west = pick.entryWest } or nil
 	return { map = pick.map, x = pick.x, y = pick.y, yards = pick.yards, list = pick.list, among = pick.among or false, on = pick.on or false,
 		areas = areas, solid = pick.solid, set = pick.set, area = pick.area, also = also, entry = entry, cost = pick.cost or pick.yards,
 		supply = pick.camp and pick.camp.supply,
-		Price = function(at, atWest, yards)
-			return yards + (onGround and Over(ask, base, stride, Supply(set, camps, at, atWest)) or 0)
-		end }
+		_camps = priced and priced.camps or nil, _ask = priced and priced.ask or nil,
+		_base = priced and priced.base or nil, _stride = onGround and stride or nil }
+end
+function AREA.PriceOf(spot, at, atWest, yards)
+	return yards + (spot.solid and Over(spot._ask, spot._base, spot._stride, Supply(spot.set, spot._camps, at, atWest)) or 0)
 end
 
 -- A stop as the route weighs it: one at the heart of ground (Stand) is reached where its ground begins,
@@ -1577,21 +1678,26 @@ end
 -- Which objective a client-marked quest position is for (the nearest within SAME_PLACE), and its source.
 --   skip: by objective, the ones it can't be for (those found at exact places are no part of an area).
 local SAME_PLACE = 250       -- yards
+AREA.objLists, AREA.objSources = {}, {}
 local function ObjectiveAt(id, stop, skip)
 	if not stop.north then return nil end
 	local best, least, what
+	local lists, sources = AREA.objLists, AREA.objSources
 	for index, goal in ipairs(L.Goals(id)) do
 		if not goal.finished and not (skip and skip[index]) then
-			local lists, sources = {}, {}
+			for i = #lists, 1, -1 do lists[i], sources[i] = nil, nil end
 			for _, token in ipairs(L.Asked(goal)) do GoalPlaces(token, lists, nil, sources) end
-			for n, places in ipairs(lists) do
+			for n = 1, #lists do
+				local places = lists[n]
 				-- Vendors and auctioneers are skipped: the client marks kill and gather areas.
-				for _, place in ipairs(sources[n] and RULES.shop[sources[n].how] and {} or places) do
-					for i = 1, #place.points, 2 do
-						local continent, north, west = W.ToWorld(place.map, place.points[i], place.points[i + 1])
-						if continent == stop.continent and north then
-							local yards = W.Between(stop.north, stop.west, north, west)
-							if not least or yards < least then best, least, what = index, yards, sources[n] end
+				if not (sources[n] and RULES.shop[sources[n].how]) then
+					for _, place in ipairs(places) do
+						for i = 1, #place.points, 2 do
+							local continent, north, west = W.ToWorld(place.map, place.points[i], place.points[i + 1])
+							if continent == stop.continent and north then
+								local yards = W.Between(stop.north, stop.west, north, west)
+								if not least or yards < least then best, least, what = index, yards, sources[n] end
+							end
 						end
 					end
 				end
@@ -1959,6 +2065,7 @@ function FARM.Thicker(a, b)
 	if a.supply ~= b.supply then return a.supply > b.supply end
 	return a.spawns > b.spawns
 end
+FARM.seen = {}
 function R.CampsOf(npc)
 	local kept = FARM.camps[npc]
 	if kept then return kept end
@@ -1970,19 +2077,20 @@ function R.CampsOf(npc)
 	kept = {}
 	local thing = D.Npc(npc)
 	local ground = thing and D.Ground(thing)
-	local seen = {}
-	for _, place in ipairs(ground or {}) do
+	local seen = wipe(FARM.seen)
+	for _, place in ipairs(ground or AREA.none) do
 		local continent = not place.dungeon and W.ToWorld(place.map, 0, 0)
 		if continent and not seen[continent] then
 			seen[continent] = true
 			local set = Areas(ground, continent)
-			for _, camp in ipairs(set.n > 0 and Camps(set) or {}) do
+			local spawns = set.n
+			for _, camp in ipairs(spawns > 0 and Camps(set, nil, true) or AREA.none) do
 				kept[#kept + 1] = { map = camp.map, x = camp.x / UNITS, y = camp.y / UNITS, continent = continent, north = camp.north,
-					west = camp.west, supply = camp.supply, spawns = set.n }
+					west = camp.west, supply = camp.supply, spawns = spawns }
 			end
 		end
 	end
-	table.sort(kept, FARM.Thicker)
+	if #kept > 1 then table.sort(kept, FARM.Thicker) end
 	FARM.camps[npc] = kept
 	FARM.campsKept = FARM.campsKept + 1
 	Shy.Clock("route: a creature's camps"):Lap(debugprofilestop() - from)
@@ -1997,7 +2105,7 @@ function R.FarmSpot(item, left, npc)
 		local spot = R.BestOf(lists, from, "farm:n" .. npc, left)
 		if not spot then return nil end
 		local chance
-		for _, source in ipairs(item and D.Item(item) and D.Item(item).sources or {}) do
+		for _, source in ipairs(item and D.Item(item) and D.Item(item).sources or AREA.none) do
 			if source.kind == "n" and source.id == npc then chance = source.chance end
 		end
 		return { map = spot.map, x = spot.x / 10000, y = spot.y / 10000, yards = spot.yards, among = spot.among,
@@ -2395,13 +2503,10 @@ local function Build(b, over)
 	local stops, at = b.stops, b.at
 
 	-- One stop per NPC, shared by all its quests.
-	local function Add(key, action, make)
-		local stop = key and at[key]
-		if not stop then
-			stop = make()
-			stop.actions = {}
+	local function Attach(key, action, stop)
+		stop.actions = stop.actions or {}
+		if not stop.ident then
 			stop.kind = action.kind
-			-- (What it is from one build to the next: the NPC its quests are at, or its one quest.)
 			stop.ident = key and ("at " .. key) or (action.kind .. " " .. action.id)
 			stops[#stops + 1] = stop
 			if key then at[key] = stop end
@@ -2409,6 +2514,13 @@ local function Build(b, over)
 		stop.actions[#stop.actions + 1] = action
 		if action.kind == "turnin" then stop.kind = "turnin" end
 		return stop
+	end
+	local function AddAt(key, action, thing, map, x, y, yards, dungeon)
+		local stop = key and at[key]
+		if not stop then
+			stop = Place({ who = thing.name, thing = thing }, map, x, y, yards, dungeon)
+		end
+		return Attach(key, action, stop)
 	end
 
 	-- The client's position for a quest: on the player's map, else on the quest's own map.
@@ -2418,7 +2530,7 @@ local function Build(b, over)
 		local list = marks[map]
 		if not list then
 			list = {}
-			for _, poi in ipairs(C_QuestLog.GetQuestsOnMap(map) or {}) do list[poi.questID] = poi end
+			for _, poi in ipairs(C_QuestLog.GetQuestsOnMap(map) or AREA.none) do list[poi.questID] = poi end
 			marks[map] = list
 		end
 		return list[id]
@@ -2455,50 +2567,46 @@ local function Build(b, over)
 			local action = { kind = "turnin", id = id, title = entry.title, level = entry.level }
 			local giver = quest and NearestGiver(quest.ends)
 			if giver then
-				Add(giver.kind .. giver.thing.id, action, function()
-					return Place({ who = giver.thing.name, thing = giver.thing }, giver.map, giver.x, giver.y, giver.yards, giver.dungeon)
-				end)
+				AddAt(giver.kind .. giver.thing.id, action, giver.thing, giver.map, giver.x, giver.y, giver.yards, giver.dungeon)
 			else
-				Add(nil, action, function() return FromGame({}, id) end)
+				Attach(nil, action, FromGame({}, id))
 			end
 		elseif not entry.failed then
 			local action = { kind = "goal", id = id, title = entry.title, level = entry.level }
-			Add(nil, action, function()
-				local stop = FromGame({}, id)
-				if stop.map then stop.objective, stop.source = ObjectiveAt(id, stop) end
-				-- The data's nearest area (NearestGoal) where the client has no place, where its place
-				-- is one of the data's own (the nearest of those is as good, and nearer), where the game
-				-- has an area for the quest, or where what is left is bought from a vendor or at auction
-				-- (the client never marks those).
-				-- ... or where it is an item the quest can't go on without (the client marks where the
-				-- objective is done, never where that is had).
-				local goal = Prepared(id, quest)
-				if goal and (goal.yards or not stop.map)
-					and (not stop.map or stop.objective or goal.game
-						or (goal.source and (RULES.shop[goal.source.how] or goal.source.needs ~= nil))) then
-					Place(stop, goal.map, goal.x, goal.y, goal.yards or stop.yards, goal.dungeon)
-					stop.objective, stop.source, stop.stands, stop.among = goal.objective, goal.source, goal.stands, goal.among
-					stop.also = goal.also
-					if goal.game then
-						stop.objective, stop.source = ObjectiveAt(id, stop, goal.pinned)
-						stop.among = Among(goal.stands, stop.source and ns.HOW[stop.source.how] or ns.QuestKind(id, stop.objective), true)
-					end
-					-- Standing where several are done: the one at hand (NearestGoal).
-					if goal.hand then
-						stop.objective, stop.source = goal.hand.objective, goal.hand.source
-						stop.among = Among(goal.stands, ns.HOW[stop.source.how], goal.game)
-					end
+			local stop = FromGame({}, id)
+			if stop.map then stop.objective, stop.source = ObjectiveAt(id, stop) end
+			-- The data's nearest area (NearestGoal) where the client has no place, where its place
+			-- is one of the data's own (the nearest of those is as good, and nearer), where the game
+			-- has an area for the quest, or where what is left is bought from a vendor or at auction
+			-- (the client never marks those).
+			-- ... or where it is an item the quest can't go on without (the client marks where the
+			-- objective is done, never where that is had).
+			local goal = Prepared(id, quest)
+			if goal and (goal.yards or not stop.map)
+				and (not stop.map or stop.objective or goal.game
+					or (goal.source and (RULES.shop[goal.source.how] or goal.source.needs ~= nil))) then
+				Place(stop, goal.map, goal.x, goal.y, goal.yards or stop.yards, goal.dungeon)
+				stop.objective, stop.source, stop.stands, stop.among = goal.objective, goal.source, goal.stands, goal.among
+				stop.also = goal.also
+				if goal.game then
+					stop.objective, stop.source = ObjectiveAt(id, stop, goal.pinned)
+					stop.among = Among(goal.stands, stop.source and ns.HOW[stop.source.how] or ns.QuestKind(id, stop.objective), true)
 				end
-				-- A vendor stop gets the "buy" mark (Marks.lua); `seller` is the vendor's id (Plates.lua). An
-				-- auctioneer's the same; `buys` is all of the quest's that is bought there (Stock.lua).
-				if stop.source and RULES.shop[stop.source.how] then stop.mark, stop.seller = "buy", stop.source.id end
-				if stop.source and stop.source.how == "auction" then stop.buys = ns.Stock.Buys({ kind = "goal", actions = { action } }) end
-				-- A fight out of the player's reach waits behind the rest of the route (R.Build): how high it is.
-				-- (The stop has no actions yet: they are given once it is placed. The quest is this one.)
-				stop.steep, stop.later = SteepAt(id, stop)
-				stop.shape, stop.buying = shape, buying
-				return stop
-			end)
+				-- Standing where several are done: the one at hand (NearestGoal).
+				if goal.hand then
+					stop.objective, stop.source = goal.hand.objective, goal.hand.source
+					stop.among = Among(goal.stands, ns.HOW[stop.source.how], goal.game)
+				end
+			end
+			-- A vendor stop gets the "buy" mark (Marks.lua); `seller` is the vendor's id (Plates.lua). An
+			-- auctioneer's the same; `buys` is all of the quest's that is bought there (Stock.lua).
+			if stop.source and RULES.shop[stop.source.how] then stop.mark, stop.seller = "buy", stop.source.id end
+			if stop.source and stop.source.how == "auction" then stop.buys = ns.Stock.Buys({ kind = "goal", actions = { action } }) end
+			-- A fight out of the player's reach waits behind the rest of the route (R.Build): how high it is.
+			-- (The stop has no actions yet: they are given once it is placed. The quest is this one.)
+			stop.steep, stop.later = SteepAt(id, stop)
+			stop.shape, stop.buying = shape, buying
+			Attach(nil, action, stop)
 		else
 			-- A failed quest must be abandoned and picked up again from its giver, unless the guide's
 			-- live step already says how (Guide.lua: line.failed on the accept step).
@@ -2519,26 +2627,26 @@ local function Build(b, over)
 					local own = live.guide or guide
 					if G.lib.Saved(own).done[live.step.index] ~= "skip" then
 						local view = G.Describe(own, live.step, live.parts)
-						for _, line in ipairs(view.lines or {}) do
+						for _, line in ipairs(view.lines or AREA.none) do
 							if line.failed == id then guided = true end
 						end
 					end
 				end
 			end
 			if giver and (not guided or retakeSkipped) then
-				Add(giver.kind .. giver.thing.id, { kind = "pickup", id = id, title = entry.title, level = entry.level, failed = true }, function()
-					return Place({ who = giver.thing.name, thing = giver.thing }, giver.map, giver.x, giver.y, giver.yards, giver.dungeon)
-				end)
+				AddAt(giver.kind .. giver.thing.id, { kind = "pickup", id = id, title = entry.title, level = entry.level, failed = true },
+					giver.thing, giver.map, giver.x, giver.y, giver.yards, giver.dungeon)
 			end
 		end
 		if over and over() then return nil end
 	end
 
-	if not b.starts then b.starts, b.s = ns.Pickups() and W.map and { unpack(L.StartsOn(W.map)) } or {}, 0 end
+	if not b.starts then b.starts, b.s = ns.Pickups() and W.map and { unpack(L.StartsOn(W.map)) } or AREA.none, 0 end
 	while b.s < #b.starts do
 		b.s = b.s + 1
 		local quest = b.starts[b.s]
-		do
+		-- Guide-only mode drops non-class pickups in WithoutExtras; skip measuring their givers and sources.
+		if not b.offGuide or quest.classes ~= nil then
 			local giver = NearestGiver(quest.starts)
 			-- Only reachable ones that are worth the walk (R.Worth). Class quests (`own`) always count.
 			local own = quest.classes ~= nil or nil
@@ -2555,9 +2663,7 @@ local function Build(b, over)
 				-- left out
 			elseif giver and giver.yards and not gray and (own or R.Worth(quest, giver)) then
 				local action = { kind = "pickup", id = quest.id, title = quest.name, level = quest.level, own = own }
-				Add(giver.kind .. giver.thing.id, action, function()
-					return Place({ who = giver.thing.name, thing = giver.thing }, giver.map, giver.x, giver.y, giver.yards, giver.dungeon)
-				end)
+				AddAt(giver.kind .. giver.thing.id, action, giver.thing, giver.map, giver.x, giver.y, giver.yards, giver.dungeon)
 			elseif not giver and not gray and (own or R.Worth(quest)) then
 				-- Starts from an item: go to its nearest source. (Held to the same level as a giver's quest.)
 				-- One ShyScanner watches for is no stop of the route: the card lists it apart (keep.Collect).
@@ -2572,9 +2678,7 @@ local function Build(b, over)
 							ident = "at d" .. source.from .. source.thing.id, actions = { action }, watched = watched }, source.map, source.x, source.y, source.yards, source.dungeon)
 					end
 				elseif source and source.yards then
-					Add("d" .. source.from .. source.thing.id, action, function()
-						return Place({ who = source.thing.name, thing = source.thing }, source.map, source.x, source.y, source.yards, source.dungeon)
-					end)
+					AddAt("d" .. source.from .. source.thing.id, action, source.thing, source.map, source.x, source.y, source.yards, source.dungeon)
 				end
 			end
 		end
@@ -2585,13 +2689,12 @@ local function Build(b, over)
 	if ns.Pickups() then
 		for _, held in ipairs(L.Carried()) do
 			local quest = held.quest
-			local known = C_Item.GetItemNameByID(held.item) or (D.Item(held.item) or {}).name
+			local known = C_Item.GetItemNameByID(held.item) or (D.Item(held.item) or AREA.none).name
 			local name = known or "In your bags"
-			Add("h" .. held.item, { kind = "pickup", id = quest.id, title = quest.name, level = quest.level, item = held.item, held = true },
-				function()
-					return { who = name, title = "Accept " .. quest.name, deed = { picture = "!",
-						text = known and ("Use %s from your bags"):format(known) or "Use it from your bags" } }
-				end)
+			local key = "h" .. held.item
+			local stop = at[key] or { who = name, title = "Accept " .. quest.name, deed = { picture = "!",
+				text = known and ("Use %s from your bags"):format(known) or "Use it from your bags" } }
+			Attach(key, { kind = "pickup", id = quest.id, title = quest.name, level = quest.level, item = held.item, held = true }, stop)
 		end
 	end
 	return stops
@@ -3021,7 +3124,7 @@ local function NearerPlace(view, yards, only)
 	-- The guide's own spot is weighed as the ground it is (Price): a spot by one spawn, where ten
 	-- kills are a long wait for it to stand again, loses to a camp down the road.
 	local own = yards
-	if yards and spot.solid and view.north and view.continent == W.continent then own = spot.Price(view.north, view.west, yards) end
+	if yards and spot.solid and view.north and view.continent == W.continent then own = AREA.PriceOf(spot, view.north, view.west, yards) end
 	local better = spot.yards <= AIM.reach * ease and (not own or spot.cost < own * AREA.better * ease)
 	if (spot.found and (wasNear or not own or spot.cost <= own)) or moved or better then return spot end
 	-- Left at the guide's spot: clear stood["aim"..index] so the rejected camp
@@ -4234,6 +4337,7 @@ local function WithJourneys(route, s, over)
 	end
 	local guided, out, now = s.guided, s.out, s.now
 	local picks, here, on, last, origin, carried = s.picks, s.here, s.on, s.last, s.origin, s.carried
+	local didWork = false
 	while s.at < #route do
 		s.at = s.at + 1
 		local stop = route[s.at]
@@ -4272,6 +4376,12 @@ local function WithJourneys(route, s, over)
 				and kept.origin == origin and away <= (kept.away or 0) + R.JOURNEY_SLACK and not strayed then
 				journey = kept.journey
 			else
+				if didWork and over and over() then
+					s.at = s.at - 1
+					s.picks, s.here, s.on, s.last, s.origin, s.carried = picks, here, on, last, origin, carried
+					return nil
+				end
+				didWork = true
 				local to = Shy.Way.Place(stop.continent, stop.north, stop.west, { level = level, up = up })
 				local asked = { lead = journeys[key], done = ns.JourneyKnown }
 				local paused
@@ -4282,6 +4392,7 @@ local function WithJourneys(route, s, over)
 				while state == "working" and paused and again < R.JOURNEY_PAUSES do
 					if over and over() then
 						s.at = s.at - 1
+						s.picks, s.here, s.on, s.last, s.origin, s.carried = picks, here, on, last, origin, carried
 						return nil
 					end
 					again = again + 1
@@ -4646,13 +4757,21 @@ function R.Passing(id, map, x, y, lead, reach, worth, strong)
 			passing = not least or least * hold > flat * WAIT.nearer
 		end
 	end
-	local key = ("%d:%.0f:%.0f>%s:%.0f:%.0f"):format(map, x, y, tostring(toC), toN or 0, toW or 0)
+	local floor = math.floor
+	local rx, ry = floor(x + 0.5), floor(y + 0.5)
+	local toCVal = toC or false
+	local rtn, rtw = floor((toN or 0) + 0.5), floor((toW or 0) + 0.5)
+	local rec = passed[id]
+	local same = rec ~= nil and rec.map == map and rec.x == rx and rec.y == ry
+		and rec.toC == toCVal and rec.toN == rtn and rec.toW == rtw
 	if known then
-		passed[id] = { key = key, passing = passing }
+		if not (same and rec.passing == passing) then
+			-- Replace rather than mutate in place so a build's shallow copy of `passed` never alters the standing route.
+			passed[id] = { map = map, x = rx, y = ry, toC = toCVal, toN = rtn, toW = rtw, passing = passing }
+		end
 		return passing, yards
 	end
-	local was = passed[id]
-	return was ~= nil and was.key == key and was.passing, yards
+	return same and rec.passing, yards
 end
 
 -- Returns the errands that go first, the rest, and those that lead everything.
@@ -4664,6 +4783,20 @@ end
 -- finder works out over turns (R.AddWarm) is worked out first. nil until it is done.
 keep.warmers = {}
 function R.AddWarm(fn) keep.warmers[#keep.warmers + 1] = fn end
+function keep.SortRest(a, b)
+	if (a.soon == true) ~= (b.soon == true) then return a.soon == true end
+	local ay, by = a.yards or 0, b.yards or 0
+	if ay ~= by then return ay < by end
+	return keep.sortOrder[a] < keep.sortOrder[b]
+end
+function keep.SortFirst(a, b)
+	-- (What carries the character off waits for every other errand that goes first: they are on this
+	-- side of it, and gone or a journey back once it is used. Not even one that led stays ahead of them.)
+	if (a.away == true) ~= (b.away == true) then return b.away == true end
+	local led = keep.sortLed
+	if led and (a.errand == led) ~= (b.errand == led) then return a.errand == led end
+	return (a.yards or 0) < (b.yards or 0)
+end
 local function Errands(lead, route, E, over)
 	E = E or {}
 	if not E.order then
@@ -4679,10 +4812,14 @@ local function Errands(lead, route, E, over)
 		E.bagsOnly = R.bagsOnly
 		if over then E.answers, E.continent, E.north, E.west = {}, W.continent, W.north, W.west end
 	end
+	local warmed = false
 	while E.warm <= #keep.warmers do
+		warmed = true
 		if not keep.warmers[E.warm](over, lead) then return nil end
 		E.warm = E.warm + 1
+		if over and over() then return nil end
 	end
+	if warmed and over and over() then return nil end
 	local first, rest, now, urgent = E.first, E.rest, E.now, E.urgent
 	local was, held, stepTaken, levelling, order, costs, money = E.was, E.held, E.stepTaken, E.levelling, E.order, E.costs, E.money
 	while E.at < #errandIds do
@@ -4760,20 +4897,12 @@ local function Errands(lead, route, E, over)
 		if over and E.at < #errandIds and over() then return nil end
 	end
 	ranFirst = now
-	table.sort(rest, function(a, b)
-		if (a.soon == true) ~= (b.soon == true) then return a.soon == true end
-		local ay, by = a.yards or 0, b.yards or 0
-		if ay ~= by then return ay < by end
-		return order[a] < order[b]
-	end)
+	keep.sortOrder = order
+	if #rest > 1 then table.sort(rest, keep.SortRest) end
+	keep.sortOrder = nil
 	local led = R.errandLed
-	table.sort(first, function(a, b)
-		-- (What carries the character off waits for every other errand that goes first: they are on this
-		-- side of it, and gone or a journey back once it is used. Not even one that led stays ahead of them.)
-		if (a.away == true) ~= (b.away == true) then return b.away == true end
-		if led and (a.errand == led) ~= (b.errand == led) then return a.errand == led end
-		return (a.yards or 0) < (b.yards or 0)
-	end)
+	keep.sortLed = led
+	if #first > 1 then table.sort(first, keep.SortFirst) end
 	-- (What you took is let go once its finder has nothing more: it's done. Not in a fight, where most have nothing.)
 	if led and not order[led] and not InCombatLockdown() then R.errandLed = nil end
 	return first, rest, urgent
@@ -5385,19 +5514,22 @@ function keep.Collect(A, over)
 	local run = R.Running()
 	-- (A quest you picked or singled out is found among the nearby stops: during a run they are worked out only
 	-- for one, and of them only that quest's stop stays, below.)
-	local quests = not run or R.Singled() ~= 0
-	for _, entry in ipairs(run and ns.Plan and ns.Plan.List and ns.Plan.List() or {}) do
-		if entry.quest then quests = true end
+	local hasPlan = false
+	for _, entry in ipairs(ns.Plan and ns.Plan.List and ns.Plan.List() or AREA.none) do
+		if entry.quest then hasPlan = true break end
 	end
-	local built = {}
+	local quests = not run or R.Singled() ~= 0 or hasPlan
+	local leading = guided[1]
+	local offGuide = not run and leading and not leading.side and not OnlyGrind(leading) and ns.Pickups() and not R.Extras()
+	local built = AREA.none
 	if quests then
-		A.building = A.building or {}
+		A.building = A.building or { offGuide = offGuide and not hasPlan and R.Singled() == 0 or nil }
 		built = Build(A.building, over)
 		A.nearbyMs = (A.nearbyMs or 0) + debugprofilestop() - tick
 		if not built then return false end
 		tick = debugprofilestop()
 	end
-	local nearby = keep.OwnAll(quests and WithoutGuided(built, guided) or {})
+	local nearby = keep.OwnAll(quests and WithoutGuided(built, guided) or AREA.none)
 	-- The quests you picked (Plan.lua) go with your route, in its order: their stops leave the rest's.
 	local picks = Picks(nearby)
 	-- (During a run, the rest of them only for Order to find the one you singled out among.)
@@ -5409,10 +5541,9 @@ function keep.Collect(A, over)
 	end
 	-- R.offGuide: guide-only mode is in force. R.skipped: available quests on this map left out by it.
 	R.offGuide, R.skipped = nil, 0
-	local leading = guided[1]
-	if not run and leading and not leading.side and not OnlyGrind(leading) and ns.Pickups() and not R.Extras() then
+	if offGuide then
 		R.offGuide = true
-		for _, quest in ipairs(W.map and L.StartsOn(W.map) or {}) do
+		for _, quest in ipairs(W.map and L.StartsOn(W.map) or AREA.none) do
 			if not led[quest.id] and not G.Uses(quest.id) then R.skipped = R.skipped + 1 end
 		end
 		nearby = WithoutExtras(nearby)
@@ -5935,10 +6066,10 @@ end
 -- The stops beside them are not chosen again, and the rides stay as they were worked out: an errand that
 -- goes first goes before the rides to what it goes ahead of (it is done on this side of them), and a ride
 -- to an errand stays with its errand, or goes with it.
-function R.RefitErrands()
-	-- (The errands change here, past the build: a build that only works the rides out again starts afresh.)
+-- Refit errands in turns: RefitBegin creates state, RefitStep slices warmers/finders across turns, and
+-- RefitErrands commits once (or runs synchronously when called with no state).
+function R.RefitBegin()
 	keep.zoned = nil
-	local tick = debugprofilestop()
 	local route, at, rides = {}, {}, {}
 	for _, stop in ipairs(R.stops) do
 		local toward = stop.kind == "fly" and stop.toward
@@ -5950,7 +6081,6 @@ function R.RefitErrands()
 			at[R.Ident(stop)] = #route
 		end
 	end
-	-- (Your own route's stops, which lead: errands come after the last of them, as R.Build puts them.)
 	local ownFirst, ownLast
 	for i, stop in ipairs(route) do
 		if stop.kind == "way" or stop.picked then
@@ -5964,15 +6094,35 @@ function R.RefitErrands()
 	after = after and after + 1 or math.min(#route + 1, head + 1)
 	if ownLast and after <= ownLast then after = ownLast + 1 end
 	errandsFound = false
-	local now, later, urgent = Errands(route[head], route)
-	if R.Running() then now, later = {}, {} end
-	local ahead = {}
+	return { route = route, rides = rides, ownFirst = ownFirst, ownLast = ownLast, head = head, after = after, E = {}, spent = 0 }
+end
+
+function R.RefitStep(s, over)
+	local tick = debugprofilestop()
+	local now, later, urgent = Errands(s.route[s.head], s.route, s.E, over)
+	s.spent = s.spent + (debugprofilestop() - tick)
+	if not now then return false end
+	s.now, s.later, s.urgent = now, later, urgent
+	return true
+end
+
+function R.RefitErrands(s)
+	local tick = debugprofilestop()
+	if not s then
+		s = R.RefitBegin()
+		R.RefitStep(s)
+	end
+	if s.E.answers then keep.TakeAnswers(s.E) end
+	local now, later, urgent = s.now, s.later, s.urgent
+	local route, rides, ownFirst, ownLast, head, after = s.route, s.rides, s.ownFirst, s.ownLast, s.head, s.after
+	if R.Running() then now, later = AREA.none, AREA.none end
+	local ahead = AREA.none
 	if ownFirst then now, ahead = YourWay(now, route[ownFirst]) end
 	for i, stop in ipairs(later) do table.insert(route, after + i - 1, stop) end
 	local nowAt = head + ((after <= head) and #later or 0)
 	while nowAt > (ownLast or 0) + 1 and route[nowAt - 1].kind == "fly" do nowAt = nowAt - 1 end
 	for _, stop in ipairs(now) do
-		for _, ride in ipairs(rides[R.Ident(stop)] or {}) do
+		for _, ride in ipairs(rides[R.Ident(stop)] or AREA.none) do
 			table.insert(route, nowAt, ride)
 			nowAt = nowAt + 1
 		end
@@ -5984,7 +6134,7 @@ function R.RefitErrands()
 		local spot = ownFirst
 		while spot > 1 and route[spot - 1].kind == "fly" do spot = spot - 1 end
 		for _, stop in ipairs(ahead) do
-			for _, ride in ipairs(rides[R.Ident(stop)] or {}) do
+			for _, ride in ipairs(rides[R.Ident(stop)] or AREA.none) do
 				table.insert(route, spot, ride)
 				spot = spot + 1
 			end
@@ -6015,7 +6165,7 @@ function R.RefitErrands()
 		R.built = (R.built or 0) + 1
 		R.changes = { built = R.built, added = added, removed = removed, changed = changed, moved = moved, same = false }
 	end
-	Shy.Clock("route: errands only"):Lap(debugprofilestop() - tick)
+	Shy.Clock("route: errands only"):Lap(s.spent + (debugprofilestop() - tick))
 	return R.stops
 end
 

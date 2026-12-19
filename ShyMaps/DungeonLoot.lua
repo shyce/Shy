@@ -69,7 +69,7 @@ function ns.Journal.Line(row)
 		self.glowing = on
 		if on then
 			local r, g, b = Shy.Theme.Accent()
-			self.wash:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.24), CreateColor(r, g, b, 0))
+			Shy.Gradient(self.wash, "HORIZONTAL", r, g, b, 0.24, r, g, b, 0)
 		end
 		self.wash:SetShown(on)
 		self.bar:SetShown(on)
@@ -397,14 +397,16 @@ function Loot.Bar(parent, onChange)
 	return bar
 end
 
--- Any item's hover says where it drops (T.db.drops): the likeliest two, and how many more. A section of it (Shy.Tips),
--- kept for good: where a thing drops doesn't change.
+-- Any item's hover says where it drops (T.db.drops): the likeliest two, and how many more.
+local function ByChance(x, y)
+	return (x.chance or -1) > (y.chance or -1)
+end
 local function Where(about, tip)
 	local item = about.id
 	if type(item) ~= "number" then return end
 	local drops = J.Drops(item)
 	if not drops then return end
-	table.sort(drops, function(x, y) return (x.chance or -1) > (y.chance or -1) end)
+	if #drops > 1 then table.sort(drops, ByChance) end
 	for i = 1, math.min(L.most, #drops) do
 		local drop = drops[i]
 		local from = drop.boss and (drop.boss .. ", " .. drop.name) or drop.name

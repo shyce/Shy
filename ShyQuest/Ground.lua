@@ -11,10 +11,9 @@
 -- outward) and on that edge a second, wider one (Media\Glow: empty on its outward half, on its inward
 -- half a hug of the color fading in). Two kinds on one spot overlap, and the overlap is where both
 -- are done. A thing with
--- only a few spawns far apart is found by its exact places: a pointer (Media\Spots) at each, at any
+-- only a few spawns far apart is found by its exact places: a painted pointer (Shy.Art) at each, at any
 -- zoom; a camp or a crowd is its ground alone. An object (a pine cone, a chest, a totem) stands where
--- it is: a pointer at each of its places, however many, and never ground; what is gathered or used has
--- the gather mark's green cog for its pointer, not the pin. What a search found at its
+-- it is: a pointer at each of its places, however many, and never ground. What a search found at its
 -- exact places is those pointers and nothing else: no ground round someone who stands in one spot. Nor round an objective
 -- found only at exact places (three valves, a wardrobe, a creature with a name): its pointers, and
 -- neither a ground of its own nor the game's area for the quest.
@@ -71,10 +70,9 @@ local DRAW = {
 	miniFar = 80,  -- yards past the minimap's corner still chosen, for the steps until the next choice
 	miniNear = 25,  -- yards: a pointer this near the player fades, so the arrow stays clear
 	miniNearAlpha = 0,
-	-- A pointer's picture: the pin fills it, its point at its foot (PIN). A mark to find at a glance, as tall as a
-	-- quest's pin on the map and a little less on the minimap.
-	spot = 32,
-	miniSpot = 28,
+	-- A pointer's painted picture (Shy.Art): sized to match a quest objective mark on each map, centered on its place.
+	spot = Shy.Art.Side(Shy.Maps.MARKER.map.quest),
+	miniSpot = Shy.Art.Side(Shy.Maps.MARKER.mini.quest),
 	mapDot = 14,
 	mapDots = 400,  -- a spawn's picture cell on the world map, and the most shown
 	-- The edge line's thickness in screen pixels (the hairline runs along its middle, the shadow on the
@@ -110,7 +108,8 @@ local DRAW = {
 local SPAWN_CELL = { kill = 0, loot = 1, gather = 2, talk = 3, go = 4, find = 5, escort = 6, body = 7, farm = 1 }
 local SOLID = "Interface\\Buttons\\WHITE8X8"
 local MEDIA = ns.MEDIA
-local EDGE_ART, GLOW_ART, ART, DASH = MEDIA .. "Edge", MEDIA .. "Glow", MEDIA .. "Spots", MEDIA .. "Dash"
+local EDGE_ART, GLOW_ART, DASH = MEDIA .. "Edge", MEDIA .. "Glow", MEDIA .. "Dash"
+local Art = Shy.Art
 local DOT_ART = ns.MEDIA .. "Spawns"
 local STRIPE = { 0.25, 0.5 } -- the solid stretch of the dash's picture
 -- The game's own areas (QuestPOIFrame): the frame draws only the game's own pictures (a file of ours, TGA or
@@ -238,7 +237,7 @@ end
 local SOON = 150
 local MOST_TRACED = 60
 local traced, tracedCount = {}, 0   -- by key: the loops (Ground.Loops), or false while they are being traced
-local tracedAt = { clock = 0 }      -- by key: when it was last asked for
+local tracedAt = { clock = 0, done = 0 }      -- by key: when it was last asked for
 local function Traced(key, xs, ys, n, radius, wait)
 	local loops = traced[key]
 	tracedAt.clock = tracedAt.clock + 1
@@ -268,7 +267,10 @@ local function Traced(key, xs, ys, n, radius, wait)
 			for i = 1, n do px[i], py[i] = xs[i], ys[i] end
 			traced[key] = false
 			-- (Broken off, it is asked for again: left as being traced, that ground was never drawn at that zoom.)
-			Later("outline, as a job", function() traced[key] = Ground.Loops(px, py, n, radius) end, function()
+			Later("outline, as a job", function()
+				traced[key] = Ground.Loops(px, py, n, radius)
+				tracedAt.done = tracedAt.done + 1
+			end, function()
 				traced[key], tracedAt[key] = nil, nil
 				tracedCount = tracedCount - 1
 			end)
@@ -281,6 +283,7 @@ local function Traced(key, xs, ys, n, radius, wait)
 	Shy.Clock("outline, at once"):Lap(debugprofilestop() - from)
 	if traced[key] == nil then tracedCount = tracedCount + 1 end
 	traced[key] = loops
+	tracedAt.done = tracedAt.done + 1
 	return loops
 end
 
@@ -1405,25 +1408,29 @@ function made.Make(stop, map, own, lists, names, whats, states)
 	end
 	local sig = {}
 	for _, kind in ipairs(ORDER) do
-		for which, groups in ipairs({ set.groups, set.areas }) do
-			local group = groups[kind]
-			if group then
-				local sx, sy = 0, 0
-				for i = 1, group.n do sx, sy = sx + group.x[i], sy + group.y[i] end
-				-- Each group's own, too: its outline is kept by it (Traced).
-				group.sig = ("%s%s%d:%.5f:%.5f"):format(which == 2 and "area " or "", kind, group.n, sx, sy)
-				sig[#sig + 1] = group.sig
-				local under = group.under
-				if under then
-					sx, sy = 0, 0
-					for i = 1, under.n do sx, sy = sx + under.x[i], sy + under.y[i] end
-					under.sig = ("under %s%d:%.5f:%.5f"):format(kind, under.n, sx, sy)
-					sig[#sig + 1] = under.sig
-				end
+		local group = set.groups[kind]
+		if group then
+			local sx, sy = 0, 0
+			for i = 1, group.n do sx, sy = sx + group.x[i], sy + group.y[i] end
+			group.sig = ("%s%d:%.5f:%.5f"):format(kind, group.n, sx, sy)
+			sig[#sig + 1] = group.sig
+			local under = group.under
+			if under then
+				sx, sy = 0, 0
+				for i = 1, under.n do sx, sy = sx + under.x[i], sy + under.y[i] end
+				under.sig = ("under %s%d:%.5f:%.5f"):format(kind, under.n, sx, sy)
+				sig[#sig + 1] = under.sig
 			end
 		end
+		local area = set.areas[kind]
+		if area then
+			local sx, sy = 0, 0
+			for i = 1, area.n do sx, sy = sx + area.x[i], sy + area.y[i] end
+			area.sig = ("area %s%d:%.5f:%.5f"):format(kind, area.n, sx, sy)
+			sig[#sig + 1] = area.sig
+		end
 	end
-	-- A quest with an area and nothing in the spawn data (Forever's own) still gets its row.
+	-- A quest with an area and nothing in the spawn data still gets its row.
 	for _, id in ipairs(set.blobs) do
 		local kind = set.blobs[id] or (set.areas and ns.QuestKind(id)) or "go"
 		if not set.rowsBy[id .. ":area"] then
@@ -1433,7 +1440,7 @@ function made.Make(stop, map, own, lists, names, whats, states)
 			end
 			if not named then
 				local names = {}
-				for _, goal in ipairs(L.Has(id) and L.Goals(id) or {}) do
+				for _, goal in ipairs(L.Has(id) and L.Goals(id) or OF.NONE) do
 					local text = goal.text and goal.text:match("^(.-):%s*%d") or goal.text
 					if text and text ~= "" and not goal.finished then names[#names + 1] = text end
 				end
@@ -1460,8 +1467,28 @@ end
 --   wait: a large ground may be traced as a job (Traced). What comes back then has only what is traced
 --   so far, and isn't kept: the maps are drawn again when the rest is done.
 local shaped, shapes = {}, 0
+local shapeXs, shapeYs = {}, {}
+local function AddShape(made, kind, loops, under)
+	if not loops then return false end
+	if under then
+		loops.under = true
+		for _, loop in ipairs(loops) do loop.under = true end
+	end
+	local into = made[kind]
+	if not into then
+		into = {}
+		made[kind] = into
+	end
+	for _, loop in ipairs(loops) do into[#into + 1] = loop end
+	local fills = made.fills[kind]
+	if not fills then
+		fills = {}
+		made.fills[kind] = fills
+	end
+	fills[#fills + 1] = loops
+	return true
+end
 local function Shapes(set, width, height, radius, wait)
-	-- (The set keeps the key it was last asked by: a map laid again at the same zoom makes no new one.)
 	local key = set.shapeKey
 	if not (key and set.shapeWidth == width and set.shapeHeight == height and set.shapeRadius == radius) then
 		key = ("%s|%s|%s|%s"):format(set.sig, width, height, radius)
@@ -1471,34 +1498,27 @@ local function Shapes(set, width, height, radius, wait)
 	if not made then
 		made = { fills = {} }
 		local whole = true
-		local xs, ys = {}, {}
-		local function Add(kind, loops, under)
-			if not loops then
-				whole = false
-				return
-			end
-			if under then
-				loops.under = true
-				for _, loop in ipairs(loops) do loop.under = true end
-			end
-			local into = made[kind] or {}
-			for _, loop in ipairs(loops) do into[#into + 1] = loop end
-			made[kind] = into
-			local fills = made.fills[kind] or {}
-			fills[#fills + 1] = loops
-			made.fills[kind] = fills
-		end
+		local xs, ys = shapeXs, shapeYs
 		for kind, top in pairs(set.groups) do
-			for _, group in ipairs({ top, top.under or false }) do
-				if group and group.n > 0 then
-					for i = 1, group.n do xs[i], ys[i] = group.x[i] * width, group.y[i] * height end
-					Add(kind, Traced(("%s|%s|%s|%s"):format(group.sig or kind, width, height, radius), xs, ys, group.n, radius, wait), group ~= top)
+			if top.n > 0 then
+				for i = 1, top.n do xs[i], ys[i] = top.x[i] * width, top.y[i] * height end
+				if not AddShape(made, kind, Traced(("%s|%s|%s|%s"):format(top.sig or kind, width, height, radius), xs, ys, top.n, radius, wait), false) then
+					whole = false
+				end
+			end
+			local sub = top.under
+			if sub and sub.n > 0 then
+				for i = 1, sub.n do xs[i], ys[i] = sub.x[i] * width, sub.y[i] * height end
+				if not AddShape(made, kind, Traced(("%s|%s|%s|%s"):format(sub.sig or kind, width, height, radius), xs, ys, sub.n, radius, wait), true) then
+					whole = false
 				end
 			end
 		end
 		for kind, area in pairs(set.areas) do
 			for i = 1, area.n do xs[i], ys[i] = area.x[i] * width, area.y[i] * height end
-			Add(kind, Traced(("%s|%s|%s"):format(area.sig or kind, width, height), xs, ys, area.n, width / BLOB.sample * BLOB.reach, wait))
+			if not AddShape(made, kind, Traced(("%s|%s|%s"):format(area.sig or kind, width, height), xs, ys, area.n, width / BLOB.sample * BLOB.reach, wait), false) then
+				whole = false
+			end
 		end
 		if not whole then return made, false end
 		if shapes >= 24 then
@@ -1529,12 +1549,11 @@ local function Light(sheet)
 	sheet.used = sheet.used + 1
 	local light = sheet[sheet.used]
 	if not light then
-		-- (.base: the pin's dark glass under its color, for a pointer that is a pin.)
 		light = { point = sheet:CreateTexture(nil, "ARTWORK"), base = sheet:CreateTexture(nil, "ARTWORK", nil, -1) }
-		for _, piece in ipairs({ light.point, light.base }) do
-			piece:SetSnapToPixelGrid(false)
-			piece:SetTexelSnappingBias(0)
-		end
+		light.point:SetSnapToPixelGrid(false)
+		light.point:SetTexelSnappingBias(0)
+		light.base:SetSnapToPixelGrid(false)
+		light.base:SetTexelSnappingBias(0)
 		light.base:Hide()
 		sheet[sheet.used] = light
 	end
@@ -1554,54 +1573,49 @@ local function Douse(sheet)
 	end
 end
 
--- A pointer's picture by kind (Media\Spots: the marks' own make, dark glass in a bezel of the kind's color with the
--- kind's emblem). Two shapes, so what you looked for and what a quest sends you to never read alike:
---   the pin    a teardrop: what a search found ("find")
---   the spot   a diamond on its corner: where one creature or thing stands (someone to talk to, a lone enemy ...)
--- Each is two pictures, one on the other: its dark glass, never tinted (base: its cell of the sheet's top row), and
--- over it the bezel and the emblem in the kind's color (row: the sheet's row of them, a cell a kind). Its foot is
--- on the place, `tip` down the picture, and its middle `head`. Something to gather or use, or to buy, is the mark's
--- own emblem (Marks.lua), its middle on the place.
-local PIN = { art = ART, pin = true, lift = true, tip = 0.94, head = 0.345, cols = 8, rows = 4, base = 0, row = 1 }
-local SPOT = { art = ART, pin = true, lift = true, tip = 0.87, head = 0.46, cols = 8, rows = 4, base = 1, row = 2 }
-local POINTER = { gather = { art = ns.MARK_SHEET, coords = ns.MarkPicture("gather"), lift = false },
-	buy = { art = ns.MARK_SHEET, coords = ns.MarkPicture("buy"), lift = false }, find = PIN }
+-- A pointer's painted picture by kind (Shy.Art): its icon alone in its own colors, centered on the place,
+-- with its soft glow under it tinted to the kind's or objective's color.
+local pointers = {}
 function Ground.Pointer(kind)
-	return POINTER[kind] or SPOT
+	local key = kind or "go"
+	local look = pointers[key]
+	if not look then
+		local art = Art.File(key) or Art.File("go")
+		local glow = Art.Glow(key) or Art.Glow("go")
+		look = { art = art, glow = glow, lift = false }
+		pointers[key] = look
+	end
+	return look
 end
+for _, kind in ipairs(ORDER) do Ground.Pointer(kind) end
 
--- Show a place's pointer in its kind's color (an objective of a quest of several: its shade), on the
--- place. The dark rim and the shadow are in the picture.
+-- Show a place's painted pointer with its soft glow tinted to its kind's color (or objective shade), centered on the place.
 local function Spot(light, parent, anchor, x, y, kind, size, alpha, shade)
 	local point, base = light.point, light.base
 	local look = Ground.Pointer(kind)
-	local cell = look.pin and (SPAWN_CELL[kind] or SPAWN_CELL.go) or nil
-	if light.look ~= look or light.cell ~= cell then
-		light.look, light.cell = look, cell
+	if light.look ~= look then
+		light.look = look
 		UI.Mipped(point, look.art)
-		if cell then
-			point:SetTexCoord(cell / look.cols, (cell + 1) / look.cols, look.row / look.rows, (look.row + 1) / look.rows)
-			UI.Mipped(base, look.art)
-			base:SetTexCoord(look.base / look.cols, (look.base + 1) / look.cols, 0, 1 / look.rows)
-		else
-			point:SetTexCoord(unpack(look.coords))
+		point:SetTexCoord(0, 1, 0, 1)
+		if look.glow then
+			UI.Mipped(base, look.glow)
+			base:SetTexCoord(0, 1, 0, 1)
 		end
 		light.shown = nil
 	end
 	-- (Laid every frame the player moves on the minimap: only what changed is set.)
-	local color = shade or KIND[kind].color
+	local color = shade or (KIND[kind] or KIND.go).color
 	if light.color ~= color or light.alpha ~= alpha then
 		light.color, light.alpha = color, alpha
-		point:SetVertexColor(color[1], color[2], color[3], alpha)
-		base:SetVertexColor(1, 1, 1, alpha)
+		point:SetVertexColor(1, 1, 1, alpha)
+		base:SetVertexColor(color[1], color[2], color[3], alpha)
 	end
 	if light.size ~= size then
 		light.size = size
 		point:SetSize(size, size)
-		base:SetSize(size, size)
+		local halo = size / Art.glow
+		base:SetSize(halo, halo)
 	end
-	-- (Its foot on the place: its picture's middle that much over it.)
-	if cell then y = y + size * (look.tip - 0.5) end
 	if light.x ~= x or light.y ~= y or light.parent ~= parent or light.anchor ~= anchor then
 		light.x, light.y, light.parent, light.anchor = x, y, parent, anchor
 		point:SetPoint("CENTER", parent, anchor, x, y)
@@ -1610,7 +1624,7 @@ local function Spot(light, parent, anchor, x, y, kind, size, alpha, shade)
 	if not light.shown then
 		light.shown = true
 		point:Show()
-		base:SetShown(cell ~= nil)
+		base:SetShown(look.glow ~= nil)
 	end
 end
 
@@ -1674,9 +1688,8 @@ local function DouseDots(dots)
 	end
 end
 
--- A point is on a pointer within PIN_REACH of its middle, which stands over its place by as much as its foot is
--- under it (shares of the picture's size: each shape's own numbers); a cog's middle is on its place.
-local PIN_REACH = 0.33
+-- A point is on a pointer within PIN_REACH of its middle (centered on its place).
+local PIN_REACH = 0.40
 local function Lift(kind)
 	local look = Ground.Pointer(kind)
 	return look.lift and (look.tip - look.head) or 0
@@ -1702,6 +1715,7 @@ end
 
 -- The key's rows of the pointers of `kind` a point is on, the nearest first; nil when it is on none.
 --   up: which way is up in y (1 or -1).
+local pointedRows = {}
 local function Pointed(shown, kind, x, y, up)
 	local reach, lift = (shown.size * PIN_REACH) ^ 2, shown.size * Lift(kind) * up
 	local rows, nearest
@@ -1710,7 +1724,10 @@ local function Pointed(shown, kind, x, y, up)
 		if row and shown.kind[i] == kind then
 			local far = (x - shown.x[i]) ^ 2 + (y - shown.y[i] - lift) ^ 2
 			if far <= reach then
-				rows = rows or {}
+				if not rows then
+					rows = pointedRows[kind]
+					if rows then wipe(rows) else rows = {}; pointedRows[kind] = rows end
+				end
 				local known = false
 				for k = 1, #rows do known = known or rows[k] == row end
 				if not known then table.insert(rows, (nearest and far < nearest) and 1 or #rows + 1, row) end
@@ -1732,42 +1749,47 @@ local THING = { kill = "n", drops = "n", gives = "n", sells = "n", auction = "n"
 -- kind: "n" or "o"), kind, shade, north, west, continent, whats }, whats being every list drawn of that
 -- thing (one for each objective it is for), in the quest's order. nil when it is on none, or on a place
 -- that is no one thing's (a place to go to).
-local function SpawnIn(spots, dots, x, y, up, continent)
-	local best, from, far
-	for _, shown in ipairs({ spots, dots }) do
-		local pin = shown == spots
-		local reach = (shown.size * (pin and PIN_REACH or DOT_REACH)) ^ 2
-		for i = 1, shown.n do
-			local what = shown.what[i]
-			if what and what.id and THING[what.how] then
-				local lift = pin and shown.size * Lift(shown.kind[i]) * up or 0
-				local d = (x - shown.x[i]) ^ 2 + (y - shown.y[i] - lift) ^ 2
-				if d <= reach and (not far or d < far) then best, from, far = i, shown, d end
-			end
+local spawnSeen = {}
+local function SortWhats(a, b)
+	if (a.quest or 0) ~= (b.quest or 0) then return (a.quest or 0) < (b.quest or 0) end
+	return (a.objective or 0) < (b.objective or 0)
+end
+local function CheckShown(shown, pin, x, y, up, best, from, far)
+	local reach = (shown.size * (pin and PIN_REACH or DOT_REACH)) ^ 2
+	for i = 1, shown.n do
+		local what = shown.what[i]
+		if what and what.id and THING[what.how] then
+			local lift = pin and shown.size * Lift(shown.kind[i]) * up or 0
+			local d = (x - shown.x[i]) ^ 2 + (y - shown.y[i] - lift) ^ 2
+			if d <= reach and (not far or d < far) then best, from, far = i, shown, d end
 		end
 	end
+	return best, from, far
+end
+local function CollectWhats(shown, whatId, of, whats)
+	for i = 1, shown.n do
+		local each = shown.what[i]
+		if each and not spawnSeen[each] and each.id == whatId and THING[each.how] == of then
+			spawnSeen[each] = true
+			whats[#whats + 1] = each
+		end
+	end
+end
+local function SpawnIn(spots, dots, x, y, up, continent)
+	local best, from, far = CheckShown(spots, true, x, y, up, nil, nil, nil)
+	best, from, far = CheckShown(dots, false, x, y, up, best, from, far)
 	if not best then return nil end
 	local what = from.what[best]
 	local of = THING[what.how]
 	local thing = D.Thing(of, what.id)
 	if not thing then return nil end
-	local spawn = { thing = thing, of = of, kind = from.kind[best], shade = from.shade[best] or nil, north = from.north[best],
-		west = from.west[best], continent = continent, whats = {} }
-	local seen = {}
-	for _, shown in ipairs({ spots, dots }) do
-		for i = 1, shown.n do
-			local each = shown.what[i]
-			if each and not seen[each] and each.id == what.id and THING[each.how] == of then
-				seen[each] = true
-				spawn.whats[#spawn.whats + 1] = each
-			end
-		end
-	end
-	table.sort(spawn.whats, function(a, b)
-		if (a.quest or 0) ~= (b.quest or 0) then return (a.quest or 0) < (b.quest or 0) end
-		return (a.objective or 0) < (b.objective or 0)
-	end)
-	return spawn
+	local whats = {}
+	wipe(spawnSeen)
+	CollectWhats(spots, what.id, of, whats)
+	CollectWhats(dots, what.id, of, whats)
+	table.sort(whats, SortWhats)
+	return { thing = thing, of = of, kind = from.kind[best], shade = from.shade[best] or nil, north = from.north[best],
+		west = from.west[best], continent = continent, whats = whats }
 end
 
 -- Lines
@@ -2040,14 +2062,16 @@ end
 
 -- The same regions at another zoom: the lines keep their width on screen (the fill's rows are the
 -- map's own units and zoom with it, until the zoom wants another grain).
-local function Rescale(unit)
-	for _, pool in ipairs({ mapSheet.edge, mapSheet.glow, mapSheet.gleam }) do
-		local thick = (pool == mapSheet.edge and DRAW.edge or pool == mapSheet.glow and DRAW.glow or DRAW.gleamWide) * unit
-		for i = 1, pool.used do
-			pool[i].thick = thick
-			pool[i]:SetThickness(thick)
-		end
+local function RescalePool(pool, thick)
+	for i = 1, pool.used do
+		pool[i].thick = thick
+		pool[i]:SetThickness(thick)
 	end
+end
+local function Rescale(unit)
+	RescalePool(mapSheet.edge, DRAW.edge * unit)
+	RescalePool(mapSheet.glow, DRAW.glow * unit)
+	RescalePool(mapSheet.gleam, DRAW.gleamWide * unit)
 end
 
 -- The game's own areas for the lit quests: a QuestPOIFrame per quest, drawn with the kind's strip.
@@ -2104,11 +2128,9 @@ end
 -- (What it shows is laid in turns of laying.TURN milliseconds, the first at once: most grounds are laid whole in it.
 -- A large one comes in over the next frames. Asked again for the same while that runs, it goes on.)
 function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
-	if not mapLayer then return 0, {} end
-	-- (The request's key is made again only for another stop, map or kind of light.)
+	if not mapLayer then return 0, OF.NONE end
 	local a = laying
 	local request = a.request
-	-- (One objective alone or all of them: another light, OF.Alone.)
 	local alone = stop ~= nil and OF.Alone(stop)
 	if not (request and a.stop == stop and a.stopKey == (stop and stop.key) and a.live == live and a.onMap == map
 		and a.alone == alone) then
@@ -2121,9 +2143,14 @@ function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
 		prepared[request] = set
 	end
 	kept, shade = kept and true or false, shade or false
+	-- Skip relayout when the current drawn ground already matches every input.
+	if not a.busy and (drawn.whole or drawn.tracedDone == tracedAt.done) and drawn.set == set and drawn.map == map
+		and drawn.width == width and drawn.height == height and drawn.canvas == canvas and drawn.kept == kept
+		and drawn.shade == shade and drawn.below == Below() then
+		return set.own, set.names
+	end
 	if not (a.busy and a.set == set and a.map == map and a.width == width and a.height == height and a.canvas == canvas
 		and a.kept == kept and a.shade == shade) then
-		-- (One laying at a time: one let go halfway is dropped. A finished one waits for the next.)
 		if a.busy or not a.co then a.co = coroutine.create(laying.Body) end
 		a.set, a.map, a.width, a.height, a.canvas, a.kept, a.shade = set, map, width, height, canvas, kept, shade
 		a.busy = true
@@ -2189,22 +2216,31 @@ function Ground.LayMap(set, map, width, height, canvas, kept, shade)
 	end
 	-- (A zoom only sizes the pointers and dots, which stand where they stood on the canvas: they are laid
 	-- again only once their size on screen is off by more than a hair, as the outlines' widths are.)
+	local stepGen = ns.MapStepGen and ns.MapStepGen() or 0
 	if drawn.set ~= set or drawn.width ~= width or not drawn.dotUnit or math.abs(unit / drawn.dotUnit - 1) > DRAW.widthSlack
-		or drawn.dotsBelow ~= below then
+		or drawn.dotsBelow ~= below or drawn.stepGen ~= stepGen then
 		drawn.dotUnit = nil
 		-- A pointer for each of a few far apart; the other spawns are lit as their ground, and counted.
+		-- A spot directly under a numbered route step marker is replaced by that marker rather than drawn twice.
 		local spots = set.spots
+		local covers = ns.MapStepCovers
 		mapSheet.used = 0
 		mapShown.n, mapShown.size = 0, DRAW.spot * unit
+		local covered = 0
 		for i = 1, spots.n do
 			if not Buried(spots.under[i], bury) then
 				local x, y = spots.x[i] * width, spots.y[i] * height
-				Spot(Light(mapSheet), mapLayer, "TOPLEFT", x, -y, spots.kind[i], DRAW.spot * unit, 1,
-					Ink(spots.kind[i], spots.under[i], spots.row[i] and spots.row[i].shade, below))
-				Put(mapShown, x, y, spots, i)
+				local kind = spots.kind[i]
+				if kind ~= "find" and covers and covers(map, x, y) then
+					covered = covered + 1
+				else
+					Spot(Light(mapSheet), mapLayer, "TOPLEFT", x, -y, kind, DRAW.spot * unit, 1,
+						Ink(kind, spots.under[i], spots.row[i] and spots.row[i].shade, below))
+					Put(mapShown, x, y, spots, i)
+				end
 			end
 		end
-		local quiet = set.hidden
+		local quiet = set.hidden + covered
 		for _, kind in ipairs(ORDER) do
 			local group = set.groups[kind]
 			if group then quiet = quiet + group.n - group.pointed + (group.under and group.under.n or 0) end
@@ -2226,7 +2262,7 @@ function Ground.LayMap(set, map, width, height, canvas, kept, shade)
 			end
 		end
 		DouseDots(sheet)
-		drawn.dotUnit, drawn.dotsBelow = unit, below
+		drawn.dotUnit, drawn.dotsBelow, drawn.stepGen = unit, below, stepGen
 	end
 	if drawn.set ~= set then
 		Blobs(set, map)
@@ -2235,7 +2271,7 @@ function Ground.LayMap(set, map, width, height, canvas, kept, shade)
 	drawn.continent = frame and frame.continent
 	-- (A clicked ground gleams: the ground's frame runs while it does.)
 	if kept and not drawn.kept and mapSheet.driver then mapSheet.driver:Wake() end
-	drawn.set, drawn.sig, drawn.shapes, drawn.canvas, drawn.width, drawn.kept = set, set.sig, made, canvas, width, kept
+	drawn.set, drawn.sig, drawn.shapes, drawn.whole, drawn.tracedDone, drawn.canvas, drawn.width, drawn.height, drawn.map, drawn.kept = set, set.sig, made, whole, tracedAt.done, canvas, width, height, map, kept
 	drawn.grain = grain
 end
 
@@ -2254,44 +2290,61 @@ end
 -- with no ground round it is a hit as well, with its own rows alone.
 --   on(kind): true where the point is on that kind's ground; the rows of that kind's pointers it is on
 --   where it is on those alone (Pointed); else nil.
+local underCtx = { hits = {}, pool = {}, rows = {} }
 local function Kinds(rows, on)
-	local hits
+	local hits, pool, rowPool = underCtx.hits, underCtx.pool, underCtx.rows
+	local count = 0
 	for at = #ORDER, 1, -1 do
 		local kind = ORDER[at]
 		local mine = on(kind)
 		if mine then
+			count = count + 1
 			if mine == true then
-				mine = {}
+				mine = rowPool[count]
+				if mine then wipe(mine) else mine = {}; rowPool[count] = mine end
 				for _, row in ipairs(rows) do
 					if row.kind == kind then mine[#mine + 1] = row end
 				end
 			end
-			hits = hits or {}
-			hits[#hits + 1] = { kind = kind, rows = mine }
+			local slot = pool[count]
+			if not slot then
+				slot = {}
+				pool[count] = slot
+			end
+			slot.kind, slot.rows = kind, mine
+			hits[count] = slot
 		end
 	end
+	if count == 0 then return nil end
+	for i = count + 1, #hits do hits[i] = nil end
+	hits.under = nil
 	return hits
 end
 
--- What the lit ground at a point of the world map is for (Kinds). x, y: in the layer's own units from
--- its top left, y down.
+-- Shared context for Ground.Under and Ground.UnderMini to avoid per-call closures on mouse hover.
+local function UnderMapKind(kind)
+	local on = false
+	local fills = underCtx.made.fills[kind]
+	if fills then
+		local x, y, bury = underCtx.x, underCtx.y, drawn.bury
+		for _, loops in ipairs(fills) do
+			if not Buried(loops.under, bury) and Covers(loops, x, y) then
+				on = true
+				if loops.under then underCtx.under = true else underCtx.top = true end
+			end
+		end
+	end
+	if on then return true end
+	return Pointed(mapShown, kind, underCtx.x, underCtx.y, -1)
+end
+
 function Ground.Under(x, y)
 	local made, set = drawn.shapes, drawn.set
 	if not (made and set) then return nil end
-	local under, top = false, false
-	local hits = Kinds(set.rows, function(kind)
-		local on = false
-		for _, loops in ipairs(made.fills[kind] or {}) do
-			if not Buried(loops.under, drawn.bury) and Covers(loops, x, y) then
-				on = true
-				if loops.under then under = true else top = true end
-			end
-		end
-		if on then return true end
-		return Pointed(mapShown, kind, x, y, -1)
-	end)
-	-- (Under the ground where all of the ground the point is on is: the hover says so.)
-	if hits then hits.under = under and not top end
+	underCtx.made, underCtx.x, underCtx.y, underCtx.under, underCtx.top = made, x, y, false, false
+	local hits = Kinds(set.rows, UnderMapKind)
+	underCtx.made = nil
+	if hits then hits.under = underCtx.under and not underCtx.top end
 	return hits
 end
 
@@ -3239,8 +3292,9 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 	local rim = ns.T.db.minimapRim ~= false
 	local shot = placed.shot
 	local below = Below()
+	local stepGen = ns.MiniStepGen and ns.MiniStepGen() or 0
 	local same = on and shot.ok and not mini.fresh and shot.reach == reach and shot.radius == radius and shot.below == below
-		and shot.square == square and shot.rim == rim and shot.continent == continent
+		and (mini.n == 0 or shot.stepGen == stepGen) and shot.square == square and shot.rim == rim and shot.continent == continent
 		and math.abs(shot.sin - sin) < 0.004 and math.abs(shot.cos - cos) < 0.004
 		and (north - shot.north) ^ 2 + (west - shot.west) ^ 2 < placed.cover ^ 2
 	if same then
@@ -3262,7 +3316,7 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 	shot.gen = (shot.gen or 0) + 1
 	shot.north, shot.west, shot.reach, shot.radius = north, west, reach, radius
 	shot.sin, shot.cos, shot.square, shot.rim, shot.continent = sin, cos, square, rim, continent
-	shot.below = below
+	shot.below, shot.stepGen = below, stepGen
 	if placed.plate then placed.plate:SetPoint("CENTER", placed.clip, "CENTER", 0, 0) end
 	for i = #rimLines, 1, -1 do
 		RIM.spare[#RIM.spare + 1], rimLines[i] = rimLines[i], nil
@@ -3375,17 +3429,21 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 				Put(miniDots, x, y, dots, i)
 			end
 		end
+		local covers = ns.MiniStepCovers
 		for i = 1, mini.n do
 			local east, up = -(mini.west[i] - west) / reach, (mini.north[i] - north) / reach
 			local x, y = east * cos + up * sin, -east * sin + up * cos
 			local out = square and math.max(math.abs(x), math.abs(y)) or math.sqrt(x * x + y * y)
 			local show = math.max(0, math.min(1, (0.96 - out) / 0.08))
 			if show > 0 and not Buried(mini.under[i], bury) then
-				local yards = math.sqrt(x * x + y * y) * reach
-				local fade = yards < DRAW.miniNear and (DRAW.miniNearAlpha + (1 - DRAW.miniNearAlpha) * yards / DRAW.miniNear) or 1
-				Spot(Light(miniSheet), placed.plate, "CENTER", x * radius, y * radius, mini.kind[i], DRAW.miniSpot * mini.grown, show * fade,
-					Ink(mini.kind[i], mini.under[i], mini.row[i] and mini.row[i].shade, below))
-				Put(miniShown, x, y, mini, i)
+				local kind = mini.kind[i]
+				if kind == "find" or not (covers and covers(miniContinent, mini.north[i], mini.west[i], reach, radius)) then
+					local yards = math.sqrt(x * x + y * y) * reach
+					local fade = yards < DRAW.miniNear and (DRAW.miniNearAlpha + (1 - DRAW.miniNearAlpha) * yards / DRAW.miniNear) or 1
+					Spot(Light(miniSheet), placed.plate, "CENTER", x * radius, y * radius, kind, DRAW.miniSpot * mini.grown, show * fade,
+						Ink(kind, mini.under[i], mini.row[i] and mini.row[i].shade, below))
+					Put(miniShown, x, y, mini, i)
+				end
 			end
 		end
 		if miniKept then
@@ -3412,25 +3470,29 @@ end
 
 -- What the minimap's ground at a point of the minimap is for (Kinds, as Ground.Under). x, y: from the
 -- minimap's middle as shares of its range, y up, as the ground was last placed there (PlaceMini).
+local function UnderMiniKind(kind)
+	local on = false
+	local north, west = underCtx.north, underCtx.west
+	for _, fill in ipairs(underCtx.fills) do
+		if fill.kind == kind and Covers(fill.loops, north, west) then
+			on = true
+			if fill.under then underCtx.under = true else underCtx.top = true end
+		end
+	end
+	if on then return true end
+	return Pointed(miniShown, kind, underCtx.x, underCtx.y, 1)
+end
+
 function Ground.UnderMini(x, y)
 	if not placed.on or not mini.rows then return nil end
 	placed.Hit()
-	-- Back from the minimap to the world: PlaceMini's turn undone.
 	local east, up = x * placed.cos - y * placed.sin, x * placed.sin + y * placed.cos
-	local north, west = placed.north + up * placed.reach, placed.west - east * placed.reach
-	local under, top = false, false
-	local hits = Kinds(mini.rows, function(kind)
-		local on = false
-		for _, fill in ipairs((mini.Shown())) do
-			if fill.kind == kind and Covers(fill.loops, north, west) then
-				on = true
-				if fill.under then under = true else top = true end
-			end
-		end
-		if on then return true end
-		return Pointed(miniShown, kind, x, y, 1)
-	end)
-	if hits then hits.under = under and not top end
+	underCtx.north, underCtx.west = placed.north + up * placed.reach, placed.west - east * placed.reach
+	underCtx.x, underCtx.y, underCtx.fills = x, y, mini.Shown()
+	underCtx.under, underCtx.top = false, false
+	local hits = Kinds(mini.rows, UnderMiniKind)
+	underCtx.fills = nil
+	if hits then hits.under = underCtx.under and not underCtx.top end
 	return hits
 end
 

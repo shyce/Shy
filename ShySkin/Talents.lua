@@ -61,7 +61,13 @@ local weak = { __mode = "k" }
 local dressed = setmetatable({}, weak)   -- talent button -> its slot and rank plate
 local was = {}                           -- the game's sizes: window
 local own = {}                           -- our frames: the points in the foot
+local guideFrom                          -- button from which the gamepad stepped down to Guide
+local padEdgeHooked = false
 Talents.own = own                        -- exposed for inspection
+
+local function PadActive()
+	return UI.PadOn() or (InputUtil ~= nil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled() == true)
+end
 
 local function Window()
 	return PlayerSpellsFrame and PlayerSpellsFrame.TalentsFrame
@@ -119,13 +125,26 @@ local function StandHeads(window, closed)
 end
 
 -- The dual spec's tabs: the game stands them 4 under the border's top. Ours stand on the first tree's
--- painting, the open one's line (along the tab's foot) on the painting's rim, a tab on its page.
+-- painting, the open one's line (along the tab's foot) on the painting's rim, a tab on its page; in gamepad
+-- mode, room is left on the left for the LB bumper prompt so it stands inside the window over the first pane.
 local function StandTabs(window, closed)
 	local tabs = window.TabSystem
 	if not tabs then return end
+	local inspecting = window.IsInspecting and window:IsInspecting() == true
+	local padRoom = (closed and PadActive() and not inspecting) and 32 or 0
 	tabs:ClearAllPoints()
-	tabs:SetPoint("BOTTOMLEFT", window.BackgroundBorder, "TOPLEFT", closed and TreeLeft(1) - PANE_OUT - BORDER.x or 70,
+	tabs:SetPoint("BOTTOMLEFT", window.BackgroundBorder, "TOPLEFT",
+		closed and (TreeLeft(1) - PANE_OUT - BORDER.x + padRoom) or 70,
 		closed and 1 - BORDER.y or -4)
+	if closed and not InCombatLockdown() then
+		local level = tabs.GetFrameLevel and tabs:GetFrameLevel() or 1010
+		for _, key in ipairs({ "GamepadPrimaryTabIcon", "GamepadSecondaryTabIcon" }) do
+			local icon = rawget(window, key)
+			if type(icon) == "table" and icon.SetFrameLevel and not (icon.IsProtected and icon:IsProtected()) then
+				icon:SetFrameLevel(level)
+			end
+		end
+	end
 end
 
 -- The points left, as the Classic window had them: in the foot, left of Apply ("Talent points" and the
@@ -721,10 +740,113 @@ end
 
 -- The module's parts
 
+local function InWindow(frame, window)
+	while type(frame) == "table" do
+		if frame == window then return true end
+		frame = frame.GetParent and frame:GetParent() or nil
+	end
+	return false
+end
+
+local function GuideButton()
+	local g = own.guide
+	local b = g and g.build
+	return (b and (not b.IsVisible or b:IsVisible())) and b or nil
+end
+
+local function LowestTalent(window)
+	local best, bestY, bestX
+	if not (window and window.EnumerateAllTalentButtons) then return nil end
+	for button in window:EnumerateAllTalentButtons() do
+		if not button.IsVisible or button:IsVisible() then
+			local y = select(5, button:GetPoint(1)) or 0
+			local x = select(4, button:GetPoint(1)) or 0
+			if not best or y < bestY - 1 or (math.abs(y - bestY) <= 1 and x > bestX) then
+				best, bestY, bestX = button, y, x
+			end
+		end
+	end
+	return best
+end
+
+local function AimGuide(from)
+	local host = PlayerSpellsFrame
+	local window = Window()
+	local build = Styled() and host and window and (not window.IsVisible or window:IsVisible()) and GuideButton()
+	if not (build and UI.PadAim) then return false end
+	guideFrom = (from and from ~= build and from ~= window.SearchBox) and from or nil
+	UI.PadAim(host, build)
+	return true
+end
+
+local function OnTalentPadEdge(direction)
+	if not Styled() or InCombatLockdown() or (UI.MenuOwner and UI.MenuOwner()) then return false end
+	local host = PlayerSpellsFrame
+	local window = Window()
+	if not (host and window and window.IsVisible and window:IsVisible()) then return false end
+	local build = GuideButton()
+	if not build then return false end
+	local at = UI.PadAt and UI.PadAt()
+	if not at then return false end
+	if direction == "DOWN" then
+		if at ~= build and at ~= window.SearchBox and InWindow(at, window) then
+			return AimGuide(at)
+		end
+	elseif at == build and (direction == "LEFT" or direction == "UP") then
+		local back = (guideFrom and (not guideFrom.IsVisible or guideFrom:IsVisible())) and guideFrom or LowestTalent(window)
+		if back and UI.PadAim then
+			UI.PadAim(host, back)
+			return true
+		end
+	end
+	return false
+end
+
+function Talents.SyncPad()
+	local window = Window()
+	if Styled() and painted and window then StandTabs(window, true) end
+end
+
 function Talents.Hook(m)
 	M = m
 	local window = Window()
+	local host = PlayerSpellsFrame
 	STATE = TalentButtonUtil.BaseVisualState
+	if UI.PadEdge and not padEdgeHooked then
+		padEdgeHooked = true
+		UI.PadEdge(OnTalentPadEdge)
+	end
+	if host then
+		for _, method in ipairs({ "InitializeGamepad", "UninitializeGamepad" }) do
+			if type(rawget(host, method)) == "function" then
+				hooksecurefunc(host, method, Talents.SyncPad)
+			end
+		end
+	end
+	if type(rawget(window, "GamepadNavigateVerticalSection")) == "function" then
+		hooksecurefunc(window, "GamepadNavigateVerticalSection", function(self, direction)
+			if not Styled() or InCombatLockdown() then return end
+			local build = GuideButton()
+			local at = UI.PadAt and UI.PadAt()
+			if not (build and at and PlayerSpellsFrame and UI.PadAim) then return end
+			if direction == -1 then
+				-- On the rightmost tree Blizzard jumps up to SearchBox even for a downward stick flick: redirect to Guide.
+				if at == self.SearchBox then
+					AimGuide()
+				elseif self.IsTalentButton and self:IsTalentButton(at)
+					and self.GetTreeSectionIndexOfCurrentButton then
+					local trees = #(self.treeHeaders or {})
+					if self:GetTreeSectionIndexOfCurrentButton() ~= (trees > 0 and trees or 3) then
+						AimGuide(at)
+					end
+				end
+			elseif direction == 1 and at == build then
+				local back = (guideFrom and (not guideFrom.IsVisible or guideFrom:IsVisible())) and guideFrom or LowestTalent(self)
+				if back then UI.PadAim(PlayerSpellsFrame, back) end
+			end
+		end)
+	end
+	window:HookScript("OnShow", function() if Styled() and painted then StandTabs(window, true) end end)
 	hooksecurefunc(TalentButtonUtil, "ApplyPositionAtOffset", Place)
 	hooksecurefunc(TalentButtonArtMixin, "UpdateStateBorder", function(button, state)
 		if Styled() and dressed[button] then Ink(button, state) end

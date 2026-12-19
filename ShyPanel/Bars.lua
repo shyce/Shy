@@ -3351,14 +3351,20 @@ function B.Start()
 	-- ShyXP's bars moved, or ShyDock's console was shown or hidden. The row under the action bars may now be free
 	-- or taken, and the piece each main bar is made to dock to may have changed (the meter or the minimap).
 	Shy:On("SHY_XP_PLACE", B.Apply)
-	-- (Also the meter come to chat's side or gone from it.)
 	local function Rehome()
 		B.Apply()
 		for _, which in ipairs(MAIN) do
 			if boxes[which] then Shy.HUD.Apply(boxes[which]) end
 		end
 	end
-	for _, event in ipairs({ "SHY_CONSOLE", "SHY_METER_HOMED" }) do Shy:On(event, Rehome) end
+	Shy:On("SHY_CONSOLE", Rehome)
+	-- The damage meter only affects the right bar's default dock in the split layout and the room under it.
+	Shy:On("SHY_METER_HOMED", function()
+		if boxes.right and B.Place() == "split" and Shy.HUD.HostOf(boxes.right) ~= Stats() then
+			Shy.HUD.Apply(boxes.right)
+		end
+		B.Told()
+	end)
 	-- (Our cooldown manager put on the gamepad's screen or taken off: the place it wants turned, so the bars follow.
 	-- Only then: the plate tells of every cast.)
 	local wanted = B.Wanted()

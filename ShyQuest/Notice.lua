@@ -194,7 +194,7 @@ local function Create()
 	-- (its words stand on a frame above the body, whose sheet would cover them)
 	local face = CreateFrame("Frame", nil, off)
 	face:SetAllPoints(off)
-	table.insert(UISpecialFrames, "ShyQuestOffGuide")
+	UI.EscClose(off)
 
 	local function Lines(size, color)
 		local text = UI.Text(face, "", size, false, color)
@@ -435,9 +435,9 @@ function T:TalkPasses(quest)
 	return gray == true and T.db.track == "zone" and not T.db.grayZone
 end
 
-ns.OnRoute(function()
-	if off and off:IsShown() then Fill() end
-end)
+ns.OnRoute(function(rebuilt)
+	if rebuilt and off and off:IsShown() then Fill() end
+end, true)
 
 Shy:On("SHY_LOGIN", function()
 	local events = CreateFrame("Frame")

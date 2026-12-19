@@ -158,21 +158,27 @@ function Ways.Update(status)
 	end
 	local name = first and Name(first)
 	local words = not first and WORDS.found or name and WORDS.finding:format(name) or WORDS.plain
+	local resized = false
 	if words ~= said then
 		said = words
 		plate.name:SetText(words)
-		-- (The first words are there at once; each after them come in.)
 		nameAlpha = alpha > 0 and 0 or 1
 		plate.name:SetAlpha(nameAlpha)
+		resized = true
 	end
 	plate.spin:SetShown(working > 0)
 	plate.done:SetShown(working == 0)
-	plate.count:SetText(WORDS.count:format(found, status.n))
-	-- (Long words run out short of nameMost: the plate stays small.)
-	plate.name:SetWidth(0)
-	local wide = math.min(P.nameMost, plate.name:GetStringWidth())
-	plate.name:SetWidth(wide)
-	plate:SetWidth(P.pad + P.glyph + P.gap + wide + P.apart + plate.count:GetStringWidth() + P.pad + 2)
+	if plate.foundCount ~= found or plate.totalCount ~= status.n then
+		plate.foundCount, plate.totalCount = found, status.n
+		plate.count:SetText(WORDS.count:format(found, status.n))
+		resized = true
+	end
+	if resized then
+		plate.name:SetWidth(0)
+		local wide = math.min(P.nameMost, plate.name:GetStringWidth())
+		plate.name:SetWidth(wide)
+		plate:SetWidth(P.pad + P.glyph + P.gap + wide + P.apart + plate.count:GetStringWidth() + P.pad + 2)
+	end
 	-- (A plate coming up starts its hairline where it stands; one up already eases there.)
 	share = working == 0 and 1 or found / status.n
 	if alpha == 0 then shown = share end

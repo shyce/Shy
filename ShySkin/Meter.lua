@@ -84,6 +84,7 @@ local function PaintIcon(kit, entry)
 end
 
 -- The icon box is 24 high and clipped by a shorter bar, so the border is drawn round the visible part.
+local iconPlates = setmetatable({}, { __mode = "k" })   -- entry -> cached kit:Plate options table
 local function PaintIconBorder(kit, entry, list)
 	local seen = ns.Own(kit, entry.Icon, "seen", function(owner)
 		local t = owner:CreateTexture(nil, "BACKGROUND")
@@ -91,7 +92,14 @@ local function PaintIconBorder(kit, entry, list)
 		return t
 	end)
 	seen:SetSize(ICON, math.min(ICON, list:GetBarHeight()))
-	kit:Plate(entry.Icon, { to = seen, fill = C.panel, over = true })
+	local opts = iconPlates[entry]
+	if not opts then
+		opts = { to = seen, fill = C.panel, over = true }
+		iconPlates[entry] = opts
+	else
+		opts.to = seen
+	end
+	kit:Plate(entry.Icon, opts)
 end
 
 local faces = setmetatable({}, { __mode = "k" })   -- entry -> the face over its fill
@@ -225,8 +233,24 @@ local function PaintEntry(m, kit, entry, list)
 	ns.Number(kit, bar.Value)
 end
 
+local iterM, iterKit, iterList
+local function PaintEntryIter(entry)
+	PaintEntry(iterM, iterKit, entry, iterList)
+end
 local function PaintEntries(m, kit, list)
-	list:ForEachEntryFrame(function(entry) PaintEntry(m, kit, entry, list) end)
+	local pm, pk, pl = iterM, iterKit, iterList
+	iterM, iterKit, iterList = m, kit, list
+	list:ForEachEntryFrame(PaintEntryIter)
+	iterM, iterKit, iterList = pm, pk, pl
+end
+local function RecolorEntryIter(entry)
+	PaintIconBorder(iterKit, entry, iterList)
+end
+local function RecolorEntries(kit, list)
+	local pk, pl = iterKit, iterList
+	iterKit, iterList = kit, list
+	list:ForEachEntryFrame(RecolorEntryIter)
+	iterKit, iterList = pk, pl
 end
 
 -- The header's three dropdowns, in the family's make (UI.MenuButton's): what each shows, then our caret, a hover
@@ -340,7 +364,10 @@ local function PlaceLabels(window, head)
 	local name = kind.TypeName
 	local gear = window.SettingsDropdown
 	local header = window.Header
-	for _, region in ipairs({ timer, gear, session, kind }) do region:ClearAllPoints() end
+	timer:ClearAllPoints()
+	gear:ClearAllPoints()
+	session:ClearAllPoints()
+	kind:ClearAllPoints()
 	if head then
 		-- (A chooser's plate stands its room past the header's edges: its words and glyphs on them.)
 		head:Stand(gear, "RIGHT", "RIGHT", -PAD)
@@ -418,6 +445,9 @@ local function GripWindows(m, window, piece, plate)
 		kept = function(frame) frame:SetUserPlaced(false) end })
 end
 
+local windowPlates = setmetatable({}, { __mode = "k" })   -- window -> cached housing plate options
+local breakdownPlates = setmetatable({}, { __mode = "k" }) -- breakdown -> cached plate options
+
 local function PaintWindow(m, kit, window)
 	kit:Art(window.Header, CLEAR)
 	SetFolding(window, true)
@@ -428,8 +458,13 @@ local function PaintWindow(m, kit, window)
 	-- One housing, head and body, as every piece: the body covers the whole window at the window's own level
 	-- (DamageMeterSessionWindow.xml), so the header's strip, its ground and its line are the body's too. On the window
 	-- they would draw under the body's look (a galaxy's sky over the header). The look is fitted to the whole window.
-	local piece = kit:Plate(body, { panel = true, cap = true, inset = PIECE, brackets = 10, hud = true, title = STRIP,
-		looks = { to = window, inset = { 0, TOP, 0, 0 }, fill = PIECE, head = HEAD - TOP } })
+	local pieceOpts = windowPlates[window]
+	if not pieceOpts then
+		pieceOpts = { panel = true, cap = true, inset = PIECE, brackets = 10, hud = true, title = STRIP,
+			looks = { to = window, inset = PIECE, fill = PIECE, head = HEAD - TOP } }
+		windowPlates[window] = pieceOpts
+	end
+	local piece = kit:Plate(body, pieceOpts)
 	pieces[window] = piece
 	PaintLabel(kit, window.SessionTimer, UI.colors.text)
 
@@ -470,7 +505,12 @@ local function PaintWindow(m, kit, window)
 	-- The breakdown window: no title strip, the accent line inside its top edge.
 	local breakdown = body.SourceWindow
 	kit:Art(breakdown.Background, C.panel)
-	local plate = kit:Plate(breakdown, { panel = true, cap = true, fill = CLEAR })
+	local bOpts = breakdownPlates[breakdown]
+	if not bOpts then
+		bOpts = { panel = true, cap = true, fill = CLEAR }
+		breakdownPlates[breakdown] = bOpts
+	end
+	local plate = kit:Plate(breakdown, bOpts)
 	local line = kit:Line(breakdown, breakdown.Background).line
 	line:ClearAllPoints()
 	line:SetPoint("TOPLEFT", breakdown, "TOPLEFT", 2, -2)
@@ -481,8 +521,7 @@ local function PaintWindow(m, kit, window)
 	GripWindows(m, window, piece, plate)
 end
 
--- A change of theme: what of a window the kit painted in the theme's colors. The housings, their header and your
--- bar's mark wear the theme by themselves.
+-- Recolor kit-managed elements on theme swap; housings, headers, keys, and player marks follow SHY_THEME themselves.
 local function RecolorWindow(m, kit, window)
 	local body = window.MinimizeContainer
 	if ns.ChooserColors then
@@ -492,13 +531,16 @@ local function RecolorWindow(m, kit, window)
 	end
 	PaintLabel(kit, window.SessionTimer, UI.colors.text)
 	PaintLabel(kit, body.NotActive)
-	PaintEntry(m, kit, body.LocalPlayerEntry, window)
-	PaintEntries(m, kit, window)
+	PaintIconBorder(kit, body.LocalPlayerEntry, window)
+	RecolorEntries(kit, window)
 	local breakdown = body.SourceWindow
 	kit:Art(breakdown.Background, C.panel)
-	PaintClose(kit, breakdown.CloseButton, CLOSE)
-	PaintEntries(m, kit, breakdown)
+	RecolorEntries(kit, breakdown)
 end
+
+local winM, winKit
+local function PaintWindowIter(window) PaintWindow(winM, winKit, window) end
+local function RecolorWindowIter(window) RecolorWindow(winM, winKit, window) end
 
 -- The meter is one piece in the screen's order while it is dressed: the frame Edit Mode places, and each window a
 -- step over it by its index, as the game stacks them. The game sets a window's level anew each time it sets one up
@@ -660,16 +702,18 @@ ns.Module({
 
 	Paint = function(m, kit)
 		MINE.on = m.opt.mine ~= false
-		DamageMeter:ForEachSessionWindow(function(window) PaintWindow(m, kit, window) end)
+		winM, winKit = m, kit
+		DamageMeter:ForEachSessionWindow(PaintWindowIter)
 		Layer.Set(true)
 		Shy.HUD.Apply(box)
 		TellDock(true)
 		if Shy.Visible then Shy.Visible.Refresh() end   -- (its rule is in use while it is dressed)
 	end,
 
-	-- A change of theme: every window's colors.
+	-- Theme swap: recolor windows in place without allocating closures or rebuilding keys/plates.
 	Recolor = function(m, kit)
-		DamageMeter:ForEachSessionWindow(function(window) RecolorWindow(m, kit, window) end)
+		winM, winKit = m, kit
+		DamageMeter:ForEachSessionWindow(RecolorWindowIter)
 	end,
 
 	Clear = function(m)

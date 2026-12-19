@@ -155,11 +155,10 @@ local function Inside(map, x, y)
 			end
 		end
 	end
-	local there, continent, cx, cy = ns.Steps.At(map, x, y)
+	local there, continent, cx, cy, isZone = ns.Steps.At(map, x, y)
 	if not there or there == map or not C_Map.MapHasArt(there) then return nil end
 	-- The continent's highlight is a zone's own; a city takes none.
-	local drawn = C_Map.GetMapInfoAtPosition(continent, cx, cy)
-	if drawn and drawn.mapID == there then return there, continent, cx, cy end
+	if isZone then return there, continent, cx, cy end
 	return there
 end
 
@@ -278,10 +277,17 @@ function Say(name, levels, color, fish, fishColor)
 		return
 	end
 	labelWant = 1
+	local cr, cg, cb = color and color.r, color and color.g, color and color.b
+	if label.shownName == name and label.shownLevels == levels and label.shownFish == fish
+		and label.shownCr == cr and label.shownCg == cg and label.shownCb == cb and label.shownFc == fishColor then
+		return
+	end
+	label.shownName, label.shownLevels, label.shownFish = name, levels, fish
+	label.shownCr, label.shownCg, label.shownCb, label.shownFc = cr, cg, cb, fishColor
 	label.name:SetText(name)
 	Shy.Theme.Ink(label.name, C.head)
 	label.levels:SetText(levels or "")
-	if color then label.levels:SetTextColor(color.r, color.g, color.b) end
+	if color then label.levels:SetTextColor(cr, cg, cb) end
 	label.fish:SetText(fish or "")
 	if fishColor then label.fish:SetTextColor(fishColor[1], fishColor[2], fishColor[3]) end
 	label.fish:ClearAllPoints()
@@ -315,13 +321,19 @@ end
 
 -- Lights the zone at x, y of map `on` as the game does (its highlight art, carried to the canvas's size);
 -- a zone round the map shown is lit from its continent, carried onto the map shown.
-local function Light(on, x, y)
+local litFor = { map = nil, on = nil, zone = nil }
+local function Light(on, x, y, inside)
+	local map = View.Map()
+	if inside and litFor.zone == inside and litFor.on == on and litFor.map == map then
+		litWant = LIT
+		return
+	end
+	litFor.zone, litFor.on, litFor.map = nil, nil, nil
 	local file, atlas, px, py, tx, ty, sx, sy = C_Map.GetMapHighlightInfoAtPosition(on, x, y)
 	if not (file or atlas) or (file == 0 and not atlas) then
 		litWant = 0
 		return
 	end
-	local map = View.Map()
 	local foreign = on ~= map
 	if foreign then
 		local _, n0, w0, n1, w1 = View.World(map)
@@ -351,6 +363,7 @@ local function Light(on, x, y)
 	end
 	local light = Shy.Theme.light
 	hl:SetVertexColor(0.55 + light[1] * 0.45, 0.55 + light[2] * 0.45, 0.55 + light[3] * 0.45, 1)
+	litFor.zone, litFor.on, litFor.map = inside, on, map
 	litWant = LIT
 end
 
@@ -358,7 +371,8 @@ end
 -- and what you have to do there, as ShyQuest tells it (its ZoneSummary: the route's stops in that zone and
 -- the quests waiting there). A zone with nothing to do has none: the name over the map says it as ever.
 -- card.zone: the zone last asked about (asked once, not at every look); card.up: its card is up.
-local card = { up = false }
+local card = { up = false, rows = {}, fishRow = {}, section = {}, content = {}, opts = { side = "CURSOR", keep = false } }
+card.content.sections = { card.section }
 local function Card(zone)
 	if zone == card.zone then return card.up end
 	card.zone = zone
@@ -375,11 +389,16 @@ local function Card(zone)
 	card.up = true
 	local fish, fishColor = ns.Fishing(zone)
 	if fish then
-		local all = { unpack(rows) }
-		all[#all + 1] = { text = fish, color = fishColor }
+		local all = wipe(card.rows)
+		for i = 1, #rows do all[i] = rows[i] end
+		local row = card.fishRow
+		row.text, row.color = fish, fishColor
+		all[#all + 1] = row
 		rows = all
 	end
-	Shy.Hover.Show(port, { title = info.name, sub = Levels(zone), sections = { { rows = rows } } }, { side = "CURSOR", keep = false })
+	card.section.rows = rows
+	card.content.title, card.content.sub = info.name, Levels(zone)
+	Shy.Hover.Show(port, card.content, card.opts)
 	return true
 end
 
@@ -389,6 +408,8 @@ local function Far(map)
 	return info ~= nil and info.mapType <= Enum.UIMapType.Continent
 end
 
+local areaVec
+local lastLook = { map = nil, inside = nil, level = nil }
 local function Look()
 	local map = View.Map()
 	local port = View.Port()
@@ -404,11 +425,13 @@ local function Look()
 	end
 	-- On the way somewhere, and a moment after: its name stays, the zone clicked stays lit.
 	if Held() then
+		lastLook.inside = nil
 		Card(nil)
 		return
 	end
 	hovered = nil
 	if not (map and x) then
+		lastLook.inside = nil
 		Card(nil)
 		if not bare or not View.Busy() then
 			litWant = 0
@@ -419,17 +442,25 @@ local function Look()
 	local inside, on, lx, ly = Inside(map, x, y)
 	if inside then
 		hovered = inside
-		if on then Light(on, lx, ly) else litWant = 0 end
+		if on then Light(on, lx, ly, inside) else litWant = 0 end
 		-- From afar its card says its name; a zone named on the map lights its own name; the name over the
 		-- map is for the rest.
 		if Card(Far(map) and inside or nil) or (ns.Labels and ns.Labels.Has(inside)) then
+			lastLook.inside = nil
 			Say(nil)
 		else
-			local info = Shy.MapInfo(inside)
-			SayZone(inside, info and info.name)
+			local lvl = UnitLevel("player")
+			if lastLook.inside ~= inside or lastLook.map ~= map or lastLook.level ~= lvl then
+				lastLook.inside, lastLook.map, lastLook.level = inside, map, lvl
+				local info = Shy.MapInfo(inside)
+				SayZone(inside, info and info.name)
+			else
+				labelWant = 1
+			end
 		end
 		return
 	end
+	lastLook.inside = nil
 	Card(nil)
 	litWant = 0
 	if not onArt then
@@ -438,7 +469,16 @@ local function Look()
 		SayZone(zone and zone.mapID, zone and zone.name)
 		return
 	end
-	local areas = C_MapExplorationInfo.GetExploredAreaIDsAtPosition(map, CreateVector2D(x, y))
+	local v = areaVec
+	if not v then
+		v = CreateVector2D(x, y)
+		areaVec = v
+	elseif v.SetXY then
+		v:SetXY(x, y)
+	else
+		v.x, v.y = x, y
+	end
+	local areas = C_MapExplorationInfo.GetExploredAreaIDsAtPosition(map, v)
 	local name = areas and areas[1] and C_Map.GetAreaInfo(areas[1])
 	Say(name ~= "" and name or nil)
 end
@@ -494,20 +534,6 @@ local function Floors(map)
 	return floors or nil
 end
 
--- The maps from the top (the world) down to `map`, each the one a right click goes out to (a city's is
--- its zone).
-local function Chain(map)
-	local chain, id = {}, map
-	while id and id > 0 and #chain < 8 do
-		local info = Shy.MapInfo(id)
-		if not info then break end
-		table.insert(chain, 1, info)
-		if info.mapType <= Enum.UIMapType.World then break end
-		id = Nav.Up(id)
-	end
-	return chain
-end
-
 -- A crumb measured again (its face loaded after it was first laid, or another chosen) grows or shrinks: the row is
 -- laid again on the next frame, once however many did, so none stands over the next.
 local Lay
@@ -560,11 +586,10 @@ end
 local AHEAD = 4
 if ns.Ahead then
 	ns.Ahead(function()
-		if not row or #crumbs >= AHEAD then return false end
-		local i = #crumbs + 1
-		Crumb(i):Hide()
-		Slash(i)
-		return #crumbs < AHEAD
+		if not row or (#crumbs >= AHEAD and #slashes >= AHEAD - 1) then return false end
+		if #crumbs < AHEAD then Crumb(#crumbs + 1):Hide() end
+		if #slashes < AHEAD - 1 then Slash(#slashes + 1) end
+		return #crumbs < AHEAD or #slashes < AHEAD - 1
 	end)
 end
 
@@ -622,7 +647,32 @@ local function Fill(b, info, here, map)
 end
 
 -- What the row was last laid for: laid for the same again, it stands as it is.
-local laidFor = {}
+local laidFor = { chain = {}, folded = {}, shown = {}, hidden = {} }
+
+local function TryFold(n, room, lo, hi, also)
+	local folded, shown = laidFor.folded, laidFor.shown
+	for i = 1, n do folded[i] = false end
+	if also then folded[also] = true end
+	if lo then
+		for i = lo, hi do folded[i] = true end
+	end
+	local count, holding = 0, false
+	for i = 1, n do
+		if folded[i] then
+			if not holding then
+				count = count + 1
+				shown[count] = more
+				holding = true
+			end
+		else
+			count = count + 1
+			shown[count] = crumbs[i]
+		end
+	end
+	local total = 0
+	for i = 1, count do total = total + (i > 1 and SLASH or 0) + shown[i]:GetWidth() end
+	return total <= room, count
+end
 
 -- anew: laid even so (a crumb's size, the theme or a setting changed).
 function Lay(anew)
@@ -634,60 +684,72 @@ function Lay(anew)
 	local terrain = map ~= nil and ns.Terrain ~= nil and ns.Terrain.Covers(map) == true
 	local was = laidFor
 	if anew ~= true and was.map == map and was.room == room and was.lead == lead and was.far == far and was.terrain == terrain then return end
+	local onlyFar = anew ~= true and was.map == map and was.room == room and was.lead == lead and was.terrain == terrain and terrain and was.count and was.count > 0
+		and not (Floors(map) and #Floors(map) > 1)
 	was.map, was.room, was.lead, was.far, was.terrain = map, room, lead, far, terrain
-	for _, b in ipairs(crumbs) do b:Hide() end
-	for _, text in ipairs(slashes) do text:Hide() end
-	more:Hide()
-	if not map then return end
-	local chain = Chain(map)
-	for i, info in ipairs(chain) do
-		local b = Crumb(i)
-		Fill(b, info, i == #chain, map)
-	end
-	-- The crumbs that don't fit go into the overflow ("..."), in this order, the first way that fits: those just
-	-- over the map shown, one by one on toward the continent ("Azeroth / Eastern Kingdoms / ... / Stormwind City",
-	-- the city's zone in the overflow); then the world too ("... / Eastern Kingdoms / Stormwind City": where you
-	-- are on which continent reads before the world's name); then the continent, the world kept; then all but the
-	-- map shown. The overflow stands where the first crumb it holds would. (They begin after the side switch.)
-	local n = #chain
-	local function Fold(list)
-		local folded = {}
-		for _, i in ipairs(list) do folded[i] = true end
-		return folded
-	end
-	local function Range(a, b, also)
-		local list = { also }
-		for i = a, b do list[#list + 1] = i end
-		return list
-	end
-	local ways = { {} }
-	for from = n - 1, 3, -1 do ways[#ways + 1] = Range(from, n - 1) end
-	if n > 2 then ways[#ways + 1] = Range(3, n - 1, 1) end
-	ways[#ways + 1] = Range(2, n - 1)
-	ways[#ways + 1] = Range(1, n - 1)
-	-- What stands in the row for a way: the crumbs and the overflow, in order.
-	local function Row(folded)
-		local list, holding = {}, false
-		for i = 1, n do
-			if folded[i] then
-				if not holding then list[#list + 1] = more end
-				holding = true
-			else
-				list[#list + 1] = crumbs[i]
-			end
+	if onlyFar then
+		local lastInfo = was.chain[was.count]
+		local b = crumbs[was.count]
+		if lastInfo and b then
+			b:SetLabel(far and ("Near " .. lastInfo.name) or lastInfo.name)
+			b:OnLook(b.shyPress)
+			return
 		end
-		return list
 	end
-	local folded, shown
-	for _, way in ipairs(ways) do
-		folded = Fold(way)
-		shown = Row(folded)
-		local total = 0
-		for index, frame in ipairs(shown) do total = total + (index > 1 and SLASH or 0) + frame:GetWidth() end
-		if total <= room then break end
+	for i = 1, #crumbs do crumbs[i]:Hide() end
+	for i = 1, #slashes do
+		if slashes[i] then slashes[i]:Hide() end
 	end
+	more:Hide()
+	if not map then
+		was.count = 0
+		return
+	end
+	local chain, id, n = was.chain, map, 0
+	while id and id > 0 and n < 8 do
+		local info = Shy.MapInfo(id)
+		if not info then break end
+		n = n + 1
+		chain[n] = info
+		if info.mapType <= Enum.UIMapType.World then break end
+		id = Nav.Up(id)
+	end
+	-- Reverse in place so world is first and current map is last.
+	for i = 1, math.floor(n / 2) do
+		chain[i], chain[n - i + 1] = chain[n - i + 1], chain[i]
+	end
+	for i = n + 1, #chain do chain[i] = nil end
+	was.count = n
+	for i = 1, n do
+		local b = Crumb(i)
+		Fill(b, chain[i], i == n, map)
+	end
+	-- Overflow order: none folded; then fold n-1..3 one by one; then world + 3..n-1; then 2..n-1; then 1..n-1.
+	local fits, shownCount = TryFold(n, room)
+	if not fits then
+		for from = n - 1, 3, -1 do
+			fits, shownCount = TryFold(n, room, from, n - 1)
+			if fits then break end
+		end
+	end
+	if not fits and n > 2 then fits, shownCount = TryFold(n, room, 3, n - 1, 1) end
+	if not fits then fits, shownCount = TryFold(n, room, 2, n - 1) end
+	if not fits then _, shownCount = TryFold(n, room, 1, n - 1) end
+
+	local folded, shown, hidden = was.folded, was.shown, was.hidden
+	local hn = 0
+	for i = 1, n do
+		if folded[i] then
+			hn = hn + 1
+			hidden[hn] = chain[i]
+		end
+	end
+	for i = hn + 1, #hidden do hidden[i] = nil end
+	more.hidden = hn > 0 and hidden or nil
+
 	local x, slash = lead, 0
-	local function Put(frame)
+	for i = 1, shownCount do
+		local frame = shown[i]
 		if x > lead then
 			slash = slash + 1
 			local text = Slash(slash)
@@ -701,14 +763,6 @@ function Lay(anew)
 		frame:Show()
 		x = x + frame:GetWidth()
 	end
-	more.hidden = nil
-	for i = 1, n do
-		if folded[i] then
-			more.hidden = more.hidden or {}
-			more.hidden[#more.hidden + 1] = chain[i]
-		end
-	end
-	for _, frame in ipairs(shown) do Put(frame) end
 end
 
 -- A button added to the bar (Controls.lua): the breadcrumb stops short of it.
@@ -774,7 +828,11 @@ local astray = false
 -- (A note or status coming or going at the map's top: the name steps under it.)
 Shy:On("SHY_MAP_TOP", function() View.Wake() end)
 
-local function Stale() laidFor.map = false end
+local function Stale()
+	laidFor.map = false
+	litFor.zone, lastLook.inside = nil, nil
+	if label then label.shownName = nil end
+end
 ns.OnApply(Stale)
 Shy:On("SHY_THEME", Stale)
 
@@ -785,6 +843,7 @@ ns.Layer({
 		astray = Astray()
 		Lay()
 		hovered = nil
+		litFor.zone, lastLook.inside = nil, nil
 		litWant = 0
 		Card(nil)
 		-- (A map gone to keeps its name up as it arrives.)
@@ -803,6 +862,7 @@ ns.Layer({
 	Open = function() watch.stirred = true end,
 	Close = function()
 		litWant, labelWant, litAlpha, labelAlpha = 0, 0, 0, 0
+		litFor.zone, lastLook.inside = nil, nil
 		holdUntil, hovered = 0, nil
 		pinNext, nextClick = false, nil
 		Card(nil)

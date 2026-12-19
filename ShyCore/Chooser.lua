@@ -87,43 +87,60 @@ local function PresetColorWords(preset)
 	return ((Named(Theme.Picks(), preset.accent, "text") or ""):gsub("^%u", string.lower))
 end
 
--- A preset's color as a ramp (one stop for one color), for its swatch.
+-- A preset's color as a ramp (one stop for one color), cached per preset.
+local presetRamps, presetAccents = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+
 local function PresetRamp(preset)
+	local cached = presetRamps[preset]
+	if cached then return cached end
 	if preset.gradient then
 		for _, item in ipairs(Theme.GRADIENTS) do
-			if item.key == preset.gradient then return item.ramp end
+			if item.key == preset.gradient then
+				presetRamps[preset] = item.ramp
+				return item.ramp
+			end
 		end
 	end
 	local r, g, b
 	if preset.accent == "class" then
 		local class = UnitClassBase("player")
-		local color = class and C_ClassColor.GetClassColor(class)
-		if color then r, g, b = color:GetRGB() end
+		local color = class and Shy.ClassColor(class)
+		if color then r, g, b = color.r, color.g, color.b end
 	else
 		r, g, b = Theme.PresetColor(preset.accent)
 	end
-	if not r then r, g, b = Theme.Accent() end
+	local fallback = not r
+	if fallback then r, g, b = Theme.Accent() end
 	local h, s, l = Theme.ToHSL(r, g, b)
-	return { stops = { { at = 0, h = h, s = s, l = l } }, mids = {} }
+	local ramp = { stops = { { at = 0, h = h, s = s, l = l } }, mids = {} }
+	if not fallback then presetRamps[preset] = ramp end
+	return ramp
 end
 
--- A preset's own accent for a card drawn in it: its color, a ramp's middle.
+-- A preset's own accent for a card drawn in it: its color, a ramp's middle, cached per preset.
 local function PresetAccent(preset)
+	local cached = presetAccents[preset]
+	if cached then return cached end
 	local ramp = PresetRamp(preset)
-	return function() return Theme.Grad.Sample(ramp, 0.5) end
+	local r, g, b = Theme.Grad.Sample(ramp, 0.5)
+	local fn = function() return r, g, b end
+	if presetRamps[preset] then presetAccents[preset] = fn end
+	return fn
 end
 
--- A ramp shown as a swatch: the gradient editor's ramp, or one flat color where it isn't loaded.
-local function Swatch(parent, width, height)
-	if UI.GradientRamp then return UI.GradientRamp(parent, width, height) end
+-- A ramp shown as a swatch: the gradient editor's ramp, or one flat color where it isn't loaded or for solid presets.
+local function SolidSetRamp(self, ramp)
+	local stop = ramp.stops[1]
+	self.tex:SetColorTexture(Theme.HueColor(stop.h, stop.s, stop.l))
+end
+local function Swatch(parent, width, height, solid)
+	if not solid and UI.GradientRamp then return UI.GradientRamp(parent, width, height) end
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, height)
 	local t = f:CreateTexture(nil, "ARTWORK")
 	t:SetAllPoints()
-	function f:SetRamp(ramp)
-		local stop = ramp.stops[1]
-		t:SetColorTexture(Theme.HueColor(stop.h, stop.s, stop.l))
-	end
+	f.tex = t
+	f.SetRamp = SolidSetRamp
 	return f
 end
 
@@ -174,13 +191,13 @@ function Chooser.Preview(parent, width, height)
 	scene:SetClipsChildren(true)
 	local sky = scene:CreateTexture(nil, "BACKGROUND")
 	sky:SetColorTexture(1, 1, 1, 1)
-	sky:SetGradient("VERTICAL", CreateColor(SC.haze[1], SC.haze[2], SC.haze[3], 1), CreateColor(SC.sky[1], SC.sky[2], SC.sky[3], 1))
+	Shy.Gradient(sky, "VERTICAL", SC.haze[1], SC.haze[2], SC.haze[3], 1, SC.sky[1], SC.sky[2], SC.sky[3], 1)
 	sky:SetPoint("TOPLEFT")
 	sky:SetPoint("TOPRIGHT")
 	sky:SetHeight(height * 0.5)
 	local ground = scene:CreateTexture(nil, "BACKGROUND")
 	ground:SetColorTexture(1, 1, 1, 1)
-	ground:SetGradient("VERTICAL", CreateColor(SC.deep[1], SC.deep[2], SC.deep[3], 1), CreateColor(SC.ground[1], SC.ground[2], SC.ground[3], 1))
+	Shy.Gradient(ground, "VERTICAL", SC.deep[1], SC.deep[2], SC.deep[3], 1, SC.ground[1], SC.ground[2], SC.ground[3], 1)
 	ground:SetPoint("TOPLEFT", sky, "BOTTOMLEFT")
 	ground:SetPoint("BOTTOMRIGHT")
 	-- The card's hairline over the scene and everything in it.
@@ -403,11 +420,14 @@ function Chooser.Pick(key)
 end
 
 -- A card: the preset's look in the scene, its bars, frames and color, its name in its own font.
+local cardOpts = { scene = CARD_SCENE, short = true }
 local function PresetCard(parent, width, preset)
 	-- (Its look's options as the preset has them, not the worn ones: a frame drawn as the preset draws it.)
 	local parts = Theme.PresetParts(preset.key)
-	local card = UI.LookCard(parent, width, preset.look, { scene = CARD_SCENE, short = true, accent = PresetAccent(preset),
-		options = parts and parts.options, onClick = function() Chooser.Pick(preset.key) end })
+	cardOpts.accent = PresetAccent(preset)
+	cardOpts.options = parts and parts.options or nil
+	cardOpts.onClick = function() Chooser.Pick(preset.key) end
+	local card = UI.LookCard(parent, width, preset.look, cardOpts)
 	card.key = preset.key
 	card.name:SetText(preset.name)
 	if UI.TitleFace then UI.TitleFace(card.name, UI.TYPE.card, "", preset.font or Theme.FONT) end
@@ -415,7 +435,7 @@ local function PresetCard(parent, width, preset)
 	card.words:SetText(UI.LOOK_NAMES[preset.look] .. ", " .. (PresetColorWords(preset):gsub("^your ", "")))
 	card:SetBar(Skin.BarFile(preset.bar, preset.look))
 	card:SetSlots(preset.slot)
-	card.ramp = Swatch(card, width - 2, 3)
+	card.ramp = Swatch(card, width - 2, 3, preset.gradient == nil)
 	card.ramp:SetPoint("TOPLEFT", card.scene, "BOTTOMLEFT", 0, 0)
 	card.ramp:SetRamp(PresetRamp(preset))
 	UI.Help(card, preset.name, preset.desc)
@@ -478,7 +498,7 @@ end
 -- them in that frame and the rest in the frames after, then the row under them a few at a time (CARD_TURN ms a
 -- frame, while it shows). Any card that scrolls into sight first is made as it does.
 -- Every card is the same size, so where each stands is known before it is made. f.cards[i] makes the one asked for.
-local CARD_TURN = 3
+local CARD_TURN, CARD_LIMIT = 2, 2
 -- The presets' kinds, in order, each by the looks it holds. Your own card and the house's lead.
 local GROUPS = {
 	{ title = "Yours", house = true },
@@ -545,9 +565,10 @@ function Chooser.Gallery(parent, width, opts)
 		group.all[#group.all + 1] = i
 	end
 	local made, painted = {}, nil   -- painted: the preset the made cards are lit for
-	local rows, where, strips, count = {}, {}, {}, 0   -- where[i]: { row, col } of a card listed
+	local rows, where, wherePool, strips, count = {}, {}, {}, {}, 0   -- where[i]: { row, col } of a card listed
 	made[1] = OwnCard(holder, each)
 	local high = made[1]:GetHeight()
+	if opts.cut and Shy.HubTurn then Shy.HubTurn() end
 	local folds   -- (made with the list, under; a card placed asks it whether its category just opened)
 	-- A card in its place: its row's top, under the row's captions.
 	local function Place(i, card)
@@ -601,7 +622,7 @@ function Chooser.Gallery(parent, width, opts)
 	local Say = UI.GalleryNone(f, "No preset has all of that.", holder)
 	f.found = UI.Text(f, "", UI.TYPE.note, false, C.dim)
 	folds = UI.GalleryFolds("themes", f)
-	local function List()
+	local function List(cut)
 		local n = 0
 		for _, group in ipairs(groups) do
 			group.n = 0
@@ -622,20 +643,28 @@ function Chooser.Gallery(parent, width, opts)
 			row.h = UI.GalleryRowTall(row, high, r < count and rows[r + 1] or nil)
 			y = y + row.h
 			for j = 1, row.n do
-				local at = where[row.ids[j]] or {}
+				local id = row.ids[j]
+				local at = wherePool[id]
+				if not at then
+					at = {}
+					wherePool[id] = at
+				end
 				at.row, at.col = row, row.cols[j]
-				where[row.ids[j]] = at
+				where[id] = at
 			end
 			local strip = strips[r]
+			local madeStrip = false
 			if not strip then
 				strip = CreateFrame("Frame", nil, holder)
 				strips[r] = strip
+				madeStrip = true
 			end
 			strip:SetSize(perRow * step - CARD_GAP, GAL.CAPTION)
 			strip:ClearAllPoints()
 			strip:SetPoint("TOPLEFT", LEAD, -y + row.h)
 			UI.GalleryCaptions(strip, row, step, nil, folds, high)
 			strip:Show()
+			if cut and madeStrip and Shy.HubTurn then Shy.HubTurn() end
 		end
 		for r = count + 1, #strips do strips[r]:Hide() end
 		tall = y
@@ -666,26 +695,36 @@ function Chooser.Gallery(parent, width, opts)
 		end
 		return first, last
 	end
-	local function MakeRows(first, last, stop)
+	local function MakeRows(first, last, stop, limit)
+		local madeAny, built = false, 0
 		for r = first or 1, last or 0 do
 			local row = rows[r]
 			for j = 1, row.n do
 				if not made[row.ids[j]] then
+					if (limit and built >= limit) or (stop and madeAny and debugprofilestop() >= stop) then return false, true end
 					Make(row.ids[j])
-					if stop and debugprofilestop() > stop then return false end
+					madeAny, built = true, built + 1
+					if (limit and built >= limit) or (stop and debugprofilestop() >= stop) then return false, true end
 				end
 			end
 		end
-		return true
+		return true, madeAny
 	end
-	List()
-	folds.onChange = List
+	if opts.cut and Shy.HubTurn then Shy.HubTurn() end
+	List(opts.cut)
+	folds.onChange = function() List() end
 	-- As it first shows, the cards in sight not made yet: as many as CARD_TURN ms allow in that frame, the rest
 	-- by the driver in the frames after, in reading order. Every card's place is known first, so nothing moves.
-	-- Sized again or put back where you were, the same. Scrolled or searched while in sight: made at once.
-	local driver
+	-- Deduplicate per frame via madeAt so Gallery, Fit, and OnShow do not stack multiple batches in one frame.
+	local driver, madeAt
 	function Appear()
 		if Shy.WhenSeen(f, f, Appear) then return end
+		local now = GetTime()
+		if madeAt == now then
+			if driver then driver:Wake() end
+			return
+		end
+		madeAt = now
 		local first, last = Sight()
 		MakeRows(first, last, debugprofilestop() + CARD_TURN)
 		if driver then driver:Wake() end
@@ -695,6 +734,7 @@ function Chooser.Gallery(parent, width, opts)
 		MakeRows(Sight())
 		if driver then driver:Wake() end
 	end
+	if opts.cut and Shy.HubTurn then Shy.HubTurn() end
 	Appear()
 	-- Then the row under those in sight, in turns while it shows (from the frame after it shows, which is busy
 	-- enough): there before you scroll to it. The rest wait to be scrolled near.
@@ -703,22 +743,27 @@ function Chooser.Gallery(parent, width, opts)
 	driver = Shy.Driver(f, "theme: the presets' cards made", function()
 		local first, last = Sight()
 		if not first then return false end
+		local now = GetTime()
+		if madeAt == now then return true end
+		madeAt = now
 		local stop = debugprofilestop() + CARD_TURN
-		if not MakeRows(first, last, stop) then return true end
-		if fresh then
+		local done, built = MakeRows(first, last, stop, CARD_LIMIT)
+		if not done then return true end
+		if fresh or built then
 			fresh = false
-			return true
+			return last < count
 		end
-		return not MakeRows(first, math.min(count, last + 1), stop)
+		return not MakeRows(first, math.min(count, last + 1), stop, CARD_LIMIT)
 	end)
 	-- Those in sight made in the /shy window's turns while it is open: the room comes up with them.
 	if Shy.HubWarm then
 		Shy.HubWarm(function(deadline)
 			local first, last = Sight()
-			return MakeRows(first, last, deadline)
+			return (MakeRows(first, last, deadline))
 		end, false, "theme")
 	end
 	-- The search, at the top right; how many it finds beside it. (The same presets found again: nothing laid again.)
+	if opts.cut and Shy.HubTurn then Shy.HubTurn() end
 	local typed = ""
 	f.search = UI.SearchBox(f, math.min(GAL.SEARCH_MOST, width), { height = GAL.SEARCH,
 		placeholder = { "Search, or look:comic", "Search presets", "Search" },
@@ -1201,9 +1246,10 @@ function Chooser.Room(parent, width, room, opts)
 	end, width, UI.ROOM_TABS)
 	tabs:SetPoint("TOPLEFT")
 	-- The search on the tabs' row, in what they leave of it, as Screens has it; with too little there, over the cards.
+	if opts.cut and Shy.HubTurn then Shy.HubTurn() end
 	local beside = UI.GallerySearchBeside(tabs, width)
 	local gallery = Chooser.Gallery(f, width, { perRow = width < NARROW and 3 or opts.perRow or 4, height = room - body, keep = opts.keep,
-		head = beside == nil })
+		head = beside == nil, cut = opts.cut })
 	gallery:SetPoint("TOPLEFT", 0, -body)
 	frames[1] = gallery
 	if beside then UI.GallerySearchOnTabs(gallery, f, tabs, width, 0, gallery.found) end
@@ -1225,8 +1271,9 @@ end
 if Shy.HubSection then
 	local stood = {}   -- where the presets stand in their list, whichever width the room is made for
 	Shy.HubSection("theme", function(page, top)
-		local room = Chooser.Room(page, page.width, page:GetHeight() - page.leadTall - 6, { keep = stood })
+		local room = Chooser.Room(page, page.width, page:GetHeight() - page.leadTall - 6, { keep = stood, cut = true })
 		Shy.HubPlace(page, room, top)
+		if Shy.HubSized then Shy.HubSized(room) end
 		-- The presets scroll in the room: the page takes the window's height, and gives it on.
 		function page:Fit(height) room:Fit(height - 6) end
 		page.theme = room

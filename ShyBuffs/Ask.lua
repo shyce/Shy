@@ -528,8 +528,9 @@ function A.Tip(buff)
 end
 
 -- "Ask for ..." in a player's menu on their frame, when they could give you something.
+-- Skipped in gamepad mode: adding rows to Blizzard's unit menu taints its MenuFooter binding stack.
 local function Extend(_, root, context)
-	if not ns.T.db.missing then return end
+	if not ns.T.db.missing or (Shy.UI and Shy.UI.PadOn and Shy.UI.PadOn()) then return end
 	local unit = type(context) == "table" and context.unit
 	if type(unit) ~= "string" then return end
 	local ok, list, now = pcall(function()

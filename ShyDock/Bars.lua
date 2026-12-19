@@ -141,7 +141,8 @@ function B.Docked(g)
 	-- plan has them; side bars that are rows of the housing (the stack) dock the same way, a dock of the console's own.)
 	-- (Rows over a main bar that has rows under it too, the stack's side bars, stand on the row under them: docked to
 	-- its top. Over a main bar on the floor, the reveal's, they are a block of their own, docked as above.)
-	local over = false
+	-- (The main bar on the floor itself, as the minimal and zen layouts have it: every row over it is over the main bar.)
+	local over = B.PART[stacked[1] or ""] == "bar1"
 	for i = 2, #stacked do
 		local part, host = B.PART[stacked[i]], B.PART[stacked[i - 1]]
 		if over and part and host then out[part] = { host = host, side = "TOP" } end
@@ -228,6 +229,24 @@ local function Shaped(part, hostId)
 	end
 	return false
 end
+-- The side a dock as B.Docked says it is hangs on (as the plan or the console writes it), nil for none.
+local function PlannedSide(part, want)
+	if type(want) == "table" then return want.side or "BOTTOM" end
+	if not want then return nil end
+	for _, entry in ipairs(HUD.Docks.PLAN) do
+		if entry.part == part and ((want == true and not entry.named) or (entry.named and entry.host == want)) then
+			return entry.side
+		end
+	end
+	return nil
+end
+-- Whether the dock is the console's own, to the planned host, but on another side than the plan has now (a row over
+-- the main bar in one layout, under it in the next).
+local function Turned(box, part, want)
+	local saved = HUD.Entry(box)
+	local side = PlannedSide(part, want)
+	return saved ~= nil and side ~= nil and saved.dock ~= nil and saved.dock ~= side
+end
 local MENDED = { "bar2", "bar3", "bar4", "bar5", "xp" }
 
 -- A side bar's home: where its rack docks now.
@@ -272,7 +291,7 @@ function B.Place(g)
 		if host then
 			if old and type(host.id) == "string" and Shaped(id, host.id) then HUD.Docks.MarkPlanned(box) end
 			local want = Planned(id, docked[id])
-			if HUD.Docks.Planned(box) and (not want or host ~= HUD.Docks.Piece(want)) then HUD.Forget(box) end
+			if HUD.Docks.Planned(box) and (not want or host ~= HUD.Docks.Piece(want) or Turned(box, id, docked[id])) then HUD.Forget(box) end
 		elseif box and not host and HUD.Docks.Planned(box) and Planned(id, docked[id]) then
 			-- (A console dock whose record a try put back while the piece hangs from nothing: let go, so the plan's
 			-- dock is written again. One you moved off yourself keeps its own place: its record says no dock.)

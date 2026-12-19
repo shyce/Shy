@@ -1021,6 +1021,7 @@ function Turned()
 	Pin(held, buffs)
 	Hang()
 	Pin(at)
+	Stir()
 end
 
 -- Whether the mouse is over a row's icons. Also returns a spot past that row's far end.
@@ -1063,8 +1064,6 @@ function S.Apply()
 		local look = Look()
 		if not made[look] then
 			made[look] = Build(look)
-			-- The game re-lays the row without an event, so a size change is the signal the depth changed.
-			made[look].buffs:HookScript("OnSizeChanged", Stir)
 		end
 		local scale = Scale()
 		local L = LOOKS[look]
@@ -1358,8 +1357,7 @@ function S.Start()
 	screen:RegisterEvent("DISPLAY_SIZE_CHANGED")
 	screen:SetScript("OnEvent", Turn)
 	-- Pulled out from under the buffs, the debuffs stand on their own from where you grabbed them.
-	Shy:On("SHY_HUD_MOVING", function(moved)
-		if moved ~= hbox then return end
+	Shy:OnFor("SHY_HUD_MOVING", hbox, function()
 		if not Under() then
 			Hang()
 			return
@@ -1406,17 +1404,16 @@ function S.Start()
 	end)
 	Shy:On("SHY_MINIMAP_PLACED", Turn)
 	-- Dragging the map updates each row's side and room as it moves, not just on drop.
-	Shy:On("SHY_HUD_CARRIED", function(carried)
-		if carried == box then Turn() end
-	end)
+	Shy:OnFor("SHY_HUD_CARRIED", box, Turn)
 	-- A dragged row flips the moment it crosses the screen center or meets something it would rest against.
-	Shy:On("SHY_HUD_AGAINST", function(moved)
-		if moved == box or moved == hbox then Turn() end
-	end)
-	Shy:On("SHY_HUD_DRAGGING", function(moved)
-		local part = moved == box and parts.buffs or moved == hbox and parts.harm or nil
-		if part and SideOf(part) ~= part.side then Turn() end
-	end)
+	Shy:OnFor("SHY_HUD_AGAINST", box, Turn)
+	Shy:OnFor("SHY_HUD_AGAINST", hbox, Turn)
+	local function Dragging(moved)
+		local part = moved == box and parts.buffs or parts.harm
+		if SideOf(part) ~= part.side then Turn() end
+	end
+	Shy:OnFor("SHY_HUD_DRAGGING", box, Dragging)
+	Shy:OnFor("SHY_HUD_DRAGGING", hbox, Dragging)
 	Shy:On("SHY_THEME", function()
 		for _, part in pairs(parts) do Ink(part.pull, true) end
 		Examples(true)
@@ -1426,6 +1423,7 @@ function S.Start()
 		ns.WhenFree("shelf-known", function()
 			local _, kept = Filters()
 			for _, pair in pairs(made) do K.Filters(pair.buffs, "forever", kept) end
+			Stir()
 		end)
 	end)
 	Shy:On("SHY_BUFFS_NEVER", function()
@@ -1435,6 +1433,7 @@ function S.Start()
 				K.Filters(pair.buffs, "long", timed)
 				K.Filters(pair.buffs, "forever", kept)
 			end
+			Stir()
 		end)
 	end)
 end

@@ -3087,7 +3087,7 @@ local function Scan(guide, s, over)
 		for later = index + 1, #guide.raw do
 			local step = Step(guide, later)
 			if Wanted(step) and not Side(step) then
-				local state, parts = Evaluate(guide, step)
+				local state, parts = Evaluate(guide, step, nil, "scratch")
 				if state == "todo" and not OnlyTravel(parts) then
 					local there = At(step)
 					if not there or there.map ~= W.map or there.continent ~= W.continent then return false end
@@ -3126,7 +3126,7 @@ local function Scan(guide, s, over)
 			local after = Step(guide, later)
 			local fell = FellAway(after)
 			if fell == false then
-				local state, parts = Evaluate(guide, after)
+				local state, parts = Evaluate(guide, after, nil, "scratch")
 				if state == "todo" and OnlyTravel(parts) and gone then return true end
 				break
 			end
@@ -3175,23 +3175,56 @@ local function Scan(guide, s, over)
 		return false
 	end
 
-	local index = s.stepped and math.huge or math.max(saved.start or 1, from - STICKY_REACH)
+	local function CopyParts(src)
+		local out = { of = {} }
+		for i = 1, #src do
+			local p = src[i]
+			local copy = { element = p.element, number = p.number, can = p.can, done = p.done,
+				dropped = p.dropped, soft = p.soft, parent = p.parent }
+			out[i] = copy
+			out.of[copy.number] = copy
+		end
+		return out
+	end
+
+	local index = s.stepped and math.huge or (s.scanIndex or math.max(saved.start or 1, from - STICKY_REACH))
+	local checked = 0
 	while index <= #guide.raw do
+		if over and checked >= 4 then
+			checked = 0
+			if over() then
+				s.from, s.active, s.main, s.waiting, s.scanIndex = from, active, main, waiting, index
+				return nil
+			end
+		end
+		checked = checked + 1
 		local step = Step(guide, index)
 		local leap
 		if Wanted(step) then
-			local state, parts, total, hard = Evaluate(guide, step)
+			local state, parts, total, hard = Evaluate(guide, step, nil, "scratch")
+			local clobbered = false
 			-- Auto-pass a soft travel step once you're beyond it, unless the player went back to it (held).
-			if state == "todo" and not hard and index >= from and not saved.held[index] and OnlyTravel(parts)
-				and (Passed(index) or Arrived(index) or Idle(index)) then
-				if settled then
-					saved.done[index] = true
-					reads.Marked()
+			if state == "todo" and not hard and index >= from and not saved.held[index] and OnlyTravel(parts) then
+				if Passed(index) then
+					if settled then
+						saved.done[index] = true
+						reads.Marked()
+					end
+					state = "done"
+				else
+					clobbered = true
+					if Arrived(index) or Idle(index) then
+						if settled then
+							saved.done[index] = true
+							reads.Marked()
+						end
+						state = "done"
+					end
 				end
-				state = "done"
 			end
 			if state == "todo" then
 				if Side(step) then
+					local owned = clobbered and select(2, Evaluate(guide, step)) or CopyParts(parts)
 					local with = Tag(step, "completewith")
 					local target
 					if with then
@@ -3203,11 +3236,12 @@ local function Scan(guide, s, over)
 						if target and target <= index then target = nil end
 					end
 					local needs = Tag(step, "requires")
-					active[#active + 1] = { step = step, parts = parts, side = true, target = target, manual = Manual(parts),
+					active[#active + 1] = { step = step, parts = owned, side = true, target = target, manual = Manual(owned),
 						needs = needs and labels[needs] or nil, ghost = Tag(step, "hidewindow") ~= nil }
 				elseif index >= from then
+					local owned = clobbered and select(2, Evaluate(guide, step)) or CopyParts(parts)
 					local needs = Tag(step, "requires")
-					local entry = { step = step, parts = parts, manual = Manual(parts) }
+					local entry = { step = step, parts = owned, manual = Manual(owned) }
 					-- Waits while a side step it requires is still running.
 					if needs and Running(needs, index) then waiting = entry else main = entry end
 					break
@@ -3219,7 +3253,7 @@ local function Scan(guide, s, over)
 		index = leap or index + 1
 	end
 	if not s.stepped then
-		s.stepped, s.from, s.active, s.main, s.waiting = true, from, active, main, waiting
+		s.stepped, s.scanIndex, s.from, s.active, s.main, s.waiting = true, nil, from, active, main, waiting
 		if over and over() then return nil end
 	end
 	-- (What leads before the place, a part a turn: LEAD_BEFORE. A long part, and the catch-up, go on over turns:
@@ -4093,24 +4127,27 @@ function G.TaskKey(view, number)
 	return ("%s:%s:%s"):format(view.guide and view.guide.name or "", view.step and view.step.index or 0, number)
 end
 
+local DESCRIBE = { used = {}, gone = {}, above = {}, counted = {}, ways = {}, places = {} }
+local function DescribeUse(view, used, kind, id, more)
+	local key = kind .. ":" .. tostring(id)
+	if used[key] then return end
+	used[key] = true
+	local use = more or {}
+	use.kind, use.id = kind, id
+	view.uses[#view.uses + 1] = use
+end
+
 function G.Describe(guide, step, parts, whole, ghosts)
 	local view = { guide = guide, step = step, lines = {}, actions = {}, gotos = {}, targets = {}, uses = {}, talk = {},
 		timers = {}, path = {}, trails = {}, links = {} }
-	local counted, who, used = {}, {}, {}
+	local counted = wipe(DESCRIBE.counted)
+	local used = wipe(DESCRIBE.used)
+	local who = {}
 	local shape = Shape(step)
-
-	local function Use(kind, id, more)
-		local key = kind .. ":" .. tostring(id)
-		if used[key] then return end
-		used[key] = true
-		local use = more or {}
-		use.kind, use.id = kind, id
-		view.uses[#view.uses + 1] = use
-	end
 
 	-- Hide what is over for good: dropped parts, objectives of turned-in quests, and the note
 	-- directly above such a task (matched by position, since its count no longer has a name).
-	local gone, above, note = {}, {}, nil
+	local gone, above, note = wipe(DESCRIBE.gone), wipe(DESCRIBE.above), nil
 	for _, part in ipairs(parts) do
 		local element = part.element
 		local command = element.command
@@ -4222,18 +4259,18 @@ function G.Describe(guide, step, parts, whole, ghosts)
 			if open then
 				for _, entry in ipairs(Args(element)) do
 					local id, how = entry:match("^(%d+):?(%S*)")
-					if id then Use(command == "use" and "item" or "spell", tonumber(id), { always = how == "p" or nil }) end
+					if id then DescribeUse(view, used, command == "use" and "item" or "spell", tonumber(id), { always = how == "p" or nil }) end
 				end
 			end
 		elseif command == "macro" then
 			if open and element.text then
 				local list = Args(element)
-				Use("macro", list[1] or "Macro", { name = list[1] or "Macro", icon = tonumber(list[2]), body = element.text })
+				DescribeUse(view, used, "macro", list[1] or "Macro", { name = list[1] or "Macro", icon = tonumber(list[2]), body = element.text })
 			end
 		elseif command == "hs" then
 			if part.can and not part.done then
-				Use("item", RECALL.hearthstone)
-				Use("spell", RECALL.astral)
+				DescribeUse(view, used, "item", RECALL.hearthstone)
+				DescribeUse(view, used, "spell", RECALL.astral)
 			end
 		elseif command == "skipgossipid" then
 			if open then
@@ -4269,7 +4306,7 @@ function G.Describe(guide, step, parts, whole, ghosts)
 			local list = Args(element)
 			local quest = tonumber(list[3])
 			if open and ids[1] and quest and quest > 0 and (tonumber(list[4]) or 0) == 0 and not L.Has(quest) and not L.Done(quest) then
-				Use("item", ids[1])
+				DescribeUse(view, used, "item", ids[1])
 			end
 		end
 		local timer = shape.timer[part.number]
@@ -4279,7 +4316,7 @@ function G.Describe(guide, step, parts, whole, ghosts)
 		if MARK[command] and ids[1] and not part.dropped then
 			local id = ids[1]
 			view.actions[#view.actions + 1] = { kind = MARK[command], id = id, title = QuestName(id), done = part.done,
-				level = (D.Quest(id) or L.entries[id] or {}).level or 0 }
+				level = (D.Quest(id) or L.entries[id] or NOTHING).level or 0 }
 		end
 	end
 	-- A note that names things the step counts is done once all of those are.
@@ -4302,13 +4339,13 @@ function G.Describe(guide, step, parts, whole, ghosts)
 
 	-- Waypoints: the ghosts' first, then the step's own.
 	local saved = Saved(guide)
-	local ways = {}
+	local ways = wipe(DESCRIBE.ways)
 	for _, ghost in ipairs(ghosts or NOTHING) do
 		Ways(ghost.parts, saved.latched[ghost.step.index] or NOTHING, ways)
 	end
 	local _, own = Ways(parts, saved.latched[step.index] or NOTHING, ways)
 	-- line.at: each task's own place (Route.lua, R.Aim).
-	local places = {}
+	local places = wipe(DESCRIBE.places)
 	for i = own, #ways do
 		local task = ways[i].part.parent
 		if task and not places[task] and ways[i].at.north then places[task] = ways[i].at end
@@ -4347,7 +4384,7 @@ function G.Describe(guide, step, parts, whole, ghosts)
 	if starts then
 		at, view.path = nil, {}
 		for _, line in ipairs(view.lines) do line.at = nil end
-		Use("item", starts.item)
+		DescribeUse(view, used, "item", starts.item)
 		local item = ItemName(starts.item)
 		view.deed = { picture = "!", title = "Accept " .. QuestName(starts.quest),
 			text = item and ("Use %s from your bags"):format(item) or "Use it from your bags" }

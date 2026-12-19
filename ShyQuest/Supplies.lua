@@ -140,10 +140,12 @@ local function Fields(text)
 	return out
 end
 
+local NONE = {}
+
 local function Load()
 	if items then return end
 	items = {}
-	for id, text in pairs(ns.data.supplies or {}) do
+	for id, text in pairs(ns.data.supplies or NONE) do
 		local f = Fields(text)
 		local health, mana = tonumber(f[3]) or 0, tonumber(f[4]) or 0
 		local foodShare, waterShare = (f[8] or ""):match("^(%d+)/(%d+)$")
@@ -159,12 +161,12 @@ local function Load()
 			sold = sold, common = sold ~= "" and commas + 1 >= COMMON, potion = potion, stack = math.max(1, tonumber(f[10]) or 1),
 		}
 	end
-	for id, text in pairs(ns.data.mats or {}) do
+	for id, text in pairs(ns.data.mats or NONE) do
 		local f = Fields(text)
 		items[id] = { id = id, reagent = true, mat = true, level = 0, stack = math.max(1, tonumber(f[1]) or 1),
-			price = tonumber(f[2]) or 0, lot = math.max(1, tonumber(f[3]) or 1), spells = {}, sold = f[4] or "" }
+			price = tonumber(f[2]) or 0, lot = math.max(1, tonumber(f[3]) or 1), spells = NONE, sold = f[4] or "" }
 	end
-	for id, text in pairs(ns.data.reagents or {}) do
+	for id, text in pairs(ns.data.reagents or NONE) do
 		local f = Fields(text)
 		local spells = {}
 		for spell, later in (f[4] or ""):gmatch("(%d+)>?(%d*)") do
@@ -174,7 +176,7 @@ local function Load()
 			price = tonumber(f[2]) or 0, lot = math.max(1, tonumber(f[3]) or 1), spells = spells, sold = f[5] or "" }
 	end
 	shots, shotsOf = {}, { a = { stack = 1 }, b = { stack = 1 } }
-	for id, text in pairs(ns.data.ammo or {}) do
+	for id, text in pairs(ns.data.ammo or NONE) do
 		local f = Fields(text)
 		local shot = { id = id, ammo = f[1], level = tonumber(f[2]) or 0, price = tonumber(f[3]) or 0,
 			lot = math.max(1, tonumber(f[4]) or 1), stack = math.max(1, tonumber(f[5]) or 1), sold = f[6] or "" }
@@ -186,7 +188,7 @@ local function Load()
 		end
 	end
 	quivers, apart = {}, {}
-	for id, text in pairs(ns.data.quivers or {}) do
+	for id, text in pairs(ns.data.quivers or NONE) do
 		local f = Fields(text)
 		quivers[id] = { id = id, holds = f[1], level = tonumber(f[2]) or 0, price = tonumber(f[3]) or 0, lot = 1,
 			slots = tonumber(f[4]) or 0, haste = tonumber(f[5]) or 0, sold = f[6] or "" }
@@ -194,7 +196,7 @@ local function Load()
 	end
 	for id, shot in pairs(shots) do apart[id] = shot end
 	fed, diets = {}, {}
-	for id, text in pairs(ns.data.petfood or {}) do
+	for id, text in pairs(ns.data.petfood or NONE) do
 		local diet, ilvl = text:match("^(%d+)%^(%d+)")
 		fed[id] = { diet = tonumber(diet), ilvl = tonumber(ilvl) or 0 }
 	end
@@ -230,7 +232,7 @@ local function Sellers()
 				shop[id] = true
 			end
 		end
-		for id in pairs(potions[npc] or {}) do
+		for id in pairs(potions[npc] or NONE) do
 			shop = shop or {}
 			shop[id] = true
 		end
@@ -406,7 +408,7 @@ end
 -- they were just walked (Work); else each of that kind is asked of the game.
 local function Held(kind, level, held)
 	local count = 0
-	for _, shot in ipairs(shotsOf[kind] or {}) do
+	for _, shot in ipairs(shotsOf[kind] or NONE) do
 		if shot.level <= level then
 			if held then
 				count = count + (held[shot.id] or 0)
@@ -567,20 +569,39 @@ end
 
 -- The fights before the next vendor of a kind: the guide's places up to the first by a seller
 -- after some fighting, else everything the log's quests still ask.
-local function Ahead(kind)
+local function SameAhead(rec, guide, stepIdx, gStamp, lStamp, side, ammoKind)
+	return rec ~= nil and rec.guide == guide and rec.step == stepIdx and rec.gStamp == gStamp
+		and rec.lStamp == lStamp and rec.side == side and rec.stock == stockAt
+		and rec.shops == D.shopsVersion and rec.firing == ammoKind
+end
+
+local function AheadPlaces(over)
 	local main = G.active and G.active[1]
-	local key = (main and (tostring(G.current) .. ":" .. main.step.index) or "log") .. ":" .. kind
-	local kept = ahead[kind]
-	if kept and kept.key == key and GetTime() - kept.at <= AGAIN then return kept.fights end
-	local fights = 0
-	-- (The guide's places are the same for every kind: asked of the guide once for all of them.)
-	local step = main and (tostring(G.current) .. ":" .. main.step.index) or "log"
+	local guide, stepIdx = main and G.current or nil, main and main.step.index or 0
+	local gStamp, lStamp, side = G.stamp, L.stamp, L.Side()
 	local seen = ahead.places
-	if not (seen and seen.key == step and GetTime() - seen.at <= AGAIN) then
-		seen = { key = step, at = GetTime(), list = G.Places and G.Places(AHEAD) or {} }
-		ahead.places = seen
+	if seen and seen.guide == guide and seen.step == stepIdx and seen.gStamp == gStamp and seen.lStamp == lStamp then
+		return seen.list, false
 	end
-	local places = seen.list
+	local list = G.Places and G.Places(AHEAD, over)
+	if not list then
+		if over then return nil, true end
+		list = NONE
+	end
+	ahead.places = { guide = guide, step = stepIdx, gStamp = gStamp, lStamp = lStamp, side = side, list = list }
+	return list, true
+end
+
+local function Ahead(kind, over)
+	local main = G.active and G.active[1]
+	local guide, stepIdx = main and G.current or nil, main and main.step.index or 0
+	local gStamp, lStamp, side = G.stamp, L.stamp, L.Side()
+	local ammoKind = kind == "ammo" and firing or false
+	local kept = ahead[kind]
+	if SameAhead(kept, guide, stepIdx, gStamp, lStamp, side, ammoKind) then return kept.fights, false end
+	local places = AheadPlaces(over)
+	if not places then return nil, true end
+	local fights = 0
 	if #places > 0 then
 		for _, place in ipairs(places) do
 			if fights > 0 and place.north then
@@ -593,14 +614,15 @@ local function Ahead(kind)
 		end
 	else
 		-- (Not where the vendors are between them: the log's quests are taken as one trip, LOG_FIGHTS at most.)
-		for id in pairs(L.entries or {}) do
+		for id in pairs(L.entries or NONE) do
 			for index in ipairs(L.Goals(id)) do fights = fights + R.Fights(id, index) end
 		end
 		fights = math.min(fights, LOG_FIGHTS)
 	end
 	fights = math.min(MOST_FIGHTS, math.floor(fights + 0.5))
-	ahead[kind] = { key = key, at = GetTime(), fights = fights }
-	return fights
+	ahead[kind] = { guide = guide, step = stepIdx, gStamp = gStamp, lStamp = lStamp, side = side,
+		stock = stockAt, shops = D.shopsVersion, firing = ammoKind, fights = fights }
+	return fights, true
 end
 
 -- The most a commonly sold item of a kind restores at this level, and how many of it stack.
@@ -751,6 +773,12 @@ function reading.Take()
 	return differs
 end
 
+local function ByWeak(a, b)
+	if a.gives ~= b.gives then return a.gives < b.gives end
+	return a.id < b.id
+end
+local function ByItemId(a, b) return a.id < b.id end
+
 -- Counts the bags and works out what is short.
 local function Work()
 	stale = false
@@ -806,12 +834,7 @@ local function Work()
 					old[#old + 1] = { id = id, count = count, gives = math.floor(gives + 0.5) }
 				end
 			end
-			if old then
-				table.sort(old, function(a, b)
-					if a.gives ~= b.gives then return a.gives < b.gives end
-					return a.id < b.id
-				end)
-			end
+			if old then table.sort(old, ByWeak) end
 			local plan = { key = key, kind = key, label = about.label, word = about.word, carry = carry, low = Low(carry),
 				have = good + weak, all = good + weak, good = good, weak = weak, old = old, ref = ref, limited = about.limited }
 			-- Short of what the fights before the next vendor take.
@@ -876,7 +899,7 @@ local function Work()
 	for id, item in pairs(items) do
 		if item.reagent and not off[id] and Used(item) then reagents[#reagents + 1] = item end
 	end
-	table.sort(reagents, function(a, b) return a.id < b.id end)
+	table.sort(reagents, ByItemId)
 	for _, item in ipairs(reagents) do
 		local carry = Carry("reagents", item)
 		if carry > 0 then
@@ -886,7 +909,7 @@ local function Work()
 		end
 	end
 	-- Makings: bought at the next vendor's, and worth a stop once `urgent`.
-	local asked, makings = Supplies.Mats and Supplies.Mats() or {}, {}
+	local asked, makings = Supplies.Mats and Supplies.Mats() or NONE, {}
 	for id in pairs(asked) do
 		if items[id] and items[id].mat and not off[id] then makings[#makings + 1] = id end
 	end
@@ -1083,43 +1106,62 @@ end
 -- of CELL yards a side for each continent. A seller is looked for in the squares around a place, not over the
 -- whole world. order: where it came in the list, so even scores go the same way every time.
 local CELL = 400              -- yards: a grid square's side
-local grids, gridsFor = {}, nil   -- continent -> { squares = { [square] = { spot, ..., row, column } }, filled = { those } }
+local grids, gridsSide, gridsStock, gridsShops = {}, nil, -1, -1
+local gridJob
 
 local function Square(row, column)
 	return row * 4096 + column
 end
 
-local function Grid(continent)
-	local key = L.Side() .. ":" .. stockAt .. ":" .. D.shopsVersion
-	if gridsFor ~= key then
-		grids, gridsFor = {}, key
-		local order = 0
-		for id, shop in pairs(Sellers()) do
+-- Builds the spatial seller grid. When `over` is given, yields across turns and returns false while building.
+local function Grid(continent, over)
+	local side, shops = L.Side(), D.shopsVersion
+	if gridsSide ~= side or gridsStock ~= stockAt or gridsShops ~= shops then
+		local job = gridJob
+		if not (job and job.side == side and job.stock == stockAt and job.shops == shops) then
+			local list, all = {}, Sellers()
+			for id in pairs(all) do list[#list + 1] = id end
+			job = { side = side, stock = stockAt, shops = shops, list = list, all = all, at = 1, order = 0, out = {} }
+			gridJob = job
+		end
+		local list, all, out = job.list, job.all, job.out
+		local checked = 0
+		while job.at <= #list do
+			if over and checked >= 32 then
+				checked = 0
+				if over() then return false end
+			end
+			checked = checked + 1
+			local id = list[job.at]
+			job.at = job.at + 1
+			local shop = all[id]
 			local npc = D.Shop(id) ~= D.NO_SHOP and D.Npc(id)
-			for _, place in ipairs(npc and L.Friendly(npc) and npc.places or {}) do
+			for _, place in ipairs(npc and L.Friendly(npc) and npc.places or NONE) do
 				for i = 1, place.dungeon and 0 or #place.points, 2 do
 					local on, north, west = W.ToWorld(place.map, place.points[i], place.points[i + 1])
 					if north then
-						order = order + 1
-						local grid = grids[on]
+						job.order = job.order + 1
+						local grid = out[on]
 						if not grid then
 							grid = { squares = {}, filled = {} }
-							grids[on] = grid
+							out[on] = grid
 						end
 						local row, column = math.floor(north / CELL), math.floor(west / CELL)
 						local square = Square(row, column)
-						local list = grid.squares[square]
-						if not list then
-							list = { row = row, column = column }
-							grid.squares[square] = list
-							grid.filled[#grid.filled + 1] = list
+						local bucket = grid.squares[square]
+						if not bucket then
+							bucket = { row = row, column = column }
+							grid.squares[square] = bucket
+							grid.filled[#grid.filled + 1] = bucket
 						end
-						list[#list + 1] = { npc = npc, shop = shop, map = place.map, x = place.points[i], y = place.points[i + 1],
-							continent = on, north = north, west = west, order = order }
+						bucket[#bucket + 1] = { npc = npc, shop = shop, map = place.map, x = place.points[i], y = place.points[i + 1],
+							continent = on, north = north, west = west, order = job.order }
 					end
 				end
 			end
 		end
+		grids, gridsSide, gridsStock, gridsShops = out, side, stockAt, shops
+		gridJob = nil
 	end
 	return continent ~= nil and grids[continent] or nil
 end
@@ -1131,7 +1173,7 @@ SellerNear = function(continent, north, west, yards, kind)
 	local squares = grid.squares
 	for row = math.floor((north - yards) / CELL), math.floor((north + yards) / CELL) do
 		for column = math.floor((west - yards) / CELL), math.floor((west + yards) / CELL) do
-			for _, at in ipairs(squares[Square(row, column)] or {}) do
+			for _, at in ipairs(squares[Square(row, column)] or NONE) do
 				if W.Between(north, west, at.north, at.west) <= yards and Sells(at.shop, kind) then return true end
 			end
 		end
@@ -1835,4 +1877,35 @@ if R and R.AddErrand then
 	R.AddErrand("supplies", Find, "Restocking supplies")
 	R.AddErrand("potions", Check, "Checking for potions")
 	R.AddErrand("quiver", Upgrade, "Getting a better quiver")
+	R.AddWarm(function(over)
+		if not ns.char or not T.db.supplies.on then return true end
+		if not items then
+			Load()
+			if over() then return false end
+		end
+		if not sellers then
+			Sellers()
+			if over() then return false end
+		end
+		if Grid(W.continent, over) == false then return false end
+		local places, worked = AheadPlaces(over)
+		if not places then return false end
+		if worked and over() then return false end
+		ReadBars()
+		firing = Firing()
+		local f, wf = Ahead("food", over)
+		if f == nil then return false end
+		if wf and over() then return false end
+		if bars.mana > 0 then
+			local w, ww = Ahead("water", over)
+			if w == nil then return false end
+			if ww and over() then return false end
+		end
+		if firing then
+			local a, wa = Ahead("ammo", over)
+			if a == nil then return false end
+			if wa and over() then return false end
+		end
+		return true
+	end)
 end

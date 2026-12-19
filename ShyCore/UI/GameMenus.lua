@@ -84,7 +84,7 @@ function UI.GameMenu(dropdown, opts)
 	hooksecurefunc(dropdown, "OpenMenu", function(self)
 		local o = gameMenus[self]
 		if not o or (o.when and not o.when()) then return end
-		if InputUtil and InputUtil.IsGamepadUIEnabled() then return end
+		if InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled() then return end
 		local description = UI.GameDescription(self)
 		if not description then return end
 		Menu.GetManager():CloseMenus()

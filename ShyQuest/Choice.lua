@@ -151,12 +151,12 @@ function Choice.Travel(continent, north, west, toContinent, toNorth, toWest)
 		toContinent, math.floor(toNorth / K.cell), math.floor(toWest / K.cell))
 	local kept = legs[key]
 	if kept then return kept, true, false end
-	-- (Nor a new one once the turn is spent, after one asked in it: K.asked, the turn it was asked in.)
-	if K.over and K.asked == K.over and K.over() then
+	-- Stop before starting a second journey in the same turn once the turn budget is spent.
+	if K.over and K.asked and K.over() then
 		K.stopped = true
 		return nil, false, true
 	end
-	K.asked = K.over
+	K.asked = true
 	if budget then
 		if budget <= 0 then return nil, false, false end
 		budget = budget - 1
@@ -1456,8 +1456,8 @@ function Choice.Decide(held, over, d)
 		if over and over() then return nil end
 	end
 	local guide = d.guide
-	-- (K.over: a journey asked while choosing stops when the turn is spent. Travel.)
-	K.over = over
+	-- Reset K.asked each turn so Travel allows at least one journey per turn even with a hoisted `over`.
+	K.over, K.asked = over, false
 	local ok, chose, settled = pcall(Choose, guide, d.me, d.later, ns.char.joining == G.KeyOf(guide), d.choosing, over)
 	K.over = nil
 	if not ok then error(chose, 0) end

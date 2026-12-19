@@ -103,9 +103,15 @@ local Hunter, Warlock = Class("HUNTER"), Class("WARLOCK")
 -- People
 ---------------------------------------------------------------------------
 
+local classColors = {}
 local function ClassColor(file)
-	local c = file and C_ClassColor.GetClassColor(file)
-	return c and { c.r, c.g, c.b } or C.text
+	if not file then return C.text end
+	local kept = classColors[file]
+	if kept ~= nil then return kept or C.text end
+	local c = Shy.ClassColor(file)
+	kept = c and { c.r, c.g, c.b } or false
+	classColors[file] = kept
+	return kept or C.text
 end
 
 -- How a level stands to yours: the game's own colors, grey far under to red far over.

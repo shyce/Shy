@@ -207,12 +207,18 @@ end
 
 -- (Read many times a second: the words are made again only when the numbers shown change.)
 local function Say(row, x, y)
-	local k = C_CVar.GetCVarBool("coordsByTenths") and 1000 or 100
+	local tenths = C_CVar.GetCVarBool("coordsByTenths")
+	local k = tenths and 1000 or 100
 	local sx, sy = math.floor(x * k + 0.5), math.floor(y * k + 0.5)
 	if row.sx == sx and row.sy == sy and row.k == k then return end
 	row.sx, row.sy, row.k = sx, sy, k
-	row.x:SetText(Coord(x) .. ",")
-	row.y:SetText(Coord(y))
+	if tenths then
+		row.x:SetText(string.format("%.1f,", x * 100))
+		row.y:SetText(string.format("%.1f", y * 100))
+	else
+		row.x:SetText(string.format("%d,", math.floor(x * 100 + 0.5)))
+		row.y:SetText(tostring(math.floor(y * 100 + 0.5)))
+	end
 end
 
 -- A row's numbers taken away.
@@ -338,7 +344,7 @@ local function Read()
 	looked.mouse, looked.x, looked.y = false, mx, my
 	mouse.on = false
 	if map and T.db.coords == true and View.Port():IsMouseOver() and not plate:IsMouseOver() then
-		local cx, cy = View.Cursor()
+		local cx, cy = View.Cursor(nil, mx, my)
 		if cx then
 			Say(mouse, cx, cy)
 			mouse.on = true

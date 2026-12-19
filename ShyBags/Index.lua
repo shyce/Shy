@@ -125,6 +125,42 @@ local function ById(entries)
 	return by
 end
 
+local byte = string.byte
+local ZERO, NINE, SEMI = 48, 57, 59
+local function ParseItemID(text)
+	if type(text) ~= "string" then return nil end
+	local b = byte(text, 1)
+	if not b or b < ZERO or b > NINE then return nil end
+	local id, i = 0, 1
+	repeat
+		id = id * 10 + b - ZERO
+		i = i + 1
+		b = byte(text, i)
+	until not b or b < ZERO or b > NINE
+	return id, i
+end
+
+local function ParseSlot(slot)
+	local id, i = ParseItemID(slot)
+	if not id then return nil end
+	local b = byte(slot, i)
+	while b and b ~= SEMI do
+		i = i + 1
+		b = byte(slot, i)
+	end
+	if b ~= SEMI then return nil end
+	i = i + 1
+	b = byte(slot, i)
+	if not b or b < ZERO or b > NINE then return nil end
+	local n = 0
+	repeat
+		n = n * 10 + b - ZERO
+		i = i + 1
+		b = byte(slot, i)
+	until not b or b < ZERO or b > NINE
+	return id, n
+end
+
 -- item -> count per bag list. A bag that reads the same keeps its old list (Scan.lua), so it isn't recounted.
 local counted = setmetatable({}, { __mode = "k" })
 local COUNTED = { "bags", "bank" }   -- counted per bag list
@@ -133,11 +169,8 @@ local function Counts(list)
 	if not counts then
 		counts = {}
 		for _, slot in ipairs(list) do
-			local id, n = slot:match("^(%d+)[^;]*;(%d+)")
-			if id then
-				id = tonumber(id)
-				counts[id] = (counts[id] or 0) + tonumber(n)
-			end
+			local id, n = ParseSlot(slot)
+			if id then counts[id] = (counts[id] or 0) + n end
 		end
 		counted[list] = counts
 	end
@@ -202,8 +235,12 @@ local function Held(source)
 				end
 			end
 		else
-			for _, e in ipairs(Part(Store.Guid(), source)) do
-				if e.id then counts[e.id] = (counts[e.id] or 0) + e.count end
+			local c = Store.Me()
+			for _, row in ipairs(c and c.mail and c.mail.rows or NONE) do
+				for _, slot in ipairs(row.items or NONE) do
+					local id, n = ParseSlot(slot)
+					if id then counts[id] = (counts[id] or 0) + n end
+				end
 			end
 		end
 	end
@@ -222,7 +259,7 @@ end
 --   :Gold()          { hand, mail, sold, chars }: copper carried, waiting in mailboxes, and from auctions sold
 --   :Currency(id)    how many of a currency they hold
 --   :Total(ids)      how many of these items they hold, everywhere ShyBags reads (ids: a set, { [itemID] = true })
-local stamp = 0
+local stamp, itemStamp = 0, 0
 local gold, goldAt
 local currencies, currenciesAt = {}, nil
 local totals = setmetatable({}, { __mode = "k" })   -- ids -> { at = stamp, n }
@@ -274,20 +311,45 @@ end
 
 function ns.T:Total(ids)
 	local kept = totals[ids]
-	if kept and kept.at == stamp then return kept.n end
+	if kept and kept.at == itemStamp then return kept.n end
 	local n = 0
 	for _, entry in ipairs(Store.List()) do
-		for _, part in ipairs(PARTS) do
-			local by = ById(Part(entry.guid, part))
-			for id in pairs(ids) do
-				for _, e in ipairs(by[id] or NONE) do n = n + e.count end
+		local c = entry.char
+		for _, list in pairs(c.bags or NONE) do
+			if type(list) == "table" then
+				for id, count in pairs(Counts(list)) do
+					if ids[id] then n = n + count end
+				end
+			end
+		end
+		for _, list in pairs(c.bank or NONE) do
+			if type(list) == "table" then
+				for id, count in pairs(Counts(list)) do
+					if ids[id] then n = n + count end
+				end
+			end
+		end
+		if c.mail and c.mail.rows then
+			for _, row in ipairs(c.mail.rows) do
+				for _, slot in ipairs(row.items or NONE) do
+					local id, count = ParseSlot(slot)
+					if id and ids[id] then n = n + count end
+				end
+			end
+		end
+		if c.auctions then
+			for _, auction in ipairs(c.auctions) do
+				if not auction.sold then
+					local id = ParseItemID(auction.item)
+					if id and ids[id] then n = n + (auction.n or 1) end
+				end
 			end
 		end
 	end
 	if kept then
-		kept.at, kept.n = stamp, n
+		kept.at, kept.n = itemStamp, n
 	else
-		totals[ids] = { at = stamp, n = n }
+		totals[ids] = { at = itemStamp, n = n }
 	end
 	return n
 end
@@ -297,6 +359,7 @@ local NO_ITEMS = { money = true, currency = true, ledger = true, professions = t
 Shy:On("SHY_BAGS_SCANNED", function(guid, source)
 	stamp = stamp + 1
 	if NO_ITEMS[source] then return end
+	itemStamp = itemStamp + 1
 	local part = PART[source]
 	if source == "sent" then
 		-- A sent letter lands in another character's mailbox. We don't know which, so every mailbox is recounted.

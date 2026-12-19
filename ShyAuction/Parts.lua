@@ -23,6 +23,25 @@ local Shop = Shy.Shop
 local P = {}
 ns.Parts = P
 
+-- Uncached items requested via RequestLoadItemDataByID. Redraws only when one of ours arrives.
+local pendingItems = {}
+if Shy.Memory then
+	Shy.Memory.Cache("auction: pending item names", function() wipe(pendingItems) end)
+end
+do
+	local itemEvents = CreateFrame("Frame")
+	itemEvents:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+	itemEvents:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+	itemEvents:SetScript("OnEvent", Shy.Clocked("auction: item names", function(_, _, itemID, success)
+		if type(itemID) ~= "number" or issecretvalue(itemID) or not pendingItems[itemID] then return end
+		pendingItems[itemID] = nil
+		if success == false then return end
+		if ns.Book and ns.Book.RecheckDeal then ns.Book.RecheckDeal(itemID) end
+		if ns.Window and ns.Window.IsUp and ns.Window.IsUp() then ns.Window.Stale() end
+		if ns.WatchPage and ns.WatchPage.RefreshStandalone then ns.WatchPage.RefreshStandalone() end
+	end))
+end
+
 -- With the auction house's item key, uses the auction house's name and quality (gear gets its item level).
 function P.Name(item, key)
 	if key then
@@ -34,9 +53,15 @@ function P.Name(item, key)
 	end
 	local name, _, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(item)
 	if not name then
-		C_Item.RequestLoadItemDataByID(item)
-		return C_Item.GetItemNameByID(item) or ("Item " .. item), 1, C_Item.GetItemIconByID(item), false
+		if type(item) == "number" and not pendingItems[item] then
+			pendingItems[item] = true
+			C_Item.RequestLoadItemDataByID(item)
+		end
+		local q = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(item)
+		if issecretvalue(q) or type(q) ~= "number" then q = 1 end
+		return C_Item.GetItemNameByID(item) or ("Item " .. item), q, C_Item.GetItemIconByID(item), false
 	end
+	pendingItems[item] = nil
 	return name, quality or 1, icon, true
 end
 
@@ -326,98 +351,99 @@ local function Reanchor(reg)
 end
 
 local sparkX, sparkY = {}, {}
+local function SparkSet(self, prices, width, height, color)
+	local n = prices and #prices or 0
+	if n < 2 then
+		self.sigN = 0
+		if self.ready then
+			HideReg(self.startDot)
+			HideReg(self.dot)
+			for i = 1, #self.lines do HideReg(self.lines[i]) end
+		end
+		return
+	end
+	local p1, p2, pN = prices[1], prices[2], prices[n]
+	if self.ready and self.sigN == n and self.sig1 == p1 and self.sig2 == p2 and self.sigLast == pN
+		and self.sigW == width and self.sigH == height and self.sigC == color then
+		return
+	end
+	if self.sigW ~= width or self.sigH ~= height then
+		self:SetSize(width, height)
+	end
+	self.sigN, self.sig1, self.sig2, self.sigLast = n, p1, p2, pN
+	self.sigW, self.sigH, self.sigC = width, height, color
+
+	if not self.ready then
+		self.ready = true
+		self.startDot = CircleTex(self, "OVERLAY", 1, 3.5)
+		self.dot = CircleTex(self, "OVERLAY", 2, 5.0)
+	end
+
+	local lo, hi = math.huge, 0
+	for i = 1, n do
+		local p = prices[i]
+		if p < lo then lo = p end
+		if p > hi then hi = p end
+	end
+	if hi - lo < 1 then
+		lo, hi = lo - 1, hi + 1
+	else
+		local pad = (hi - lo) * 0.15
+		lo, hi = lo - pad, hi + pad
+	end
+	local padL, padR, padY = 2.5, 3.5, 2.5
+	local spanX = math.max(8, width - padL - padR)
+	local spanY = math.max(6, height - padY * 2)
+	local up = spanY / math.max(1, hi - lo)
+	for i = 1, n do
+		sparkX[i] = padL + (i - 1) / (n - 1) * spanX
+		sparkY[i] = padY + (prices[i] - lo) * up
+	end
+	if n >= 3 then PrepareSpline(sparkX, sparkY, n) end
+
+	local r, g, b = color[1], color[2], color[3]
+	local lr, lg, lb = Lift(r, g, b, 0.16)
+	local br, bgc, bb = Lift(r, g, b, 0.48)
+	local segs = n == 2 and 1 or math.min(5, math.max(3, n))
+	for i = 1, math.max(segs, #self.lines) do
+		local line = self.lines[i]
+		if i <= segs then
+			if not line then
+				line = CrispLine(self, "ARTWORK", 1, 1.5)
+				self.lines[i] = line
+			end
+			local x0, x1, y0, y1
+			if n == 2 then
+				x0, y0, x1, y1 = sparkX[1], sparkY[1], sparkX[2], sparkY[2]
+			else
+				x0 = padL + (i - 1) / segs * spanX
+				x1 = padL + i / segs * spanX
+				y0 = SampleSpline(sparkX, sparkY, n, x0)
+				y1 = SampleSpline(sparkX, sparkY, n, x1)
+			end
+			line:SetStartPoint("BOTTOMLEFT", self, x0, y0)
+			line:SetEndPoint("BOTTOMLEFT", self, x1, y1)
+			line:SetVertexColor(lr, lg, lb, 1)
+			ShowReg(line)
+		elseif line then
+			HideReg(line)
+		end
+	end
+
+	Reanchor(self.startDot)
+	self.startDot:SetPoint("CENTER", self, "BOTTOMLEFT", sparkX[1], sparkY[1])
+	self.startDot:SetVertexColor(r, g, b, 0.50)
+	ShowReg(self.startDot)
+
+	Reanchor(self.dot)
+	self.dot:SetPoint("CENTER", self, "BOTTOMLEFT", sparkX[n], sparkY[n])
+	self.dot:SetVertexColor(br, bgc, bb, 1)
+	ShowReg(self.dot)
+end
 function P.Spark(parent)
 	local spark = CreateFrame("Frame", nil, parent)
 	spark.lines = {}
-	function spark:Set(prices, width, height, color)
-		local n = prices and #prices or 0
-		if n < 2 then
-			self.sigN = 0
-			if self.ready then
-				HideReg(self.startDot)
-				HideReg(self.dot)
-				for i = 1, #self.lines do HideReg(self.lines[i]) end
-			end
-			return
-		end
-		local p1, p2, pN = prices[1], prices[2], prices[n]
-		if self.ready and self.sigN == n and self.sig1 == p1 and self.sig2 == p2 and self.sigLast == pN
-			and self.sigW == width and self.sigH == height and self.sigC == color then
-			return
-		end
-		if self.sigW ~= width or self.sigH ~= height then
-			self:SetSize(width, height)
-		end
-		self.sigN, self.sig1, self.sig2, self.sigLast = n, p1, p2, pN
-		self.sigW, self.sigH, self.sigC = width, height, color
-
-		if not self.ready then
-			self.ready = true
-			self.startDot = CircleTex(self, "OVERLAY", 1, 3.5)
-			self.dot = CircleTex(self, "OVERLAY", 2, 5.0)
-		end
-
-		local lo, hi = math.huge, 0
-		for i = 1, n do
-			local p = prices[i]
-			if p < lo then lo = p end
-			if p > hi then hi = p end
-		end
-		if hi - lo < 1 then
-			lo, hi = lo - 1, hi + 1
-		else
-			local pad = (hi - lo) * 0.15
-			lo, hi = lo - pad, hi + pad
-		end
-		local padL, padR, padY = 2.5, 3.5, 2.5
-		local spanX = math.max(8, width - padL - padR)
-		local spanY = math.max(6, height - padY * 2)
-		local up = spanY / math.max(1, hi - lo)
-		for i = 1, n do
-			sparkX[i] = padL + (i - 1) / (n - 1) * spanX
-			sparkY[i] = padY + (prices[i] - lo) * up
-		end
-		if n >= 3 then PrepareSpline(sparkX, sparkY, n) end
-
-		local r, g, b = color[1], color[2], color[3]
-		local lr, lg, lb = Lift(r, g, b, 0.16)
-		local br, bgc, bb = Lift(r, g, b, 0.48)
-		local segs = n == 2 and 1 or math.min(5, math.max(3, n))
-		for i = 1, math.max(segs, #self.lines) do
-			local line = self.lines[i]
-			if i <= segs then
-				if not line then
-					line = CrispLine(self, "ARTWORK", 1, 1.5)
-					self.lines[i] = line
-				end
-				local x0, x1, y0, y1
-				if n == 2 then
-					x0, y0, x1, y1 = sparkX[1], sparkY[1], sparkX[2], sparkY[2]
-				else
-					x0 = padL + (i - 1) / segs * spanX
-					x1 = padL + i / segs * spanX
-					y0 = SampleSpline(sparkX, sparkY, n, x0)
-					y1 = SampleSpline(sparkX, sparkY, n, x1)
-				end
-				line:SetStartPoint("BOTTOMLEFT", self, x0, y0)
-				line:SetEndPoint("BOTTOMLEFT", self, x1, y1)
-				line:SetVertexColor(lr, lg, lb, 1)
-				ShowReg(line)
-			elseif line then
-				HideReg(line)
-			end
-		end
-
-		Reanchor(self.startDot)
-		self.startDot:SetPoint("CENTER", self, "BOTTOMLEFT", sparkX[1], sparkY[1])
-		self.startDot:SetVertexColor(r, g, b, 0.50)
-		ShowReg(self.startDot)
-
-		Reanchor(self.dot)
-		self.dot:SetPoint("CENTER", self, "BOTTOMLEFT", sparkX[n], sparkY[n])
-		self.dot:SetVertexColor(br, bgc, bb, 1)
-		ShowReg(self.dot)
-	end
+	spark.Set = SparkSet
 	return spark
 end
 
@@ -966,44 +992,53 @@ function P.Zebra(frame, even)
 	end
 end
 
+local function WashZebra(self, even)
+	self.even = even == true
+	P.Zebra(self, self.even)
+end
+
+local function WashPick(self, on)
+	on = on == true
+	if not on and self.picked == false then return end
+	self.picked = on
+	if on then
+		if not self.wash then
+			self.wash = self:CreateTexture(nil, "BACKGROUND")
+			self.wash:SetAllPoints()
+			self.wash:SetColorTexture(1, 1, 1, 1)
+			self.edge = self:CreateTexture(nil, "BORDER")
+			self.edge:SetPoint("TOPLEFT")
+			self.edge:SetPoint("BOTTOMLEFT")
+			self.edge:SetWidth(2)
+		end
+		self.wash:Show()
+		self.edge:Show()
+		local r, g, b = Theme.AccentSolid()
+		if self.pickR ~= r or self.pickG ~= g or self.pickB ~= b then
+			self.pickR, self.pickG, self.pickB = r, g, b
+			Shy.Gradient(self.wash, "HORIZONTAL", r, g, b, 0.3, r, g, b, 0.06)
+			self.edge:SetColorTexture(r, g, b, 1)
+		end
+	elseif self.wash then
+		self.wash:Hide()
+		self.edge:Hide()
+	end
+	if self.zebra then self.zebra:SetShown(self.even == true and not on) end
+end
+
 local function Wash(row)
-	row.wash = row:CreateTexture(nil, "BACKGROUND")
-	row.wash:SetAllPoints()
-	row.wash:SetColorTexture(1, 1, 1, 1)
-	row.edge = row:CreateTexture(nil, "BORDER")
-	row.edge:SetPoint("TOPLEFT")
-	row.edge:SetPoint("BOTTOMLEFT")
-	row.edge:SetWidth(2)
 	row.hot = row:CreateTexture(nil, "BACKGROUND")
 	row.hot:SetAllPoints()
 	UI.Paint(row.hot, C.hot, UI.HOVER.row)
 	row.hot:Hide()
-	function row:Zebra(even)
-		self.even = even == true
-		P.Zebra(self, self.even)
-	end
-	function row:Pick(on)
-		self.picked = on
-		self.wash:SetShown(on)
-		self.edge:SetShown(on)
-		if self.zebra then self.zebra:SetShown(self.even == true and not on) end
-		if on then
-			local r, g, b = Theme.AccentSolid()
-			Shy.Gradient(self.wash, "HORIZONTAL", r, g, b, 0.3, r, g, b, 0.06)
-			self.edge:SetColorTexture(r, g, b, 1)
-		end
-	end
-	row:Pick(false)
+	row.picked = false
+	row.Zebra = WashZebra
+	row.Pick = WashPick
 end
 P.Wash = Wash
 
--- Lighting the row and placing the game's tooltip next to it count on our clock. Building the item's tooltip is the
--- game's work. Whatever the family adds counts on that addition's own clock ("tip lines: ...", "tip sections: ...").
-local Placed = Shy.Clocked("auction: a row's tooltip placed", function(self)
-	self.hot:Show()
-	if not self.id then return nil end
-	return UI.GameTipAt(self, self.icon)
-end)
+local TIP_RIGHT = { side = "RIGHT" }
+
 local function ShowItemTip(tip, id, key, link)
 	if type(link) == "string" and not issecretvalue(link) then
 		tip:SetHyperlink(link)
@@ -1013,25 +1048,115 @@ local function ShowItemTip(tip, id, key, link)
 	else
 		tip:SetItemByID(id)
 	end
-	GameTooltip:Show()
+	if not tip:IsShown() then GameTooltip:Show() end
 end
 P.ShowItemTip = ShowItemTip
 
-local function Enter(self)
+local Enter = Shy.Clocked("auction: a row hovered", function(self)
 	if self.follow then self.follow(self) end   -- in a list, the gamepad scrolls the next row into view
-	local tip = Placed(self)
-	if not tip then
+	self.hot:Show()
+	self._shyTip, self._gameTip = nil, nil
+	if not self.id then
 		if UI.Tip and (P.Truncated(self.name) or P.Truncated(self.sub)) then
-			UI.Tip(self, self.name:GetText(), self.sub:GetText(), { side = "RIGHT" })
+			self._shyTip = true
+			UI.Tip(self, self.name:GetText(), self.sub:GetText(), TIP_RIGHT)
 		end
 		return
 	end
-	ShowItemTip(tip, self.id, self.key)
+	local tip = UI.GameTipAt(self, self.icon)
+	if tip then
+		self._gameTip = true
+		ShowItemTip(tip, self.id, self.key)
+	end
+end)
+
+local Leave = Shy.Clocked("auction: a row left", function(self)
+	self.hot:Hide()
+	if self._shyTip then
+		self._shyTip = nil
+		if UI.TipHide then UI.TipHide(self) end
+	end
+	if self._gameTip then
+		self._gameTip = nil
+		if GameTooltip:IsShown() then GameTooltip:Hide() end
+	end
+end)
+
+local function RowItem(self, id, count, key, skipGear)
+	self.id, self.key = id, key
+	local name, quality, icon, known = P.Name(id, key)
+	self.known = known
+	self.icon:SetTexture(icon or 134400)
+	self.slot:Quality(quality)
+	local color = ITEM_QUALITY_COLORS[quality or 1]
+	self.name:SetText(name)
+	if color then self.name:SetTextColor(color.r, color.g, color.b) end
+	local countText = count and count > 1 and count or ""
+	if self.countText ~= countText then
+		self.countText = countText
+		self.count:SetText(countText)
+	end
+	if not skipGear then
+		local _, mark = P.Gear(id, key, self.gearTarget)
+		self:Mark(mark)
+	end
 end
 
+local function RowMark(self, kind)
+	if kind and not self.pin and Shy.Slot and Shy.Slot.Pin then
+		self.pin = Shy.Slot.Pin(self, self.icon, "TOPLEFT")
+	end
+	if self.pin then self.pin:Set(kind) end
+end
+
+local function RowSay(self, sub, color)
+	self.sub:SetText(sub or "")
+	UI.Ink(self.sub, color or C.dim)
+end
+
+local function RowPrice(self, copper, word, color)
+	self.money:SetText(copper and UI.Money(copper, true, 12, self.money) or "")
+	local w = word or ""
+	if self.wordText ~= w then
+		self.wordText = w
+		self.word:SetText(w)
+	end
+	UI.Ink(self.word, color or C.dim)
+end
+
+local function RowCompact(self, on)
+	on = on == true
+	if self.compact == on or not self.spark then return end
+	self.compact = on
+	self.spark:SetShown(not on)
+	local right = on and -8 or -74
+	self.money:ClearAllPoints()
+	self.money:SetPoint("TOPRIGHT", right, -5)
+	self.word:ClearAllPoints()
+	self.word:SetPoint("BOTTOMRIGHT", right, 5)
+end
+
+local function RowTrend(self, prices, color)
+	if not self.spark or self.compact then return end
+	self.spark:Set(prices, 58, 18, color or C.hot)
+end
+
+local function RowClick(self, button)
+	if self.id and IsModifiedClick then
+		local link = (self.key and C_AuctionHouse and C_AuctionHouse.GetItemKeySampleLink and C_AuctionHouse.GetItemKeySampleLink(self.key))
+			or select(2, C_Item.GetItemInfo(self.id))
+		if link and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink and ChatEdit_InsertLink(link) then return end
+		if link and IsModifiedClick("DRESSUP") and DressUpItemLink and DressUpItemLink(link) then return end
+	end
+	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+	if self._click then self._click(self, button) end
+end
+
+local EMPTY_OPTS = {}
 function P.Row(parent, opts)
-	opts = opts or {}
+	opts = opts or EMPTY_OPTS
 	local tall = opts.height or 34
+	local hasSpark = opts.spark ~= false
 	local row = CreateFrame("Button", nil, parent)
 	row:SetHeight(tall)
 	Wash(row)
@@ -1048,68 +1173,90 @@ function P.Row(parent, opts)
 	row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, -2)
 	row.sub = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, 1)
-	row.spark = P.Spark(row)
-	row.spark:SetPoint("RIGHT", -8, 0)
+	if hasSpark then
+		row.spark = P.Spark(row)
+		row.spark:SetPoint("RIGHT", -8, 0)
+	end
 	row.money = Shop.Text(row, UI.NameFont(UI.TYPE.body), C.text)
 	row.money:SetJustifyH("RIGHT")
 	row.word = Shop.Text(row, UI.NameFont(UI.TYPE.small), C.dim)
 	row.word:SetJustifyH("RIGHT")
-	row.money:SetPoint("TOPRIGHT", -(opts.spark == false and 8 or 74), -5)
-	row.word:SetPoint("BOTTOMRIGHT", -(opts.spark == false and 8 or 74), 5)
+	row.money:SetPoint("TOPRIGHT", -(hasSpark and 74 or 8), -5)
+	row.word:SetPoint("BOTTOMRIGHT", -(hasSpark and 74 or 8), 5)
 	row.name:SetPoint("RIGHT", row.money, "LEFT", -8, 0)
 	row.name:SetWordWrap(false)
 	row.sub:SetPoint("RIGHT", row.word, "LEFT", -8, 0)
 	row.sub:SetWordWrap(false)
 
-	function row:Item(id, count, key)
-		self.id, self.key = id, key
-		local name, quality, icon, known = P.Name(id, key)
-		self.known = known
-		self.icon:SetTexture(icon or 134400)
-		self.slot:Quality(quality)
-		local color = ITEM_QUALITY_COLORS[quality or 1]
-		self.name:SetText(name)
-		if color then self.name:SetTextColor(color.r, color.g, color.b) end
-		self.count:SetText(count and count > 1 and count or "")
-		local _, mark = P.Gear(id, key, self.gearTarget)
-		self:Mark(mark)
-	end
-	function row:Mark(kind)
-		if kind and not self.pin and Shy.Slot and Shy.Slot.Pin then
-			self.pin = Shy.Slot.Pin(self, self.icon, "TOPLEFT")
-		end
-		if self.pin then self.pin:Set(kind) end
-	end
-	function row:Say(sub, color)
-		self.sub:SetText(sub or "")
-		UI.Ink(self.sub, color or C.dim)
-	end
-	function row:Price(copper, word, color)
-		self.money:SetText(copper and UI.Money(copper, true, 12, self.money) or "")
-		self.word:SetText(word or "")
-		UI.Ink(self.word, color or C.dim)
-	end
-	function row:Trend(prices, color)
-		if opts.spark == false then return end
-		self.spark:Set(prices, 58, 18, color or C.hot)
-	end
+	row.countText, row.wordText, row._click = "", "", opts.click
+	row.Item, row.Mark, row.Say, row.Price, row.Trend, row.Compact = RowItem, RowMark, RowSay, RowPrice, RowTrend, RowCompact
 	row:SetScript("OnEnter", Enter)
-	row:SetScript("OnLeave", function(self)
-		self.hot:Hide()
-		if UI.TipHide then UI.TipHide(self) end
-		GameTooltip:Hide()
-	end)
-	row:SetScript("OnClick", function(self, button)
-		if self.id and IsModifiedClick then
-			local link = (self.key and C_AuctionHouse and C_AuctionHouse.GetItemKeySampleLink and C_AuctionHouse.GetItemKeySampleLink(self.key))
-				or select(2, C_Item.GetItemInfo(self.id))
-			if link and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink and ChatEdit_InsertLink(link) then return end
-			if link and IsModifiedClick("DRESSUP") and DressUpItemLink and DressUpItemLink(link) then return end
-		end
-		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-		if opts.click then opts.click(self, button) end
-	end)
+	row:SetScript("OnLeave", Leave)
+	row:SetScript("OnClick", RowClick)
 	return row
+end
+
+-- Returns true when `frame` is `ancestor` or a descendant of it.
+function P.In(frame, ancestor)
+	if not (frame and ancestor) then return false end
+	local up = frame
+	while up do
+		if up == ancestor then return true end
+		up = up:GetParent()
+	end
+	return false
+end
+
+-- Scrolls a non-virtualized UI.ScrollArea so `item` (carrying .padY and .padH) stays in view.
+function P.RevealItem(scroll, item, viewH, margin)
+	if not (scroll and item and item.padY and item.padH) then return false end
+	local view = viewH or scroll:GetHeight()
+	if issecretvalue(view) or not view or view <= 0 then return false end
+	local range = scroll:Range() or 0
+	if range <= 0 and scroll.content then
+		local ch = scroll.content:GetHeight()
+		if ch and not issecretvalue(ch) and ch > view then range = ch - view end
+	end
+	if range <= 0 then return false end
+	local at = scroll:At() or 0
+	local y, h = item.padY, item.padH
+	local pad = margin and h or 0
+	local to
+	if y + h > at + view - pad then
+		to = y + h + pad - view
+	elseif y < at + pad then
+		to = y - pad
+	end
+	if not to then return false end
+	to = math.max(0, math.min(range, to))
+	if math.abs(to - at) < 0.5 then return false end
+	scroll:SetVerticalScroll(to)
+	scroll:Update()
+	return true
+end
+
+function P.FollowItem(scroll, item, viewH)
+	if not (UI.PadOn() and UI.PadAt() == item) then return end
+	P.RevealItem(scroll, item, viewH, true)
+end
+
+-- Moves focus up/down along an ordered list of visible rows in a non-virtualized scroll area.
+function P.ScrollEdge(scroll, items, dir, at, viewH)
+	if (dir ~= "UP" and dir ~= "DOWN") or not (items and at) then return false end
+	local idx
+	for i = 1, #items do
+		if items[i] == at then
+			idx = i
+			break
+		end
+	end
+	if not idx then return false end
+	local target = items[dir == "DOWN" and (idx + 1) or (idx - 1)]
+	if not (target and target:IsVisible()) then return false end
+	P.RevealItem(scroll, target, viewH, true)
+	if AuctionHouseFrame then UI.PadAim(AuctionHouseFrame, target) end
+	if UI.PadFootSoon then UI.PadFootSoon() end
+	return true
 end
 
 -- A list in a scroll area that only holds the rows in view. list:Lay(n, fill(row, i)) says there are n entries and how
@@ -1126,17 +1273,22 @@ function P.List(scroll, opts)
 	local function Follow(row)
 		if not (UI.PadOn() and UI.PadAt() == row and AuctionHouseFrame) then return end
 		local i = row.index
+		if not i then return end
 		local view = list.view or scroll:GetHeight()
 		if issecretvalue(view) or not view or view <= 0 then return end
 		local at = scroll:At() or 0
 		local to
 		if i < list.n and i * tall > at + view - tall then
 			to = (i + 1) * tall - view
+		elseif i * tall > at + view then
+			to = i * tall - view
 		elseif i > 1 and (i - 1) * tall < at + tall then
 			to = (i - 2) * tall
+		elseif (i - 1) * tall < at then
+			to = (i - 1) * tall
 		end
 		if not to then return end
-		to = math.max(0, math.min(list.n * tall - view, to))
+		to = math.max(0, math.min(math.max(0, list.n * tall - view), to))
 		if math.abs(to - at) < 0.5 then return end
 		scroll:SetVerticalScroll(to)
 		scroll:Update()
@@ -1148,41 +1300,146 @@ function P.List(scroll, opts)
 			end
 		end
 	end
+	local filling, again = false, false
 	Fill = function()
+		if filling then
+			again = true
+			return
+		end
 		local fill = list.fill
 		if not fill then return end
-		local view = list.view or scroll:GetHeight()
-		if issecretvalue(view) or not view or view <= 0 then view = 400 end
-		local at = scroll:At() or 0
-		local first = math.max(1, math.floor(at / tall) + 1)
-		local count = math.ceil(view / tall) + 1
-		for k = 1, math.max(count, #list.rows) do
-			local i = first + k - 1
-			local row = list.rows[k]
-			if k <= count and i <= list.n then
-				if not row then
-					row = P.Row(holder, opts)
-					row:SetPoint("RIGHT")
-					row.follow = Follow
-					list.rows[k] = row
+		filling = true
+		repeat
+			again = false
+			local view = list.view or scroll:GetHeight()
+			if issecretvalue(view) or not view or view <= 0 then view = 400 end
+			local at = scroll:At() or 0
+			local first = math.max(1, math.floor(at / tall) + 1)
+			local count = math.ceil(view / tall) + 1
+			for k = 1, math.max(count, #list.rows) do
+				local i = first + k - 1
+				local row = list.rows[k]
+				if k <= count and i <= list.n then
+					if not row then
+						row = P.Row(holder, opts)
+						row.follow = Follow
+						row.shown = true
+						list.rows[k] = row
+					end
+					if row.index ~= i or not row.shown then
+						if row.index ~= nil then row:ClearAllPoints() end
+						row:SetPoint("TOPLEFT", 0, -(i - 1) * tall)
+						row:SetPoint("RIGHT")
+						row.index = i
+						row:Zebra(i % 2 == 0)
+						if not row.shown then
+							row.shown = true
+							row:Show()
+						end
+					end
+					fill(row, i)
+				elseif row and row.shown then
+					row.shown = false
+					row:Hide()
 				end
-				row:ClearAllPoints()
-				row:SetPoint("TOPLEFT", 0, -(i - 1) * tall)
-				row:SetPoint("RIGHT")
-				row.index = i
-				row:Zebra(i % 2 == 0)
-				row:Show()
-				fill(row, i)
-			elseif row then
-				row:Hide()
 			end
-		end
+			local nowView = list.view or scroll:GetHeight()
+			if issecretvalue(nowView) or not nowView or nowView <= 0 then nowView = 400 end
+		until not (again and (nowView ~= view or (scroll:At() or 0) ~= at))
+		filling, again = false, false
 	end
 	list.Fill = Fill
+	function list:Has(frame)
+		return frame ~= nil and frame:GetParent() == holder
+	end
+	function list:First()
+		local first
+		for _, row in ipairs(self.rows) do
+			if row:IsVisible() then
+				if row.picked then return row end
+				first = first or row
+			end
+		end
+		return first
+	end
+	function list:Row(index)
+		if not (index and index >= 1 and index <= self.n) then return nil end
+		local view = self.view or scroll:GetHeight()
+		if issecretvalue(view) or not view or view <= 0 then view = 400 end
+		local at = scroll:At() or 0
+		local top, bot = (index - 1) * tall, index * tall
+		local to
+		if bot > at + view then
+			to = bot - view
+		elseif top < at then
+			to = top
+		end
+		if to then
+			to = math.max(0, math.min(math.max(0, self.n * tall - view), to))
+			if math.abs(to - at) >= 0.5 then
+				scroll:SetVerticalScroll(to)
+				scroll:Update()
+				Fill()
+			end
+		end
+		for _, row in ipairs(self.rows) do
+			if row:IsVisible() and row.index == index then return row end
+		end
+		return self:First()
+	end
+	function list:PadEdge(dir, at)
+		if (dir ~= "UP" and dir ~= "DOWN") or not self:Has(at) then return false end
+		local i = at.index
+		if not i then return false end
+		local target = dir == "DOWN" and (i + 1) or (i - 1)
+		if target < 1 or target > self.n then return false end
+		local view = self.view or scroll:GetHeight()
+		if issecretvalue(view) or not view or view <= 0 then view = 400 end
+		local cur = scroll:At() or 0
+		local maxScroll = math.max(0, self.n * tall - view)
+		local to
+		if dir == "DOWN" then
+			local want = math.min(self.n, target + 1) * tall
+			if want > cur + view then to = math.max(0, math.min(maxScroll, want - view)) end
+		else
+			local want = math.max(0, target - 2) * tall
+			if want < cur then to = math.max(0, math.min(maxScroll, want)) end
+		end
+		if to and math.abs(to - cur) >= 0.5 then
+			scroll:SetVerticalScroll(to)
+			scroll:Update()
+			Fill()
+		end
+		for _, other in ipairs(self.rows) do
+			if other:IsShown() and other.index == target then
+				if other == at then
+					local enter = other:GetScript("OnEnter")
+					if enter then enter(other) end
+				end
+				if AuctionHouseFrame then UI.PadAim(AuctionHouseFrame, other) end
+				if UI.PadFootSoon then UI.PadFootSoon() end
+				return true
+			end
+		end
+		return false
+	end
+	-- Pre-creates hidden rows up to `target` (at most `step` per call) so the first tab draw creates none.
+	function list:Warm(step, target)
+		local goal = math.min(target or 14, #self.rows + (step or 3))
+		for k = #self.rows + 1, goal do
+			local row = P.Row(holder, opts)
+			row.follow = Follow
+			row.shown = false
+			row:Hide()
+			self.rows[k] = row
+		end
+	end
 	-- view: the list area's height. The page knows it. The area's own height may not be set yet while it's laid out.
 	function list:Lay(n, fill, view)
 		self.n, self.fill, self.view = n, fill, view
+		filling = true
 		holder:SetHeight(math.max(1, n * tall))
+		filling, again = false, false
 		Fill()
 	end
 	scroll:HookScript("OnVerticalScroll", Fill)

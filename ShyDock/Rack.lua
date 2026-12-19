@@ -308,7 +308,17 @@ end
 -- The wings looked at the frame after anything that can move them is told (R.Start): a wing anchored anew (by the
 -- game or by hand), shown, hidden or sized, a piece let go of, Edit Mode closed, the screen's size, a wing's art.
 -- Never on a timer.
-local look = { hooked = {} }
+local look = { hooked = {}, along = setmetatable({}, { __mode = "k" }) }
+local function Along(box)
+	if box and box.foreign and ns.Bars then ns.Bars.Beside(R.plan, box.foreign) end
+end
+local function WatchAlong(box)
+	if not box or look.along[box] then return end
+	look.along[box] = true
+	Shy:OnFor("SHY_HUD_DRAGGING", box, Along)
+	Shy:OnFor("SHY_HUD_CARRIED", box, Along)
+	Shy:OnFor("SHY_HUD_SIZING", box, Along)
+end
 local function Looked()
 	look.due = nil
 	for _, def in pairs(WINGS) do
@@ -322,7 +332,10 @@ local function Looked()
 		end
 		-- (Brought back near its place it goes home from as far off as it lights up there.)
 		local box = frame and Shy.HUD.Adopted(frame)
-		if box then box.homeReach = REACH end
+		if box then
+			box.homeReach = REACH
+			WatchAlong(box)
+		end
 	end
 	R.Watch()
 end
@@ -802,18 +815,12 @@ function R.Start()
 	-- as in Edit Mode; let go of within reach of its place, a wing snaps into it. (Not the map: no rack stands by it.)
 	Shy:On("SHY_HUD_MOVING", function(box)
 		if box.foreign and box.foreign ~= MinimapCluster then
+			if R.WingSide(box.foreign) then WatchAlong(box) end
 			dragging = true
 			driver:SetScript("OnUpdate", R.Measure)
 		end
 	end)
-	-- (A side bar that stands by chat or the meter goes with it step by step: carried, sized, or docked to a piece
-	-- that is carried. ShyBars' homes, never in a fight.)
-	local function Along(box)
-		if box and box.foreign and ns.Bars then ns.Bars.Beside(R.plan, box.foreign) end
-	end
-	Shy:On("SHY_HUD_DRAGGING", Along)
-	Shy:On("SHY_HUD_CARRIED", Along)
-	Shy:On("SHY_HUD_SIZING", Along)
+	-- Side bars beside chat or the damage meter follow via WatchAlong (Shy:OnFor on the wing boxes only).
 	Shy:On("SHY_HUD_MOVED", function(box)
 		dragging = false
 		if not EditModeManagerFrame:IsEditModeActive() then driver:SetScript("OnUpdate", nil) end

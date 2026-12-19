@@ -170,7 +170,7 @@ local function Fill()
 	tray.long = long
 	if count > 0 then
 		if shape.down then tray:SetSize(tall, at - shape.gap) else tray:SetSize(long, tall + line * down) end
-		local color = who.class and C_ClassColor.GetClassColor(who.class)
+		local color = who.class and Shy.ClassColor(who.class)
 		local name = who.name or ""
 		if color then
 			local r, g, b = color:GetRGB()

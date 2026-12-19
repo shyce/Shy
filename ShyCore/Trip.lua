@@ -87,18 +87,76 @@ local function LayCapsule(parts, tag, h, inset, unit)
 end
 local MAP_EVERY = 0.2        -- seconds between re-lays of the world map's line
 local MAP_SETTLE = 0.5       -- seconds a zoom is still before the line is laid again for it
+local MINI_BEND = 0.85       -- minimap simplification tolerance (in scaled pen units)
+local MAP_BEND = 1.4         -- world map simplification tolerance (in screen pixels)
+local MAP_STEP_MIN = 2       -- skip consecutive world-map flight points closer than this many screen pixels
+local MAP_SYNC = 24          -- cold world-map ribbons above this many segments are built across frames
+local MAP_SLICE = 24         -- strokes laid per frame while a cold world-map ribbon builds (8 segments)
 local TAPER = 150            -- yards over which the player's offset from the line is shed (spec.aboard)
 local TURN = 0.5             -- minimap units a point at its rim may stand off as it turns, before the path is laid again
 local STEP = 1               -- minimap units the rider moves before the path is cut to them again (Start keeps a few pixels' lag itself)
 local TOLD = 1               -- seconds between tellings of the time left, and of a hover kept up
--- The minimap's driver runs as often as the path slides a third of a pixel on the screen: a step that small is not
--- seen, even where the timer comes a frame late. Seconds between runs, at least and at most.
-local PACE = { step = 0.35, least = 0.001, most = 0.1 }
+-- Pace the minimap driver to move at most PACE.step screen pixels per run, capped at ~34 Hz (PACE.least) so it
+-- stays smooth across all zooms and display scales while remaining within the 35 calls/s flight budget.
+local PACE = { step = 0.45, least = 0.029, retry = 0.001, most = 0.1 }
+local EMPTY = {}
+local SIMP = { keep = {}, stack = {} }
 
 local trips = setmetatable({}, { __mode = "k" })   -- every trip made, for what wakes them all
 
--- Points of the line on the screen, filled anew for each one laid (one trip at a time lays).
-local xs, ys = { depth = {} }, {}
+-- Iterative Douglas-Peucker simplification in place, reusing scratch tables (zero allocations).
+local function Simplify(px, py, count, eps)
+	if count < 3 or eps <= 0 then return count end
+	local keep, stack = SIMP.keep, SIMP.stack
+	local e2 = eps * eps
+	keep[1], keep[count] = true, true
+	for i = 2, count - 1 do keep[i] = false end
+	local top, split = 2, false
+	stack[1], stack[2] = 1, count
+	while top > 0 do
+		local a, b = stack[top - 1], stack[top]
+		top = top - 2
+		local ax, ay = px[a], py[a]
+		local dx, dy = px[b] - ax, py[b] - ay
+		local span = dx * dx + dy * dy
+		local far, at = -1, nil
+		for i = a + 1, b - 1 do
+			local ux, uy = px[i] - ax, py[i] - ay
+			local t = span > 0 and (ux * dx + uy * dy) / span or 0
+			local off
+			if t <= 0 then
+				off = ux * ux + uy * uy
+			elseif t >= 1 then
+				off = (ux - dx) ^ 2 + (uy - dy) ^ 2
+			else
+				local cross = ux * dy - uy * dx
+				off = cross * cross / span
+			end
+			if off > far then far, at = off, i end
+		end
+		if far > e2 then
+			split = true
+			keep[at] = true
+			if at - a > 1 then
+				top = top + 2
+				stack[top - 1], stack[top] = a, at
+			end
+			if b - at > 1 then
+				top = top + 2
+				stack[top - 1], stack[top] = at, b
+			end
+		end
+	end
+	if not split then return count, false end
+	local n = 0
+	for i = 1, count do
+		if keep[i] then
+			n = n + 1
+			px[n], py[n] = px[i], py[i]
+		end
+	end
+	return n, true
+end
 
 local function Clock(seconds)
 	return ("%d:%02d"):format(math.floor(seconds / 60), math.floor(seconds % 60))
@@ -136,7 +194,7 @@ function Trip:Hover(holder)
 	local label, _, share, said = spec.Left()
 	local content = { strip = self.strip, light = self.color }
 	if not label then
-		local unknown = spec.unknown or {}
+		local unknown = spec.unknown or EMPTY
 		content.title, content.sub = spec.To() or unknown[1], unknown[2]
 	else
 		content.title = spec.To()
@@ -156,15 +214,22 @@ end
 
 -- The time left under a mark, on its tag; no tag while it is unknown or past. The tag is laid in whole
 -- screen pixels (its capsule the one as tall as it is on screen), and again only where that changes.
+-- In `Trip:Clocked`, skip measuring text width again when the displayed text and pixel scale are unchanged.
 function Trip:Clocked(holder)
 	local _, left, share = self.spec.Left()
 	local tag = holder.tag
-	local text = share and share > 0 and Clock(left) or ""
-	if holder.said ~= text then
-		holder.said = text
-		holder.clock:SetText(text)
+	local sec = share and share > 0 and math.floor(left) or -1
+	local textChanged = false
+	if holder.sec ~= sec then
+		holder.sec = sec
+		local text = sec >= 0 and Clock(sec) or ""
+		if holder.said ~= text then
+			holder.said = text
+			holder.clock:SetText(text)
+			textChanged = true
+		end
 	end
-	if text == "" then
+	if sec < 0 then
 		if tag.up ~= false then
 			tag.up = false
 			tag:Hide()
@@ -176,7 +241,8 @@ function Trip:Clocked(holder)
 	local unit = 1 / per
 	-- (An even height, so its round ends are whole pixels: the capsule sheet's rows run least to most.)
 	local h = math.max(CAPSULE.least + 2 * TAG.rim, math.min(CAPSULE.most, 2 * math.floor(TAG.tall * per / 2 + 0.5)))
-	if tag.h ~= h or tag.per ~= per then
+	local resized = tag.h ~= h or tag.per ~= per
+	if resized then
 		tag.h, tag.per = h, per
 		tag:SetHeight(h * unit)
 		LayCapsule(tag.edge, tag, h, 0, unit)
@@ -185,10 +251,12 @@ function Trip:Clocked(holder)
 		tag:SetPoint("TOP", holder, "BOTTOM", 0, math.floor(h * TAG.tuck + 0.5) * unit)
 	end
 	-- As wide as its words, its round ends and room either side, in whole pixels.
-	local wide = math.ceil(holder.clock:GetStringWidth() * per) + h + 2 * TAG.pad
-	if tag.wide ~= wide or tag.wideAt ~= per then
-		tag.wide, tag.wideAt = wide, per
-		tag:SetWidth(wide * unit)
+	if textChanged or resized or tag.wideAt ~= per then
+		local wide = math.ceil(holder.clock:GetStringWidth() * per) + h + 2 * TAG.pad
+		if tag.wide ~= wide or tag.wideAt ~= per then
+			tag.wide, tag.wideAt = wide, per
+			tag:SetWidth(wide * unit)
+		end
 	end
 	if not tag.up then
 		tag.up = true
@@ -198,17 +266,33 @@ end
 
 -- The tag's rim in the trip's color.
 function Trip:TagColor(holder)
-	for _, part in ipairs(holder.tag.edge) do part:SetVertexColor(self.color[1], self.color[2], self.color[3], 1) end
+	local c = self.color
+	local edge = holder.tag.edge
+	for i = 1, 3 do edge[i]:SetVertexColor(c[1], c[2], c[3], 1) end
 end
 
 function Trip:Rehover(holder)
 	if holder.over and Owns(holder) then self:Hover(holder) end
 end
 
+local function MarkEnter(this)
+	local trip = this.trip
+	this.over = true
+	this.mark:Set(trip.sign, trip.color, true)
+	trip:Hover(this)
+end
+
+local function MarkLeave(this)
+	local trip = this.trip
+	this.over = false
+	this.mark:Set(trip.sign, trip.color, false)
+	if Shy.Hover then Shy.Hover.Hide(this) end
+end
+
 -- side: where its hover opens.
 function Trip:NewMark(parent, size, side)
-	local trip = self
 	local holder = CreateFrame("Frame", nil, parent)
+	holder.trip = self
 	holder.side = side
 	holder:SetSize(size, size)
 	holder:SetFrameLevel(parent:GetFrameLevel() + 6)
@@ -219,23 +303,16 @@ function Trip:NewMark(parent, size, side)
 	local tag = CreateFrame("Frame", nil, holder)
 	tag:SetFrameLevel(mark:GetFrameLevel() + 2)
 	tag.edge, tag.fill = Capsule(tag, "BACKGROUND", 0), Capsule(tag, "BACKGROUND", 1)
-	for _, part in ipairs(tag.fill) do part:SetVertexColor(TAG.fill[1], TAG.fill[2], TAG.fill[3], TAG.fill[4]) end
+	local fill = TAG.fill
+	for i = 1, 3 do tag.fill[i]:SetVertexColor(fill[1], fill[2], fill[3], fill[4]) end
 	tag:Hide()
 	holder.tag = tag
 	holder.clock = UI.Text(tag, "", TAG.text, true)
 	holder.clock:SetPoint("CENTER", tag, "CENTER", 0, 0)
 	self:TagColor(holder)
 	holder:SetMouseMotionEnabled(true)
-	holder:SetScript("OnEnter", function(this)
-		this.over = true
-		this.mark:Set(trip.sign, trip.color, true)
-		trip:Hover(this)
-	end)
-	holder:SetScript("OnLeave", function(this)
-		this.over = false
-		this.mark:Set(trip.sign, trip.color, false)
-		if Shy.Hover then Shy.Hover.Hide(this) end
-	end)
+	holder:SetScript("OnEnter", MarkEnter)
+	holder:SetScript("OnLeave", MarkLeave)
 	return holder
 end
 
@@ -300,7 +377,7 @@ end
 
 -- The minimap: the line from its middle to the mark, which waits at the rim where the line leaves it.
 local AHEAD = 500            -- yards of a journey drawn ahead of where it was laid
-local SOON = 0.5             -- the minimap's reaches short of where a window runs out that the next is made ready
+local SOON = 0.5             -- minimap reaches short of room where the next window starts preparing
 
 -- A window's points: the way on from the rider, laid out as the minimap sees the world now (`v`). The path is the
 -- world's, from the rider (its next point may be yards ahead). Drawn to its end, a window is kept however far they
@@ -337,8 +414,10 @@ end
 
 -- A window laid on its pen. In turns while made ready: Maps.Ribbon yields after each piece (pen.yield).
 local function Draw(self, win)
-	Maps.Begin(win.pen, MINI_LINE * win.grow)
+	local scale = MINI_LINE * win.grow
+	Maps.Begin(win.pen, scale)
 	local count = Maps.Trim(win.xs, win.ys, win.count, 0, MINI_SIZE * win.grow * RIM)
+	if count > 2 then count = Simplify(win.xs, win.ys, count, MINI_BEND * scale) end
 	if count > 1 then Maps.Ribbon(win.pen, win.xs, win.ys, count, self.color, self.look) end
 	Maps.Finish(win.pen)
 end
@@ -412,11 +491,12 @@ function Trip:LayMini()
 	local v = Maps.Mini(self.view)
 	local line, first, last
 	if v then line, first, last = self.spec.Line(v.continent, v.north, v.west) end
+	mini.hasLine = line ~= nil or v == nil
 	-- (Asked here at every run while the trip shows, so the point ahead is the one ahead now.)
 	self:Lead(line, first, last)
 	if not line then
 		Drop(mini)
-		mini.line = nil
+		if mini.startX ~= 0 or mini.startY ~= 0 then mini.line = nil end
 		Up(mini, false)
 		return
 	end
@@ -430,9 +510,15 @@ function Trip:LayMini()
 			local ref = mini.ref
 			local urgent = (v.north - ref.north) ^ 2 + (v.west - ref.west) ^ 2 > mini.room
 			if not mini.done then
-				Turn(self)
+				local rx, ry = Maps.OnMini(ref, v.north, v.west)
+				local moving = (rx * ref.radius - mini.startX) ^ 2 + (ry * ref.radius - mini.startY) ^ 2 >= STEP * STEP
 				if urgent then
 					while mini.job and not mini.done do Turn(self) end
+				elseif not moving then
+					Turn(self)
+					if mini.job and not mini.done then Turn(self) end
+				else
+					Turn(self)
 				end
 			elseif not job.begun then
 				Begun(job, v)
@@ -503,7 +589,7 @@ function Trip:LayMini()
 		-- (Flown on, where the line leaves the rim moves on along it: the walk starts a point short of where it left
 		-- last, while that point is still in. Aboard, the line is shifted toward the rider: walked from them.)
 		local exit = mini.exitAt
-		if not offN and exit and exit - 1 >= first and exit <= last then
+		if (not offN or (math.abs(offN) < 1 and math.abs(offW) < 1)) and exit and exit - 1 >= first and exit <= last then
 			local x, y = Maps.OnMini(v, line.north[exit - 1], line.west[exit - 1])
 			if Inside(x, y, v.square) then lx, ly, from = x, y, exit end
 		end
@@ -540,10 +626,46 @@ function Trip:LayMini()
 	Up(mini, true)
 end
 
--- The world map: the line from the player to the mark where it lands, as far as the map shows it.
-function Trip:LayMap()
+-- Budgeted coroutine builder for large cold world-map ribbons so opening ShyMaps mid-flight never stalls a frame.
+local function DropMap(map)
+	if not map.job then return end
+	map.pen.yield = nil
+	if not map.done then map.co = nil end
+	map.job, map.done = false, false
+end
+
+local function LayMapJob(self)
+	while true do
+		local map = self.map
+		map.pen.yield = coroutine.yield
+		Maps.Begin(map.pen, map.jobUnit)
+		if map.jobCount > 1 then Maps.Ribbon(map.pen, map.xs, map.ys, map.jobCount, self.color, self.look) end
+		Maps.Finish(map.pen)
+		map.pen.yield = nil
+		map.done = true
+		coroutine.yield()
+	end
+end
+
+local function StepMap(self, strokes)
 	local map = self.map
-	if not map or not map.frame:IsVisible() then return end
+	for _ = 1, strokes do
+		if not map.job or map.done then break end
+		local ok, err = coroutine.resume(map.co, self)
+		if not ok then
+			map.pen.yield = nil
+			map.co, map.job, map.done = nil, false, false
+			geterrorhandler()(err)
+			return
+		end
+	end
+	if map.done then map.job = false end
+end
+
+-- The world map: the line from the player to the mark where it lands, as far as the map shows it.
+function Trip:LayMap(visible)
+	local map = self.map
+	if not map or (not visible and not map.frame:IsVisible()) then return end
 	-- (The map shown by whatever draws it: the game, or ShyMaps' view.)
 	local shown = Maps.ShownMap()
 	-- (Where you are on it, past its edges too: the map shown may be the zone next to yours, with you still in sight.)
@@ -552,17 +674,27 @@ function Trip:LayMap()
 	if x then continent, north, west = Shy.Here() end
 	local line, first, last
 	if north then line, first, last = self.spec.Line(continent, north, west) end
+	if not line then
+		DropMap(map)
+		Maps.Begin(map.pen, 1)
+		Maps.Finish(map.pen)
+		map.road.line = nil
+		if map.lined then
+			map.lined = false
+			map.mark:Hide()
+		end
+		return
+	end
 	local unit = Maps.MapScale()
 	local width, height = map.frame:GetWidth(), map.frame:GetHeight()
-	if not line or not unit or width <= 0 then
-		Maps.Begin(map.pen, unit or 1)
-		Maps.Finish(map.pen)
-		if map.link then
-			Maps.Begin(map.link, 1)
-			Maps.Finish(map.link)
+	if not unit or width <= 0 then
+		DropMap(map)
+		if map.lined then
+			Maps.Begin(map.pen, unit or 1)
+			Maps.Finish(map.pen)
+			map.road.line, map.lined = nil, false
+			map.mark:Hide()
 		end
-		map.road.line, map.lined = nil, false
-		map.mark:Hide()
 		return
 	end
 	map.lined = true
@@ -583,16 +715,19 @@ function Trip:LayMap()
 	local road = map.road
 	local kept = road.line == line and road.first ~= nil and first >= road.first and road.last == last and road.map == shown
 		and road.w == width and road.h == height and road.unit == unit and road.past == past
-	if not map.link then map.link = Maps.Pen(map.frame, "TOPLEFT", map.frame, true, true) end
 	local head = MAP_SIZE * MAP_YOU * unit
 	if kept then
+		if map.job then return end
 		local off = Maps.Start(map.pen, x * width, y * height, head)
 		if off and off > head + MAP_SIZE * unit then road.line = nil end
 		return
 	end
+	DropMap(map)
+	local mxs, mys = map.xs, map.ys
 	-- (It begins where you are: Start keeps it clear of you.)
 	local count, lands = 1, true
-	xs[1], ys[1] = x * width, y * height
+	local px, py = x * width, y * height
+	mxs[1], mys[1] = px, py
 	-- (Aboard: the line from where the player stands, their offset from it shed over TAPER yards; the
 	-- offset on this map is from where they stand on the line to where the map has them.)
 	local pn, pw, offN = Offset(self, line, first, north, west)
@@ -601,6 +736,7 @@ function Trip:LayMap()
 		local sx, sy = Maps.ToMap(shown, line.continent, pn, pw)
 		if sx then ox, oy = x - sx, y - sy else offN = nil end
 	end
+	local minStep2 = (MAP_STEP_MIN * unit) ^ 2
 	for i = first, last do
 		local fx, fy
 		if n0 then
@@ -619,23 +755,31 @@ function Trip:LayMap()
 			local keep = 1 - along / TAPER
 			if keep > 0 then fx, fy = fx + ox * keep, fy + oy * keep end
 		end
-		count = count + 1
-		xs[count], ys[count] = fx * width, fy * height
+		local out = fx < -past or fx > 1 + past or fy < -past or fy > 1 + past
+		local cx, cy = fx * width, fy * height
+		if i == first or i == last or out or (cx - px) ^ 2 + (cy - py) ^ 2 >= minStep2 then
+			count = count + 1
+			mxs[count], mys[count] = cx, cy
+			px, py = cx, cy
+		end
 		-- (Where it leaves what the map's window may show it ends: the map's own edge, or as far past it as
 		-- the ground goes on, Maps.Beyond.)
-		if fx < -past or fx > 1 + past or fy < -past or fy > 1 + past then
+		if out then
 			lands = false
 			break
 		end
 	end
-	local jx, jy = xs[1], ys[1]
-	local ex, ey = xs[count], ys[count]
+	local jx, jy = mxs[1], mys[1]
+	local ex, ey = mxs[count], mys[count]
 	local holder = map.mark
 	holder:SetShown(lands and count > 0)
 	if lands and count > 0 then
 		if holder.scaled ~= unit then
 			holder.scaled = unit
 			holder:SetScale(unit)
+		end
+		if holder.sign ~= self.sign or holder.color ~= self.color then
+			holder.sign, holder.color = self.sign, self.color
 			holder.mark:Set(self.sign, self.color, holder.over)
 		end
 		local hx, hy = ex / unit, -ey / unit
@@ -644,17 +788,23 @@ function Trip:LayMap()
 			holder:SetPoint("CENTER", map.frame, "TOPLEFT", hx, hy)
 		end
 	end
-	Maps.Begin(map.pen, unit)
+	local bent = true
 	if count > 1 then
-		count = Maps.Trim(xs, ys, count, head, lands and size * RIM or 0)
-		if count > 1 then Maps.Ribbon(map.pen, xs, ys, count, self.color, self.look) end
+		count = Maps.Trim(mxs, mys, count, head, lands and size * RIM or 0)
+		if count > 2 then count, bent = Simplify(mxs, mys, count, MAP_BEND * unit) end
 	end
-	Maps.Finish(map.pen)
-	-- (The piece that led from you to the line, before the line began at you: out of sight.)
-	Maps.Begin(map.link, unit)
-	Maps.Finish(map.link)
 	road.line, road.first, road.last, road.map, road.w, road.h, road.unit = line, first, last, shown, width, height, unit
 	road.jx, road.jy, road.past = jx, jy, past
+	if bent and count - 1 > MAP_SYNC and #map.pen.lines < count - 1 then
+		map.job, map.done, map.jobCount, map.jobUnit = true, false, count, unit
+		map.co = map.co or coroutine.create(LayMapJob)
+		StepMap(self, MAP_SLICE)
+		if map.job then map.driver:Wake() end
+	else
+		Maps.Begin(map.pen, unit)
+		if count > 1 then Maps.Ribbon(map.pen, mxs, mys, count, self.color, self.look) end
+		Maps.Finish(map.pen)
+	end
 end
 
 -- Runs fn(self) unless the trip is put away; an error puts it away and is told once.
@@ -668,6 +818,7 @@ function Trip:Safe(fn)
 		self.mini.line = nil
 		Up(self.mini, false)
 		if self.map then
+			DropMap(self.map)
 			Maps.Begin(self.map.pen, 1)
 			Maps.Finish(self.map.pen)
 			self.map.mark:Hide()
@@ -712,17 +863,21 @@ local function MapUp()
 	return frame ~= nil and frame:IsVisible() == true
 end
 
+local function MapShown(frame) frame.shyTrip:Safe(Trip.LayMap) end
+local function MiniShown(frame) frame.shyTrip:Count() end
+
 function Trip:SetupMap()
 	if self.map or not WorldMapFrame then return end
 	-- (Its line under every marker on the map, its own mark over them.)
-	local map = { frame = Maps.LineLayer(1), over = Maps.MapLayer(1), on = { fx = {}, fy = {} }, road = {}, lined = false }
+	local map = { frame = Maps.LineLayer(1), over = Maps.MapLayer(1), on = { fx = {}, fy = {} }, road = {},
+		xs = { depth = {} }, ys = {}, lined = false, job = false, done = false }
 	self.map = map
 	map.frame.shyTrip = self   -- (the trip a layer draws, for whoever holds the layer)
 	map.pen = Maps.Pen(map.frame, "TOPLEFT", map.frame, true, true)
 	map.mark = self:NewMark(map.over, MAP_SIZE)
 	map.mark:Hide()
 	-- (Kept out of sight while ShyMaps' view opens: laid as it comes into sight.)
-	map.frame:SetScript("OnShow", function() self:Safe(self.LayMap) end)
+	map.frame:SetScript("OnShow", MapShown)
 	-- Laid again every MAP_EVERY seconds while the line can move on it (you move, a trip on it), and once a zoom
 	-- has settled; at rest otherwise.
 	local since = 0
@@ -731,11 +886,13 @@ function Trip:SetupMap()
 		-- (A zoom still moving: nothing laid. Still a moment: laid at once.)
 		local zooming = map.settle ~= nil and GetTime() < map.settle
 		if map.settle and not zooming then map.settle, since = nil, MAP_EVERY end
-		if since >= MAP_EVERY and not zooming then
+		if map.job and not zooming then
+			StepMap(self, MAP_SLICE)
+		elseif since >= MAP_EVERY and not zooming then
 			since = 0
 			self:Safe(self.LayMap)
 		end
-		return zooming or (map.lined and Shy.Moving())
+		return map.job or zooming or (map.lined and Shy.Moving())
 	end)
 end
 
@@ -748,7 +905,12 @@ local function Beat(mini, v, elapsed)
 	mini.atN, mini.atW, mini.atF = north, west, facing
 	if not (elapsed > 0 and v.reach and v.reach > 0) then return PACE.least end
 	if turn > math.pi then turn = 2 * math.pi - turn end
-	local px = (math.sqrt(dn * dn + dw * dw) / v.reach + turn) * v.radius * (Shy.Per(Minimap) or 1)
+	local per = mini.per
+	if not per then
+		per = Shy.Per(Minimap) or 1
+		mini.per = per
+	end
+	local px = (math.sqrt(dn * dn + dw * dw) / v.reach + turn) * v.radius * per
 	if px <= 0 then return PACE.most end
 	return math.max(PACE.least, math.min(PACE.most, PACE.step * elapsed / px))
 end
@@ -765,27 +927,26 @@ function Trip:SetupMini()
 	Use(mini, Window(mini.frame, true))
 	mini.mark = self:NewMark(mini.frame, MINI_SIZE, "LEFT")
 	mini.mark.mark:Set(self.sign, self.color, false)
-	-- (Shown while there is a line: hidden, it no longer runs, and Update shows it again. While it shows it runs
-	-- as you move, at the pace the path slides (Beat), and is laid at once as the minimap zooms, turns or changes
-	-- size: Wake, below.)
+	mini.markSign, mini.markColor = self.sign, self.color
 	mini.driver = Shy.Driver(mini.frame, "trip: " .. tostring(self.strip) .. " on the minimap", function(elapsed)
 		self:Safe(self.LayMini)
-		-- (Strayed off the path just now: laid again next frame, moving or not. The next window still being made
-		-- ready: a piece more next frame.)
-		local busy = (mini.up and mini.line == nil or mini.job ~= nil) and not self.broken
+		local strayed = mini.up and mini.line == nil and not self.broken
+		local busy = (strayed or mini.job ~= nil) and not self.broken
 		local beat = Beat(mini, self.view, elapsed)
-		mini.driver:Pace(busy and PACE.least or beat)
+		mini.driver:Pace(strayed and PACE.retry or (busy and PACE.least or beat))
 		return busy
 	end, true, PACE.least)
-	mini.frame:HookScript("OnShow", function() self:Count() end)
+	mini.frame:HookScript("OnShow", MiniShown)
 end
 
 -- The world map's part laid again whole.
 function Trip:AgainMap()
 	local map = self.map
-	map.mark.scaled, map.road.line = nil, nil
-	self:Clocked(map.mark)
-	self:LayMap()
+	map.road.line = nil
+	if map.frame:IsVisible() then
+		self:LayMap(true)
+		if map.lined or map.mark.tag.up then self:Clocked(map.mark) end
+	end
 	if not map.mark:IsShown() and Owns(map.mark) then Shy.Hover.Hide(map.mark) end
 end
 
@@ -793,10 +954,14 @@ end
 function Trip:Again()
 	local mini = self.mini
 	Drop(mini)
-	mini.line = nil
-	mini.mark.mark:Set(self.sign, self.color, mini.mark.over)
-	self:Clocked(mini.mark)
+	local lookChanged = mini.markSign ~= self.sign or mini.markColor ~= self.color
+	if mini.up or lookChanged then mini.line = nil end
+	if lookChanged then
+		mini.markSign, mini.markColor = self.sign, self.color
+		mini.mark.mark:Set(self.sign, self.color, mini.mark.over)
+	end
 	self:LayMini()
+	if mini.up or mini.mark.tag.up then self:Clocked(mini.mark) end
 	if not mini.up and Owns(mini.mark) then Shy.Hover.Hide(mini.mark) end
 	if self.map then self:AgainMap() end
 end
@@ -814,10 +979,16 @@ end
 
 function Trip:Update()
 	self.broken = false
-	self:Wanted()
+	local hadMap = self.map ~= nil
 	self:Safe(self.Again)
-	self.mini.driver:Wake()
-	if self.map then self.map.driver:Wake() end
+	if self.mini.hasLine then
+		if not hadMap then
+			self:Wanted()
+			if self.map then self:Safe(self.AgainMap) end
+		end
+		self.mini.driver:Wake()
+	end
+	if self.map and self.map.lined then self.map.driver:Wake() end
 end
 
 function Trip:Look(sign, color, strip)
@@ -872,6 +1043,7 @@ end
 -- (Laid at once: the driver's next beat may be a few frames off.)
 local Wake = Shy.Clocked("trip: the minimap's view changed", function()
 	for trip in pairs(trips) do
+		trip.mini.per = nil
 		if trip.mini.up then
 			trip:Safe(trip.LayMini)
 			trip.mini.driver:Wake()

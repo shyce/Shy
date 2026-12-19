@@ -140,7 +140,7 @@ end
 function ns.PeopleRows(list)
 	local C, rows = Shy.UI.colors, {}
 	for _, row in ipairs(list) do
-		local class = row.class and C_ClassColor.GetClassColor(row.class)
+		local class = row.class and Shy.ClassColor(row.class)
 		rows[#rows + 1] = { text = row.name or "?", color = class and { class.r, class.g, class.b } or C.text,
 			right = BreakUpLargeNumbers(row.n), rightColor = C.text }
 	end

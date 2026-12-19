@@ -147,6 +147,7 @@ local ARM, DEPTH = 14, 6        -- an arm's length beyond the square, and how fa
 -- A side takes the mouse on the border alone, with no room to spare as a corner has: the panel's
 -- edge (BORDER wide) and a hair past it. Under the mouse that border is what lights.
 local BORDER, PAST = 3, 2
+local WINDOW_PAST = 4           -- a window's sides: nothing of its own is clicked beside it, so they reach further
 local SMALL = 8                 -- the top right corner's square: short of the buttons a piece keeps there
 local MIN_SIDE = 6              -- a side shorter than this between its corners is left out
 local GLOW = 30
@@ -172,6 +173,8 @@ local SHEET_W, SHEET_H = 512, 256
 local CELLS = { { 260, 66, 29 }, { 392, 0, 44 }, { 260, 0, 58 }, { 0, 130, 86 }, { 0, 0, 114 } }
 local ARROW_PART = 0.72                             -- the arrow's side to a cursor's: under the game's own 0.9
 local QUARTER = math.pi / 4
+-- The side of a piece that faces its host, by the side of the host it is docked on (HUD.Docked).
+local FACING = { LEFT = "RIGHT", RIGHT = "LEFT", TOP = "BOTTOM", BOTTOM = "TOP" }
 local TURN = {                                      -- counter-clockwise from the art's own diagonal
 	BOTTOMRIGHT = 0, TOPLEFT = 0, BOTTOMLEFT = 2 * QUARTER, TOPRIGHT = 2 * QUARTER,
 	LEFT = QUARTER, RIGHT = QUARTER, TOP = -QUARTER, BOTTOM = -QUARTER,
@@ -253,6 +256,14 @@ local function Mode(h)
 	if h.edge and (h.point == "TOP" or h.point == "BOTTOM") and h.opts.flow and HUD.DockTall(box) then return nil end
 	-- As wide as the piece it is docked over or under (`dock.wide`): its sides are that piece's to move.
 	if h.edge and (h.point == "LEFT" or h.point == "RIGHT") and h.opts.flow and HUD.DockWide(box) then return nil end
+	-- A docked flowing window blocks only the edge facing a visible host; corners resize both axes
+	-- (undocking when pulled on the host-facing side: HUD.Hold).
+	if h.edge and h.opts.flow and box.window and HUD.Docked(box) == FACING[h.point] then
+		local host = HUD.HostOf and HUD.HostOf(box)
+		local hostFrame = host and (host.foreign or host)
+		local vis = hostFrame and hostFrame.IsVisible and hostFrame:IsVisible()
+		if vis ~= nil and not issecretvalue(vis) and vis then return nil end
+	end
 	if h.opts.flow then return "flow" end
 	if Act.Scalable(box) and not box.ownSize then return "scale" end
 	return nil
@@ -693,14 +704,19 @@ local function Land(edge, lines, step, origin, free, whole, firm, side)
 	return floor(edge / px + 0.5) * px, nil
 end
 
--- A step of a drag makes no table and asks nothing twice. What a drag goes by is taken as it starts and kept on it:
--- the edges its handle moves (byLeft, byRight, byTop, byBottom), and what they may land on.
+-- Reusable scratch tables for handle presses and drags (avoids per-drag table allocations).
+local SCRATCH = { drag = {}, press = {}, rect = {}, frame = {}, face = {}, at = {}, least = {}, most = {}, edges = {} }
+
 local function Start(h, mode, x, y)
 	local point = h.point
-	drag = { grip = h, box = h.box, mode = mode, point = point, x = x, y = y,
-		byLeft = point:find("LEFT", 1, true) ~= nil, byRight = point:find("RIGHT", 1, true) ~= nil,
-		byTop = point:find("TOP", 1, true) ~= nil, byBottom = point:find("BOTTOM", 1, true) ~= nil }
-	Act.Hand.Fresh()   -- (its pull goes by the hand's speed, as a carry's does)
+	local d = wipe(SCRATCH.drag)
+	d.grip, d.box, d.mode, d.point, d.x, d.y = h, h.box, mode, point, x, y
+	d.byLeft = point:find("LEFT", 1, true) ~= nil
+	d.byRight = point:find("RIGHT", 1, true) ~= nil
+	d.byTop = point:find("TOP", 1, true) ~= nil
+	d.byBottom = point:find("BOTTOM", 1, true) ~= nil
+	drag = d
+	Act.Hand.Fresh()
 	return drag
 end
 
@@ -711,7 +727,7 @@ local function Lands(free)
 	if free then return HOLD.NONE end
 	local lines = drag.lines
 	if not lines then
-		lines = HUD.EdgeLines(drag.box, drag.holds, true)
+		lines = HUD.EdgeLines(drag.box, drag.holds, true, SCRATCH.edges)
 		drag.lines = lines
 		local grid = Shy.Grid
 		if grid and grid.Snaps() then drag.step, drag.gridX, drag.gridY = grid.Lines() end
@@ -798,12 +814,16 @@ local function BeginSize(h, x, y)
 	local minW, minH, maxW, maxH = frame:GetResizeBounds()
 	local wide, tall = UIParent:GetWidth(), UIParent:GetHeight()
 	Start(h, "size", x, y)
-	drag.frame, drag.face, drag.at = { fl, fb, fw, fh }, { al, ab, aw, ah }, {}
+	local df, da, dat, dl, dm = SCRATCH.frame, SCRATCH.face, SCRATCH.at, SCRATCH.least, SCRATCH.most
+	df[1], df[2], df[3], df[4] = fl, fb, fw, fh
+	da[1], da[2], da[3], da[4] = al, ab, aw, ah
+	dat[1], dat[2], dat[3], dat[4] = nil, nil, nil, nil
+	dl[1], dl[2] = max(1, minW or 0), max(1, minH or 0)
+	dm[1], dm[2] = (maxW and maxW > 0) and maxW or wide, (maxH and maxH > 0) and maxH or tall
+	drag.frame, drag.face, drag.at, drag.least, drag.most = df, da, dat, dl, dm
 	drag.leftX, drag.leftY = drag.byLeft and al or al + aw, drag.byBottom and ab or ab + ah
 	drag.ui = UIParent:GetEffectiveScale()
 	drag.k = frame:GetEffectiveScale() / drag.ui
-	drag.least = { max(1, minW or 0), max(1, minH or 0) }
-	drag.most = { (maxW and maxW > 0) and maxW or wide, (maxH and maxH > 0) and maxH or tall }
 	HUD.Hush()
 	ShowSheet(h, false)
 	SaySize(fw / drag.k, fh / drag.k)
@@ -1049,10 +1069,13 @@ end
 local function BeginShape(h, x, y)
 	Start(h, "shape", x, y)
 	drag.shape, drag.es = h.opts.shape, h.box:GetEffectiveScale()
-	-- (Where the handles stand, as pressed: an outline stands from it.)
 	local region = h.on or (h.opts.over and h.opts.over()) or h.box
 	local left, bottom, width, height = Act.Rect(region)
-	if left then drag.at = { left, bottom, width, height } end
+	if left then
+		local dat = SCRATCH.at
+		dat[1], dat[2], dat[3], dat[4] = left, bottom, width, height
+		drag.at = dat
+	end
 	HUD.Hush()
 	Shy:Fire("SHY_HUD_MOVING", h.box)
 	-- (A side asks one way: the other is nil.)
@@ -1123,7 +1146,7 @@ function HUD.Hold(box, point, region)
 	-- toward the mouse, never back against what is held. Held by its middle, by that edge's middle: the point its home
 	-- hangs it by, so let go it is already there.)
 	local holds = (byTop and "BOTTOM" or "TOP") .. (mid and "" or byLeft and "RIGHT" or "LEFT")
-	-- Docked, a handle on the edge facing its host pulls it off the host: it stands free from there.
+	-- Docked, a handle on the edge facing its host pulls it off the host so it stands free from there.
 	local facing = not box.docked and Act.Facing(box)
 	if facing and point:find(facing, 1, true) then
 		Act.Undock(box)
@@ -1255,8 +1278,6 @@ local function Flow(g, width, height, kept)
 	HUD.Resize(box, width, height)
 	if type(g.opts.flow) == "function" then
 		if not cw then cw, ch = Clear(box) end
-		-- (A look keeping another clearance round the body grows the box alone: the body it was told stands as it was,
-		-- and what stands on it with it.)
 		local bw, bh = width - cw, height - ch
 		local told = g.bodyTold
 		if not told then
@@ -1267,7 +1288,6 @@ local function Flow(g, width, height, kept)
 		end
 		told[1], told[2] = bw, bh
 		g.opts.flow(box, bw, bh)
-		-- (Laying out at a new width may wrap lines and raise opts.min: the box never stands shorter than its content's least.)
 		local least = g.opts.min
 		if least then
 			local floorW = not across and least[1] + cw or width
@@ -1313,7 +1333,7 @@ local function KeepFlow(g, width, height)
 		saved = Act.Keep(box)
 		saved.w, saved.h = width - cw, not wide and height - ch or nil   -- (its body's: UI.Body)
 	end
-	Flow(g, width, height)
+	return Flow(g, width, height)
 end
 
 local function BeginFlow(h, x, y)
@@ -1325,21 +1345,20 @@ local function BeginFlow(h, x, y)
 	drag.w, drag.h, drag.es = w, tall, box:GetEffectiveScale()
 	HUD.Hush()
 	drag.hold, drag.holds, drag.mid = HUD.Hold(box, h.point, held)
-	-- (The edges that move are the ones the hold lets go: its right side while its left is held.)
 	local holds = drag.holds or h.point
 	drag.growRight, drag.growUp = holds:find("LEFT", 1, true) ~= nil, holds:find("BOTTOM", 1, true) ~= nil
 	local g = byBox[box]
-	g.flowed = { w, tall }
-	g.made = g.made or { w, tall }   -- (a size to give back to, should none have been said)
-	-- What it may be sized between, taken once: no step asks again (Flow).
+	local fl = g.flowed
+	if fl then fl[1], fl[2] = w, tall else g.flowed = { w, tall } end
+	g.made = g.made or { w, tall }
 	drag.tall, drag.across = HUD.DockTall(box), HUD.DockWide(box)
 	drag.minW, drag.minH, drag.maxW, drag.maxH = Bounds(g)
 	drag.cw, drag.ch = Clear(box)
-	-- Where its edges stand as the drag begins, on the screen: the region held still (a game frame's panel), else the
-	-- box. s: UIParent units a unit of its own. A game frame grows by as much as it is told, its panel with it.
 	local left, bottom, width, height = Act.Rect(held or box)
 	if left and width > 0 and height > 0 then
-		drag.rect = { l = left, b = bottom, w = width, h = height, s = box:GetEffectiveScale() / UIParent:GetEffectiveScale() }
+		local r = SCRATCH.rect
+		r.l, r.b, r.w, r.h, r.s = left, bottom, width, height, box:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		drag.rect = r
 		drag.leftX, drag.leftY = drag.growRight and left + width or left, drag.growUp and bottom + height or bottom
 	end
 	ShowSheet(h, false)
@@ -1415,7 +1434,11 @@ local function StepFlow(x, y)
 		wider, taller = FlowSnap(wider, taller, free)
 	end
 	local box = drag.box
-	local changed, width, height = Flow(byBox[box], drag.w + (wider or 0), drag.h + (taller or 0), drag)
+	local wantW, wantH = drag.w + (wider or 0), drag.h + (taller or 0)
+	local square = (drag.landedX or drag.landedY) and drag.grip.opts.square
+	if not (drag.landedX or square) then wantW = floor(wantW + 0.5) end
+	if not (drag.landedY or square) then wantH = floor(wantH + 0.5) end
+	local changed, width, height = Flow(byBox[box], wantW, wantH, drag)
 	if changed then
 		drag.hold()
 		if box.foreign then SaySize(width, height) else SaySize(width - drag.cw, height - drag.ch) end
@@ -1484,6 +1507,7 @@ local Watch = Shy.Clocked("grip: a handle pressed", function(_, elapsed)
 		local shift = IsShiftKeyDown()
 		if x == drag.mx and y == drag.my and shift == drag.shift then return end
 		drag.mx, drag.my, drag.shift = x, y, shift
+		if Shy.Grid and Shy.Grid.Cursor then Shy.Grid.Cursor(x, y) end
 		local mode = drag.mode
 		if mode == "scale" then
 			StepScale(x, y)
@@ -1548,7 +1572,9 @@ driver:RegisterEvent("PLAYER_REGEN_DISABLED")
 local function Down(h, button)
 	if button ~= "LeftButton" or not Mode(h) then return end
 	local x, y = GetCursorPosition()
-	pressed = { grip = h, x = x, y = y }
+	local p = SCRATCH.press
+	p.grip, p.x, p.y = h, x, y
+	pressed = p
 	h.rest = nil
 	UI.TipHide(h, true)
 	driver:SetScript("OnUpdate", Watch)
@@ -1739,8 +1765,8 @@ function looker.Soon()
 	C_Timer.After(POLL, looker.Look)
 end
 
--- A game frame held by its handles says when it shows and hides (made once a frame, out of a fight: a protected
--- frame can't be hooked in one).
+-- Watches adopted Blizzard frame show/hide via hooksecurefunc (never attaches script handlers,
+-- which would cause the engine to reject Blizzard's SetShown(secret) calls in combat).
 local hooked = setmetatable({}, { __mode = "k" })
 local function Hook(g)
 	local frame = g.box.foreign
@@ -1750,8 +1776,9 @@ local function Hook(g)
 		Follow(g)
 		looker.Soon()
 	end
-	frame:HookScript("OnShow", Look)
-	frame:HookScript("OnHide", Look)
+	if type(frame.Show) == "function" then hooksecurefunc(frame, "Show", Look) end
+	if type(frame.Hide) == "function" then hooksecurefunc(frame, "Hide", Look) end
+	if type(frame.SetShown) == "function" then hooksecurefunc(frame, "SetShown", Look) end
 end
 
 local function Everywhere()
@@ -1836,26 +1863,42 @@ local function Unhover(h)
 	end)
 end
 
--- Every part of a handle takes the mouse for it. (Not the gamepad's navigation: nothing of a handle is a stop.)
+-- Shared script handlers for handle parts (avoids allocating 4-5 closures per handle).
+local PART = {}
+function PART.Enter(self) Hover(self.grip or self) end
+function PART.Leave(self) Unhover(self.grip or self) end
+function PART.Down(self, button) Down(self.grip or self, button) end
+function PART.Up(self, button) Up(self.grip or self, button) end
+function PART.Hide(self)
+	if pressed and pressed.grip == self then
+		pressed = nil
+		Stop()
+	end
+	self.leaving = nil
+	if over == self then Leave(self) end
+end
+
 local function Mouse(h, parts)
 	h.parts = parts
 	Shy.UI.PadSkip(h, true, true)
-	for _, part in ipairs(parts) do
-		part:EnableMouse(true)
-		part:SetScript("OnEnter", function() Hover(h) end)
-		part:SetScript("OnLeave", function() Unhover(h) end)
-		part:SetScript("OnMouseDown", function(_, button) Down(h, button) end)
-		part:SetScript("OnMouseUp", function(_, button) Up(h, button) end)
-	end
-	-- Hidden with the mouse on it, no OnLeave comes.
-	h:SetScript("OnHide", function(self)
-		if pressed and pressed.grip == self then
-			pressed = nil
-			Stop()
+	if parts then
+		for i = 1, #parts do
+			local part = parts[i]
+			if part ~= h then part.grip = h end
+			part:EnableMouse(true)
+			part:SetScript("OnEnter", PART.Enter)
+			part:SetScript("OnLeave", PART.Leave)
+			part:SetScript("OnMouseDown", PART.Down)
+			part:SetScript("OnMouseUp", PART.Up)
 		end
-		self.leaving = nil
-		if over == self then Leave(self) end
-	end)
+	else
+		h:EnableMouse(true)
+		h:SetScript("OnEnter", PART.Enter)
+		h:SetScript("OnLeave", PART.Leave)
+		h:SetScript("OnMouseDown", PART.Down)
+		h:SetScript("OnMouseUp", PART.Up)
+	end
+	h:SetScript("OnHide", PART.Hide)
 end
 
 -- A corner's handle at `point` of its piece: the square, its two arms, and the art, laid from that
@@ -1931,12 +1974,14 @@ local function Reach(corner, across)
 end
 
 -- How far past its piece's edge a side takes the mouse: a hair, unless the piece says (opts.past: one with
--- nothing of its own to click beside it, held more easily). Its top none where a header stands right over it (in
+-- nothing of its own to click beside it, held more easily). A window's reach further (WINDOW_PAST): no further than
+-- the seam to a window docked beside it. Its top none where a header stands right over it (in
 -- the deck, or docked under another piece): a press there is that header's.
 local function Past(h, g)
 	local box = g and g.box
 	if h.point == "TOP" and box and (box.docked or Shy.HUD.Docked(box) == "BOTTOM") then return 0 end
-	return h.opts and h.opts.past or PAST
+	if h.opts and h.opts.past then return h.opts.past end
+	return box and box.window and WINDOW_PAST or PAST
 end
 
 -- A side's handle: the border itself between the corners' holds (BORDER in, PAST out, no more), and
@@ -2098,31 +2143,31 @@ end)
 -- own. They hang from the piece's line (HUD.Extent: the region it runs round, and how far off it stands), so the
 -- engine keeps them on a piece that is moved or sized, a game frame's too, in the frame that sizes it. Each draws its
 -- own mark where it takes the mouse.
+function HOLD.OnRingSize(_, width, height) HOLD.Fit(width, height) end
+function HOLD.OnRingHide()
+	if not HOLD.moving then HOLD.Look() end
+end
+
 function HOLD.Build()
 	local root = CreateFrame("Frame", nil, UIParent)
 	HOLD.root = root
 	root:Hide()
-	-- The border's middle, as a box in the region's units: the region less half its border each side, or grown by as
-	-- far as its line stands off it.
 	local ring = CreateFrame("Frame", nil, root)
 	HOLD.ring = ring
 	ring.shyOver = true
-	ring:SetScript("OnSizeChanged", function(_, width, height) HOLD.Fit(width, height) end)
-	ring:SetScript("OnHide", function()
-		if not HOLD.moving then HOLD.Look() end
-	end)
+	ring:SetScript("OnSizeChanged", HOLD.OnRingSize)
+	ring:SetScript("OnHide", HOLD.OnRingHide)
 	for i, point in ipairs(HOLD.POINTS) do
 		local h = CreateFrame("Frame", nil, root)
 		h.point, h.hold, h.edge = point, true, SIDES[point] == nil or nil
 		h.upright = point == "LEFT" or point == "RIGHT"
 		h.shyOver = true
-		-- Its mark: one solid block in the border's color, a dark line round it. A side's lies along the border.
 		h.dark = h:CreateTexture(nil, "ARTWORK")
 		Theme.Paint(h.dark, 0, 0, 0, HOLD.EDGE_A)
 		h.bar = h:CreateTexture(nil, "OVERLAY")
 		h.bar:SetPoint("CENTER", ring, point)
 		if not h.edge then h:SetPoint("CENTER", ring, point) end
-		Mouse(h, { h })
+		Mouse(h, nil)
 		h:Hide()
 		HOLD.all[i], HOLD.at[point] = h, h
 	end
@@ -2627,14 +2672,43 @@ function HUD.SizeTo(box, width, height)
 	return nw, nh, how
 end
 
--- A box that flows is put back at its kept size, or the one it was made at, whenever it is placed again
--- (a reset, another layout).
+-- Defers Wear/WearMade on hidden boxes until they next show, avoiding layout work on closed windows.
+local Rewear = { due = setmetatable({}, { __mode = "k" }), hooked = setmetatable({}, { __mode = "k" }) }
+function Rewear.Now(box)
+	if box.maxed then return end
+	local g = byBox[box]
+	if g and g.made then
+		Wear(g)
+	elseif box.shyMade and not Act.HasSize(box) then
+		HUD.WearMade(box)
+	end
+end
+function Rewear.Shown(box)
+	if not Rewear.due[box] then return end
+	Rewear.due[box] = nil
+	Rewear.Now(box)
+end
+function Rewear.Defer(box)
+	if box:IsVisible() or (not Rewear.hooked[box] and InCombatLockdown() and box:IsProtected()) then
+		Rewear.due[box] = nil
+		return false
+	end
+	Rewear.due[box] = true
+	if not Rewear.hooked[box] then
+		Rewear.hooked[box] = true
+		box:HookScript("OnShow", Rewear.Shown)
+	end
+	return true
+end
+
+-- Restores a flowing box's saved/default size whenever HUD.Apply places it.
+-- Closed windows defer Wear until OnShow via Rewear.
 hooksecurefunc(HUD, "Apply", Shy.Clocked("grip: a box applied", function(box)
 	local g = byBox[box]
 	if not (g and g.made) then return end
+	if box.window and not box.foreign and Rewear.Defer(box) then return end
 	local from, w, h = debugprofilestop(), box:GetSize()
 	Wear(g)
-	-- (A slow one is written down with which box it was and the size it went from and to.)
 	local took = debugprofilestop() - from
 	if took >= Shy.HITCH.item then
 		local nw, nh = box:GetSize()
@@ -2642,11 +2716,6 @@ hooksecurefunc(HUD, "Apply", Shy.Clocked("grip: a box applied", function(box)
 	end
 end))
 
--- A window as tall as its host while docked (`dock.tall`, or as wide: `dock.wide`), let go of away from it or freed
--- from its menu: the size of its own again at once, its top left corner where it is (else it would keep the host's until it was
--- next placed, and change then for no reason seen).
--- The screen's lock turned (its padlock, the core's menu): every corner shows it at once, and the sides go or come
--- back.
 Shy:On("SHY_HUD_LOCK", function()
 	for box, g in pairs(byBox) do
 		Refresh(g)
@@ -2665,42 +2734,16 @@ Shy:On("SHY_HUD_MOVED", function(box)
 	if type(box) ~= "table" or not (box.dock and (box.dock.tall or box.dock.wide)) or Act.Docked(box) then return end
 	local g = byBox[box]
 	if not (g and g.made) then return end
+	if box.window and not box.foreign and Rewear.Defer(box) then return end
 	local hold = HUD.Hold(box, "BOTTOMRIGHT")
 	if Wear(g) then hold(true) end
 end)
 
--- A window's look keeps another clearance round its body (UI.Body): it wears its size again with that round it.
--- (A maximized one is laid out again by UI.Maximize's own.) One out of sight waits: it wears it as it next shows, so
--- a look changed lays out only the windows you see.
-local Rewear = { due = setmetatable({}, { __mode = "k" }), hooked = setmetatable({}, { __mode = "k" }) }
-function Rewear.Now(box)
-	if box.maxed then return end
-	local g = byBox[box]
-	if g and g.made then
-		Wear(g)
-	elseif box.shyMade and not Act.HasSize(box) then
-		HUD.WearMade(box)
-	end
-end
-function Rewear.Shown(box)
-	if not Rewear.due[box] then return end
-	Rewear.due[box] = nil
-	Rewear.Now(box)
-end
 Shy:On("SHY_BODY", function(box)
 	if type(box) ~= "table" or box.maxed then return end
 	local g = byBox[box]
 	if not ((g and g.made) or box.shyMade) then return end
-	-- (A frame a fight keeps us from hooking wears it now, as one in sight does.)
-	if box:IsVisible() or (not Rewear.hooked[box] and InCombatLockdown() and box:IsProtected()) then
-		Rewear.due[box] = nil
-		return Rewear.Now(box)
-	end
-	Rewear.due[box] = true
-	if not Rewear.hooked[box] then
-		Rewear.hooked[box] = true
-		box:HookScript("OnShow", Rewear.Shown)
-	end
+	if not Rewear.Defer(box) then Rewear.Now(box) end
 end)
 
 -- A locked piece was pressed to drag it: its corner shows the padlock for a moment, with a gleam.
@@ -2785,7 +2828,8 @@ Mark.Look = function()
 	f:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMLEFT", best[1] + best[3] - ELBOW, best[2] + ELBOW)
 	f:Show()
 end
-if Shy.Hover and Shy.Hover.OnCursor then Shy.Hover.OnCursor(Mark.Look) end
+Mark.Active = function() return Mark.on ~= nil or (HUD.Holding() and not over and not drag) end
+if Shy.Hover and Shy.Hover.OnCursor then Shy.Hover.OnCursor(Mark.Look, Mark.Active) end
 Shy:On("SHY_HUD_LOCK", function(on)
 	Mark.dirty = true
 	if not on then Mark.Hide() end
@@ -3117,7 +3161,8 @@ function HUD.Grabbed()
 	return Grab.box, Grab.side, Grab.frame
 end
 
-if Shy.Hover and Shy.Hover.OnCursor then Shy.Hover.OnCursor(Grab.Look) end
+Grab.Active = function() return Grab.box ~= nil or (Grab.n > 0 and not HUD.IsUnlocked() and not HUD.InHand()) end
+if Shy.Hover and Shy.Hover.OnCursor then Shy.Hover.OnCursor(Grab.Look, Grab.Active) end
 -- The screen locked, or Edit Mode opened or closed: no handle is left up.
 Shy:On("SHY_HUD_LOCK", function()
 	Grab.Dirty()

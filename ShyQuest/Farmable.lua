@@ -17,6 +17,8 @@ ns.Farmable = Fa
 -- before the best are kept; levels over yours a creature may be and still be one you'd farm (ShyQuest's own rule).
 local K = { each = 14, most = 40, least = 2, pool = 80, above = 3 }
 local FACTION = { A = true, H = true }          -- one side's own: its guards and its towns' people
+local NONE = {}
+local ALL_KINDS = { creature = true, item = true }
 
 local creatures, asked = {}, 0   -- [npc] = true | false, once asked (no more than the data's creatures)
 if Shy.Memory then
@@ -27,7 +29,7 @@ if Shy.Memory then
 end
 
 local function Outside(thing)
-	for _, place in ipairs(thing.places or {}) do
+	for _, place in ipairs(thing.places or NONE) do
 		if not place.dungeon then return true end
 	end
 	return false
@@ -73,7 +75,7 @@ function Fa.Item(id)
 		end
 	end
 	if not best then
-		for _, npc in ipairs(item.more or {}) do
+		for _, npc in ipairs(item.more or NONE) do
 			if not D.Dropless(npc, id) and Fa.Creature(npc) then
 				best = { kind = "n", id = npc }
 				break
@@ -124,45 +126,49 @@ local function Fit(npc)
 end
 
 -- Best first: the one that suits your level, then a name that begins with what was typed, then by name.
+local function OrderCompare(a, b)
+	if a.fit ~= b.fit then return a.fit < b.fit end
+	if a.starts ~= b.starts then return a.starts end
+	return a.name < b.name
+end
 local function Order(list, text)
 	for _, each in ipairs(list) do
 		each.fit = Fit(each.kind == "creature" and each.id or (not each.node and each.fromId) or nil)
 		each.starts = each.name:lower():find(text, 1, true) == 1
 	end
-	table.sort(list, function(a, b)
-		if a.fit ~= b.fit then return a.fit < b.fit end
-		if a.starts ~= b.starts then return a.starts end
-		return a.name < b.name
-	end)
+	table.sort(list, OrderCompare)
 	for i = #list, K.each + 1, -1 do list[i] = nil end
 	return list
+end
+
+local itemFroms = {}
+local function Farmed(id)
+	itemFroms[id] = Fa.Item(id)
+	return itemFroms[id] ~= nil
 end
 
 function Fa.Search(text, kinds)
 	local list = {}
 	text = strtrim(text or ""):lower()
 	if #text < K.least then return list end
-	kinds = kinds or { creature = true, item = true }
+	kinds = kinds or ALL_KINDS
 	if kinds.creature then
-		local found = {}
+		local matched = {}
 		for _, ids in ipairs(Matches("npcs", text, K.pool, Fa.Creature)) do
 			local thing = D.Npc(ids[1])
-			found[#found + 1] = { kind = "creature", id = ids[1], ids = ids, name = thing.name, level = D.LevelText(thing) }
+			matched[#matched + 1] = { kind = "creature", id = ids[1], ids = ids, name = thing.name, level = D.LevelText(thing) }
 		end
-		for _, each in ipairs(Order(found, text)) do list[#list + 1] = each end
+		for _, each in ipairs(Order(matched, text)) do list[#list + 1] = each end
 	end
 	if kinds.item then
-		local froms, found = {}, {}
-		local function Farmed(id)
-			froms[id] = Fa.Item(id)
-			return froms[id] ~= nil
-		end
+		wipe(itemFroms)
+		local matched = {}
 		for _, ids in ipairs(Matches("items", text, K.pool, Farmed)) do
-			local id, from = ids[1], froms[ids[1]]
-			found[#found + 1] = { kind = "item", id = id, ids = ids, name = D.Name("items", id), from = from.name,
+			local id, from = ids[1], itemFroms[ids[1]]
+			matched[#matched + 1] = { kind = "item", id = id, ids = ids, name = D.Name("items", id), from = from.name,
 				fromId = from.id, chance = from.chance, node = from.kind == "o" }
 		end
-		for _, each in ipairs(Order(found, text)) do list[#list + 1] = each end
+		for _, each in ipairs(Order(matched, text)) do list[#list + 1] = each end
 	end
 	for i = #list, K.most + 1, -1 do list[i] = nil end
 	return list

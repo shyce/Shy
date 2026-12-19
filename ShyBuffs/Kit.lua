@@ -242,6 +242,7 @@ local arrivals = {}
 -- text flies from the old slot to the new one while the container repositions it.
 local function Arrive(button, cell)
 	local motion = CreateFrame("Frame", nil, button)
+	Shy.Scriptless(motion)
 	local appear = motion:CreateAnimationGroup()
 	local fade = appear:CreateAnimation("Alpha")
 	fade:SetTarget(button)
@@ -250,6 +251,7 @@ local function Arrive(button, cell)
 	fade:SetDuration(ARRIVE_TIME)
 	button:AddAuraShownAnimation(appear)
 	local clip = CreateFrame("Frame", nil, button)
+	Shy.Scriptless(clip)
 	clip:SetAllPoints(cell)
 	clip:SetClipsChildren(true)
 	local sheen = clip:CreateTexture(nil, "OVERLAY")
@@ -333,6 +335,7 @@ rebuilds:SetScript("OnEvent", function() K.Hush() end)
 function K.Maker(spec)
 	local size = spec.size
 	return function(button)
+		Shy.Scriptless(button)
 		local pad = spec.pill and K.PILL_PAD or 0
 		button:SetSize(spec.pill or size, size + 2 * pad)
 		if spec.pill then Pill(button, spec.harm, spec.steel) end
@@ -396,7 +399,7 @@ function K.Maker(spec)
 			fade:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT")
 			fade:SetHeight(size * 0.52)
 			fade:SetColorTexture(1, 1, 1)
-			fade:SetGradient("VERTICAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0))
+			Shy.Gradient(fade, "VERTICAL", 0, 0, 0, UI.UNDER_WORDS, 0, 0, 0, 0)
 			local time = Number(over, icon, "BOTTOM", size, Slot.WIDEST.time, math.max(10, math.floor(size * 0.42 + 0.5)))
 			button:SetDurationText(time, Timed(time))
 		elseif spec.time == "in" then
@@ -406,7 +409,7 @@ function K.Maker(spec)
 			fade:SetPoint("BOTTOMRIGHT", cell, "BOTTOMRIGHT")
 			fade:SetHeight(size * 0.44)
 			fade:SetColorTexture(1, 1, 1)
-			fade:SetGradient("VERTICAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0))
+			Shy.Gradient(fade, "VERTICAL", 0, 0, 0, UI.UNDER_WORDS, 0, 0, 0, 0)
 			local time = Label(over, 10)
 			K.InTime(time, cell, size, spec.gap or 2)
 			button:SetDurationText(time, Timed(time))   -- "19m", not the game's "19 m"
@@ -514,6 +517,7 @@ K.TROUGH = { deep = 0.24, alpha = 0.9 }  -- a trough: how much of your color, an
 function K.BarMaker(spec)
 	local height = spec.height or K.BAR
 	return function(button)
+		Shy.Scriptless(button)
 		button:SetSize(spec.width, height)
 		local cell = CreateFrame("Frame", nil, button)
 		Shy.Scriptless(cell)
@@ -868,6 +872,7 @@ end
 -- flow: { point (where the first icon sits), across, up ("Left" | "Right", "Up" | "Down"), line (a row's width) }
 function K.Container(parent, flow)
 	local c = CreateFrame("AuraContainer", nil, parent, "CustomAuraContainerTemplate")
+	Shy.Scriptless(c)
 	c:SetFlowLayoutAnchorPoint(flow.point)
 	c:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection[flow.across], AnchorUtil.FlowDirection[flow.up])
 	if flow.line then c:SetFlowLayoutMaximumLineSize(flow.line) end

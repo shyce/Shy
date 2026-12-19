@@ -302,7 +302,7 @@ function Maps.Hit(pen, x, y, reach)
 		local span = dx * dx + dy * dy
 		local along = span > 0 and math.max(0, math.min(1, ((x - ax) * dx + (y - ay) * dy) / span)) or 0
 		local off = math.sqrt((x - ax - dx * along) ^ 2 + (y - ay - dy * along) ^ 2) - t.half[i]
-		if off <= best and not t.set[i].cut then best, tag = off, t.tag[i] end
+		if off <= best and not t.set[i][1].corner[30] then best, tag = off, t.tag[i] end
 	end
 	return tag
 end
@@ -311,7 +311,8 @@ function Maps.Finish(pen)
 	Settle(pen)
 	local pool = pen.lines
 	for i = pool.used + 1, pool.shown or #pool do
-		for _, line in ipairs(pool[i]) do Down(line) end
+		local set = pool[i]
+		for j = 1, #set do Down(set[j]) end
 		if pen.yield then pen.yield() end
 	end
 	pool.shown = pool.used
@@ -379,7 +380,7 @@ end
 
 -- ... at the end of its piece (`set`): narrower where the piece narrows along itself (Taper).
 local function SpanEnd(pen, set, texture)
-	local far = set.tapered and texture.far
+	local far = set[1].corner[29] and texture.far
 	if not far then return Span(pen, texture) end
 	return texture.crisp and far + (pen.pad or PAD) or far
 end
@@ -397,8 +398,9 @@ end
 
 -- A stroke's second line: the soft shadow under it, or (case) the crisp dark case round a ribbon.
 local function Under(line, case)
-	if line.case == case then return end
-	line.case = case
+	local c = line.corner
+	if c[26] == case then return end
+	c[26] = case
 	if case then
 		Crisp(line)
 	else
@@ -418,10 +420,16 @@ end
 local MITER = 3
 
 -- One stroke of a piece: a texture, its corners moved where they belong (Fit).
+-- corner layout: [1..8] current corners, [9..12] saved start corners (Start), [13..25] last Fit cache
+-- (left, right, bottom, top, c1..c8, anchor), [26] case (0/true/false).
+-- On set[1], [27..30] also hold the piece flags (turn, loose, tapered, cut) so `set` stays at 8 hash keys.
 local function Piece(pen, sub)
 	local texture = Unsnapped(pen.owner:CreateTexture(nil, "ARTWORK", nil, sub))
-	-- (Its four corners, then its start's two as laid, kept while a trail's start is cut short: Start.)
-	texture.corner = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+	texture.corner = {
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false,
+		0, false, false, false, false,
+	}
 	if pen.mask then texture:AddMaskTexture(pen.mask) end
 	return texture
 end
@@ -438,7 +446,7 @@ end
 -- than the stroke would take the stroke out of sight wherever the rect left the map's window or fell
 -- under a pixel, however much of the stroke was on screen. So the rect holds the whole stroke, and is
 -- never under a screen pixel across (pen.unit).
--- (Set only where it moved: texture.fit holds what it was last given.)
+-- (Set only where it moved: corner[13..25] holds what it was last given.)
 local function Fit(pen, texture)
 	local c = texture.corner
 	local left, right = math.min(c[1], c[3], c[5], c[7]), math.max(c[1], c[3], c[5], c[7])
@@ -452,15 +460,11 @@ local function Fit(pen, texture)
 		local middle = (bottom + top) / 2
 		bottom, top = middle - least / 2, middle + least / 2
 	end
-	local f = texture.fit
-	if not f then
-		f = {}
-		texture.fit = f
-	elseif f[1] == left and f[2] == right and f[3] == bottom and f[4] == top and f[5] == c[1] and f[6] == c[2] and f[7] == c[3]
-		and f[8] == c[4] and f[9] == c[5] and f[10] == c[6] and f[11] == c[7] and f[12] == c[8] and f[13] == pen.anchor then
+	if c[13] == left and c[14] == right and c[15] == bottom and c[16] == top and c[17] == c[1] and c[18] == c[2] and c[19] == c[3]
+		and c[20] == c[4] and c[21] == c[5] and c[22] == c[6] and c[23] == c[7] and c[24] == c[8] and c[25] == pen.anchor then
 		return
 	end
-	f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], f[13] = left, right, bottom, top, c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], pen.anchor
+	c[13], c[14], c[15], c[16], c[17], c[18], c[19], c[20], c[21], c[22], c[23], c[24], c[25] = left, right, bottom, top, c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], pen.anchor
 	texture:SetSize(right - left, top - bottom)
 	texture:SetPoint("CENTER", pen.anchor, pen.point, (left + right) / 2, (bottom + top) / 2)
 	texture:SetVertexOffset(UPPER_LEFT_VERTEX, c[1] - left, c[2] - top)
@@ -505,42 +509,46 @@ local function Lay(pen, set, ax, ay, bx, by, count)
 			cos = mx * nx + my * ny
 			sin = math.sqrt(math.max(0, 1 - cos * cos))
 			-- (A ribbon's long piece turns as the short ones it stands for would: pen.turn.)
-			reach = math.min(before.turn or before.length, pen.turn or length) / 2
+			reach = math.min(before[1].corner[27] or before.length, pen.turn or length) / 2
 		else
 			-- (It turns straight back: two square ends.)
 			mx = nil
 		end
 	end
-	local tapered = set.tapered
+	local tapered = set[1].corner[29]
 	for i = 1, count do
 		local texture = set[i]
-		local corner = texture.corner
-		local span = Span(pen, texture)
-		if texture.crisp then Band(pen, texture, span) end
-		-- (A piece that ends finer than it begins: each stroke's own width there, Taper.)
-		Ends(corner, 5, bx, by, nx, ny, (tapered and SpanEnd(pen, set, texture) or span) / 2)
-		local prior = mx and i <= before.count and before[i]
-		local h, s
-		if prior then
-			h = (SpanEnd(pen, before, prior) + span) / 4
-			s = math.min(MITER, 1 / cos)
-			if h * s * sin > reach then s = reach / (h * sin) end
-			-- (A piece too short for the turn would bring the shared corner in under the stroke's own width,
-			-- and the long piece beside it is drawn down to a point: the two keep their square ends there.)
-			if s < 1 then prior = nil end
-		end
-		if prior then
-			Ends(corner, 1, ax, ay, mx, my, h * s)
-			Ends(prior.corner, 5, ax, ay, mx, my, h * s)
-		else
-			Ends(corner, 1, ax, ay, nx, ny, span / 2)
+		if texture.up ~= false then
+			local corner = texture.corner
+			local span = Span(pen, texture)
+			if texture.crisp then Band(pen, texture, span) end
+			-- (A piece that ends finer than it begins: each stroke's own width there, Taper.)
+			Ends(corner, 5, bx, by, nx, ny, (tapered and SpanEnd(pen, set, texture) or span) / 2)
+			local prior = mx and i <= before.count and before[i]
+			if prior and prior.up == false then prior = nil end
+			local h, s
+			if prior then
+				h = (SpanEnd(pen, before, prior) + span) / 4
+				s = math.min(MITER, 1 / cos)
+				if h * s * sin > reach then s = reach / (h * sin) end
+				-- (A piece too short for the turn would bring the shared corner in under the stroke's own width,
+				-- and the long piece beside it is drawn down to a point: the two keep their square ends there.)
+				if s < 1 then prior = nil end
+			end
+			if prior then
+				Ends(corner, 1, ax, ay, mx, my, h * s)
+				Ends(prior.corner, 5, ax, ay, mx, my, h * s)
+			else
+				Ends(corner, 1, ax, ay, nx, ny, span / 2)
+			end
 		end
 	end
 	-- (The piece before, its end now known; this one once the next is laid.)
 	Settle(pen)
 	pen.pending = set
 	set.ax, set.ay, set.bx, set.by, set.nx, set.ny, set.length, set.count = ax, ay, bx, by, nx, ny, length, count
-	set.turn, set.loose = pen.turn, nil
+	local s1 = set[1].corner
+	s1[27], s1[28] = pen.turn or false, false
 end
 
 -- A piece's fourth stroke, over its others, made the first time it is asked for, in sight: a ribbon's
@@ -589,13 +597,12 @@ local function Taper(pen, set, thick, depth)
 	local core, edge, spread = CaseWide(pen, thick, depth)
 	set[1].far, set[2].far, set[3].far = core + 2 * edge + spread, core + 2 * edge, core
 	if set[4] then set[4].far = core * Maps.CASE.gleam end
-	set.tapered = true
+	set[1].corner[29] = true
 end
 
 local function Cased(pen, set, thick, alpha, color, depth, journey)
 	local CASE, DEPTH, BELOW, px = Maps.CASE, Maps.DEPTH, Maps.BELOW, pen.px or 1
 	local core, edge, spread, raised, below = CaseWide(pen, thick, depth)
-	set.cased = true
 	-- The soft shadow under it, turning into a glow of its color as it goes under.
 	local shadow = CASE.shadow * (1 + DEPTH.shade * raised)
 	if below > 0 then
@@ -632,11 +639,10 @@ end
 
 -- How the strokes of a piece look; their widths (.wide, in pen units: a crisp one's to its edges), laid by
 -- Lay. Which is lit, and how many strokes it has.
-local function Dress(pen, set, thick, alpha, color, depth, look, glow, halo)
+local function Dress(pen, set, thick, alpha, color, depth, look, glow, halo, bare)
 	-- (Whole, as it is laid: nothing changes a stroke's alpha after.)
-	Alpha(set[1], 1)
+	if not bare then Alpha(set[1], 1) end
 	Alpha(set[3], 1)
-	set.cased = nil
 	color = color or Maps.LIGHT
 	glow, halo = glow or 1, halo or color
 	-- A journey: in its case as a trail is, even all the way, in its own color (Maps.JOURNEY).
@@ -646,8 +652,10 @@ local function Dress(pen, set, thick, alpha, color, depth, look, glow, halo)
 	if depth and depth > 0 then
 		local DEPTH = Maps.DEPTH
 		local raised = depth
-		Tint(set[1], halo, math.min(1, HALO_ALPHA * glow * alpha * (1 + DEPTH.overHalo * raised)))
-		set[1].wide = (thick + HALO) * pen.unit
+		if not bare then
+			Tint(set[1], halo, math.min(1, HALO_ALPHA * glow * alpha * (1 + DEPTH.overHalo * raised)))
+			set[1].wide = (thick + HALO) * pen.unit
+		end
 		Under(set[2], false)
 		Color(set[2], 0, 0, 0, math.min(1, Shade(alpha) * (1 + DEPTH.shade * raised)))
 		set[2].wide = (thick + SHADE * (1 + DEPTH.shadow * raised)) * pen.unit
@@ -658,8 +666,10 @@ local function Dress(pen, set, thick, alpha, color, depth, look, glow, halo)
 	end
 	-- (Under the ground, Maps.BELOW: its shadow fades, its halo grows into a glow and the stroke pales.)
 	local BELOW, below = Maps.BELOW, Below(depth)
-	Tint(set[1], halo, math.min(1, HALO_ALPHA * glow * alpha * (1 + 2 * below)))
-	set[1].wide = (thick + HALO + BELOW.spread * below) * pen.unit
+	if not bare then
+		Tint(set[1], halo, math.min(1, HALO_ALPHA * glow * alpha * (1 + 2 * below)))
+		set[1].wide = (thick + HALO + BELOW.spread * below) * pen.unit
+	end
 	Under(set[2], false)
 	Color(set[2], 0, 0, 0, Shade(alpha) * (1 - (1 - BELOW.edge) * below))
 	set[2].wide = (thick + SHADE) * pen.unit
@@ -683,11 +693,12 @@ function Maps.Segment(pen, ax, ay, bx, by, thick, alpha, color, depth, look, glo
 	local set = pool[pool.used]
 	if not set then
 		local sub = pen.sub
-		set = { Piece(pen, sub), Piece(pen, sub + 1), Piece(pen, sub + 2) }
+		set = { Piece(pen, sub), Piece(pen, sub + 1), Piece(pen, sub + 2),
+			ax = 0, ay = 0, bx = 0, by = 0, nx = 0, ny = 0, length = 0, count = 0 }
 		-- Across the soft disc's middle: full along the halo's own middle, gone at its edges.
 		set[1]:SetTexture(AREA)
 		set[1]:SetTexCoord(0.49, 0.51, 0, 1)
-		Under(set[2], false)
+		Under(set[2], look ~= nil or pen.cased == true)
 		Crisp(set[3])
 		pool[pool.used] = set
 	end
@@ -698,9 +709,9 @@ function Maps.Segment(pen, ax, ay, bx, by, thick, alpha, color, depth, look, glo
 	if bare then Down(set[1]) else Up(set[1]) end
 	Up(set[2])
 	Up(set[3])
-	local lit, count = Dress(pen, set, thick, alpha, color, depth, look, glow, halo)
+	local lit, count = Dress(pen, set, thick, alpha, color, depth, look, glow, halo, bare)
 	-- (pen.taper: the core it ends at, a link's. A piece laid plain after one is as wide all the way again.)
-	if pen.taper then Taper(pen, set, pen.taper, depth) else set.tapered = nil end
+	if pen.taper then Taper(pen, set, pen.taper, depth) else set[1].corner[29] = false end
 	Lay(pen, set, ax, ay, bx, by, count)
 	return lit
 end
@@ -897,9 +908,11 @@ local function Bends(pen, xs, ys, count, depth, fall, water, of, fed)
 			if fall then fall[n] = fall[i] end
 			if water then water[n] = water[i] end
 		end
-		to[i] = n
+		if of then to[i] = n end
 	end
-	for i = 1, fed do of[i] = to[of[i]] end
+	if of then
+		for i = 1, fed do of[i] = to[of[i]] end
+	end
 	return n
 end
 
@@ -928,10 +941,21 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 	-- zoomed out) would be a gap in the ribbon.
 	local least, kept = (TRAIL.least * pen.unit) ^ 2, 1
 	local depth = xs.depth or KEEP.none
-	local path = pen.kept or { x = {}, y = {}, along = {}, level = {}, of = {} }
-	pen.kept = path
-	local of = path.of
-	of[1], path.fed = 1, count
+	local path = pen.kept
+	if not path then
+		path = { x = {}, y = {}, along = {}, level = {}, n = 0, fed = 0, from = 0, walked = 0 }
+		pen.kept = path
+	end
+	local of
+	if not look then
+		of = path.of
+		if not of then
+			of = {}
+			path.of = of
+		end
+		of[1] = 1
+	end
+	path.fed = count
 	-- (A stretch left out is joined to the one after it, which then is as much fall or water as either.)
 	local fall, water, fell, wet = xs.fall, xs.water, 0, 0
 	for i = 2, count do
@@ -949,7 +973,7 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 			if fall then fall[kept] = math.max(fall[kept] or 0, fell) end
 			if water then water[kept] = math.max(water[kept] or 0, wet) end
 		end
-		of[i] = kept
+		if of then of[i] = kept end
 	end
 	count = Bends(pen, xs, ys, kept, depth, fall, water, of, path.fed)
 	local whole = 0
@@ -1089,14 +1113,15 @@ end
 
 -- A piece's strokes out of sight, or back.
 local function Cut(set, out, pen)
-	set.cut = out or nil
+	local s1 = set[1].corner
+	s1[30] = out and true or false
 	for i = 1, 5 do
 		local texture = set[i]
 		if texture and texture.up then texture:SetShown(not out) end
 	end
 	-- (Its start put back while out of sight is placed only now, back in sight with no round to place it: Loose.)
-	if pen and not out and set.loose then
-		set.loose = nil
+	if pen and not out and s1[28] then
+		s1[28] = false
 		for i = 1, set.count do
 			if set[i].up ~= false then Fit(pen, set[i]) end
 		end
@@ -1124,7 +1149,7 @@ local function Loose(set)
 		local c = set[i].corner
 		c[1], c[2], c[3], c[4] = c[9], c[10], c[11], c[12]
 	end
-	set.loose = true
+	set[1].corner[28] = true
 end
 
 -- Every piece in sight again, before a trail is laid anew.
@@ -1132,7 +1157,7 @@ Whole = function(pen)
 	local pool = pen.lines
 	if pen.cutTo then
 		for i = pen.firstPiece or 1, pen.cutTo - 1 do
-			if pool[i] and pool[i].cut then
+			if pool[i] and pool[i][1].corner[30] then
 				Cut(pool[i], false)
 				if pen.yield then pen.yield() end
 			end
@@ -1157,7 +1182,7 @@ local function From(pen, at, arrow, x, y)
 	pen.cutTo = k
 	local old = pen.headPiece
 	if old and old ~= k then
-		if pool[old].cut then Loose(pool[old]) else PutStart(pen, pool[old]) end
+		if pool[old][1].corner[30] then Loose(pool[old]) else PutStart(pen, pool[old]) end
 	end
 	if k <= last then
 		local set = pool[k]
@@ -1568,8 +1593,8 @@ end
 
 -- Every layer and frame over the map onto what is in use now.
 local Rehome = Shy.Clocked("maps: layers onto the map in use", function()
-	for _, entry in ipairs(layers) do Home(entry) end
-	for _, entry in ipairs(overs) do Place(entry) end
+	for i = 1, #layers do Home(layers[i]) end
+	for i = 1, #overs do Place(overs[i]) end
 end)
 
 -- On ShyMaps' view the layers stay out of sight from a close until the view has opened (it shows the
@@ -1598,7 +1623,8 @@ end
 -- A frame's turn: the next layers waiting, while the share lasts. True while any still wait.
 function seat.Turn()
 	local from, served = debugprofilestop(), false
-	for _, entry in ipairs(layers) do
+	for i = 1, #layers do
+		local entry = layers[i]
 		if entry.coming then
 			if served and debugprofilestop() - from >= seat.BUDGET then return true end
 			entry.coming = nil
@@ -1616,7 +1642,8 @@ local function Seat(on)
 	seated = on
 	local show = on and next(hushed) == nil
 	local waiting = false
-	for _, entry in ipairs(layers) do
+	for i = 1, #layers do
+		local entry = layers[i]
 		local want = show and not entry.faded
 		if not want then
 			entry.coming = nil
@@ -1643,7 +1670,8 @@ function layers.Follow(canvas)
 	faders[canvas] = true
 	hooksecurefunc(canvas, "SetAlpha", function(self, alpha)
 		if Maps.Canvas():GetCanvas() ~= self then return end
-		for _, entry in ipairs(layers) do
+		for i = 1, #layers do
+			local entry = layers[i]
 			if entry.still then layers.Fade(entry, alpha) end
 		end
 	end)
@@ -1744,7 +1772,8 @@ local function Tell(why)
 			by = {}
 			toldBy[why] = by
 		end
-		for _, fn in ipairs(onMap) do
+		for i = 1, #onMap do
+			local fn = onMap[i]
 			local addon = onMapBy[fn] or "ShyCore"
 			local clock = by[addon]
 			if not clock then
@@ -1758,8 +1787,8 @@ local function Tell(why)
 		end
 		return
 	end
-	for _, fn in ipairs(onMap) do
-		local ok, err = pcall(fn, why)
+	for i = 1, #onMap do
+		local ok, err = pcall(onMap[i], why)
 		if not ok then geterrorhandler()(err) end
 	end
 end
@@ -1932,7 +1961,16 @@ local flat = { uneven = {}, box = {}, seeded = {}, SAME = 0.0005 }
 Maps.flat = flat   -- (for a test, and to see which maps the game lays out otherwise)
 
 function flat.Ask(map, continent, north, west)
-	local _, spot = C_Map.GetMapPosFromWorldPos(continent, CreateVector2D(north, west), map)
+	local v = flat.vec
+	if not v then
+		v = CreateVector2D(north, west)
+		flat.vec = v
+	elseif v.SetXY then
+		v:SetXY(north, west)
+	else
+		v.x, v.y = north, west
+	end
+	local _, spot = C_Map.GetMapPosFromWorldPos(continent, v, map)
 	if not spot then return nil end
 	return spot:GetXY()
 end
@@ -2024,6 +2062,17 @@ function Maps.LineToMap(map, continent, norths, wests, count, xs, ys, bare)
 			return
 		end
 	end
+	if not (map and continent) then
+		for i = 1, count do xs[i], ys[i] = false, false end
+		return
+	end
+	if not flat.Frame(map, continent) then
+		for i = 1, count do
+			local x, y = flat.Ask(map, continent, norths[i], wests[i])
+			xs[i], ys[i] = x or false, y or false
+		end
+		return
+	end
 	for i = 1, count do
 		local x, y = Maps.ToMap(map, continent, norths[i], wests[i])
 		xs[i], ys[i] = x or false, y or false
@@ -2040,7 +2089,7 @@ function you.Straight(map, continent, north, west, x, y)
 	if Shy.here.loose[map] then return false end
 	local known = you.straight[map]
 	if known == nil then
-		local info = C_Map.GetMapInfo(map)
+		local info = Shy.MapInfo(map)
 		local kind = info and info.mapType
 		if kind ~= Enum.UIMapType.Zone and kind ~= Enum.UIMapType.Continent then
 			known = false

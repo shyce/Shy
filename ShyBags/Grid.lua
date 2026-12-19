@@ -373,26 +373,40 @@ local function Seat(self)
 	return total, true
 end
 
--- Makes buttons ahead of time, out of combat: one for each slot of these bags that has none, kept aside until it's
--- seated. At most `most` of them, and none once debugprofilestop() reaches `stop`. Returns true once every slot
--- has one.
-function Methods:Ahead(bags, most, stop)
-	if InCombatLockdown() then return false end
-	local made = 0
+-- True once every slot in `bags` already has a live button (seated or kept aside).
+function Methods:IsWarm(bags)
+	local where, spare = self.where, self.spare
+	if not (where and spare) then return false end
 	for _, bag in ipairs(bags) do
 		for slot = 1, Size(bag) or 0 do
 			local key = Key(bag, slot)
-			if not (self.where[key] or self.spare[key]) then
-				if made >= most or debugprofilestop() >= stop then return false end
+			if not (where[key] or spare[key]) then return false end
+		end
+	end
+	return true
+end
+
+-- Makes buttons ahead of time, out of combat: one for each slot of these bags that has none, kept aside until it's
+-- seated. At most `most` of them, and none once debugprofilestop() reaches `stop`. Returns true once every slot
+-- has one, and how many were made in this turn.
+function Methods:Ahead(bags, most, stop)
+	if InCombatLockdown() then return false, 0 end
+	local made = 0
+	local where, spare = self.where, self.spare
+	for _, bag in ipairs(bags) do
+		for slot = 1, Size(bag) or 0 do
+			local key = Key(bag, slot)
+			if not (where[key] or spare[key]) then
+				if made >= most or debugprofilestop() >= stop then return false, made end
 				local tile = Tile.Live(self)
 				Tile.Assign(tile, bag, slot)
 				tile:Hide()
-				self.spare[key] = tile
+				spare[key] = tile
 				made = made + 1
 			end
 		end
 	end
-	return true
+	return true, made
 end
 
 -- Special bags and the key ring, by bag: { color, name, plural } (BagBar.Kind). Live grids only. A stored grid

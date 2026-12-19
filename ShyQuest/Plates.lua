@@ -147,8 +147,9 @@ local function Tag(count, tone)
 	local of = Slot(kept.goal, tone or false)
 	local tag = of[count]
 	if not tag then
-		tag = ns.MarkTag("goal", tone)
-		tag.count, tag.objective = count or nil, true
+		local base = ns.MarkTag("goal", tone)
+		tag = { texture = base.texture, coords = base.coords, color = base.color, flat = base.flat,
+			count = count or nil, objective = true }
 		of[count] = tag
 	end
 	return tag
@@ -180,8 +181,8 @@ end
 local function StopTag(stop)
 	local tag = kept.stop[stop.kind]
 	if not tag then
-		tag = ns.MarkTag(stop.kind)
-		tag.lead = true
+		local base = ns.MarkTag(stop.kind)
+		tag = { texture = base.texture, coords = base.coords, color = base.color, flat = base.flat, lead = true }
 		kept.stop[stop.kind] = tag
 	end
 	return tag
@@ -193,8 +194,8 @@ local function SignTag(sign, many)
 	local of = Slot(kept.sign, sign)
 	local tag = of[many]
 	if not tag then
-		tag = ns.MarkTag(sign)
-		tag.lead = not many
+		local base = ns.MarkTag(sign)
+		tag = { texture = base.texture, coords = base.coords, color = base.color, flat = base.flat, lead = not many }
 		of[many] = tag
 	end
 	return tag
@@ -347,7 +348,7 @@ Shy:On("SHY_LOGIN", function()
 		local now = stop and stop.thing or nil
 		if (rebuilt and not (changes and changes.same)) or now ~= headed then PaintAll() end
 		headed = now
-	end)
+	end, true)
 	Shy:On("SHY_NAMEPLATE", Paint)
 	Shy:On("SHY_NAMEPLATES", PaintAll)
 	-- A tag's colors were read when it was made: a lit white mark wears the accent.

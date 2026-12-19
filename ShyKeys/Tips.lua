@@ -22,16 +22,71 @@ local soon, watch, watched = ns.soon, ns.watch, ns.watched
 --   Keys.Carded()       whether the game's tooltip is shown as a card that leads with it (ShyTip's says so); the
 --                       game's own tooltip gets the same as lines under what the game says (Keys.Tip)
 local tipped = {}            -- the jobs by name, for the state they were read in
+local leadCache = {}         -- slot -> { ver, bars, who, level, made, text, kind, id, lead }
+local oneSlot = { 0 }        -- scratch single-slot list for KeyAt
+
 local function Named()
 	local mine = watched[1]
 	if not mine then return nil end
 	local build = mine.opts.build and (mine.opts.build())
-	local stamp = Keys.gen .. "|" .. tostring(build) .. "|" .. Keys.Scheme()
-	if tipped.stamp ~= stamp then
-		tipped.stamp, tipped.jobs = stamp, {}
+	local scheme = Keys.Scheme()
+	if tipped.gen ~= Keys.gen or tipped.build ~= build or tipped.scheme ~= scheme or tipped.mine ~= mine then
+		tipped.gen, tipped.build, tipped.scheme, tipped.mine = Keys.gen, build, scheme, mine
+		tipped.ver = (tipped.ver or 0) + 1
+		tipped.jobs = {}
+		wipe(leadCache)
 		for _, job in ipairs(Keys.Jobs(mine.jobs, build)) do tipped.jobs[job.name] = job end
 	end
-	return tipped.jobs, mine
+	return tipped.jobs, mine, build, tipped.ver
+end
+
+local function HasSlot(slots, slot)
+	if not slots then return false end
+	for i = 1, #slots do
+		if slots[i] == slot then return true end
+	end
+	return false
+end
+
+-- What this single job comes to cast next past `level`, without computing every job's full story.
+local function NextFor(job, opts, build, level)
+	if job.supply or #job == 0 then return nil end
+	local top = GetMaxLevelForPlayerExpansion()
+	if level >= top then return nil end
+	local turns = { [1] = true }
+	local current = math.max(1, math.min(top, level))
+	turns[current] = true
+	turns[math.min(top, current + 1)] = true
+	local any = false
+	for _, line in ipairs(job) do
+		for id in line:gmatch("(%d+)") do
+			local learned = Keys.Learned(tonumber(id), build)
+			if learned and learned >= 1 and learned <= top then
+				turns[learned] = true
+				if learned > level then any = true end
+			end
+		end
+	end
+	local learns = Learns(opts.knows)
+	if not any and not learns then return nil end
+	local levels = {}
+	for at in pairs(turns) do levels[#levels + 1] = at end
+	table.sort(levels)
+	local real = learns and { learns = true, known = {} } or nil
+	local seen = {}
+	for _, at in ipairs(levels) do
+		local known = ns.KnownAt(at, build, at <= current and real or nil)
+		local does = Does(job, known, opts.shifts)
+		if does then
+			for _, spellName in ipairs(does) do
+				if not seen[spellName] then
+					seen[spellName] = true
+					if at > level then return spellName, at end
+				end
+			end
+		end
+	end
+	return nil
 end
 
 -- (ShyTip asks for this on every re-read of a button's card, five times a second: its cost is ShyKeys' own.)
@@ -39,43 +94,51 @@ local LEAD = Shy.Clock("keys: what a button's card leads with")
 
 function Keys.On(slot)
 	local from = debugprofilestop()
-	local jobs, mine = Named()
+	local jobs, mine, build, ver = Named()
 	local who = UnitGUID("player")
 	local made = jobs and mine.addon.db.keysMade and mine.addon.db.keysMade[who]
 	if not made then
 		LEAD:Lap(debugprofilestop() - from)
 		return nil
 	end
-	local name = C_ActionBar.GetActionText(slot)
+	local level = UnitLevel("player")
+	local actionText = C_ActionBar.GetActionText(slot)
+	local kind, id
+	if not (actionText and made[actionText]) then kind, id = GetActionInfo(slot) end
+	local cached = leadCache[slot]
+	if cached and cached.ver == ver and cached.bars == Keys.bars and cached.who == who and cached.level == level
+		and cached.made == made and cached.text == actionText and cached.kind == kind and cached.id == id then
+		LEAD:Lap(debugprofilestop() - from)
+		return cached.lead
+	end
+	local name = actionText
 	if not (name and made[name]) then
 		name = nil
 		local before = mine.addon.db.keysBefore and mine.addon.db.keysBefore[who]
-		local kind, id = GetActionInfo(slot)
 		-- (on a button it was put on, or you moved it to: the same spell on a button of your own is yours)
 		for held in pairs(before and before.last or EMPTY) do
-			if made[held] and Owns(held, before, kind, id) then
-				for _, slots in ipairs({ before.placed[held] or EMPTY, before.pinned[held] or EMPTY }) do
-					for _, at in ipairs(slots) do
-						if at == slot then name = held end
-					end
-				end
+			if made[held] and Owns(held, before, kind, id)
+				and (HasSlot(before.placed[held], slot) or HasSlot(before.pinned[held], slot)) then
+				name = held
+				break
 			end
 		end
 	end
 	local job = name and jobs[name]
-	if not job then
-		LEAD:Lap(debugprofilestop() - from)
-		return nil
+	local lead
+	if job then
+		-- What it comes to cast next: the first ability of its story past your level.
+		local nextName, nextLevel = NextFor(job, mine.opts, build, level)
+		oneSlot[1] = slot
+		lead = { name = job.name, key = KeyAt(oneSlot, mine.opts), what = job.what ~= job.name and job.what or nil,
+			next = nextName and ("Next: %s at level %d"):format(nextName, nextLevel) or nil }
 	end
-	-- What it comes to cast next: the first ability of its story past your level.
-	local coming
-	local _, _, story = Keys.Story(mine.jobs, mine.opts, mine.addon)
-	local level = UnitLevel("player")
-	for _, step in ipairs(story[job] or EMPTY) do
-		if step.name and step.level > level and (not coming or step.level < coming.level) then coming = step end
+	if not cached then
+		cached = {}
+		leadCache[slot] = cached
 	end
-	local lead = { name = job.name, key = KeyAt({ slot }, mine.opts), what = job.what ~= job.name and job.what or nil,
-		next = coming and ("Next: %s at level %d"):format(coming.name, coming.level) or nil }
+	cached.ver, cached.bars, cached.who, cached.level = ver, Keys.bars, who, level
+	cached.made, cached.text, cached.kind, cached.id, cached.lead = made, actionText, kind, id, lead
 	LEAD:Lap(debugprofilestop() - from)
 	return lead
 end

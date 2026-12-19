@@ -55,9 +55,9 @@ Shy.FONT = Shy.MEDIA .. "LilitaOne.ttf"             -- display font (Latin only)
 Shy.FONT_ROUNDED = Shy.MEDIA .. "NunitoExtraBold.ttf" -- player-made text (names) and numbers
 Shy.FONT_TEXT = Shy.MEDIA .. "NunitoSansText.ttf"   -- running text (chat); Shy.UI.TextFont picks the cut
 Shy.FONT_TEXT_LARGE = Shy.MEDIA .. "NunitoSansTextLarge.ttf" -- lighter cut for sizes 16 and up
--- Small numbers on icons (an aura's time and stacks, a slot's count, a button's key): condensed and square-cut, so
--- they stand a few points larger in the same room and stay sharp at sizes the rounded face blurs. Latin only.
-Shy.FONT_NUMBER = Shy.MEDIA .. "BarlowCondensed-Bold.ttf"
+-- Small numbers on icons (an aura's time and stacks, a slot's count, a button's key): wide-open counters and
+-- distinct glyphs (1, 3, 6, 8, 9, 0) built for small-size legibility. Latin only.
+Shy.FONT_NUMBER = Shy.MEDIA .. "AtkinsonHyperlegibleNext-Bold.ttf"
 Shy.ICON = Shy.MEDIA .. "ShyCore"
 Shy.SMALL_ICON = Shy.MEDIA .. "ShyRound"
 Shy.COMM_PREFIX = "Shy"
@@ -610,6 +610,26 @@ do
 	end
 end
 
+-- Cached class color from C_ClassColor.GetClassColor (which allocates a fresh table per call).
+--   Shy.ClassColor(class) -> color object ({ r, g, b, ... }) or nil; safe for secret values.
+do
+	local cache, missing, missingCount = {}, {}, 0
+	function Shy.ClassColor(class)
+		if not class or issecretvalue(class) or type(class) ~= "string" then return nil end
+		local color = cache[class]
+		if color then return color end
+		if missing[class] then return nil end
+		color = C_ClassColor and C_ClassColor.GetClassColor and C_ClassColor.GetClassColor(class) or nil
+		if color then
+			cache[class] = color
+		elseif missingCount < 64 then
+			missing[class] = true
+			missingCount = missingCount + 1
+		end
+		return color
+	end
+end
+
 -- A frame the game shows and hides with a value it keeps from us (an aura button of its own container) takes no
 -- script: with one on it the game's own SetShown is refused. Whoever is handed such a frame says so once. Nothing
 -- waits on it to show: what a change asks of it is done now, or waits on a hidden frame of ours above it.
@@ -757,7 +777,7 @@ do
 			hooked[shut] = true
 		end
 		if not waiting then
-			waiting = setmetatable({}, { __mode = "k" })
+			waiting = setmetatable({}, { __mode = "kv" })
 			waits[fn] = waiting
 		end
 		if waiting[key] == shut then return true end   -- (listed there already)
@@ -1019,7 +1039,7 @@ end
 -- A reading by vectors is kept for the frame (the minimap, the arrows and the card ask in one); `fresh` reads again
 -- whatever was read this frame (a ticker, an event: where the player is now).
 do
-	local here = { CHECK = 1, STILL = 5, NEAR = 1, SAME = 0.0005, at = -1, checked = -math.huge, loose = {} }
+	local here = { CHECK = 1, STILL = 5, FLIGHT = 5, NEAR = 1, SAME = 0.0005, at = -1, checked = -math.huge, loose = {} }
 	Shy.here = here   -- (for a test of how the place is read)
 	local frames = {}
 	local abs = math.abs
@@ -1103,8 +1123,10 @@ do
 		local now = GetTime()
 		local a, b, _, instance = UnitPosition("player")
 		if a == nil or b == nil or issecretvalue(a) or issecretvalue(b) or issecretvalue(instance) then a, b = nil, nil end
-		if a and here.order and here.instance == instance
-			and now - here.checked < ((a == here.a and b == here.b) and here.STILL or here.CHECK) then
+		local wait = (a == here.a and b == here.b) and here.STILL
+			or (UnitOnTaxi and UnitOnTaxi("player") and here.FLIGHT)
+			or here.CHECK
+		if a and here.order and here.instance == instance and now - here.checked < wait then
 			here.asked = false
 			if here.order == 1 then here.north, here.west = a, b else here.north, here.west = b, a end
 		elseif fresh or here.at ~= now or not here.asked then
@@ -3225,7 +3247,7 @@ Shy.core = Shy:NewAddon(CORE, {
 		-- moments: the layout that comes up by itself in a raid, a party and so on, by moment (Moments.lua).
 		moments = {} },
 	keep = { profiles = true, uses = true, live = true, seen = true, held = true, pendingBy = true, lookTerminal = true, slotSquare = true,
-		oneBackground = true, npcTopLeftSync = true, galleryFolds = true },
+		oneBackground = true, npcTopLeftSync = true, galleryFolds = true, galleryOpened = true },
 	-- (The look, the places and when things show go their own way into a code: Share.lua. How you are read in a
 	-- fight is yours, and so is what you placed for one of the game's layouts.)
 	share = { look = "theme strength bar slotStyle slotGround wellArt health healthHSL", places = "hud minimapAngle",

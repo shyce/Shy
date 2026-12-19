@@ -166,117 +166,141 @@ if Shy.Memory then
 	end, function() return ACTS.n end)
 end
 
--- Every quest giver and turn-in NPC on `map` as a stop: { who, thing, kind, map, x, y, actions }.
--- covered: actions the numbered steps already show ("turnin12"); those get no pin.
-local function StopsOn(map, covered)
-	local stops, at = {}, {}
-
-	-- One pin per NPC or object, at the nearest of its places on this map (a patrol has several).
-	-- Returns whether the action went onto a pin.
-	local function Add(token, action)
-		if covered[action.kind .. action.id] then return false end
-		if token.kind ~= "n" and token.kind ~= "o" then return false end
-		local thing = D.Thing(token.kind, token.id)
-		if not thing or (token.kind == "n" and not L.Friendly(thing)) then return false end
-		local key = token.kind .. token.id
-		local stop = at[key]
-		if stop == nil then
-			-- W.Steady keeps the chosen place, so a patrolling NPC's pin doesn't jump.
-			local name = "on" .. map .. ":" .. key
-			local hold = W.Kept(name)
-			-- (The nearest and the kept one as plain values: a table for every point looked at was most of a gather.)
-			local found, bx, by, byards, bdungeon = false, nil, nil, nil, nil
-			local wx, wy, wyards, wdungeon
-			for _, place in ipairs(thing.places) do
-				if place.map == map then
-					for i = 1, #place.points, 2 do
-						local x, y = place.points[i], place.points[i + 1]
-						local yards = W.Distance(map, x, y)
-						if not found or (yards and (not byards or yards < byards)) then
-							found, bx, by, byards, bdungeon = true, x, y, yards, place.dungeon
-						end
-						if hold and yards and hold.x == x and hold.y == y then
-							wx, wy, wyards, wdungeon = x, y, yards, place.dungeon
-						end
+-- Scratch state for StopsOn to avoid per-call closures and temporary tables.
+ACTS.stopsCtx = { at = {}, stops = {} }
+function ACTS.AddStop(token, action)
+	if token.kind ~= "n" and token.kind ~= "o" then return false end
+	local ctx = ACTS.stopsCtx
+	local thing = D.Thing(token.kind, token.id)
+	if not thing or (token.kind == "n" and not L.Friendly(thing)) then return false end
+	local key = token.kind .. token.id
+	local at = ctx.at
+	local stop = at[key]
+	if stop == nil then
+		local map = ctx.map
+		local count, bx, by, byards, bdungeon = 0, nil, nil, nil, nil
+		for _, place in ipairs(thing.places) do
+			if place.map == map then
+				local pts = place.points
+				for i = 1, #pts, 2 do
+					count = count + 1
+					local x, y = pts[i], pts[i + 1]
+					local yards = W.Distance(map, x, y)
+					if count == 1 or (yards and (not byards or yards < byards)) then
+						bx, by, byards, bdungeon = x, y, yards, place.dungeon
 					end
 				end
 			end
-			-- (The kept place is written again in place: the nearest is mostly the one kept, and a gather made two
-			-- tables a giver for it.)
+		end
+		stop = false
+		if count == 1 then
+			stop = { who = thing.name, thing = thing, kind = action.kind, map = map, x = bx, y = by, key = key,
+				dungeon = bdungeon, actions = {}, yards = byards }
+			stop.continent, stop.north, stop.west = W.ToWorld(map, bx, by)
+			ctx.stops[#ctx.stops + 1] = stop
+		elseif count > 1 then
+			local name = "on" .. map .. ":" .. key
+			local hold = W.Kept(name)
+			local wx, wy, wyards, wdungeon
+			if hold then
+				for _, place in ipairs(thing.places) do
+					if place.map == map then
+						local pts = place.points
+						for i = 1, #pts, 2 do
+							if hold.x == pts[i] and hold.y == pts[i + 1] then
+								local yards = W.Distance(map, hold.x, hold.y)
+								if yards then wx, wy, wyards, wdungeon = hold.x, hold.y, yards, place.dungeon end
+								break
+							end
+						end
+						if wx then break end
+					end
+				end
+			end
 			local was = wx and hold or nil
 			if was then was.map, was.yards, was.dungeon = map, wyards, wdungeon end
 			local best = was ~= nil and bx == wx and by == wy and was
-				or found and { map = map, x = bx, y = by, yards = byards, dungeon = bdungeon } or nil
+				or { map = map, x = bx, y = by, yards = byards, dungeon = bdungeon }
 			best = W.Steady(name, best, was)
-			stop = false
 			if best then
 				stop = { who = thing.name, thing = thing, kind = action.kind, map = map, x = best.x, y = best.y, key = key,
 					dungeon = best.dungeon, actions = {}, yards = best.yards }
 				stop.continent, stop.north, stop.west = W.ToWorld(map, best.x, best.y)
-				stops[#stops + 1] = stop
+				ctx.stops[#ctx.stops + 1] = stop
 			end
-			at[key] = stop
 		end
-		if not stop then return false end
-		stop.actions[#stop.actions + 1] = action
-		if action.kind == "turnin" then stop.kind = "turnin" end
-		return true
+		at[key] = stop
 	end
+	if not stop then return false end
+	stop.actions[#stop.actions + 1] = action
+	if action.kind == "turnin" then stop.kind = "turnin" end
+	return true
+end
+
+-- Every quest giver and turn-in NPC on `map` as a stop: { who, thing, kind, map, x, y, actions }.
+local function StopsOn(map, covered)
+	local ctx = ACTS.stopsCtx
+	local stops = wipe(ctx.stops)
+	ctx.map, ctx.covered = map, covered
+	local at = wipe(ctx.at)
+	local Add = ACTS.AddStop
 
 	for _, entry in ipairs(L.order) do
-		local quest = entry.complete and D.Quest(entry.id)
-		if quest then
-			local action = ACTS.Get("turnin", entry.id, entry.title, entry.level)
-			for _, token in ipairs(quest.ends) do Add(token, action) end
+		if entry.complete and not covered["turnin" .. entry.id] then
+			local quest = D.Quest(entry.id)
+			if quest then
+				local action = ACTS.Get("turnin", entry.id, entry.title, entry.level)
+				for _, token in ipairs(quest.ends) do Add(token, action) end
+			end
 		end
 	end
 	if ns.Pickups() then
 		for _, quest in ipairs(L.StartsOn(map)) do
-			local action = ACTS.Get("pickup", quest.id, quest.name, quest.level)
-			local offered = false
-			for _, token in ipairs(quest.starts) do
-				if Add(token, action) then offered = true end
-			end
-			-- Started by an item: one pin at the nearest source (drop, container, vendor) on this map.
-			if not offered then
-				local best, bestToken, bestSource, bx, by
+			if not covered["pickup" .. quest.id] then
+				local action = ACTS.Get("pickup", quest.id, quest.name, quest.level)
+				local offered = false
 				for _, token in ipairs(quest.starts) do
-					local start = token.kind == "i" and D.StartItem(token.id)
-					for _, source in ipairs(start and start.sources or ns.OTHERS.none) do
-						local thing = D.Thing(source.kind, source.id)
-						for _, place in ipairs(thing and (source.kind ~= "v" or L.Friendly(thing)) and thing.places or ns.OTHERS.none) do
-							if place.map == map and not place.dungeon then
-								for i = 1, #place.points, 2 do
-									local x, y = place.points[i], place.points[i + 1]
-									local yards = W.Distance(map, x, y)
-									if not bestToken or (yards or math.huge) < (best or math.huge) then
-										best, bestToken, bestSource, bx, by = yards, token, source, x, y
+					if Add(token, action) then offered = true end
+				end
+				-- Started by an item: one pin at the nearest source on this map.
+				if not offered then
+					local best, bestToken, bestSource, bx, by
+					for _, token in ipairs(quest.starts) do
+						local start = token.kind == "i" and D.StartItem(token.id)
+						for _, source in ipairs(start and start.sources or ns.OTHERS.none) do
+							local thing = D.Thing(source.kind, source.id)
+							for _, place in ipairs(thing and (source.kind ~= "v" or L.Friendly(thing)) and thing.places or ns.OTHERS.none) do
+								if place.map == map and not place.dungeon then
+									for i = 1, #place.points, 2 do
+										local x, y = place.points[i], place.points[i + 1]
+										local yards = W.Distance(map, x, y)
+										if not bestToken or (yards or math.huge) < (best or math.huge) then
+											best, bestToken, bestSource, bx, by = yards, token, source, x, y
+										end
 									end
 								end
 							end
 						end
 					end
-				end
-				if bestToken then
-					best = { thing = D.Thing(bestSource.kind, bestSource.id), x = bx, y = by, yards = best, item = bestToken.id,
-						from = bestSource.kind, chance = bestSource.chance }
-				end
-				local key = best and ("d" .. best.from .. best.thing.id)
-				if best and not covered["pickup" .. quest.id] then
-					local stop = at[key]
-					if not stop then
-						stop = { who = best.thing.name, thing = best.thing, kind = "pickup", map = map, x = best.x, y = best.y, key = key,
-							actions = {}, yards = best.yards }
-						stop.continent, stop.north, stop.west = W.ToWorld(map, best.x, best.y)
-						at[key] = stop
-						stops[#stops + 1] = stop
+					if bestToken then
+						local thing = D.Thing(bestSource.kind, bestSource.id)
+						local key = "d" .. bestSource.kind .. thing.id
+						local stop = at[key]
+						if not stop then
+							stop = { who = thing.name, thing = thing, kind = "pickup", map = map, x = bx, y = by, key = key,
+								actions = {}, yards = best }
+							stop.continent, stop.north, stop.west = W.ToWorld(map, bx, by)
+							at[key] = stop
+							stops[#stops + 1] = stop
+						end
+						stop.actions[#stop.actions + 1] = { kind = "pickup", id = quest.id, title = quest.name, level = quest.level,
+							item = bestToken.id, from = bestSource.kind, chance = bestSource.chance }
 					end
-					stop.actions[#stop.actions + 1] = { kind = "pickup", id = quest.id, title = quest.name, level = quest.level,
-						item = best.item, from = best.from, chance = best.chance }
 				end
 			end
 		end
 	end
+	ctx.covered = nil
 	return stops
 end
 
@@ -352,73 +376,80 @@ local function Chosen(pass, key, id, index, map)
 	pass.bests[key] = best
 	return best or nil
 end
+-- Shared helpers for GoalsOn to avoid per-call closures and temporary tables.
+ACTS.goalsOwn, ACTS.goalStops = {}, {}
+function ACTS.GoalSpot(map, pass, id, index)
+	local key = "pin:" .. id .. ":" .. (index or 0)
+	local best
+	if pass then
+		best = Chosen(pass, key, id, index, map)
+	else
+		best = R.Aimed(id, index) or R.Best(id, index, key)
+	end
+	if best and best.map == map then return best end
+	local points = R.WhereOn(id, index, map)
+	local count = #points
+	if count == 0 then return nil end
+	if count == 1 then
+		local p = points[1]
+		return { map = map, x = p.x, y = p.y, yards = W.Distance(map, p.x, p.y) }
+	end
+	key = "pin" .. map .. ":" .. id .. ":" .. (index or 0)
+	local hold = W.Kept(key)
+	local least, wx, wy, wyards
+	best = nil
+	for i = 1, count do
+		local point = points[i]
+		local yards = W.Distance(map, point.x, point.y)
+		if not best or (yards and (not least or yards < least)) then best, least = point, yards or least end
+		if hold and yards and hold.x == point.x and hold.y == point.y then wx, wy, wyards = point.x, point.y, yards end
+	end
+	if not best then return nil end
+	local was = wx and hold or nil
+	if was then was.map, was.yards = map, wyards end
+	local pick = was ~= nil and best.x == wx and best.y == wy and was or { map = map, x = best.x, y = best.y, yards = least }
+	return W.Steady(key, pick, was, PIN.goalArrive)
+end
+function ACTS.GoalPin(map, pass, stops, own, action, index)
+	local best
+	if pass then
+		local key = map .. ":" .. action.id .. ":" .. (index or 0)
+		best = pass.spots[key]
+		if best == nil then
+			best = ACTS.GoalSpot(map, pass, action.id, index) or false
+			pass.spots[key] = best
+		end
+	else
+		best = ACTS.GoalSpot(map, pass, action.id, index)
+	end
+	if not best then return false end
+	local least = best.yards
+	for _, stop in ipairs(own) do
+		if (stop.x - best.x) ^ 2 + (stop.y - best.y) ^ 2 < PIN.goalNear ^ 2 then
+			stop.objective = nil
+			return true
+		end
+	end
+	local stop = { kind = "goal", map = map, x = best.x, y = best.y, yards = least, actions = { action },
+		objective = index, key = "goal" .. action.id .. ":" .. (index or 0) }
+	stop.continent, stop.north, stop.west = W.ToWorld(map, best.x, best.y)
+	stops[#stops + 1] = stop
+	own[#own + 1] = stop
+	return true
+end
+
 local function GoalsOn(map, marked, covered, pass)
-	local stops = {}
-	-- Where objective `index` of a quest (or the quest as a whole) is marked on this map: { x, y, yards },
-	-- or nil.
-	local function Spot(id, index)
-		-- The choice is kept (R.Best's key, W.Steady) until another is clearly better, or the player
-		-- arrives at another, so the mark doesn't hop between spawns as the player moves. The best camp is
-		-- one for every map (the zone's, its continent's and the minimap show the same); a spot of its own
-		-- on a map without that camp is that map's.
-		local key = "pin:" .. id .. ":" .. (index or 0)
-		local best
-		if pass then
-			best = Chosen(pass, key, id, index, map)
-		else
-			best = R.Aimed(id, index) or R.Best(id, index, key)
-		end
-		if best and best.map == map then return best end
-		key = "pin" .. map .. ":" .. id .. ":" .. (index or 0)
-		local hold, was = W.Kept(key), nil
-		local least
-		best = nil
-		for _, point in ipairs(R.WhereOn(id, index, map)) do
-			local yards = W.Distance(map, point.x, point.y)
-			if not best or (yards and (not least or yards < least)) then best, least = point, yards or least end
-			if hold and yards and hold.x == point.x and hold.y == point.y then was = { map = map, x = point.x, y = point.y, yards = yards } end
-		end
-		if not best then return nil end
-		return W.Steady(key, { map = map, x = best.x, y = best.y, yards = least }, was, PIN.goalArrive)
-	end
-	-- The pin for objective `index` of a quest, or for the quest as a whole. own: the quest's pins so far.
-	local function Pin(action, index, own)
-		local best
-		if pass then
-			local key = map .. ":" .. action.id .. ":" .. (index or 0)
-			best = pass.spots[key]
-			if best == nil then
-				best = Spot(action.id, index) or false
-				pass.spots[key] = best
-			end
-		else
-			best = Spot(action.id, index)
-		end
-		if not best then return false end
-		local least = best.yards
-		for _, stop in ipairs(own) do
-			if (stop.x - best.x) ^ 2 + (stop.y - best.y) ^ 2 < PIN.goalNear ^ 2 then
-				stop.objective = nil
-				return true
-			end
-		end
-		local stop = { kind = "goal", map = map, x = best.x, y = best.y, yards = least, actions = { action },
-			objective = index, key = "goal" .. action.id .. ":" .. (index or 0) }
-		stop.continent, stop.north, stop.west = W.ToWorld(map, best.x, best.y)
-		stops[#stops + 1] = stop
-		own[#own + 1] = stop
-		return true
-	end
+	local stops = wipe(ACTS.goalStops)
+	local own, Pin = ACTS.goalsOwn, ACTS.GoalPin
 	for _, entry in ipairs(L.order) do
 		local id = entry.id
 		if not entry.complete and not entry.failed and not marked[id] and not covered["goal" .. id] then
 			local action = ACTS.Get("goal", id, entry.title, entry.level)
-			local own = {}
+			wipe(own)
 			for index, goal in ipairs(L.Goals(id) or ns.LEGS.none) do
-				if not goal.finished and goal.tokens and #goal.tokens > 0 then Pin(action, index, own) end
+				if not goal.finished and goal.tokens and #goal.tokens > 0 then Pin(map, pass, stops, own, action, index) end
 			end
-			-- No objective on this map: try the quest's own places.
-			if #own == 0 then Pin(action, nil, own) end
+			if #own == 0 then Pin(map, pass, stops, own, action, nil) end
 		end
 	end
 	return stops
@@ -459,48 +490,54 @@ local function Hints(pin)
 	return { first, { "right", ns.GoWords(stop) } }
 end
 
--- A pin on either map: a painted picture of its thing (mark:SetPainted), as big as the game's own beside it
--- (Shy.Maps.MARKER), else its emblem alone with no glass or ring (mark:SetFlat). mini: the minimap's. Only the world
--- map draws the route to a hovered pin.
+-- Shared pin script handlers to avoid allocating 3 closures per pooled pin.
+function PIN.OnEnter(self)
+	local stop = self.stop
+	if not stop then return end
+	-- Compute exact ground-walked yards on demand when hovered (Stands uses straight distance during lay).
+	if stop.kind == "guide" and not stop.walkYards and stop.north and stop.continent == W.continent and W.Known() then
+		stop.yards = W.WalkTo(stop.north, stop.west)
+		stop.walkYards = true
+	end
+	self:SetHovered(true)
+	Tips.ShowStop(self, stop, "RIGHT", Hints(self), self.minimap)
+	Over(self, self.minimap)
+	if not self.minimap then ns.RevealWay(stop) end
+end
+function PIN.OnLeave(self)
+	self:SetHovered(false)
+	Tips.Close(self)
+	if over.pin == self then Over(nil, self.minimap) end
+	if not self.minimap then ns.RevealWay(nil) end
+end
+function PIN.OnMouseUp(self, button)
+	if not self.stop then return end
+	if button == "LeftButton" then
+		local on = Pick(self)
+		if ns.CardHover and ns.CardHover.KeepPin then ns.CardHover.KeepPin(self, on) end
+	elseif button == "RightButton" and not self.stop.party then
+		local kind = self.stop.kind
+		if kind == "guide" or kind == "errand" then
+			if ns.TakeHint and ns.TakeHint(self.stop) then ns.TakeStop(self.stop) end
+		elseif kind ~= "fly" and kind ~= "way" then
+			R.Go(self.stop)
+		end
+	end
+	if over.pin == self and self.stop then
+		Tips.ShowStop(self, self.stop, "RIGHT", Hints(self), self.minimap)
+	end
+end
+
 local function NewPin(parent, size, mini)
 	local pin = ns.CreateMark(parent, size, true)
 	pin:SetFlat(true)
 	pin:SetPainted(PIN.Painted(mini))
 	pin:SetMouseMotionEnabled(true)
 	pin:SetMouseClickEnabled(true)
-	pin:SetScript("OnEnter", function(self)
-		if not self.stop then return end
-		self:SetHovered(true)
-		Tips.ShowStop(self, self.stop, "RIGHT", Hints(self), mini)
-		Over(self, mini)
-		if not mini then ns.RevealWay(self.stop) end
-	end)
-	pin:SetScript("OnLeave", function(self)
-		self:SetHovered(false)
-		Tips.Close(self)
-		if over.pin == self then Over(nil, mini) end
-		if not mini then ns.RevealWay(nil) end
-	end)
 	pin.minimap = mini
-	pin:SetScript("OnMouseUp", function(self, button)
-		if not self.stop then return end
-		if button == "LeftButton" then
-			local on = Pick(self)
-			-- Kept with its light: the hover stays and says the whole of it, with what to do about it (CardHover.lua).
-			if ns.CardHover and ns.CardHover.KeepPin then ns.CardHover.KeepPin(self, on) end
-		elseif button == "RightButton" and not self.stop.party then
-			-- As Hints says: a step or an errand is taken; a quest or zone goes on the route.
-			local kind = self.stop.kind
-			if kind == "guide" or kind == "errand" then
-				if ns.TakeHint and ns.TakeHint(self.stop) then ns.TakeStop(self.stop) end
-			elseif kind ~= "fly" and kind ~= "way" then
-				R.Go(self.stop)
-			end
-		end
-		if over.pin == self and self.stop then
-			Tips.ShowStop(self, self.stop, "RIGHT", Hints(self), mini)
-		end
-	end)
+	pin:SetScript("OnEnter", PIN.OnEnter)
+	pin:SetScript("OnLeave", PIN.OnLeave)
+	pin:SetScript("OnMouseUp", PIN.OnMouseUp)
 	return pin
 end
 
@@ -527,9 +564,11 @@ local function Pool(parent, size, mini)
 	end
 	function pool:Done()
 		for i = self.used + 1, #self do
-			self[i]:Hide()
-			self[i].stop = nil
-			if over.pin == self[i] then over.pin = nil end
+			local pin = self[i]
+			pin:Hide()
+			pin.stop = nil
+			if pin.was then pin.was.shown = false end
+			if over.pin == pin then over.pin = nil end
 		end
 		self.used = 0
 	end
@@ -591,14 +630,11 @@ local function Picture(kind)
 end
 ns.ServicePicture = Picture
 
--- Every NPC or object of the enabled kinds on `map` that is friendly to the player.
--- (Kept for the last few maps asked about while the switches and the shops known stay the same: a pan, a zoom, the
--- map shown again or another map that asks in between asks nothing. by[map]: { list, shares }.)
-local gathered = { by = {}, count = 0, KEEP = 6 }
+-- Cache enabled town services per map; list (map units) and shares (0..1) are populated lazily on demand.
+local gathered = { by = {}, count = 0, KEEP = 16 }
 
--- (told: the switches and shops last told to whoever else draws services, ns.ApplyPins.)
 SERVICE.told = {}
--- (Whether the switches and the shops known are as they were gathered for, without words made for it.)
+SERVICE.kept = {}
 function SERVICE.Same()
 	local on, was = T.db.services, gathered.on
 	if not was or gathered.version ~= D.shopsVersion then return false end
@@ -622,13 +658,15 @@ function SERVICE.Kept(map)
 			wipe(gathered.by)
 			gathered.count = 0
 		end
-		kept = { list = SERVICE.Gather(map, T.db.services, {}) }
+		kept = {}
 		gathered.by[map], gathered.count = kept, gathered.count + 1
 	end
 	return kept
 end
 local function ServicesOn(map)
-	return SERVICE.Kept(map).list
+	local kept = SERVICE.Kept(map)
+	if not kept.list then kept.list = SERVICE.Gather(map, T.db.services, {}) end
+	return kept.list
 end
 
 -- Each kind's NPCs and objects by the map they stand on, in the order the shops know them: where.by[kind] = { ids = the
@@ -653,25 +691,23 @@ function SERVICE.Where(from)
 			where.by[kind] = made
 		end
 		local objects = SERVICES[kind].objects
+		local of = objects and "o" or "n"
 		while made and not made.done do
 			local id = ids[made.at]
 			if id == nil then
 				made.done = true
 			else
 				made.at = made.at + 1
-				local thing = D.Thing(objects and "o" or "n", id)
 				wipe(maps)
-				for _, place in ipairs(thing and thing.places or ns.LEGS.none) do
-					local map = place.map
-					if not place.dungeon and not maps[map] then
-						maps[map] = true
-						local on = made[map]
-						if not on then
-							on = {}
-							made[map] = on
-						end
-						on[#on + 1] = id
+				local _, rowChunk, rowFrom, rowTo = D.MapsOf(of, id, maps)
+				for map in pairs(maps) do
+					local on = made[map]
+					if not on then
+						on = {}
+						made[map] = on
 					end
+					local n = #on
+					on[n + 1], on[n + 2], on[n + 3], on[n + 4] = id, rowChunk or false, rowFrom or 0, rowTo or 0
 				end
 				if made.at % 8 == 0 and debugprofilestop() - from >= where.TURN then return false end
 			end
@@ -680,42 +716,59 @@ function SERVICE.Where(from)
 	return true
 end
 
--- Every NPC or object on `map` of the kinds `wanted` holds (kind -> true) that is friendly to the player, into
--- `list`: { kind, thing, x, y }, `most` at most.
--- (Every place of every kind on: no cap. One filled kind by kind left the last kinds off a city's map.)
-function SERVICE.Gather(map, wanted, list)
+-- Gather friendly NPCs/objects of enabled kinds on `map` into `list`.
+-- Uses D.ThingOnMap to scan raw rows directly without parsing full NPC/object records or place tables.
+SERVICE.pts = {}
+function SERVICE.Gather(map, wanted, list, asShares)
+	local kept, pts = SERVICE.kept, SERVICE.pts
+	local near2 = SERVICE.near * SERVICE.near
+	local mySide = L.Side()
 	for _, kind in ipairs(ns.SERVICES) do
 		if wanted and wanted[kind] then
-			local ids
+			local ids, step
 			if kind == "trainer" then
 				local title = ns.Find and ns.Find.ClassTrainer and ns.Find.ClassTrainer()
-				ids = title and D.Town(nil, title) or {}
+				ids, step = title and D.Town(nil, title) or ns.LEGS.none, 1
 			else
-				-- (Not made yet, or made anew: the whole world's, as the shops list them.)
 				local made = SERVICE.Made(kind)
-				ids = made and (made[map] or ns.LEGS.none) or D.Town(kind)
-				if not made and SERVICE.ahead then SERVICE.ahead:Wake() end
+				if made then
+					ids, step = made[map] or ns.LEGS.none, 4
+				else
+					ids, step = D.Town(kind), 1
+					if SERVICE.ahead then SERVICE.ahead:Wake() end
+				end
 			end
-			local objects = SERVICES[kind].objects
-			for _, id in ipairs(ids) do
-				local thing = D.Thing(objects and "o" or "n", id)
-				if thing and (objects or L.Friendly(thing)) then
-					local kept = {}   -- this one's spots so far: x, y, ...
-					for _, place in ipairs(thing.places) do
-						if place.map == map and not place.dungeon then
-							for i = 1, #place.points, 2 do
-								local x, y = place.points[i], place.points[i + 1]
-								local near = false
-								for j = 1, #kept - 1, 2 do
-									if (kept[j] - x) ^ 2 + (kept[j + 1] - y) ^ 2 < SERVICE.near ^ 2 then
-										near = true
-										break
-									end
-								end
-								if not near then
-									kept[#kept + 1], kept[#kept + 2] = x, y
-									list[#list + 1] = { kind = kind, thing = thing, x = x, y = y }
-								end
+			local info = SERVICES[kind]
+			local objects, what, pic = info.objects, info.what, asShares and Picture(kind) or nil
+			local of = objects and "o" or "n"
+			for idx = 1, #ids, step do
+				local id = ids[idx]
+				local name, side, title, np
+				if step == 4 then
+					name, side, title, np = D.ThingOnMap(of, id, map, pts, ids[idx + 1] or nil, ids[idx + 2], ids[idx + 3])
+				else
+					name, side, title, np = D.ThingOnMap(of, id, map, pts)
+				end
+				if name and (objects or side == "" or mySide == "" or side:find(mySide, 1, true) ~= nil) then
+					local kn, brief = 0, nil
+					for i = 1, np, 2 do
+						local x, y = pts[i], pts[i + 1]
+						local near = false
+						for j = 1, kn - 1, 2 do
+							if (kept[j] - x) ^ 2 + (kept[j + 1] - y) ^ 2 < near2 then
+								near = true
+								break
+							end
+						end
+						if not near then
+							kn = kn + 2
+							kept[kn - 1], kept[kn] = x, y
+							if asShares then
+								list[#list + 1] = { kind = kind, name = name, what = title or what,
+									x = x / UNITS, y = y / UNITS, picture = pic }
+							else
+								if not brief then brief = { name = name, title = title } end
+								list[#list + 1] = { kind = kind, thing = brief, x = x, y = y }
 							end
 						end
 					end
@@ -732,12 +785,18 @@ function SERVICE.Shares(service)
 		x = service.x / UNITS, y = service.y / UNITS, picture = Picture(service.kind) }
 end
 
--- The same for ShyMaps, which draws them where it draws the map: { { kind, name, what, x, y (shares), picture } }.
+-- Enabled services on `map` in share coordinates (0..1) for ShyMaps.
+-- Filters shared record tables from ns.Places(map) so Places and Services do not duplicate per-NPC tables.
 function ns.Services(map)
 	local kept = SERVICE.Kept(map)
 	if kept.shares then return kept.shares end
+	local on = T.db.services
 	local out = {}
-	for i, service in ipairs(kept.list) do out[i] = SERVICE.Shares(service) end
+	if on then
+		for _, place in ipairs(ns.Places(map)) do
+			if on[place.kind] then out[#out + 1] = place end
+		end
+	end
 	kept.shares = out
 	return out
 end
@@ -748,9 +807,8 @@ if Shy.Memory then
 	end, function() return gathered.count end)
 end
 
--- Every kind's places on a map, as ns.Services tells them, whichever the map shows. Kept for a few maps while the
--- shops known stay the same.
-SERVICE.every = { by = {}, count = 0, KEEP = 6, version = false, all = {} }
+-- Every kind's places on a map, as ns.Services tells them, whichever the map shows.
+SERVICE.every = { by = {}, count = 0, KEEP = 16, version = false, all = {} }
 for _, kind in ipairs(ns.SERVICES) do SERVICE.every.all[kind] = true end
 function SERVICE.every.Forget()
 	local every = SERVICE.every
@@ -766,8 +824,7 @@ function ns.Places(map)
 	local kept = every.by[map]
 	if kept then return kept end
 	if every.count >= every.KEEP then every.Forget() end
-	local out = SERVICE.Gather(map, every.all, {})
-	for i, service in ipairs(out) do out[i] = SERVICE.Shares(service) end
+	local out = SERVICE.Gather(map, every.all, {}, true)
 	every.by[map], every.count = out, every.count + 1
 	return out
 end
@@ -838,7 +895,23 @@ local function ServiceTip(pin)
 		{ side = "RIGHT", note = W.Yards(W.Distance(service.map, service.x, service.y)), hints = hints })
 end
 
--- The world map's next service pin, made on `parent` the first time. (The minimap shows the game's own.)
+function SERVICE.OnLeave(self)
+	UI.TipHide(self)
+end
+function SERVICE.OnMouseUp(self)
+	local service = self.service
+	if not (service and ns.Plan) then return end
+	local at = ServiceStop(service)
+	if at then
+		ns.Plan.Remove(at)
+	else
+		ns.Plan.Go({ map = service.map, x = service.x, y = service.y, title = service.thing.name,
+			where = service.thing.title or SERVICES[service.kind].what })
+	end
+	ServiceTip(self)
+end
+
+-- The world map's next service pin, made on `parent` the first time.
 local function ServicePin(parent)
 	local pool = servicePins
 	local pin = table.remove(pool.spare)
@@ -851,20 +924,8 @@ local function ServicePin(parent)
 		pin:SetMouseMotionEnabled(true)
 		pin:SetMouseClickEnabled(true)
 		pin:SetScript("OnEnter", ServiceTip)
-		pin:SetScript("OnLeave", function(self) UI.TipHide(self) end)
-		-- (Either button: there is nothing else to do with one.)
-		pin:SetScript("OnMouseUp", function(self)
-			local service = self.service
-			if not (service and ns.Plan) then return end
-			local at = ServiceStop(service)
-			if at then
-				ns.Plan.Remove(at)
-			else
-				ns.Plan.Go({ map = service.map, x = service.x, y = service.y, title = service.thing.name,
-					where = service.thing.title or SERVICES[service.kind].what })
-			end
-			ServiceTip(self)
-		end)
+		pin:SetScript("OnLeave", SERVICE.OnLeave)
+		pin:SetScript("OnMouseUp", SERVICE.OnMouseUp)
 		pool[#pool + 1] = pin
 	end
 	return pin
@@ -939,8 +1000,10 @@ local function Pair(pool, make)
 		pair = { make(0), make(1) }
 		pool[pool.used] = pair
 	end
-	pair[1]:Show()
-	pair[2]:Show()
+	if pool.used > (pool.shown or 0) then
+		pair[1]:Show()
+		pair[2]:Show()
+	end
 	return pair[1], pair[2]
 end
 
@@ -961,10 +1024,19 @@ local DASHES = {
 	period = 14,  -- screen pixels per dash and gap
 }
 function DASHES.Lay(line, ax, ay, bx, by, tiles)
-	line:SetStartPoint("TOPLEFT", layer, ax, -ay)
-	line:SetEndPoint("TOPLEFT", layer, bx, -by)
-	line:SetTexture(DASHES.art, "REPEAT", "CLAMP")
-	line:SetTexCoord(0, tiles, 0, 1)
+	if line._ax ~= ax or line._ay ~= ay or line._bx ~= bx or line._by ~= by then
+		line._ax, line._ay, line._bx, line._by = ax, ay, bx, by
+		line:SetStartPoint("TOPLEFT", layer, ax, -ay)
+		line:SetEndPoint("TOPLEFT", layer, bx, -by)
+	end
+	if not line._textured then
+		line._textured = true
+		line:SetTexture(DASHES.art, "REPEAT", "CLAMP")
+	end
+	if line._tiles ~= tiles then
+		line._tiles = tiles
+		line:SetTexCoord(0, tiles, 0, 1)
+	end
 end
 -- (A line of the layer's: made once for the pool's pair, a shadow under its light.)
 function DASHES.Make(sub)
@@ -974,10 +1046,27 @@ local function Draw(shadow, light, ax, ay, bx, by, canvas, strength, color)
 	local tiles = math.max(1, math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) * canvas / DASHES.period)
 	DASHES.Lay(shadow, ax, ay, bx, by, tiles)
 	DASHES.Lay(light, ax, ay, bx, by, tiles)
-	shadow:SetVertexColor(0, 0, 0, 0.30 + 0.35 * strength)
-	shadow:SetThickness((4 + 3 * strength) / canvas)
-	UI.Tint(light, color or Shy.Maps.LIGHT, 0.45 + 0.55 * strength)
-	light:SetThickness((2 + 1.5 * strength) / canvas)
+	local sAlpha = 0.30 + 0.35 * strength
+	if shadow._alpha ~= sAlpha then
+		shadow._alpha = sAlpha
+		shadow:SetVertexColor(0, 0, 0, sAlpha)
+	end
+	local sThick = (4 + 3 * strength) / canvas
+	if shadow._thick ~= sThick then
+		shadow._thick = sThick
+		shadow:SetThickness(sThick)
+	end
+	local tint = color or Shy.Maps.LIGHT
+	local lAlpha = 0.45 + 0.55 * strength
+	if light._tint ~= tint or light._alpha ~= lAlpha then
+		light._tint, light._alpha = tint, lAlpha
+		UI.Tint(light, tint, lAlpha)
+	end
+	local lThick = (2 + 1.5 * strength) / canvas
+	if light._thick ~= lThick then
+		light._thick = lThick
+		light:SetThickness(lThick)
+	end
 end
 
 -- pool: the lines it is one of (default: `lines`).
@@ -1038,6 +1127,7 @@ ns.LEGS = { reach = 6, near = 0.92, far = 0.62, wide = 3.6, fine = 2.4, later = 
 	-- each holds. LEGS.Record.)
 	ways = { n = 0 }, walks = { n = 0 }, most = 80,
 	x = {}, y = {}, depth = {}, keep = {}, stack = {}, line = { x = {}, y = {}, depth = {} },
+	fromPlace = {},
 	pens = {}, heard = {}, asks = {} }
 
 -- A leg's color: that of what the place it leads to is for (ns.StopColor), so the route reads as the kinds
@@ -1054,79 +1144,49 @@ local function Flow(pen, ax, ay, bx, by, strength, wide, fine, upto, fade, color
 	local turn = pen.down and 1 or -1
 	local cx, cy = (ax + bx) / 2 - dy * LEG.bow * turn, (ay + by) / 2 + dx * LEG.bow * turn
 	local pieces = math.max(4, math.min(16, math.ceil(math.sqrt(dx * dx + dy * dy) * upto / (9 * pen.unit))))
-	local function At(i)
-		local t = i / pieces * upto
-		local u = 1 - t
-		return u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by
-	end
-	-- (Each piece starts where the last ended: Shy.Maps.Segment joins them.)
 	local lx, ly = ax, ay
 	for i = 1, pieces do
-		local x, y = At(i)
+		local t = i / pieces * upto
+		local u = 1 - t
+		local x, y = u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by
 		local along = (i - 0.5) / pieces
 		Segment(pen, lx, ly, x, y, wide + (fine - wide) * along, strength * (1 + (fade - 1) * along), color)
 		lx, ly = x, y
 	end
 end
 
--- The trail
--- From the player to the leading place, on both maps: one ribbon, wide and bright where the player
--- stands and fine where it ends, with a gleam running along it toward the place. It follows the way
--- over the ground where that is known (W.Way: round the mountain, by the ford), and is straight
--- where it isn't.
-
--- A way's points made smooth (path.north[i], path.west[i], path.n of them), kept for as long as the
--- way is the same one. The way has a point wherever it turns, and turns at every step of the ground's
--- grid: first the points it keeps within TURN.wiggle yards of without are left out (Douglas-Peucker; never
--- one where its level, its water or a drop begins or ends), then each turn left is rounded, by no more
--- than TURN.round yards of either stretch that meets there, so the ribbon stays on the way and curves as
--- someone walking it does. path.first[i]: the first of them that belongs to the way's point i (a point
--- left out: those of the next one kept). path.depth[i]: the level each is on (Segment's
--- depth): -1 under ground, 1 a level up, 0 on the ground. path.fall[i], path.water[i]: how much of the
--- stretch ending at each is a slowed fall off a cliff or crosses water (Shy.Maps.Ribbon's xs.fall,
--- xs.water), from the way's drops and its swum points. A swim is drawn as water too: a plain line over
--- the sea reads as a boat.
-local function Smoothed(path, way, toNorth, toWest)
+-- Smooth a ground way with Douglas-Peucker and rounded corners.
+-- Self-contained (no external helpers or tables) and reuses scratch arrays on `path`.
+-- bare: omit first/fall/water tables (used by world-map legs that only read north, west, depth).
+local function Smoothed(path, way, toNorth, toWest, bare)
 	if path.way == way then return path end
 	path.way = way
-	path.first = path.first or {}
-	path.depth = path.depth or {}
-	path.fall, path.water = path.fall or {}, path.water or {}
-	local levels, depth, fall, water = way.look, path.depth, path.fall, path.water
-	local function Depth(point)
-		local level = levels and levels[point]
-		return level == 1 and -1 or level == 2 and 1 or 0
-	end
-	local function Wet(point)
-		local swum = way[point * 3]
-		return swum ~= nil and swum ~= false and swum ~= 0
-	end
-	-- The way's stretch ending at its point i: (fall, water).
-	local function Air(i)
-		if i < 2 or i > way.n then return 0, 0 end
-		local wet = (Wet(i - 1) and Wet(i)) and 1 or (Wet(i - 1) or Wet(i)) and 0.5 or 0
-		return (way.drop and way.drop[i]) and 1 or 0, wet
-	end
-	fall[1], water[1] = 0, 0
+	local first = not bare and (path.first or {}) or nil
+	local depth = path.depth or {}
+	local fall = not bare and (path.fall or {}) or nil
+	local water = not bare and (path.water or {}) or nil
+	path.depth = depth
+	if not bare then path.first, path.fall, path.water = first, fall, water end
+	local levels = way.look
+	local drop = way.drop
+	if not bare then fall[1], water[1] = 0, 0 end
 	local count, n = way.n, 1
-	-- (Only the beginning of the way: it ends where that does.)
 	if way.cut then toNorth, toWest = way[count * 3 - 2], way[count * 3 - 1] end
-	-- (A way found up close runs where the feet go: it is straightened and rounded only a little.)
 	local wiggle = way.close and TURN.closeWiggle or TURN.wiggle
 	local turn = way.close and TURN.closeRound or TURN.round
-	-- Point i of the way. (It ends at the place itself, not at the node of ground the place is in.)
-	local function At(i)
-		if i == count then return toNorth, toWest end
-		return way[i * 3 - 2], way[i * 3 - 1]
-	end
-	-- Which points stay: both ends, either side of where the level or the water changes or a drop is,
-	-- then whichever the way strays from most between two that stay, until none strays `wiggle` yards.
-	local keep = path.keep or {}
-	local stack = path.stack or {}
-	path.keep, path.stack = keep, stack
-	for i = 1, count do keep[i] = i == 1 or i == count or (way.drop ~= nil and way.drop[i] ~= nil) end
+	local keep = TURN._keep
+	if not keep then keep = {}; TURN._keep = keep end
+	local stack = TURN._stack
+	if not stack then stack = {}; TURN._stack = stack end
+	for i = 1, count do keep[i] = i == 1 or i == count or (drop ~= nil and drop[i] ~= nil) end
 	for i = 2, count do
-		if Depth(i) ~= Depth(i - 1) or Wet(i) ~= Wet(i - 1) or keep[i] and way.drop and way.drop[i] then
+		local lv, plv = levels and levels[i], levels and levels[i - 1]
+		local d1 = lv == 1 and -1 or lv == 2 and 1 or 0
+		local d0 = plv == 1 and -1 or plv == 2 and 1 or 0
+		local s1, s0 = way[i * 3], way[(i - 1) * 3]
+		local w1 = s1 ~= nil and s1 ~= false and s1 ~= 0
+		local w0 = s0 ~= nil and s0 ~= false and s0 ~= 0
+		if d1 ~= d0 or w1 ~= w0 or (keep[i] and drop and drop[i]) then
 			keep[i - 1], keep[i] = true, true
 		end
 	end
@@ -1137,15 +1197,13 @@ local function Smoothed(path, way, toNorth, toWest)
 			top, last = top + 2, i
 		end
 	end
-	-- (A point on the floors' own way, way.fine: a bend round a cliff, the beginning found up close. It is
-	-- kept to as closely as a way found up close is.)
 	local fine = way.fine
 	local most, fineMost = wiggle * wiggle, TURN.closeWiggle * TURN.closeWiggle
 	while top > 0 do
 		local a, b = stack[top - 1], stack[top]
 		top = top - 2
-		local an, aw = At(a)
-		local bn, bw = At(b)
+		local an, aw = a == count and toNorth or way[a * 3 - 2], a == count and toWest or way[a * 3 - 1]
+		local bn, bw = b == count and toNorth or way[b * 3 - 2], b == count and toWest or way[b * 3 - 1]
 		local dn, dw = bn - an, bw - aw
 		local span = dn * dn + dw * dw
 		local far, at = 0, nil
@@ -1162,17 +1220,18 @@ local function Smoothed(path, way, toNorth, toWest)
 		end
 	end
 	path.north[1], path.west[1] = way[1], way[2]
-	path.first[1] = 1
-	depth[1] = Depth(1)
+	if first then first[1] = 1 end
+	local lv1 = levels and levels[1]
+	depth[1] = lv1 == 1 and -1 or lv1 == 2 and 1 or 0
 	local steps, prior = TURN.steps, 1
 	for i = 2, count - 1 do
-		path.first[i] = n + 1
+		if first then first[i] = n + 1 end
 		if keep[i] then
 			local beyond = i + 1
 			while not keep[beyond] do beyond = beyond + 1 end
-			local fromNorth, fromWest = At(prior)
-			local north, west = At(i)
-			local toN, toW = At(beyond)
+			local fromNorth, fromWest = prior == count and toNorth or way[prior * 3 - 2], prior == count and toWest or way[prior * 3 - 1]
+			local north, west = way[i * 3 - 2], way[i * 3 - 1]
+			local toN, toW = beyond == count and toNorth or way[beyond * 3 - 2], beyond == count and toWest or way[beyond * 3 - 1]
 			prior = i
 			local before = math.sqrt((fromNorth - north) ^ 2 + (fromWest - west) ^ 2)
 			local after = math.sqrt((toN - north) ^ 2 + (toW - west) ^ 2)
@@ -1181,30 +1240,61 @@ local function Smoothed(path, way, toNorth, toWest)
 				local a, b = math.min(0.5, round / before), math.min(0.5, round / after)
 				local an, aw = north + (fromNorth - north) * a, west + (fromWest - west) * a
 				local bn, bw = north + (toN - north) * b, west + (toW - west) * b
-				-- (The turn's pieces go from the stretch into the point to the one out of it. A stretch
-				-- between two points kept is all of one air: where that changes, both are kept.)
-				local inFall, inWater = Air(i)
-				local outFall, outWater = Air(i + 1)
+				local inFall, inWater, outFall, outWater
+				if not bare then
+					local sp, sc = way[(i - 1) * 3], way[i * 3]
+					local wp = sp ~= nil and sp ~= false and sp ~= 0
+					local wc = sc ~= nil and sc ~= false and sc ~= 0
+					inFall = (drop and drop[i]) and 1 or 0
+					inWater = (wp and wc) and 1 or (wp or wc) and 0.5 or 0
+					if i + 1 <= count then
+						local sn = way[(i + 1) * 3]
+						local wn = sn ~= nil and sn ~= false and sn ~= 0
+						outFall = (drop and drop[i + 1]) and 1 or 0
+						outWater = (wc and wn) and 1 or (wc or wn) and 0.5 or 0
+					else
+						outFall, outWater = 0, 0
+					end
+				end
+				local lvi = levels and levels[i]
+				local d = lvi == 1 and -1 or lvi == 2 and 1 or 0
 				for step = 0, steps do
 					local t = step / steps
 					local u = 1 - t
 					n = n + 1
 					path.north[n], path.west[n] = u * u * an + 2 * u * t * north + t * t * bn, u * u * aw + 2 * u * t * west + t * t * bw
-					depth[n] = Depth(i)
-					local share = step == 0 and 0 or (step - 0.5) / steps
-					fall[n], water[n] = inFall + (outFall - inFall) * share, inWater + (outWater - inWater) * share
+					depth[n] = d
+					if not bare then
+						local share = step == 0 and 0 or (step - 0.5) / steps
+						fall[n], water[n] = inFall + (outFall - inFall) * share, inWater + (outWater - inWater) * share
+					end
 				end
 			end
 		end
 	end
 	n = n + 1
 	path.north[n], path.west[n] = toNorth, toWest
-	depth[n] = Depth(count)
-	fall[n], water[n] = Air(count)
-	path.first[count] = n
-	-- (What a longer way before it left in the same tables goes: Onward reads past the last point's first.)
-	for i = n + 1, #path.north do path.north[i], path.west[i], depth[i], fall[i], water[i] = nil, nil, nil, nil, nil end
-	for i = count + 1, #path.first do path.first[i] = nil end
+	local lvc = levels and levels[count]
+	depth[n] = lvc == 1 and -1 or lvc == 2 and 1 or 0
+	if not bare then
+		if count >= 2 then
+			local sp, sc = way[(count - 1) * 3], way[count * 3]
+			local wp = sp ~= nil and sp ~= false and sp ~= 0
+			local wc = sc ~= nil and sc ~= false and sc ~= 0
+			fall[n] = (drop and drop[count]) and 1 or 0
+			water[n] = (wp and wc) and 1 or (wp or wc) and 0.5 or 0
+		else
+			fall[n], water[n] = 0, 0
+		end
+		first[count] = n
+	end
+	for i = n + 1, #path.north do
+		path.north[i], path.west[i], depth[i] = nil, nil, nil
+		if not bare then fall[i], water[i] = nil, nil end
+	end
+	if first then
+		for i = count + 1, #first do first[i] = nil end
+	end
 	path.n = n
 	return path
 end
@@ -1302,11 +1392,10 @@ function ns.LEGS.Path(a, b)
 		-- (Asked already in this laying, and still being worked out: not asked twice.)
 		local going
 		if LEGS.hold ~= rec then
-			-- (Told the moment a walk it waits on is known, LEGS.Heard: the ground's news comes a second apart,
-			-- and a journey of three walks took three seconds of waiting to a few frames of work.)
 			LEGS.asks.done = LEGS.Heard(rec)
+			LEGS.fromPlace.up = a.up
 			local journey
-			journey, going = terrain.Journey(terrain.Place(a.continent, a.north, a.west, { up = a.up }),
+			journey, going = terrain.Journey(terrain.Place(a.continent, a.north, a.west, LEGS.fromPlace),
 				terrain.Place(b.continent, b.north, b.west), LEGS.asks)
 			if going ~= "working" then
 				LEGS.heard[rec] = nil
@@ -1436,11 +1525,9 @@ function ns.LEGS.Walk(a, b, own, leg)
 					LEGS.Retry()
 					return nil, nil, "far"
 				end
-				kept = way and way.n >= 2 and { path = Smoothed({ north = {}, west = {} }, way, b.north, b.west), x = {}, y = {} } or false
-				-- (A leg is drawn from its smoothed points and their levels alone: the ground's way and what only a
-				-- trail walked along reads are let go.)
+				kept = way and way.n >= 2 and { path = Smoothed({ north = {}, west = {} }, way, b.north, b.west, true), x = {}, y = {} } or false
 				if kept then
-					kept.path.way, kept.path.first, kept.path.fall, kept.path.water = nil, nil, nil, nil
+					kept.path.way = nil
 					kept.coarse = not fine or nil
 				end
 			end
@@ -1492,25 +1579,26 @@ end
 -- A journey as the pieces a leg is drawn from: { n, [i] = { by, a, b (places: continent, north, west, up),
 -- flight (a flight's, as the pin VOYAGE.Flown asks for), sign (a crossing's, for its color), seconds } }, with the
 -- journey's seconds. A walk by stops (part.via) is a piece from each to the next, as the journey reckoned it.
+function ns.LEGS.AddPiece(out, by, from, to, seconds)
+	local piece = { by = by, seconds = seconds,
+		a = { continent = from.world, north = from.north, west = from.west, up = from.up },
+		b = { continent = to.world, north = to.north, west = to.west, up = to.up } }
+	out.n = out.n + 1
+	out[out.n] = piece
+	return piece
+end
 function ns.LEGS.Pieces(journey)
 	local out = { n = 0, seconds = journey.seconds }
-	local function Piece(by, from, to, seconds)
-		local piece = { by = by, seconds = seconds,
-			a = { continent = from.world, north = from.north, west = from.west, up = from.up },
-			b = { continent = to.world, north = to.north, west = to.west, up = to.up } }
-		out.n = out.n + 1
-		out[out.n] = piece
-		return piece
-	end
+	local AddPiece = ns.LEGS.AddPiece
 	for i = 1, journey.n do
 		local part = journey[i]
 		local from, to = part.from, part.to
 		local parts = part.parts
-		for k, stop in ipairs(part.via or {}) do
-			Piece(part.by, from, stop, parts and parts[k])
+		for k, stop in ipairs(part.via or ns.LEGS.none) do
+			AddPiece(out, part.by, from, stop, parts and parts[k])
 			from = stop
 		end
-		local piece = Piece(part.by, from, to, parts and parts[#parts] or part.seconds)
+		local piece = AddPiece(out, part.by, from, to, parts and parts[#parts] or part.seconds)
 		if part.by == "flight" and from.node and to.node then
 			piece.flight = { stop = { leg = "flight" .. from.node .. ">" .. to.node } }
 		end
@@ -1803,17 +1891,21 @@ local youPen, askPen
 --   you.road: all it was laid from, in order (you.Kept).
 local you = { path = { north = {}, west = {}, fx = {}, fy = {}, rx = {}, ry = {} } }
 -- Whether the trail stands as laid: everything it is laid from is what it was. Kept for the next time if not.
-function you.Kept(...)
-	local road, same = you.road, true
+function you.Kept(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21)
+	local road = you.road
 	if not road then
-		road, same = {}, false
+		road = {}
 		you.road = road
+	elseif road[1] == a1 and road[2] == a2 and road[3] == a3 and road[4] == a4 and road[5] == a5 and road[6] == a6
+		and road[7] == a7 and road[8] == a8 and road[9] == a9 and road[10] == a10 and road[11] == a11 and road[12] == a12
+		and road[13] == a13 and road[14] == a14 and road[15] == a15 and road[16] == a16 and road[17] == a17
+		and road[18] == a18 and road[19] == a19 and road[20] == a20 and road[21] == a21 then
+		return true
 	end
-	for i = 1, select("#", ...) do
-		local value = select(i, ...)
-		if road[i] ~= value then road[i], same = value, false end
-	end
-	return same
+	road[1], road[2], road[3], road[4], road[5], road[6], road[7] = a1, a2, a3, a4, a5, a6, a7
+	road[8], road[9], road[10], road[11], road[12], road[13], road[14] = a8, a9, a10, a11, a12, a13, a14
+	road[15], road[16], road[17], road[18], road[19], road[20], road[21] = a15, a16, a17, a18, a19, a20, a21
+	return false
 end
 -- Whether a place (shares of the map) is inside a window of it.
 function you.Within(x, y, lo, hi)
@@ -1956,12 +2048,12 @@ local function LayYou()
 	if you.aloft or you.home then
 		Begin(youPen, 1)
 		Finish(youPen)
-		you.road = nil
+		if you.road then wipe(you.road) end
 		return
 	end
 	if not x then
 		-- Not on the map shown, or led nowhere: no trail on it (one laid on another map would stand where it ran there).
-		you.road = nil
+		if you.road then wipe(you.road) end
 		Begin(youPen, 1)
 		Finish(youPen)
 		return
@@ -1995,17 +2087,22 @@ local function LayYou()
 	-- stretch: only its start follows you (Shy.Maps.Start), on the way or off it. behind: it is. Not where that
 	-- corner or the next has no place in sight: then from where you stand, laid again as you move, as a line
 	-- with no way is.
-	local behind = false
-	if onward and onward > 1 and path.rx[onward - 1] and path.rx[onward] then
-		behind = not to.off or (you.Within(path.rx[onward - 1], path.ry[onward - 1], lo, hi) and you.Within(path.rx[onward], path.ry[onward], lo, hi))
+	local behind, segStart, segEnd = false, nil, nil
+	if onward then
+		local a, b = onward > 1 and (onward - 1) or 1, onward > 1 and onward or 2
+		if b <= path.n and path.rx[a] and path.rx[b] then
+			behind = not to.off or (you.Within(path.rx[a], path.ry[a], lo, hi) and you.Within(path.rx[b], path.ry[b], lo, hi))
+			if behind then segStart, segEnd = a, b end
+		end
 	end
 	-- What it was laid for (you.Still). (One table, filled again each time.)
 	local record = you.record or {}
 	you.record, you.laid = record, record
 	record.x, record.y, record.to, record.way, record.at = x, y, to, way, at
+	local tr, tg, tb = Maps.TrailColor()
 	if not you.Kept(way or false, onward or false, shownMap, width, height, to.unit, to.rim or false, to.x or false, to.y or false,
 		to.off or false, you.color or false, short or false, at == "working", stop and stop.north or false, stop and stop.west or false,
-		lo, not behind and x, not behind and y, Maps.TrailColor(), shut) then
+		lo, not behind and x, not behind and y, tr, tg, tb, shut) then
 		Begin(youPen, to.unit)
 		-- (Its strokes are found under the mouse: ns.LEGS.Hit.)
 		Maps.Tag(youPen, "you")
@@ -2014,11 +2111,11 @@ local function LayYou()
 		if behind then
 			-- (From the point of that stretch nearest you, not its corner: what lies behind you would be laid only
 			-- to be put out of sight.)
-			local ax, ay = path.rx[onward - 1] * width, path.ry[onward - 1] * height
-			local dx, dy = path.rx[onward] * width - ax, path.ry[onward] * height - ay
+			local ax, ay = path.rx[segStart] * width, path.ry[segStart] * height
+			local dx, dy = path.rx[segEnd] * width - ax, path.ry[segEnd] * height - ay
 			local span = dx * dx + dy * dy
 			local share = span > 0 and math.max(0, math.min(1, ((x * width - ax) * dx + (y * height - ay) * dy) / span)) or 0
-			xs[1], ys[1], depth[1] = ax + dx * share, ay + dy * share, path.depth[onward - 1]
+			xs[1], ys[1], depth[1] = ax + dx * share, ay + dy * share, path.depth[segStart]
 		else
 			xs[1], ys[1], depth[1] = x * width, y * height, 0
 		end
@@ -2027,11 +2124,11 @@ local function LayYou()
 			-- To where the way leaves the window: each stretch in turn, the one that crosses that edge cut there.
 			-- With no way known, straight toward the place. Standing on that edge yourself, nothing.
 			local lx, ly = x, y
-			if behind then lx, ly = path.rx[onward - 1], path.ry[onward - 1] end
+			if behind then lx, ly = path.rx[segStart], path.ry[segStart] end
 			local first, final = 1, 0
 			local within = you.Within(x, y, lo, hi)
 			if within and onward then
-				first, final = onward, path.n
+				first, final = behind and segEnd or onward, path.n
 			elseif within and at ~= "working" and not short and not shut and stop and stop.north then
 				local sx, sy = WorldOnMap(shownMap, stop.continent, stop.north, stop.west, true)
 				if sx then
@@ -2057,7 +2154,7 @@ local function LayYou()
 			if onward then
 				-- All but its last point: the ribbon ends at the pin, which may have made room for another.
 				-- Past the map's edge too, toward a place beyond it (the edge of the map clips it).
-				for i = onward, short and path.n or path.n - 1 do
+				for i = behind and segEnd or onward, short and path.n or path.n - 1 do
 					if path.rx[i] then
 						count = count + 1
 						xs[count], ys[count], depth[count] = path.rx[i] * width, path.ry[i] * height, path.depth[i]
@@ -2133,8 +2230,10 @@ do
 	function Carried(points, from)
 		local kept = carried[points]
 		if kept and kept.map == shownMap then return kept end
-		kept = { map = shownMap }
-		for i = 1, #points, 2 do
+		kept = kept or {}
+		kept.map = shownMap
+		local n = #points
+		for i = 1, n, 2 do
 			local x, y
 			if from == shownMap then
 				x, y = points[i] / UNITS, points[i + 1] / UNITS
@@ -2144,6 +2243,7 @@ do
 			end
 			kept[i], kept[i + 1] = x or false, y or false
 		end
+		for i = n + 1, #kept do kept[i] = nil end
 		carried[points] = kept
 		return kept
 	end
@@ -2199,63 +2299,58 @@ end
 
 -- A flight's line on the shown map: each stretch of it in or near view, thinned to the points that shape it at
 -- this zoom (LEGS.Simplify), even in width as an arc is.
+function ns.VOYAGE.Stretch(pen, count, alpha, color)
+	if count >= 2 then
+		local LEGS = ns.LEGS
+		local xs, ys, keep = LEGS.x, LEGS.y, LEGS.keep
+		LEGS.Simplify(count, LEGS.bend * pen.unit)
+		local lx, ly = xs[1], ys[1]
+		for i = 2, count do
+			if keep[i] then
+				Segment(pen, lx, ly, xs[i], ys[i], ns.VOYAGE.wide, alpha, color)
+				lx, ly = xs[i], ys[i]
+			end
+		end
+	end
+end
 function ns.VOYAGE.Line(pen, line, strength, color)
 	local LEGS, look = ns.LEGS, ns.VOYAGE
 	local width, height = layer:GetWidth(), layer:GetHeight()
-	local xs, ys, depths, keep = LEGS.x, LEGS.y, LEGS.depth, LEGS.keep
-	-- (As far past the map's edges as what draws it may show, where that is further: Maps.Beyond.)
+	local xs, ys, depths = LEGS.x, LEGS.y, LEGS.depth
 	local past = math.max(look.past, Maps.Beyond())
 	local low, high = -past, 1 + past
 	local alpha = (strength or 1) * look.alpha
 	color = color or ns.ERRAND and ns.ERRAND.travel
 	local count = 0
-	local function Stretch()
-		if count >= 2 then
-			LEGS.Simplify(count, LEGS.bend * pen.unit)
-			local lx, ly = xs[1], ys[1]
-			for i = 2, count do
-				if keep[i] then
-					Segment(pen, lx, ly, xs[i], ys[i], look.wide, alpha, color)
-					lx, ly = xs[i], ys[i]
-				end
-			end
-		end
-		count = 0
-	end
 	for i = 1, line.n do
 		local x, y = line.x[i], line.y[i]
 		if x and x > low and x < high and y > low and y < high then
 			count = count + 1
 			xs[count], ys[count], depths[count] = x * width, y * height, 0
 		else
-			Stretch()
+			look.Stretch(pen, count, alpha, color)
+			count = 0
 		end
 	end
-	Stretch()
+	look.Stretch(pen, count, alpha, color)
 end
 
--- The arc from a to b, in the pen's units. strength: alpha, as a leg's. color: the crossing's (the
--- flight's teal for none).
+-- The arc from a to b, in the pen's units.
 function ns.VOYAGE.Arc(pen, ax, ay, bx, by, strength, color)
 	local look = ns.VOYAGE
 	local dx, dy = bx - ax, by - ay
 	local length = math.sqrt(dx * dx + dy * dy)
 	if length < PIN.mapSize * look.least * pen.unit then return end
-	-- Its normal that points up the screen, so every crossing rises (y grows downward on a pen that is `down`).
 	local nx, ny = -dy / length, dx / length
 	if (ny > 0) == (pen.down == true) then nx, ny = -nx, -ny end
 	local cx, cy = (ax + bx) / 2 + nx * look.bow * length, (ay + by) / 2 + ny * look.bow * length
 	local pieces = math.max(6, math.min(24, math.ceil(length / (8 * pen.unit))))
 	color = color or ns.ERRAND and ns.ERRAND.travel
-	local function At(i)
-		local t = i / pieces
-		local u = 1 - t
-		return u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by
-	end
-	-- (Each piece starts where the last ended: Shy.Maps.Segment joins them.)
 	local lx, ly = ax, ay
 	for i = 1, pieces do
-		local x, y = At(i)
+		local t = i / pieces
+		local u = 1 - t
+		local x, y = u * u * ax + 2 * u * t * cx + t * t * bx, u * u * ay + 2 * u * t * cy + t * t * by
 		local along = (i - 0.5) / pieces
 		Segment(pen, lx, ly, x, y, look.wide + (look.fine - look.wide) * along, (strength or 1) * look.alpha * (1 + (look.fade - 1) * along), color)
 		lx, ly = x, y
@@ -2456,9 +2551,36 @@ local function WalkColor(walkers, npc)
 	return (walkers.kill and walkers.kill[npc] and kinds.kill or kinds.talk).color
 end
 
--- The world map's: every stretch of the walkers' ways that is on the shown map.
-local walkLines = { used = 0 }
+-- The world map's walker lines; skips redrawing when map, layout, and walker list are unchanged.
+local walkLines = { used = 0, sig = {} }
 local function LayWalks(walkers, width, height, canvas)
+	local sig = walkLines.sig
+	local count = #walkers
+	local same = sig.map == shownMap and sig.width == width and sig.height == height and sig.canvas == canvas and sig.n == count
+	if same then
+		for i = 1, count do
+			local npc = walkers[i]
+			local color = WalkColor(walkers, npc)
+			local at = (i - 1) * 5
+			if sig[at + 1] ~= npc or sig[at + 2] ~= (walkers[npc] and true or false)
+				or sig[at + 3] ~= (color and color[1] or false)
+				or sig[at + 4] ~= (color and color[2] or false)
+				or sig[at + 5] ~= (color and color[3] or false) then
+				same = false
+				break
+			end
+		end
+	end
+	if same then return end
+	sig.map, sig.width, sig.height, sig.canvas, sig.n = shownMap, width, height, canvas, count
+	for i = 1, count do
+		local npc = walkers[i]
+		local color = WalkColor(walkers, npc)
+		local at = (i - 1) * 5
+		sig[at + 1], sig[at + 2] = npc, walkers[npc] and true or false
+		sig[at + 3], sig[at + 4], sig[at + 5] = color and color[1] or false, color and color[2] or false, color and color[3] or false
+	end
+	for i = count * 5 + 1, #sig do sig[i] = nil end
 	walkLines.used = 0
 	for _, npc in ipairs(walkers) do
 		local color = WalkColor(walkers, npc)
@@ -2644,10 +2766,13 @@ local function Ahead(most)
 	return way
 end
 
--- Actions the route's places already show ("turnin12"): they get no other pin. The leading stop's
--- actions are left out when it has no number, so it keeps its own lit pin.
-local function Covers(way)
-	local covered, heading, lead = {}, {}, R.stops[1]
+-- Actions the route's places already show ("turnin12"): they get no other pin.
+-- into: optional scratch table to reuse instead of allocating a new hash table.
+look.headingScratch = {}
+local function Covers(way, into)
+	local covered = into and wipe(into) or {}
+	local heading = wipe(look.headingScratch)
+	local lead = R.stops[1]
 	if lead and lead.kind ~= "guide" and lead.kind ~= "zone" and not (way[1] and way[1].stop == lead) then
 		for _, action in ipairs(lead.actions) do heading[action.kind .. action.id] = true end
 	end
@@ -2698,6 +2823,7 @@ end
 -- guide's step never merge. Returns the pins and the walk from pin to pin.
 -- kept: the last answer for these places (look.shown). Where every place merges as it did, it stands: a zoom
 -- asks again, and on a zone's map nothing merges at any zoom.
+-- Merge overlapping route places for one map, reusing kept tables to avoid per-lay allocations.
 local function Shown(places, walk, near, kept)
 	local of, heads, count = kept.of, kept.heads, 0
 	local same = kept.pins ~= nil
@@ -2723,21 +2849,32 @@ local function Shown(places, walk, near, kept)
 	for i = count + 1, #heads do heads[i] = nil end
 	for i = #places + 1, #of do of[i] = nil end
 	kept.count = count
-	local pins = {}
+	local pool = kept.pool or {}
+	kept.pool = pool
+	local pins, turns = {}, {}
 	for order, place in ipairs(places) do
 		local home = of[order]
 		local pin = pins[home]
 		if pin then
-			for _, view in ipairs(place.views) do pin.views[#pin.views + 1] = view end
+			local views = pin.views
+			for _, view in ipairs(place.views) do views[#views + 1] = view end
 			pin.lit = pin.lit or place.lit
 		else
-			local views = {}
+			pin = pool[home]
+			if not pin then
+				pin = { views = {} }
+				pool[home] = pin
+			else
+				wipe(pin.views)
+			end
+			local views = pin.views
 			for i, view in ipairs(place.views) do views[i] = view end
-			pins[home] = { number = place.number, lit = place.lit, x = place.x, y = place.y, views = views, stop = place.stop,
-				continent = place.continent, north = place.north, west = place.west }
+			pin.number, pin.lit, pin.x, pin.y = place.number, place.lit, place.x, place.y
+			pin.stop, pin.stands = place.stop, nil
+			pin.continent, pin.north, pin.west = place.continent, place.north, place.west
+			pins[home] = pin
 		end
 	end
-	local turns = {}
 	for _, order in ipairs(walk) do
 		if turns[#turns] ~= of[order] then turns[#turns + 1] = of[order] end
 	end
@@ -2753,9 +2890,9 @@ local function Live()
 	return live
 end
 
--- The stop behind a place's pin: the route's own stop, or one built from the guide steps done there. The
--- one built is kept for as long as the route (standing, by the place's first step; how far it is was asked
--- of the ground): the map lays every place's pin again at every zoom and every route built.
+-- The stop behind a place's pin, reused in place across route rebuilds.
+-- Uses straight distance during map lay (no synchronous Shy.Way.Ask for 40 pins); exact walk distance is copied from
+-- R.stops when present or computed on hover (PIN.OnEnter).
 local standing = setmetatable({}, { __mode = "k" })
 local function Stands(place)
 	local stop = place.stop
@@ -2764,18 +2901,40 @@ local function Stands(place)
 		return stop
 	end
 	local view = place.views[1]
-	local kept = standing[view]
-	if kept and kept.route == R.stops and kept.count == #place.views then return kept.stop end
-	stop = { kind = "guide", view = view, views = place.views, who = view.who, actions = {},
-		map = view.map, x = view.x, y = view.y, continent = view.continent, north = view.north, west = view.west,
-		key = "step" .. view.step.index }
+	local kept = standing[place]
+	if kept and kept.route == R.stops and kept.view == view and kept.count == #place.views then return kept.stop end
+	if kept then
+		stop = kept.stop
+		wipe(stop.actions)
+		stop.key = "step" .. view.step.index
+	else
+		stop = { kind = "guide", actions = {}, key = "step" .. view.step.index }
+		kept = { stop = stop }
+		standing[place] = kept
+	end
+	stop.view, stop.views, stop.who = view, place.views, view.who
+	stop.map, stop.x, stop.y = view.map, view.x, view.y
+	stop.continent, stop.north, stop.west = view.continent, view.north, view.west
+	stop.walkYards = nil
+	local actions = stop.actions
 	for _, each in ipairs(place.views) do
-		for _, action in ipairs(each.actions) do stop.actions[#stop.actions + 1] = action end
+		for _, action in ipairs(each.actions) do actions[#actions + 1] = action end
 	end
 	if view.continent == W.continent and W.Known() then
-		stop.yards = W.WalkTo(view.north, view.west)
+		local yards
+		for i = 1, math.min(#R.stops, 8) do
+			local rs = R.stops[i]
+			if rs.kind == "guide" and rs.view == view and rs.yards then
+				yards = rs.yards
+				stop.walkYards = true
+				break
+			end
+		end
+		stop.yards = yards or W.Between(W.north, W.west, view.north, view.west)
+	else
+		stop.yards = nil
 	end
-	standing[view] = { stop = stop, route = R.stops, count = #place.views }
+	kept.route, kept.view, kept.count = R.stops, view, #place.views
 	return stop
 end
 
@@ -2796,41 +2955,48 @@ end
 -- When the route's first stop is not a guide step and not already a numbered place of `way`, returns
 -- a test for whether a pin's stop is that stop, so its pin is the lit one. nil otherwise.
 -- (The lead's test is made once while it leads: look.leadOf, look.leadTest.)
+-- Shared lead predicates to avoid allocating closures and hash tables when the lead changes.
+look.leadAsked = {}
+function look.LeadUrgent(stop)
+	return stop == look.leadOf
+end
+function look.LeadMatch(stop)
+	local lead = look.leadOf
+	if lead.thing and stop.thing and lead.thing ~= stop.thing then return false end
+	local asked = look.leadAsked
+	for _, action in ipairs(stop.actions) do
+		if asked[action.kind .. action.id] then return true end
+	end
+	return false
+end
+
 local function Leading(way)
 	local lead = R.stops[1]
 	if not lead then return nil end
 	local urgent = lead.urgent and true or false
 	local kept = look.leadOf == lead and look.leadUrgent == urgent and look.leadTest or nil
-	-- What can't wait is the one lit thing, under its own mark.
 	if urgent then
-		kept = kept or function(stop) return stop == lead end
-		look.leadOf, look.leadTest, look.leadUrgent = lead, kept, true
-		return kept
+		look.leadOf, look.leadTest, look.leadUrgent = lead, look.LeadUrgent, true
+		return look.LeadUrgent
 	end
 	if lead.kind == "guide" or lead.kind == "zone" or lead.kind == "fly" or lead.kind == "errand" or lead.kind == "way" then return nil end
 	for _, step in ipairs(way) do
 		if step.stop == lead then return nil end
 	end
 	if kept then return kept end
-	local asked = {}
+	local asked = wipe(look.leadAsked)
 	for _, action in ipairs(lead.actions) do asked[action.kind .. action.id] = true end
-	kept = function(stop)
-		-- The same NPC where the route's stop has one, else a shared action.
-		if lead.thing and stop.thing and lead.thing ~= stop.thing then return false end
-		for _, action in ipairs(stop.actions) do
-			if asked[action.kind .. action.id] then return true end
-		end
-		return false
-	end
-	look.leadOf, look.leadTest, look.leadUrgent = lead, kept, false
-	return kept
+	look.leadOf, look.leadTest, look.leadUrgent = lead, look.LeadMatch, false
+	return look.LeadMatch
 end
 
 -- Whether a stop, or one of a merged stop's members, has this key.
 local function Holds(stop, key)
 	if not key then return false end
 	if stop.key == key then return true end
-	for _, member in ipairs(stop.members or {}) do
+	local members = stop.members
+	if not members then return false end
+	for _, member in ipairs(members) do
 		if member.key == key then return true end
 	end
 	return false
@@ -2950,7 +3116,7 @@ local function Objective(stop)
 	if stop.kind == "goal" then return true end
 	if stop.kind ~= "guide" or not stop.view then return false end
 	local any = false
-	for _, line in ipairs(stop.view.lines or {}) do
+	for _, line in ipairs(stop.view.lines or ns.LEGS.none) do
 		if not line.done then
 			if NOT_OBJECTIVE[line.command] then return false end
 			if OBJECTIVE[line.command] then any = true end
@@ -3116,15 +3282,16 @@ function ns.OTHERS.Party(list, map, mini)
 	if not (made and made.north == north and made.west == west and made.zone == W.map) then
 		made = made or {}
 		O.party[map] = made
-		made.north, made.west, made.zone, made.marks, made.list, made.out = north, west, W.map, ns.Party.Marks(map), nil, nil
+		made.north, made.west, made.zone, made.marks, made.list = north, west, W.map, ns.Party.Marks(map), nil
 	end
 	local marks = made.marks
 	if #marks == 0 then return list end
 	if made.list == list then return made.out end
-	local out = {}
+	local out = made.out
+	if out then wipe(out) else out = {}; made.out = out end
 	for i, other in ipairs(list) do out[i] = other end
 	for _, other in ipairs(marks) do out[#out + 1] = other end
-	made.list, made.out = list, out
+	made.list = list
 	return out
 end
 if Shy.Memory then
@@ -3147,7 +3314,7 @@ local function Others(map, covered, marked, mini, within, pass)
 	local list = {}
 	local Given = O.Given
 	-- Optional catch-up steps off the route (R.offered): the guide's mark with no number and no line.
-	for _, stop in ipairs(within and {} or R.offered) do
+	for _, stop in ipairs(within and ns.LEGS.none or R.offered) do
 		for _, action in ipairs(stop.actions) do covered[action.kind .. action.id] = true end
 		local x, y = Spot(map, stop)
 		if x then
@@ -3199,10 +3366,10 @@ local function RunOnly(list)
 	for _, other in ipairs(list) do
 		local stop = other.stop
 		local own = {}
-		for _, action in ipairs(not stop.party and stop.actions or {}) do
+		for _, action in ipairs(not stop.party and stop.actions or ns.LEGS.none) do
 			if Wanted(action) then own[#own + 1] = action end
 		end
-		if #own == #(stop.actions or {}) and #own > 0 then
+		if #own == (stop.actions and #stop.actions or 0) and #own > 0 then
 			kept[#kept + 1] = other
 		elseif #own > 0 then
 			-- (A giver with other quests besides: shown with the run's alone.)
@@ -3322,12 +3489,17 @@ local askLayer                         -- holds its lines, so they fade together
 local function Asked(pin, stop)
 	if pin.stop then return pin.stop == stop or (stop.key ~= nil and pin.stop.key == stop.key) end
 	local index = stop.view and stop.view.step and stop.view.step.index
-	local wanted = {}
-	for _, action in ipairs(not index and stop.actions or {}) do wanted[action.kind .. action.id] = true end
+	local wanted = ask.wanted
+	if not index then
+		if wanted then wipe(wanted) else wanted = {}; ask.wanted = wanted end
+		for _, action in ipairs(stop.actions or ns.LEGS.none) do wanted[action.kind .. action.id] = true end
+	end
 	for _, view in ipairs(pin.views) do
 		if view.step.index == index then return true end
-		for _, action in ipairs(view.actions) do
-			if wanted[action.kind .. action.id] then return true end
+		if not index then
+			for _, action in ipairs(view.actions) do
+				if wanted[action.kind .. action.id] then return true end
+			end
 		end
 	end
 	return false
@@ -3602,7 +3774,7 @@ local function LayLegs(shown, walk, spots, scale, unit, began)
 	status.n = 0
 	local done = LEGS.done
 	wipe(done)
-	local coming = 0
+	local coming, drew = 0, 0
 	began = began or debugprofilestop()
 	-- (Legs that stand so far, those looked at for it, and the last turn looked at.)
 	local standing, looked, last = 0, 0, 1
@@ -3635,12 +3807,13 @@ local function LayLegs(shown, walk, spots, scale, unit, began)
 			local path, rides, state = LEGS.Path(LEGS.Setout(start), goal)
 			if LEGS.Kept(pen, turn, start, goal, a, b, scale, unit, path, rides, state) then
 				-- (As it was laid.)
-			elseif debugprofilestop() - began > LEGS.budget then
+			elseif debugprofilestop() - began > LEGS.budget or (drew > 0 and look.Made()) then
 				-- Its turn comes in a later frame: told it differs, so it is laid then.
 				if pen.map ~= shownMap then LEGS.Clear(pen, unit) end
 				pen.sigCount = false
 				coming = coming + 1
 			else
+				drew = drew + 1
 				pen.map = shownMap
 				local later = math.min(1, (turn - 2) * LEG.flowFade)
 				local strength, room = LEGS.near + (LEGS.far - LEGS.near) * later, PIN.mapSize * LEG.flowRoom * scale
@@ -3680,6 +3853,7 @@ local function LayLegs(shown, walk, spots, scale, unit, began)
 	LEGS.hold, LEGS.laying = nil, nil
 	if ns.Ways then ns.Ways.Update(status) end
 	laid.shown, laid.walk, laid.spots, laid.scale, laid.unit = shown, walk, spots, scale, unit
+	look.litGen = (look.litGen or 0) + 1
 	-- The pins have been laid again: a lit line's pin is lit anew (or its line is gone).
 	LEGS.Light(LEGS.hovered)
 	LayAsk()
@@ -3697,10 +3871,14 @@ function laid.Hang(pin, cx, cy, weight)
 		pin.at = at
 		pin:ClearAllPoints()
 		pin:SetPoint("CENTER", at, "CENTER")
+		pin.cx = nil
 	end
-	at:ClearAllPoints()
-	at:SetPoint("CENTER", layer, "TOPLEFT", cx, -cy)
-	pin.cx, pin.cy, pin.weight = cx, cy, weight
+	if pin.cx ~= cx or pin.cy ~= cy then
+		at:ClearAllPoints()
+		at:SetPoint("CENTER", layer, "TOPLEFT", cx, -cy)
+		pin.cx, pin.cy = cx, cy
+	end
+	pin.weight = weight
 end
 
 -- A pin laid at px, py (pin units) and the town service pictures under it. A numbered pin wears its badge
@@ -3709,14 +3887,20 @@ end
 -- flight master) stands on the spot itself: that picture goes within the reach marks merge in (run.covers).
 function laid.Badge(pin, stop, px, py, weight, kind, numbered)
 	local run = laid.run
-	local place
+	local sign, tone, subject, place, badgeScale
 	if numbered then
-		local sign, tone, subject
 		sign, tone, subject, place = ns.StopBadge(stop)
-		pin:SetBadge(sign, tone, subject, Maps.MARKER.map.badge / weight)
+		badgeScale = Maps.MARKER.map.badge / weight
 		if place then run.at[#run.at + 1] = place end
-	else
-		pin:SetBadge(nil)
+	end
+	local was = pin.was
+	if not was or was.bSign ~= sign or was.bTone ~= tone or was.bSubject ~= subject or was.bScale ~= badgeScale then
+		if numbered then
+			pin:SetBadge(sign, tone, subject, badgeScale)
+		else
+			pin:SetBadge(nil)
+		end
+		if was then was.bSign, was.bTone, was.bSubject, was.bScale = sign, tone, subject, badgeScale end
 	end
 	pin.standsAt = place
 	local picture = not pin.pointed and services[1] and Shy.Art.File(kind)
@@ -3845,6 +4029,7 @@ end
 -- Nothing is drawn for the other quests (look.rest is kept for Ground.Map, which no longer reads it).
 local function LightMap()
 	if not layer or not layer:IsVisible() or not look.width then return end
+	look.litGen = (look.litGen or 0) + 1
 	local rest, width, height = look.rest, look.width, look.height
 	if found and StaleKeep(found) then found = nil end
 	if look.map and StaleKeep(look.map) then look.map, picked = nil, nil end
@@ -3914,7 +4099,7 @@ end
 --   full, a whole drawing (look.Seen once it is done).
 --   look.heap: the memory in use as the turn under way began (nil between turns).
 --   laid.run: what the turns of one laying share.
-look.TURN, look.MADE = 3, 24
+look.TURN, look.MADE = 3, 12
 look.draw = { stage = false, gather = false, full = false, spread = false }
 -- Whether the turn under way has made its share of memory.
 function look.Made()
@@ -3925,7 +4110,8 @@ function look.Over(from)
 	return debugprofilestop() - from >= look.TURN or look.Made()
 end
 laid.run = { walkers = {}, heading = false, led = false, headed = false, away = false, picked = false, youLaid = false,
-	covered = false, marked = false, guided = false, covers = {}, at = {}, groups = false, groupAt = false }
+	covered = false, marked = false, guided = false, covers = {}, at = {}, groups = false, groupAt = false,
+	routeAt = false, leadIndex = false }
 
 -- Place the next pin for `stop` at (x, y) of the map. A lit pin is full size, others by WEIGHT.
 -- Returns { x, y, weight, rim }; rim is how far from its middle a line to it stops.
@@ -3938,16 +4124,41 @@ function laid.Place(stop, x, y, kind, lit, count, way)
 	-- The game's own picture of the body stands over every pin: the body's mark goes over that.
 	local level = stop.urgent and Maps.PinLevel("PIN_FRAME_LEVEL_CORPSE") + 1 or laid.pins:GetFrameLevel() + pin.rise
 	if pin:GetFrameLevel() ~= level then pin:SetFrameLevel(level) end
-	-- Scale before Set: a mark picks its sheet by on-screen size.
-	pin:SetScale(laid.size * weight)
-	-- A party member's objective stands back from our own.
-	pin:SetAlpha(stop.party and 0.75 or 1)
+	local sized = laid.size * weight
+	local alpha = stop.party and 0.75 or 1
 	-- A quest stop at a vendor wears the buy sign (stop.mark).
 	local drawn = kind == "goal" and stop.mark == "buy" and "buy" or kind
-	pin:Set(drawn, lit, count, ns.StopTone(stop))
-	pin:SetMood(ns.StopMood(stop))
-	pin:SetLetter(ns.StopLetter(stop, kind))
-	pin:SetUnder(ns.Underground(stop))
+	local tone, mood, letter, under = ns.StopTone(stop), ns.StopMood(stop), ns.StopLetter(stop, kind), ns.Underground(stop)
+	local held = Holds(stop, picked)
+	lit = lit and true or false
+	local was = pin.was
+	if not was then
+		was = { shown = false }
+		pin.was = was
+	end
+	-- Scale before Set: a mark picks its sheet by on-screen size.
+	if was.sized ~= sized then
+		pin:SetScale(sized)
+		was.sized = sized
+	end
+	pin:Set(drawn, lit, count, tone)
+	-- A party member's objective stands back from our own.
+	if was.alpha ~= alpha then
+		pin:SetAlpha(alpha)
+		was.alpha = alpha
+	end
+	if was.mood ~= mood then
+		pin:SetMood(mood)
+		was.mood = mood
+	end
+	if was.letter ~= letter then
+		pin:SetLetter(letter)
+		was.letter = letter
+	end
+	if was.under ~= under then
+		pin:SetUnder(under)
+		was.under = under
+	end
 	local scale, taken = run.scale, laid.taken
 	local px, py = x * run.width / scale, y * run.height / scale
 	if run.wide then
@@ -3959,13 +4170,19 @@ function laid.Place(stop, x, y, kind, lit, count, way)
 	else
 		taken[#taken + 1] = laid.Pair(px, py)
 	end
-	pin.stop, pin.picked = stop, Holds(stop, picked)
-	pin:SetPicked(pin.picked)
-	if pin.picked then run.picked = stop end
+	pin.stop, pin.picked = stop, held
+	if was.picked ~= held then
+		pin:SetPicked(held)
+		was.picked = held
+	end
+	if held then run.picked = stop end
 	Walkers(stop, lit, run.walkers)
 	laid.Badge(pin, stop, px, py, weight, drawn, kind == "step" and count ~= nil)
 	laid.Hang(pin, px * scale, py * scale, weight)
-	pin:Show()
+	if not was.shown then
+		pin:Show()
+		was.shown = true
+	end
 	if stop.tone == "body" then laid.body = true end
 	local pointed = kind == "step" or kind == "zone"
 	local spot = laid.Pair(px, py)
@@ -4021,12 +4238,16 @@ function look.Merged(width, height, scale, canvas)
 	local wide = run.wide
 	-- A zone map never merges them; a continent map merges those within a pin's reach in yards, which also works for
 	-- places off the map.
-	local reach
-	local c1, n1, w1 = W.ToWorld(shownMap, 0, 5000)
-	local c2, n2, w2 = W.ToWorld(shownMap, UNITS, 5000)
-	if c1 and c2 then reach = PIN.mapSize * PIN.merge * scale / width * W.Between(n1, w1, n2, w2) end
+	local span = kept.spanYards
+	if kept.spanMap ~= shownMap then
+		local c1, n1, w1 = W.ToWorld(shownMap, 0, 5000)
+		local c2, n2, w2 = W.ToWorld(shownMap, UNITS, 5000)
+		span = (c1 and c2) and W.Between(n1, w1, n2, w2) or false
+		kept.spanMap, kept.spanYards = shownMap, span
+	end
+	local reach = span and PIN.mapSize * PIN.merge * scale / width * span or nil
 	-- (Yards of ground to a unit of screen: few enough, and a way's halls and stairs can be seen. LEGS.Path.)
-	LEGS.floors = c1 ~= nil and c2 ~= nil and W.Between(n1, w1, n2, w2) / (width * canvas) <= LEGS.floorsAt
+	LEGS.floors = span ~= false and span / (width * canvas) <= LEGS.floorsAt
 	if not (kept.places == wayPlaces and kept.walk == wayWalk and kept.map == shownMap and kept.wide == wide) then
 		kept.places, kept.walk, kept.map, kept.wide, kept.pins = wayPlaces, wayWalk, shownMap, wide, nil
 	elseif not wide or (kept.reach == reach and kept.width == width and kept.height == height and kept.scale == scale) then
@@ -4039,102 +4260,173 @@ end
 
 -- The first turn of a laying: the map's layout, the route's own pins, the live step's path, and the trail where a pin
 -- of the route leads. false: there is nothing to lay at (the map has no size yet).
-function look.LayRoute()
+function look.LayRoute(from)
 	local run, LEGS = laid.run, ns.LEGS
 	local lap = ns.LapStart()
-	local width, height = layer:GetWidth(), layer:GetHeight()
-	-- (The canvas of whatever draws the map: the game's, or ShyMaps' view.)
-	local canvas = Maps.Canvas():GetCanvasScale()
-	-- The map is shown before it has a size (and Lua 5.1 errors on a division by zero); LayMap runs
-	-- again when the size is set.
-	if width <= 0 or height <= 0 or canvas <= 0 then
-		-- (Laid at no size: whatever size comes is another, laid.Sized.)
-		laid.width = nil
-		return false
-	end
-	-- Undo the canvas scale so pins keep their on-screen size, plus PIN.grow as the map zooms in.
-	-- Positions below are in pin units.
-	local grow = Grown(Maps.Canvas():GetCanvasZoomPercent(), PIN.grow)
-	local scale = T.db.pinSize * grow / canvas
-	local unit = grow / canvas   -- one line pixel in canvas units; lines grow with the pins
-	laid.width, laid.height = width, height
-	laid.body = false
-	-- (The pins' layer isn't zoomed: their scale there is the pins' own, with the zoom's growth as it now stands.)
-	laid.size = scale * layer:GetEffectiveScale() / laid.pins:GetEffectiveScale()
-	run.width, run.height, run.canvas, run.grow, run.scale, run.unit = width, height, canvas, grow, scale, unit
-	run.wide, run.room = Wide(shownMap), PIN.mapSize * PIN.room
-	-- (The leading pin's place and its stop, the stop whose spawns are lit, the lit place off this map, the pin clicked.)
-	run.heading, run.led, run.headed, run.away, run.picked, run.youLaid = false, false, false, false, false, false
-	run.groups, run.groupAt = false, false
-	-- What a search found is on show (ns.ShowOnMap): the map is for looking at that, and at nothing else. Your
-	-- route's lines stand down (no leg is laid, so none of their ways is asked of the ground, and no trail), and no
-	-- line is drawn to it either: its place and its ground are the picture. A way there is the route's to draw, once
-	-- it is put on it (the finder's "Take me there").
-	run.finding = found ~= nil and found.kind == "found"
-	ns.WalkersClear(run.walkers)
-	wipe(run.covers)
-	wipe(run.at)
-	mapPins.used = 0
-	-- (Every place and list here is laid.Pair's and laid's own, used again at the next laying.)
-	laid.pairs.used = 0
-	local taken = laid.taken
-	wipe(taken)
-	for i, spot in ipairs(theirs) do
-		taken[i] = laid.Pair(spot[1] * width / scale, spot[2] * height / scale)
-	end
-	wipe(laid.among)
-	run.shown, run.walk = look.Merged(width, height, scale, canvas)
-	local live = Live()
-	run.leading = Leading(steps)
-	lap = Lap("world map laid: the route's places merged", lap)
-	lines.used = 0
-	-- The live step's own path, on every map.
-	for _, step in ipairs(steps) do
-		-- canvas / grow: its lines grow with the pins.
-		if step.view and step.view.step.index == live then DrawWay(step.view, width, height, canvas / grow) end
-	end
-	HideRest(lines)
-	lap = Lap("world map laid: the live step's path", lap)
+	from = from or lap
 	local spots = laid.spotted   -- each route pin's position (nil for a place off this map)
-	wipe(spots)
-	for index, pin in ipairs(run.shown) do
-		if pin.x then
-			local stop = Stands(pin)
-			-- (Kept for the legs' colors.)
-			pin.stands = stop
-			if not T.db.goals and not pin.lit and Objective(stop) then
-				-- Objectives switched off (the map's filter): the route's places that are only objectives go,
-				-- all but the one led to, which the trail and the arrow still point at.
-				spots[index] = nil
-			elseif Inside(stop) then
-				-- On the ground of this place: its outline and its spawns are the picture, as on the minimap, and
-				-- no pin stands on it nor a line runs to or from it.
-				if pin.lit and not run.headed then run.headed = stop end
-			else
-				spots[index] = laid.Place(stop, pin.x, pin.y, "step", pin.lit, pin.number, true)
-				if pin.lit and not run.heading then run.heading, run.headed, run.led = spots[index], stop, stop end
+	if not run.routeAt then
+		local width, height = layer:GetWidth(), layer:GetHeight()
+		-- (The canvas of whatever draws the map: the game's, or ShyMaps' view.)
+		local canvas = Maps.Canvas():GetCanvasScale()
+		-- The map is shown before it has a size (and Lua 5.1 errors on a division by zero); LayMap runs
+		-- again when the size is set.
+		if width <= 0 or height <= 0 or canvas <= 0 then
+			-- (Laid at no size: whatever size comes is another, laid.Sized.)
+			laid.width = nil
+			return false
+		end
+		-- Undo the canvas scale so pins keep their on-screen size, plus PIN.grow as the map zooms in.
+		-- Positions below are in pin units.
+		local grow = Grown(Maps.Canvas():GetCanvasZoomPercent(), PIN.grow)
+		local scale = T.db.pinSize * grow / canvas
+		local unit = grow / canvas   -- one line pixel in canvas units; lines grow with the pins
+		laid.width, laid.height = width, height
+		laid.body = false
+		-- (The pins' layer isn't zoomed: their scale there is the pins' own, with the zoom's growth as it now stands.)
+		local pinEff = laid.pins:GetEffectiveScale()
+		laid.size = scale * layer:GetEffectiveScale() / pinEff
+		run.width, run.height, run.canvas, run.grow, run.scale, run.unit, run.pinEff = width, height, canvas, grow, scale, unit, pinEff
+		LEGS.relay = nil
+		run.wide, run.room = Wide(shownMap), PIN.mapSize * PIN.room
+		-- (The leading pin's place and its stop, the stop whose spawns are lit, the lit place off this map, the pin clicked.)
+		run.heading, run.led, run.headed, run.away, run.picked, run.youLaid = false, false, false, false, false, false
+		run.groups, run.groupAt = false, false
+		-- What a search found is on show (ns.ShowOnMap): the map is for looking at that, and at nothing else. Your
+		-- route's lines stand down (no leg is laid, so none of their ways is asked of the ground, and no trail), and no
+		-- line is drawn to it either: its place and its ground are the picture. A way there is the route's to draw, once
+		-- it is put on it (the finder's "Take me there").
+		run.finding = found ~= nil and found.kind == "found"
+		ns.WalkersClear(run.walkers)
+		wipe(run.covers)
+		wipe(run.at)
+		mapPins.used = 0
+		-- (Every place and list here is laid.Pair's and laid's own, used again at the next laying.)
+		laid.pairs.used = 0
+		local taken = laid.taken
+		wipe(taken)
+		for i, spot in ipairs(theirs) do
+			taken[i] = laid.Pair(spot[1] * width / scale, spot[2] * height / scale)
+		end
+		wipe(laid.among)
+		run.shown, run.walk = look.Merged(width, height, scale, canvas)
+		local live = Live()
+		run.leading = Leading(steps)
+		lap = Lap("world map laid: the route's places merged", lap)
+		lines.used = 0
+		-- The live step's own path, on every map.
+		for _, step in ipairs(steps) do
+			-- canvas / grow: its lines grow with the pins.
+			if step.view and step.view.step.index == live then DrawWay(step.view, width, height, canvas / grow) end
+		end
+		HideRest(lines)
+		lap = Lap("world map laid: the live step's path", lap)
+		wipe(spots)
+		-- Place the leading pin first so the lit step and its trail are always up in the first turn.
+		local leadIndex = false
+		for index, pin in ipairs(run.shown) do
+			if pin.lit then
+				leadIndex = index
+				if pin.x then
+					local stop = Stands(pin)
+					pin.stands = stop
+					if Inside(stop) then
+						run.headed = stop
+					else
+						spots[index] = laid.Place(stop, pin.x, pin.y, "step", true, pin.number, true)
+						run.heading, run.headed, run.led = spots[index], stop, stop
+					end
+				else
+					run.away = Stands(pin) or false
+				end
+				break
 			end
-		elseif pin.lit and not run.away then
-			run.away = Stands(pin) or false
+		end
+		run.routeAt, run.leadIndex = 1, leadIndex
+	end
+	local at, placed, leadIndex = run.routeAt, 0, run.leadIndex
+	while run.shown[at] do
+		local index = at
+		at = at + 1
+		if index ~= leadIndex then
+			local pin = run.shown[index]
+			if pin.x then
+				local stop = Stands(pin)
+				-- (Kept for the legs' colors.)
+				pin.stands = stop
+				if not T.db.goals and not pin.lit and Objective(stop) then
+					-- Objectives switched off (the map's filter): the route's places that are only objectives go,
+					-- all but the one led to, which the trail and the arrow still point at.
+					spots[index] = nil
+				elseif Inside(stop) then
+					-- On the ground of this place: its outline and its spawns are the picture, as on the minimap, and
+					-- no pin stands on it nor a line runs to or from it.
+					if pin.lit and not run.headed then run.headed = stop end
+				else
+					spots[index] = laid.Place(stop, pin.x, pin.y, "step", pin.lit, pin.number, true)
+					if pin.lit and not run.heading then run.heading, run.headed, run.led = spots[index], stop, stop end
+				end
+			elseif pin.lit and not run.away then
+				run.away = Stands(pin) or false
+			end
+			placed = placed + 1
+			if placed % 2 == 0 and run.shown[at] and look.Over(from) then
+				run.routeAt = at
+				break
+			end
 		end
 	end
 	lap = Lap("world map laid: the route's pins", lap)
-	LEGS.relay = nil
 	-- A pin of the route leads: the trail to it now. (Where a mark off the route leads, it comes with those.)
-	if run.heading then
+	if run.heading and not run.youLaid then
 		you.to, run.youLaid = look.YouTo(), true
 		LayYou()
 		lap = Lap("world map laid: the trail", lap)
 	end
+	if run.shown[at] then
+		run.routeAt = at
+		look.draw.stage = look.LAY
+		return
+	end
+	run.routeAt, run.leadIndex = false, false
+	local stepSig = shownMap or 0
+	for i = 1, #run.shown do
+		local spot = spots[i]
+		if spot then stepSig = stepSig + i * (math.floor(spot[1] * run.scale) * 3 + math.floor(spot[2] * run.scale) * 7) end
+	end
+	if stepSig ~= laid.stepSig then
+		laid.stepSig = stepSig
+		laid.stepGen = (laid.stepGen or 0) + 1
+	end
+	LEGS.relay = nil
 	-- And the ground it leads to, lit: what the eye goes to doesn't wait for the marks off the route. (Looked at again
 	-- at the laying's end, LayLit: it stands where nothing else leads. A clicked pin's ground waits for it: whether it
 	-- is still on show is known then.)
-	if run.headed and not (look.map or found) then
-		look.headed, look.rest, look.width, look.height = run.headed, T.db.goals, width, height
+	if run.headed and not (look.map or found) and not look.Over(from) then
+		look.headed, look.rest, look.width, look.height = run.headed, T.db.goals, run.width, run.height
 		look.late, look.litOn = false, shownMap
 		LightMap()
 		Lap("world map laid: the lit ground", lap)
 	end
+end
+
+-- Whether a numbered route step marker on the world map covers canvas point (x, y), so Ground omits a duplicate spot icon.
+function ns.MapStepGen()
+	return laid.stepGen or 0
+end
+function ns.MapStepCovers(map, x, y)
+	local run = laid.run
+	local shown, spots, scale = run.shown, laid.spotted, run.scale
+	if not (layer and layer:IsVisible() and shownMap == map and shown and spots and scale) then return false end
+	local reach2 = (PIN.mapSize * PIN.together * scale) ^ 2
+	for i = 1, #shown do
+		local spot = spots[i]
+		if spot then
+			local dx, dy = x - spot[1] * scale, y - spot[2] * scale
+			if dx * dx + dy * dy <= reach2 then return true end
+		end
+	end
+	return false
 end
 
 -- The route's legs. (The frame's share counts from where this turn began: the pins may have had it all.)
@@ -4285,7 +4577,10 @@ local function LayMap(zooming)
 		end
 	end
 	local draw = look.draw
-	if not draw.stage or draw.stage > look.LAY then draw.stage = look.LAY end
+	if not draw.stage or draw.stage >= look.LAY then
+		draw.stage = look.LAY
+		laid.run.routeAt = false
+	end
 	look.Turn()
 end
 -- Whether a zoom came to rest where the map was laid: the same map, size and zoom, so the pins' size and every line's
@@ -4405,16 +4700,19 @@ end
 -- map once all are in. True when they are (pass.zones).
 -- One mark per giver, source or objective: one whose places run over a zone border is in both zones'
 -- marks. The nearer is kept, with the other's actions added.
+look.zoneHas = {}
+function look.ZoneJoin(kept, other)
+	local has = look.zoneHas
+	wipe(has)
+	for _, action in ipairs(kept.actions) do has[action.kind .. action.id] = true end
+	for _, action in ipairs(other.actions) do
+		if not has[action.kind .. action.id] then kept.actions[#kept.actions + 1] = action end
+	end
+end
 function look.Zones(pass)
 	local z = pass.zoning
 	if not z then return pass.zones ~= nil end
-	local function Join(kept, other)
-		local has = {}
-		for _, action in ipairs(kept.actions) do has[action.kind .. action.id] = true end
-		for _, action in ipairs(other.actions) do
-			if not has[action.kind .. action.id] then kept.actions[#kept.actions + 1] = action end
-		end
-	end
+	local Join = look.ZoneJoin
 	local from, seen, zones = debugprofilestop(), z.seen, z.list
 	while z.children[z.at] do
 		local zone = z.children[z.at]
@@ -4432,9 +4730,7 @@ function look.Zones(pass)
 					Join(twin.stop, stop)
 				end
 			elseif x then
-				local moved = {}
-				for k, v in pairs(other) do moved[k] = v end
-				moved.x, moved.y = x, y
+				local moved = { stop = other.stop, x = x, y = y, kind = other.kind, count = other.count }
 				zones[#zones + 1] = moved
 				if key and other.stop.actions then seen[key] = moved end
 			end
@@ -4493,6 +4789,7 @@ function look.Clear()
 	mapPins.used = 0
 	mapPins:Done()
 	lines.used, walkLines.used = 0, 0
+	walkLines.sig.map = nil
 	HideRest(lines)
 	HideRest(walkLines)
 	for service in pairs(servicePins.at) do ReleaseService(service) end
@@ -4513,7 +4810,7 @@ end
 function look.GatherRoute()
 	local run = laid.run
 	local from = ns.LapStart()
-	look.zoning = false
+	look.zoning, run.routeAt = false, false
 	if laid.map and laid.map ~= Maps.ShownMap() then look.Clear() end
 	-- (A flight point learned changes how a flight is flown: the flights' lines are found anew.)
 	local flown, flights = ns.VOYAGE.flown, look.Flights()
@@ -4545,7 +4842,8 @@ function look.GatherRoute()
 		-- Every place ahead is kept, on this map or not: numbers count the whole route.
 		local places, walk, way = TheWay(PIN.guideFar)
 		lap = Lap("world map gathered: the way ahead", lap)
-		local covered, guided = Covers(way), false
+		look.covered = look.covered or {}
+		local covered, guided = Covers(way, look.covered), false
 		for _, step in ipairs(way) do
 			if step.view then guided = true end
 			steps[#steps + 1] = step
@@ -4585,13 +4883,15 @@ function look.GatherOthers()
 		-- (Gathered once for as long as the route, a few zones a frame from the next frame on: look.Zones.)
 		if MapKind(map) == Enum.UIMapType.Continent then
 			if not pass.zones and not pass.zoning then
-				pass.zoning = { map = map, at = 1, seen = {}, list = {}, covered = covered, marked = marked,
-					children = C_Map.GetMapChildrenInfo(map, Enum.UIMapType.Zone) or {} }
+				local zCovered = {}
+				for k, v in pairs(covered) do zCovered[k] = v end
+				pass.zoning = { map = map, at = 1, seen = {}, list = {}, covered = zCovered, marked = marked,
+					children = C_Map.GetMapChildrenInfo(map, Enum.UIMapType.Zone) or ns.LEGS.none }
 			end
 			-- (look.zonesAt: where they stand among the others, for when they come in.)
 			look.zoning, look.zonesAt = not pass.zones and pass or false, #others + 1
 			if look.zoning then look.Wake() end
-			for _, moved in ipairs(pass.zones or {}) do others[#others + 1] = moved end
+			for _, moved in ipairs(pass.zones or ns.LEGS.none) do others[#others + 1] = moved end
 			lap = Lap("world map gathered: the continent's zones", lap)
 		end
 		-- No zone suggestions while a guide leads: its numbers would compete with them.
@@ -4680,6 +4980,7 @@ local function DrawMap(spread)
 		return
 	end
 	local draw = look.draw
+	laid.run.routeAt = false
 	draw.stage, draw.gather, draw.full, draw.spread = 1, true, true, spread == true
 	look.Turn()
 end
@@ -4816,7 +5117,9 @@ local function SayGround(on, hits, line, spawn)
 	end
 	lit.shown, lit.on = true, on
 	lit.next, lit.said, lit.saidN = lit.said, sig, n
-	local opts = { side = "CURSOR", keep = false, width = wide }
+	local opts = lit.opts
+	if opts then wipe(opts) else opts = {}; lit.opts = opts end
+	opts.side, opts.keep, opts.width = "CURSOR", false, wide
 	if on == "mini" then ns.CardHover.Minimap(opts) end
 	Hover.Show(lit.anchor, content, opts)
 end
@@ -4831,26 +5134,41 @@ end
 
 local function GroundOnMap(elapsed)
 	if not FollowGround("map", elapsed) then return end
+	local x, y = GetCursorPosition()
+	local container = Maps.Canvas():GetCanvasContainer()
+	local overMap = container:IsMouseOver() and true or false
+	local sameInput = x == lit.mapX and y == lit.mapY and over.pin == lit.mapPin and overMap == lit.mapOver
+		and shownMap == lit.mapOn and look.litGen == lit.mapGen and not lit.mapDirty
+	if sameInput and not (lit.shown and lit.on == "map") and not lit.mapBlocked and not ns.LEGS.hovered then
+		return
+	end
+	lit.mapX, lit.mapY, lit.mapPin, lit.mapOver, lit.mapOn, lit.mapGen, lit.mapDirty = x, y, over.pin, overMap, shownMap, look.litGen, false
 	local hits
 	-- On the bare map: what has the mouse is the map's own container, or a sheet of the game's laid over
 	-- the whole canvas (its quest areas, its zone highlights). A pin or a marker is neither. (The map is the
 	-- game's or ShyMaps' view: Shy.Maps.Canvas. A forbidden frame of the game's is never asked anything.)
 	-- (The mouse's frames are asked last: the game hands over a new list each time.)
-	local container = Maps.Canvas():GetCanvasContainer()
 	local line, spawn
-	local focus = ns.CardHover and not over.pin and container:IsMouseOver() and GetMouseFoci()[1]
+	local focus = ns.CardHover and not over.pin and overMap and GetMouseFoci()[1]
 	local bare = focus and (focus == container
 		or (not focus:IsForbidden() and focus:GetParent() == Maps.Canvas():GetCanvas() and focus:GetWidth() >= layer:GetWidth() * 0.9))
+	lit.mapBlocked = (focus ~= nil and not bare) and true or false
 	-- A spawn's picture under the mouse comes before a line of the route, and that before the ground.
 	if bare then
-		local x, y = GetCursorPosition()
 		local scale, left, top = layer:GetEffectiveScale(), layer:GetLeft(), layer:GetTop()
+		if sameInput and lit.mapBare and scale == lit.mapScale and left == lit.mapLeft and top == lit.mapTop
+			and (not (lit.shown and lit.on == "map") or Shy.Hover.Owner() == lit.anchor) then
+			return
+		end
+		lit.mapBare, lit.mapScale, lit.mapLeft, lit.mapTop = true, scale, left, top
 		if left and top then
 			local px, py = x / scale - left, top - y / scale
 			spawn = Ground and Ground.SpawnAt(px, py)
 			if not spawn then line = ns.LEGS.Hit(px, py, ns.LEGS.reach / scale) end
 			if not (spawn or line) and Ground then hits = Ground.Under(px, py) end
 		end
+	else
+		lit.mapBare = false
 	end
 	ns.LEGS.Light(line)
 	SayGround("map", hits, line, spawn)
@@ -4859,8 +5177,17 @@ end
 local function GroundOnMini(elapsed)
 	if not FollowGround("mini", elapsed) then return end
 	local x, y = GetCursorPosition()
+	local overMap = Minimap:IsMouseOver() and true or false
+	if not (lit.shown and lit.on == "mini") and not lit.miniBlocked
+		and x == lit.miniX and y == lit.miniY and over.pin == lit.miniPin and overMap == lit.miniOver
+		and not lit.miniDirty then
+		return
+	end
+	lit.miniX, lit.miniY, lit.miniPin, lit.miniOver, lit.miniDirty = x, y, over.pin, overMap, false
 	local hits, spawn
-	if Ground and ns.CardHover and not over.pin and Minimap:IsMouseOver() and GetMouseFoci()[1] == Minimap then
+	local focus = Ground and ns.CardHover and not over.pin and overMap and GetMouseFoci()[1]
+	lit.miniBlocked = (focus ~= nil and focus ~= Minimap) and true or false
+	if focus == Minimap then
 		local scale, radius = Minimap:GetEffectiveScale(), Minimap:GetWidth() / 2
 		local middleX, middleY = Minimap:GetCenter()
 		if middleX and radius > 0 then
@@ -4905,27 +5232,31 @@ local function SetupMap()
 	-- told: a map told by the game (a zone line crossed, the map turned or opened); another map than the one laid is
 	-- drawn in turns that end at look.MADE KB too. (As the layer's OnShow, the first argument is the layer.)
 	local function Back(told)
-		-- (The map opening tells its map, and its layer shows: a whole drawing begun for it goes on in its turns.)
-		if told ~= true and look.draw.full and look.draw.stage then return end
+		-- (The map opening tells its map, and its layer shows: a whole drawing begun for that same map goes on in its turns.)
+		if told ~= true and look.draw.full and look.draw.stage and shownMap == Maps.ShownMap() then return end
 		if not look.Stands() then
-			-- (In turns only for another map than the one laid: what is new there is the most a turn can meet.)
-			DrawMap(told == true and laid.map ~= Maps.ShownMap())
+			-- (In turns for another map than the one laid when told by the game or on ShyMaps' view.)
+			DrawMap((told == true or Maps.Canvas() ~= WorldMapFrame) and laid.map ~= Maps.ShownMap())
 			return
 		end
 		if not look.late then LightMap() end
 		if look.Moved() or ((you.to or you.aloft or ns.Trailless()) and not you.Still()) then LayYou() end
 	end
 	Maps.OnMap(function(why)
-		-- (Out of sight nothing is laid: what the layer comes back to is looked at then.)
-		if not layer:IsVisible() then return end
+		-- (Out of sight nothing is laid: note it owed and cancel any stale draw so what the layer comes back to draws fresh.)
+		if not layer:IsVisible() then
+			look.owed = true
+			if why == "map" or why == "use" then look.draw.stage, look.draw.full = false, false end
+			return
+		end
 		-- (The game's map tells its map as it opens, more than once.)
 		if why == "scale" then LayMap(true) elseif why == "size" then LayMap() elseif why == "map" then Back(true) else DrawMap() end
 		-- (A zoom out may near the services' window's edge before it rests.)
-		if why == "scale" then PanServices() end
+		if why == "scale" and (#services > 0 or next(servicePins.at)) then PanServices() end
 	end)
 	-- A pan nearing the edge of the town services laid: more of them (LayServices).
 	Maps.OnPan(function()
-		if layer:IsVisible() then PanServices() end
+		if layer:IsVisible() and (#services > 0 or next(servicePins.at)) then PanServices() end
 	end)
 	layer:SetScript("OnShow", Back)
 	-- The layer takes the canvas's size a moment after the map opens. (Only for another size. Run for the
@@ -4939,6 +5270,11 @@ local function SetupMap()
 	-- (The map closed with the mouse on its ground: that hover goes with it.)
 	layer:HookScript("OnHide", function()
 		look.open = false
+		if look.draw.stage then
+			look.draw.stage, look.draw.full = false, false
+			look.owed = true
+		end
+		lit.mapDirty = true
 		ns.LEGS.Light(nil)
 		SayGround("map", nil)
 	end)
@@ -4955,7 +5291,9 @@ local function SetupMap()
 		if LEGS.relay then
 			if GetTime() >= LEGS.relay then
 				-- (A zoom that came back to the zoom laid: everything stands as laid. look.Unzoomed.)
-				if look.Unzoomed() then LEGS.relay = nil else LayMap() end
+				local unzoomed = look.Unzoomed()
+				LEGS.relay = nil
+				if not unzoomed then LayMap() end
 			end
 		elseif look.draw.stage then
 			look.Turn()
@@ -5002,8 +5340,8 @@ local function SetupMap()
 	-- The mouse moving over the open map is looked under (GroundOnMap).
 	if Shy.Hover then
 		Shy.Hover.OnCursor(function()
-			if look.open then look.driver:Wake(lit.LOOK) end
-		end)
+			look.driver:Wake(lit.LOOK)
+		end, function() return look.open and layer:IsVisible() end)
 	end
 end
 
@@ -5048,8 +5386,8 @@ miniAt.grouping = { lits = {}, entries = {}, n = 0 }
 miniAt.others, miniAt.choosing, miniAt.othersOn, miniAt.owed, miniAt.pins = {}, false, false, false, 0
 -- What the spawn lights were last chosen from (LightMini), and how many times the route's places were told since.
 miniAt.lit = { told = 0 }
--- Pins made ahead (SetupMini): this many in all, a few a frame, from a few seconds after you log in.
-miniAt.MADE = { pins = 24, each = 2, wait = 5 }
+-- Pins and world-map lines made ahead (SetupMini): a few a frame out of combat after login.
+miniAt.MADE = { pins = 24, mapPins = 36, trail = 36, walks = 16, leg = 24, each = 2, wait = 5 }
 -- (Camps still to ask about, ns.OTHERS.Hold: the open map's frame asks, else the minimap's.)
 function ns.OTHERS.Due()
 	look.Wake()
@@ -5120,7 +5458,7 @@ local ChooseMini
 -- pin at the rim may be short of where it is going and be there. WAY_ASKS: times a second the way is asked
 -- for again (miniAt.Beat); WAY_WAITS: while the first way there is worked out.
 miniAt.AHEAD, miniAt.AGAIN, miniAt.KEEP, miniAt.GLIDING, miniAt.WAY_ASKS = 2, 1.1, 250, 0.1, 5
-miniAt.WAY_WAITS = 20
+miniAt.WAY_WAITS = 10
 -- SLACK: the share of the room a pin has before it shows otherwise that the player may walk and no pin be looked
 -- at again (PlaceMiniPins).
 miniAt.SLACK = 0.98
@@ -5609,7 +5947,7 @@ local function LayMiniWalks(shot, plate)
 	Begin(walkPen, unit)
 	walkPen.anchor = plate or Minimap
 	miniAt.walkDots.used = 0
-	for _, walk in ipairs(shot and miniWalks or {}) do
+	for _, walk in ipairs(shot and miniWalks or ns.LEGS.none) do
 		local lx, ly
 		miniAt.dotAt = 0
 		local alpha = walk.lit and 1 or LEG.way
@@ -5729,11 +6067,12 @@ local function PlaceMiniPins()
 		return false
 	end
 	local clocks = miniAt.clocks
-	-- The zoom changed: which marks merge has changed too.
+	-- The zoom changed: which marks merge has changed too. Re-choose pins now; ground and trail lay on the next frame.
 	if reach ~= miniView then
 		local from = debugprofilestop()
-		ChooseMini()
+		ChooseMini("zoom")
 		clocks.zoom:Lap(debugprofilestop() - from)
+		if miniAt.lightLater then miniAt.Wake() end
 		return true
 	end
 	local now = GetTime()
@@ -5789,6 +6128,7 @@ local function PlaceMiniPins()
 		return miniAt.Busy()
 	end
 	miniAt.north, miniAt.west = north, west
+	if moved then lit.miniDirty = true end
 	-- The body's skull: shown or not (miniAt.Body). When that changes every pin is looked at again and the trail
 	-- is laid again, since it ends at the skull or at the body's place.
 	local skull, ring = miniAt.Body(miniHeading, miniAt.skull, continent, north, west, reach, radius, sin, cos)
@@ -5938,6 +6278,7 @@ local function LightMini(again)
 		return
 	end
 	was.at, was.stop, was.goals, was.view, was.chosen, was.kept, was.inside = was.told, stop, goals, miniView, chosen, kept, inside
+	lit.miniDirty = true
 	-- (Other ground lit: whether the player stands on it is read at the next frame, not the next beat.)
 	miniAt.beatAt = nil
 	miniAt.Wake()
@@ -5988,12 +6329,16 @@ local function DrawMini(how)
 		local list = wipe(miniAt.list)
 		-- (What the zone's map chose is the minimap's too, until the route is built again: MapPass.)
 		local kept = miniAt.others
-		miniAt.choosing, miniAt.owed = false, false
+		local reuseZoom = how == "zoom" and miniAt.othersOn == W.map and not miniAt.choosing
+		if not reuseZoom then miniAt.choosing, miniAt.owed = false, false end
 		-- (Another map's marks don't stand on this one.)
 		if miniAt.othersOn ~= W.map then wipe(kept) end
-		if W.map then
+		if reuseZoom then
+			for i, other in ipairs(kept) do list[i] = other end
+		elseif W.map then
 			miniAt.marked, miniAt.spots = Theirs(W.map, miniAt.marked, miniAt.spots)
-			local covered, pass = Covers(way), MapPass(W.map)
+			miniAt.covered = miniAt.covered or {}
+			local covered, pass = Covers(way, miniAt.covered), MapPass(W.map)
 			local chosen
 			if how == "told" then
 				chosen = look.Asks(pass, W.map, covered, miniAt.marked, true)
@@ -6068,11 +6413,25 @@ local function DrawMini(how)
 	if had and not pickedStop and not (layer and layer:IsVisible() and look.map) then picked = nil end
 	look.miniHeaded = T.db.minimapPins and Headed(miniHeading and miniHeading.stop) or false
 	miniAt.pins = pins
-	-- (Told anew: the ground under the pins is lit as a piece of its own, miniAt.Turn.)
-	miniAt.lightLater = how == "told"
+	local stepSig = T.db.minimapPins and 1 or 0
+	if T.db.minimapPins and miniPins then
+		for i = 1, #miniPins do
+			local pin = miniPins[i]
+			local stop = pin.stop
+			if stop and pin.drawn == "step" and pin.was and pin.was.count and not pin.inside and stop.north then
+				stepSig = stepSig + i * (math.floor(stop.north) * 3 + math.floor(stop.west) * 7 + (stop.continent or 0))
+			end
+		end
+	end
+	if stepSig ~= miniAt.stepSig then
+		miniAt.stepSig = stepSig
+		miniAt.stepGen = (miniAt.stepGen or 0) + 1
+	end
+	-- (Told anew or zoomed: the ground under the pins is lit as a piece of its own, miniAt.Turn.)
+	miniAt.lightLater = how == "told" or how == "zoom"
 	if not miniAt.lightLater then LightMini(how == "others") end
 	if how == "told" then miniAt.Turn(from) end
-	if how ~= "others" then miniAt.Show() end
+	if how ~= "others" and how ~= "zoom" then miniAt.Show() end
 end
 ChooseMini = DrawMini
 
@@ -6110,15 +6469,24 @@ end
 -- The minimap's frame shown while it has anything to place or still to do, and what it has placed.
 -- (On a flight the pins wait out of sight: nothing on the ground is yours to reach till it lands, and what slid
 -- under you all the way was the minimap's every frame. They come back as it lands: ns.OnFlight.)
-function miniAt.Show()
+-- defer: wake the driver to place pins on the next frame instead of running PlaceMiniPins synchronously.
+function miniAt.Show(defer)
 	local any = not ns.Flying() and (miniAt.pins > 0 or (Ground ~= nil and Ground.OnMini()) or miniAt.choosing ~= false
 		or miniAt.owed or miniAt.lightLater or not ns.OTHERS.Held())
-	if miniAt.choosing or miniAt.owed or miniAt.lightLater then miniAt.Wake() end
 	miniDriver:SetShown(any)
+	if miniAt.choosing or miniAt.owed or miniAt.lightLater or (defer and any) then miniAt.Wake() end
 	if any then
-		PlaceMiniPins()
-	elseif Ground then
-		Ground.PlaceMini()
+		if not defer then PlaceMiniPins() end
+	else
+		for i = 1, #miniPins do
+			local pin = miniPins[i]
+			if pin.shownAs ~= false or pin:IsShown() then
+				pin.shownAs = false
+				pin:Hide()
+			end
+		end
+		miniAt.stale = true
+		if Ground then Ground.PlaceMini() end
 	end
 end
 
@@ -6140,10 +6508,34 @@ function Pick(pin)
 	return picked ~= nil
 end
 
+-- Whether a numbered route step marker on the minimap covers world point (continent, north, west), so Ground omits a duplicate spot icon.
+function ns.MiniStepGen()
+	return miniAt.stepGen or 0
+end
+function ns.MiniStepCovers(continent, north, west, reach, radius)
+	if not (T.db.minimapPins and miniPins) then return false end
+	local span = math.max(PIN.same, (radius and radius > 0 and reach) and (PIN.miniSize * PIN.together * miniScale / radius * reach) or 0)
+	for i = 1, #miniPins do
+		local pin = miniPins[i]
+		local stop = pin.stop
+		if stop and pin.drawn == "step" and pin.was and pin.was.count and not pin.inside
+			and stop.continent == continent and stop.north and W.Between(stop.north, stop.west, north, west) <= span then
+			return true
+		end
+	end
+	return false
+end
+
 -- The mouse entered a pin (mini: on the minimap), or left it (pin nil).
 function Over(pin, mini)
 	over.pin, over.mini, over.hushed = pin, mini, false
-	if mini then LightMini() else LightMap() end
+	if mini then
+		lit.miniDirty = true
+		LightMini()
+	else
+		lit.mapDirty = true
+		LightMap()
+	end
 end
 
 local function SetupMini()
@@ -6155,13 +6547,77 @@ local function SetupMini()
 	C_Timer.After(made.wait, function()
 		SERVICE.ahead = Shy.Driver(CreateFrame("Frame"), "quest pins: made ahead", function()
 			if InCombatLockdown() then return true end
+			if not SERVICE.Where(debugprofilestop()) then return true end
 			if #miniPins < made.pins then
 				for _ = 1, made.each do
 					if #miniPins < made.pins then miniPins:Make():Hide() end
 				end
 				return true
 			end
-			return not SERVICE.Where(debugprofilestop())
+			if mapPins and #mapPins < made.mapPins then
+				local pin = mapPins:Make()
+				pin:Set("step", false, 1)
+				pin:SetBadge("kill")
+				pin:SetBadge(nil)
+				if layer and not pin.at then
+					local at = layer:CreateTexture()
+					at:SetSize(1, 1)
+					pin.at = at
+					pin:ClearAllPoints()
+					pin:SetPoint("CENTER", at, "CENTER")
+				end
+				pin:Hide()
+				return true
+			end
+			if layer and not layer:IsVisible() then
+				if youPen and youPen.lines.used == 0 and #youPen.lines < made.trail then
+					youPen.unit = 1
+					youPen.lines.used = #youPen.lines
+					for _ = 1, 4 do
+						if #youPen.lines >= made.trail then break end
+						Segment(youPen, 0, 0, 1, 0, 4, 1)
+					end
+					youPen.lines.shown = #youPen.lines
+					Begin(youPen, 1)
+					Finish(youPen)
+					return true
+				end
+				if walkLines.used == 0 and #walkLines < made.walks then
+					walkLines.used = #walkLines
+					for _ = 1, 4 do
+						if #walkLines >= made.walks then break end
+						Pair(walkLines, DASHES.Make)
+					end
+					walkLines.shown = #walkLines
+					walkLines.used = 0
+					HideRest(walkLines)
+					return true
+				end
+				local pens = ns.LEGS.pens
+				for turn = 2, 4 do
+					local pen = pens[turn]
+					if not pen then
+						pen = Pen(layer, "TOPLEFT", layer, true)
+						pen.quiet = true
+						pen.sig, pen.sigNext, pen.leg = {}, {}, {}
+						pens[turn] = pen
+						pens.most = math.max(pens.most or 0, turn)
+					end
+					if pen.sigCount == nil and pen.lines.used == 0 and #pen.lines < made.leg then
+						pen.unit = 1
+						pen.lines.used = #pen.lines
+						for _ = 1, 4 do
+							if #pen.lines >= made.leg then break end
+							Segment(pen, 0, 0, 1, 0, 4, 1)
+						end
+						pen.lines.shown = #pen.lines
+						Begin(pen, 1)
+						Finish(pen)
+						return true
+					end
+				end
+			end
+			return false
 		end)
 	end)
 	-- Holds the lines and drives the per-frame placement.
@@ -6192,7 +6648,7 @@ local function SetupMini()
 	end)
 	-- Sized by its scale, the map would grow its pins with it: they are chosen again at the new one.
 	Shy:On("SHY_MINIMAP_PLACED", function()
-		if miniAt.grown and Minimap:GetScale() ~= miniAt.grown then DrawMini() end
+		if miniAt.grown and Minimap:GetScale() ~= miniAt.grown then DrawMini("told") end
 		-- (The ground's marks are laid again for it: Ground.SetupMini.)
 		miniAt.Wake()
 	end)
@@ -6220,7 +6676,7 @@ local function SetupMini()
 	end)
 	-- You on your way, or done: from now on, and once more where you stopped.
 	Shy:On("SHY_MOVING", function() miniAt.Wake() end)
-	ns.OnFlight(miniAt.Show)
+	ns.OnFlight(function() miniAt.Show(true) end)
 	-- (Camps no map shows wait while you are carried: asked again as you land.)
 	ns.OnFlight(ns.OTHERS.Landed)
 	Shy:On("SHY_RIDE", ns.OTHERS.Landed)
@@ -6255,14 +6711,18 @@ local function SetupMini()
 	end)
 	Minimap:HookScript("OnLeave", function()
 		lit.overMini = nil
+		lit.miniDirty = true
 		miniAt.Wake(lit.LOOK)
 	end)
 	if Shy.Hover then
 		Shy.Hover.OnCursor(function()
-			if lit.overMini then miniAt.Wake(lit.LOOK) end
-		end)
+			miniAt.Wake(lit.LOOK)
+		end, function() return lit.overMini == true end)
 	end
-	miniDriver:HookScript("OnHide", function() SayGround("mini", nil) end)
+	miniDriver:HookScript("OnHide", function()
+		lit.miniDirty = true
+		SayGround("mini", nil)
+	end)
 end
 
 -- What decides whether the trail stands on the lit ground, said in chat (finding faults: /shy quest trail).
@@ -6319,9 +6779,13 @@ function ns.ApplyPins(fresh)
 	-- (What the marks off the route were drawn from: a build that changes only this draws them again.)
 	look.read = look.Read()
 	if Ground then Ground.Forget() end
-	wipe(passes)
+	for _, pass in pairs(passes) do
+		wipe(pass.spots)
+		wipe(pass.chose)
+		pass.zones, pass.zoning = nil, nil
+	end
 	wipe(bests)
-	wipe(ns.OTHERS.party)
+	for _, made in pairs(ns.OTHERS.party) do made.zone = false end
 	local later = ns.OTHERS.later
 	later.at = 1
 	wipe(later.key)

@@ -45,6 +45,7 @@ local WORDS = { busy = "The auction house is busy. One moment.", reading = "Read
 local STATUS = Enum.ItemCommodityStatus
 
 local page, listWell, scroll, list, cardWell, card
+local pad = { mem = {} }
 -- `auto`: the queue picked it, so it may skip it. `count`: how many are left to post, nil for all you have.
 -- `run`: { item, done = { n per press }, last = how many you had }. `up`: the last item fully posted, { item, n }.
 -- `heard` maps an item to when its listings came, `posted` to how many went up, `skipped` to why.
@@ -54,7 +55,7 @@ local goods = {}
 local plan = {}
 -- `drawn` is the size the list was laid out at.
 local dirty = { bags = true, list = true }
-local drawn = {}
+local drawn = { ver = 0, upgrade = {} }
 
 -- The game may refuse an item for a moment (not loaded, a stack you're moving), so one accepted stays accepted.
 local sellable = {}
@@ -176,15 +177,29 @@ local function UpgradeWords(g)
 	local link = (g.location and C_Item.DoesItemExist(g.location) and C_Item.GetItemLink(g.location))
 		or select(2, C_Item.GetItemInfo(g.item))
 	if not link then return nil end
+	local cached = drawn.upgrade[link]
+	if cached ~= nil then
+		if cached == false then return nil end
+		return cached.words, cached.other
+	end
 	local ok, verdict = pcall(gear.Judge, gear, link)
 	if ok and verdict and verdict.kind == "upgrade" then
 		local words = gear.Words and gear:Words(verdict) or ""
-		return words ~= "" and words or "better than what you wear"
+		local out = words ~= "" and words or "better than what you wear"
+		drawn.upgrade[link] = { words = out }
+		return out
 	end
 	local other = gear.OtherSpec and gear:OtherSpec()
-	if not other then return nil end
+	if not other then
+		drawn.upgrade[link] = false
+		return nil
+	end
 	local fine, theirs = pcall(gear.Judge, gear, link, other.target)
-	if fine and theirs and theirs.kind == "upgrade" then return nil, other.name end
+	if fine and theirs and theirs.kind == "upgrade" then
+		drawn.upgrade[link] = { other = other.name }
+		return nil, other.name
+	end
+	drawn.upgrade[link] = false
 	return nil
 end
 
@@ -566,6 +581,12 @@ local function DrawCard(width, height)
 	card.name:SetText(name)
 	local color = ITEM_QUALITY_COLORS[quality or 1]
 	if color then card.name:SetTextColor(color.r, color.g, color.b) end
+	if card.star and ns.Watchlist then
+		local trackedSell = ns.Watchlist.Has(g.item, "sell")
+		local trackedAny = trackedSell or ns.Watchlist.Has(g.item)
+		UI.Tint(card.star.glyph, trackedSell and C.alert or (trackedAny and C.hot or C.dim))
+		card.star.glyph:SetAlpha(trackedAny and 1 or 0.45)
+	end
 	card.have:SetText(#g.stacks > 1 and ("%d in your bags, in %d stacks"):format(g.count, #g.stacks) or ("%d in your bags"):format(g.count))
 
 	local exists = C_Item.DoesItemExist(g.location)
@@ -599,13 +620,22 @@ local function DrawCard(width, height)
 	if card.column ~= column then
 		card.column = column
 		for i, fact in ipairs(f) do
+			local x0 = (i - 1) * column
 			fact.swatch:ClearAllPoints()
-			fact.swatch:SetPoint("LEFT", card, "TOPLEFT", (i - 1) * column + 2, Y.facts - 6)
+			fact.swatch:SetPoint("LEFT", card, "TOPLEFT", x0 + 2, Y.facts - 6)
 			fact.value:ClearAllPoints()
-			fact.value:SetPoint("TOPLEFT", card, "TOPLEFT", (i - 1) * column, Y.values)
+			fact.value:SetPoint("TOPLEFT", card, "TOPLEFT", x0, Y.values)
+			fact.note:ClearAllPoints()
+			fact.note:SetPoint("LEFT", fact.value, "RIGHT", 5, 0)
+			if i < 3 then
+				fact.note:SetPoint("RIGHT", card, "TOPLEFT", i * column - 8, Y.values - 6)
+			else
+				fact.note:SetPoint("RIGHT", card, "TOPRIGHT", 0, Y.values - 6)
+			end
+			fact.note:SetWordWrap(false)
 		end
 	end
-	f[1].value:SetText(heard and market and UI.Money(market, true, 13, f[1].value) or "")
+	f[1].value:SetText(market and UI.Money(market, true, 13, f[1].value) or "")
 	f[2].value:SetText(heard and (d.cheapest and UI.Money(d.cheapest, true, 13, f[2].value) or "nobody") or "")
 	local off, tone = Off(d.cheapest, market)
 	f[2].note:SetText(heard and off or "")
@@ -632,7 +662,8 @@ local function DrawCard(width, height)
 	if sending and last == 0 then done = { unpack(done, 1, #done - 1) } end
 	local todo = Plan(g, count)
 	local up = DrawStrip(width - L.field, done, todo, sending)
-	card.strip:SetShown(up > 0 or #todo > 1)
+	local showStrip = up > 0 or #todo > 1
+	card.strip:SetShown(showStrip)
 	local presses, went = #todo, 0
 	for _, n in ipairs(done) do if n > 0 then went = went + 1 end end
 	if up > 0 then
@@ -682,8 +713,9 @@ local function DrawCard(width, height)
 			or (otherSpec and WORDS.skipped.other)) or nil
 	card.post:SetPrimary(not state.advice)
 	card.skip:SetPrimary(state.advice ~= nil)
-	card.post.key:SetShown(T.db.spacePosts == true and not state.posting and not state.advice)
-	local keyed = T.db.spacePosts == true and state.advice ~= nil
+	local padOn = UI.PadOn()
+	card.post.key:SetShown(T.db.spacePosts == true and not state.posting and not state.advice and not padOn)
+	local keyed = T.db.spacePosts == true and state.advice ~= nil and not padOn
 	card.skip.key:SetShown(keyed)
 	if card.skip.keyed ~= keyed then
 		local shift = keyed and -L.keyShift or card.skip.keyed and L.keyShift or 0
@@ -693,17 +725,65 @@ local function DrawCard(width, height)
 		card.skip.text:SetPoint(point, to, toPoint, x + shift, y)
 	end
 	card.skip:SetUsable(not state.posting and (state.advice ~= nil or Next((at or 0) + 1) ~= nil))
-	card.why:SetText(state.said or (cheap and WORDS.least) or (poor and state.price and WORDS.poor) or (busy and WORDS.busy) or (moving and WORDS.moving)
+	local whyText = state.said or (cheap and WORDS.least) or (poor and state.price and WORDS.poor) or (busy and heard and WORDS.busy) or (moving and WORDS.moving)
 		or (low and WORDS.vendor:format(UI.Money(vendor, true, 10, card.why)))
 		or (upgrade and not state.typed and WORDS.upgrade:format(upgrade))
-		or (otherSpec and not state.typed and WORDS.otherSpec:format(otherSpec)) or "")
+		or (otherSpec and not state.typed and WORDS.otherSpec:format(otherSpec)) or ""
+	card.why:SetText(whyText)
 	UI.Ink(card.why, ((busy or moving) and not state.said) and C.dim
 		or ((low or ((upgrade or otherSpec) and not state.typed)) and not (state.said or cheap or poor)) and C.alert or C.bad)
 
-	card.kick:Say("On the auction house now", not heard and "" or listings == 0 and "nobody is selling it"
+	-- Fixed warning slot under Post so the live ladder never bounces up and down while listings load.
+	card.why:SetShown(whyText ~= "")
+	local forY = showStrip and Y["for"] or (Y.many - 30)
+	local sumsY = forY - 28
+	local postY = sumsY - 32
+	local whyY = postY - 31
+	local kickY = postY - 52
+	local rungsY = kickY - 20
+	if card.flowFor ~= forY or card.flowKick ~= kickY then
+		card.flowFor, card.flowKick = forY, kickY
+		card.forLabel:ClearAllPoints()
+		card.forLabel:SetPoint("TOPLEFT", 0, forY - 6)
+		card.duration:ClearAllPoints()
+		card.duration:SetPoint("TOPLEFT", L.field, forY)
+		card.depositWord:ClearAllPoints()
+		card.depositWord:SetPoint("TOPLEFT", 0, sumsY)
+		card.cutWord:ClearAllPoints()
+		card.cutWord:SetPoint("TOPLEFT", 0, sumsY - L.line)
+		card.netWord:ClearAllPoints()
+		card.netWord:SetPoint("TOPRIGHT", 0, sumsY)
+		card.skip:ClearAllPoints()
+		card.skip:SetPoint("TOPRIGHT", 0, postY)
+		card.post:ClearAllPoints()
+		card.post:SetPoint("TOPLEFT", 0, postY)
+		card.post:SetPoint("RIGHT", card.skip, "LEFT", -6, 0)
+		card.why:ClearAllPoints()
+		card.why:SetPoint("TOPLEFT", 0, whyY)
+		card.why:SetPoint("RIGHT")
+		card.kick:ClearAllPoints()
+		card.kick:SetPoint("TOPLEFT", 0, kickY)
+		card.kick:SetPoint("RIGHT")
+		for i = 1, L.rungs do
+			local r = card.rungs[i]
+			r:ClearAllPoints()
+			r:SetPoint("TOPLEFT", 0, rungsY - (i - 1) * L.rung)
+			r:SetPoint("RIGHT")
+		end
+	end
+
+	local tailText = ""
+	if heard and #ladder > 0 then
+		if padOn then
+			tailText = width >= 380 and "press A to undercut" or ""
+		else
+			tailText = width >= 460 and "click one to price under it" or (width >= 380 and "click to undercut" or "")
+		end
+	end
+	card.kick.tail:SetText(tailText)
+	card.kick:Say(width >= 420 and "On the auction house now" or "On the AH now", not heard and "" or listings == 0 and "nobody is selling it"
 		or ("%d %s  \194\183  %d %s"):format(listings, listings == 1 and "listing" or "listings", items, items == 1 and "item" or "items"))
-	card.kick.tail:SetText(heard and #ladder > 0 and "click one to price under it" or "")
-	local room = math.max(1, math.min(L.rungs, math.floor((height + Y.rungs) / L.rung)))
+	local room = math.max(0, math.min(L.rungs, math.floor((height + rungsY) / L.rung)))
 	local top = 1
 	for i = 1, math.min(room, #ladder) do top = math.max(top, ladder[i].quantity) end
 	for i = 1, L.rungs do
@@ -807,6 +887,13 @@ Steps[1] = function(frame)
 	kick:SetWidth(L.list - 16)
 	kick:Say("In your bags", "most valuable first")
 	page.kick = kick
+	card = CreateFrame("Frame", nil, page)
+	card:SetPoint("TOPLEFT", 10 + L.list + 8 + 10, -14)
+	card:SetPoint("BOTTOMRIGHT", -20, 16)
+	card:Hide()
+end
+
+Steps[#Steps + 1] = function()
 	scroll = UI.ScrollArea(page, L.list - 16, 300, { quiet = true, smooth = true })
 	scroll:SetPoint("TOPLEFT", 18, -34)
 	scroll:SetPoint("BOTTOMLEFT", 18, 12)
@@ -817,21 +904,60 @@ Steps[1] = function(frame)
 		Pick(row.id)
 		-- On a gamepad, focus moves to Post. B there comes back to this row.
 		if not UI.PadOn() then return end
+		pad.mem.queueIndex = row.index
 		ns.Window.Draw()
 		if card and card.post:IsVisible() then ns.Window.Step(card.post, row) end
 	end })
 end
 
 Steps[#Steps + 1] = function()
-	card = CreateFrame("Frame", nil, page)
-	card:SetPoint("TOPLEFT", 10 + L.list + 8 + 10, -14)
-	card:SetPoint("BOTTOMRIGHT", -20, 16)
 	card.icon = card:CreateTexture(nil, "ARTWORK")
 	card.icon:SetSize(40, 40)
 	card.icon:SetPoint("TOPLEFT")
 	card.slot = Shy.Slot.New(card, { to = card.icon, icon = card.icon, size = 40, hover = false })
+	card.tipZone = CreateFrame("Frame", nil, card)
+	card.tipZone:SetPoint("TOPLEFT", card.icon, "TOPLEFT", 0, 0)
+	card.tipZone:SetPoint("BOTTOMRIGHT", card.icon, "BOTTOMRIGHT", 0, 0)
+	card.tipZone:EnableMouse(true)
+	card.tipZone:SetScript("OnEnter", function()
+		if not state.pick then return end
+		local tip = UI.GameTipAt(card.tipZone, card.icon)
+		if tip then P.ShowItemTip(tip, state.pick) end
+	end)
+	card.tipZone:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	card.star = CreateFrame("Button", nil, card)
+	card.star:SetSize(22, 22)
+	card.star:SetPoint("TOPRIGHT", 0, 1)
+	if UI.PadSkip then UI.PadSkip(card.star, true) end
+	card.star.hot = card.star:CreateTexture(nil, "BACKGROUND")
+	card.star.hot:SetAllPoints()
+	card.star.hot:SetColorTexture(1, 1, 1, 0.08)
+	card.star.hot:Hide()
+	card.star.glyph = card.star:CreateTexture(nil, "ARTWORK")
+	card.star.glyph:SetSize(14, 14)
+	card.star.glyph:SetPoint("CENTER")
+	if UI.Mipped then UI.Mipped(card.star.glyph, Shy.MEDIA .. "GlyphStar") end
+	card.star:SetScript("OnEnter", function(self)
+		self.hot:Show()
+		self.glyph:SetAlpha(1)
+		local tracked = state.pick and ns.Watchlist and ns.Watchlist.Has(state.pick, "sell")
+		if UI.Tip then UI.Tip(self, tracked and "Tracked to sell" or "Track to sell", "Keep on your Track list to watch for a good price to sell.") end
+	end)
+	card.star:SetScript("OnLeave", function(self)
+		self.hot:Hide()
+		local tracked = state.pick and ns.Watchlist and ns.Watchlist.Has(state.pick)
+		self.glyph:SetAlpha(tracked and 1 or 0.45)
+		GameTooltip:Hide()
+	end)
+	card.star:SetScript("OnClick", function()
+		if not (state.pick and ns.Watchlist) then return end
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		ns.Watchlist.Toggle(state.pick, "sell")
+		ns.Window.Stale()
+	end)
+
 	card.have = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
-	card.have:SetPoint("TOPRIGHT", 0, -4)
+	card.have:SetPoint("RIGHT", card.star, "LEFT", -6, 0)
 	card.have:SetJustifyH("RIGHT")
 	card.name = Shop.Text(card, UI.TitleFont(UI.TYPE.lead), C.text)
 	card.name:SetPoint("TOPLEFT", card.icon, "TOPRIGHT", 10, -1)
@@ -840,7 +966,8 @@ Steps[#Steps + 1] = function()
 	card.name:SetWordWrap(false)
 	card.market = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.market:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -5)
-	card:Hide()
+	card.market:SetPoint("RIGHT", card.have, "LEFT", -8, 0)
+	card.market:SetWordWrap(false)
 end
 
 Steps[#Steps + 1] = function()
@@ -906,6 +1033,7 @@ Steps[#Steps + 1] = function()
 		ns.Window.Stale()
 	end })
 	card.count:SetPoint("TOPLEFT", L.field, Y.many)
+	if UI.PadSkip then UI.PadSkip(card.count, true) end
 	card.posts = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.posts:SetPoint("TOPLEFT", L.field + L.count + 10, Y.many - 6)
 	card.posts:SetPoint("RIGHT")
@@ -926,7 +1054,7 @@ Steps[#Steps + 1] = function()
 end
 
 Steps[#Steps + 1] = function()
-	Field(card, "For", Y["for"])
+	card.forLabel = Field(card, "For", Y["for"])
 	card.duration = UI.Segments(card, { AUCTION_DURATION_ONE }, function(i)
 		-- (Through the settings, so the Post for row and anything listening hear it.)
 		Shy.Settings.Change("Auction", "duration", i)
@@ -940,6 +1068,7 @@ Steps[#Steps + 1] = function()
 	local depositWord = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	depositWord:SetPoint("TOPLEFT", 0, Y.sums)
 	depositWord:SetText("Deposit, back when it sells")
+	card.depositWord = depositWord
 	card.deposit = Shop.Text(card, UI.NameFont(UI.TYPE.small), C.text)
 	card.deposit:SetPoint("LEFT", depositWord, "RIGHT", 6, 0)
 	card.cutWord = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
@@ -980,6 +1109,7 @@ Steps[#Steps + 1] = function()
 	press:SetSize(1, 1)
 	press:SetPoint("TOPLEFT")
 	press:EnableMouse(false)
+	if UI.PadSkip then UI.PadSkip(press, true) end
 	press:SetScript("OnClick", function()
 		if state.advice then
 			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
@@ -1002,27 +1132,83 @@ Steps[#Steps + 1] = function()
 	card.kick.tail = Shop.Text(card.kick, UI.NameFont(UI.TYPE.small), C.dim)
 	card.kick.tail:SetPoint("TOPRIGHT")
 	card.kick.tail:SetJustifyH("RIGHT")
+	card.kick.aside:SetPoint("RIGHT", card.kick.tail, "LEFT", -8, 0)
+	card.kick.aside:SetWordWrap(false)
 	card.rungs = {}
 
 	UI.PadAction(page, "A", { text = function(at)
 		if at == card.post or at == card.skip then return at.text:GetText() end
-		if at and at.id and at:GetParent() == scroll.content then return "Choose" end
+		if list and list:Has(at) then return "Choose" end
+		if at and at:GetParent() == card and at.rung then return "Undercut" end
 		return ACTION_LABEL_SELECT
 	end })
-	local function Skips() return card.skip:IsVisible() and card.skip:IsEnabled() and card.skip or nil end
+	local function Skips() return card.skip and card.skip:IsVisible() and not card.skip.dimmed and card.skip or nil end
 	UI.PadAction(page, "X", { text = function() return Skips() and "Skip" or nil end,
 		run = function() local b = Skips() if b then b:Click() end end })
+	local function Posts()
+		return card and card.post and card.post:IsVisible() and (card.usable or state.sure) and not state.posting and card.post or nil
+	end
+	UI.PadAction(page, "Y", { text = function() return Posts() and (state.sure and WORDS.anyway or "Post") or nil end,
+		run = function() local b = Posts() if b then b:Click() end end })
 end
 
 local function First()
 	if card and card.post:IsVisible() then return card.post end
-	for _, row in ipairs(list.rows) do
-		if row:IsVisible() then return row end
+	return list and list:First() or nil
+end
+
+local function QueueTarget()
+	if not (list and list.n > 0) then return nil end
+	return list:Row(pad.mem.queueIndex) or list:First()
+end
+
+local function CardTarget()
+	if not (card and card:IsVisible()) then return nil end
+	if pad.mem.card and pad.mem.card:IsVisible() and P.In(pad.mem.card, card) then return pad.mem.card end
+	if card.post and card.post:IsVisible() then return card.post end
+	return nil
+end
+
+local function Edge(dir, at)
+	if list and list:Has(at) then
+		if dir == "UP" or dir == "DOWN" then
+			if list:PadEdge(dir, at) then return true end
+			return true
+		end
+		if dir == "RIGHT" then
+			pad.mem.queueIndex = at.index
+			local to = CardTarget()
+			if to then return ns.Window.Focus(to) end
+			return true
+		end
+		return true
 	end
+	if card and P.In(at, card) then
+		if dir == "LEFT" then
+			pad.mem.card = at
+			local to = QueueTarget()
+			if to then return ns.Window.Focus(to) end
+			return true
+		end
+		return true
+	end
+	return false
 end
 
 -- Listing rows made per build step.
 local RUNGS = 2
+local function RungEnter(self) self.hot:Show() end
+local function RungLeave(self) self.hot:Hide() end
+local function RungClick(self)
+	local rung = self.rung
+	if not rung then return end
+	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+	card.price:ClearFocus()
+	state.price = Fit(rung.mine and rung.unit or math.max(1, rung.unit - 1))
+	state.typed, state.said, state.auto = true, nil, false
+	card.price:SetText(Typed(state.price))
+	ns.Window.Stale()
+end
 local function Rungs(from)
 	for i = from, math.min(L.rungs, from + RUNGS - 1) do
 		local r = CreateFrame("Button", nil, card)
@@ -1047,23 +1233,18 @@ local function Rungs(from)
 		r.money = Shop.Text(r, UI.NameFont(UI.TYPE.note), C.text)
 		r.money:SetPoint("RIGHT", -76, 0)
 		r.money:SetJustifyH("RIGHT")
-		r:SetScript("OnEnter", function(self) self.hot:Show() end)
-		r:SetScript("OnLeave", function(self) self.hot:Hide() end)
-		r:SetScript("OnClick", function(self)
-			local rung = self.rung
-			if not rung then return end
-			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-			card.price:ClearFocus()
-			state.price = Fit(rung.mine and rung.unit or math.max(1, rung.unit - 1))
-			state.typed, state.said, state.auto = true, nil, false
-			card.price:SetText(Typed(state.price))
-			ns.Window.Stale()
-		end)
+		r:SetScript("OnEnter", RungEnter)
+		r:SetScript("OnLeave", RungLeave)
+		r:SetScript("OnClick", RungClick)
 		card.rungs[i] = r
 	end
 end
 for from = 1, L.rungs, RUNGS do
 	Steps[#Steps + 1] = function() Rungs(from) end
+end
+
+for _ = 1, 4 do
+	Steps[#Steps + 1] = function() list:Warm(1, 4) end
 end
 
 Steps[#Steps + 1] = function()
@@ -1074,10 +1255,20 @@ end
 
 local function Fill(row, i)
 	local g = goods[i]
-	row:Item(g.item, g.count)
-	row:SetAlpha(g.gone and 0.55 or 1)
 	local book = ns.Book.Price(g.item)
 	local unit = book and book.market
+	local posted, skipped = state.posted[g.item], state.skipped[g.item]
+	local picked = state.pick == g.item
+	if row.known and row.sItem == g.item and row.sCount == g.count and row.sGone == g.gone
+		and row.sPosted == posted and row.sSkipped == skipped and row.sUnit == unit
+		and row.sVendor == g.vendor and row.sVer == drawn.ver then
+		if row.picked ~= picked then row:Pick(picked) end
+		return
+	end
+	row.sItem, row.sCount, row.sGone, row.sPosted, row.sSkipped, row.sUnit, row.sVendor, row.sVer =
+		g.item, g.count, g.gone, posted, skipped, unit, g.vendor, drawn.ver
+	row:Item(g.item, g.count)
+	row:SetAlpha(g.gone and 0.55 or 1)
 	if g.count > 1 and unit then
 		row:Say(("%s for all %d"):format(UI.Money(unit * g.count, true, 10, row.sub), g.count))
 	elseif g.vendor > 0 then
@@ -1085,7 +1276,6 @@ local function Fill(row, i)
 	else
 		row:Say("")
 	end
-	local posted, skipped = state.posted[g.item], state.skipped[g.item]
 	if g.gone then
 		row:Price(unit, ("all %d up"):format(posted or 0), C.good)
 	elseif skipped then
@@ -1098,7 +1288,7 @@ local function Fill(row, i)
 	else
 		row:Price(nil, "no market price yet", C.dim)
 	end
-	row:Pick(state.pick == g.item)
+	row:Pick(picked)
 end
 
 local function Draw(frame, width, height)
@@ -1137,14 +1327,27 @@ local function Draw(frame, width, height)
 	page.kick:Say("In your bags", done and ("all %d %s up"):format(done.n, (P.Name(done.item)))
 		or up > 0 and ("%d up  \194\183  %d to go"):format(up, left) or "most valuable first",
 		(done or up > 0) and C.good or nil)
+	local listW = width >= 880 and L.list or math.max(240, math.floor(width * 0.34))
+	if listWell.w ~= listW then
+		listWell.w = listW
+		listWell:SetWidth(listW)
+		page.kick:SetWidth(listW - 16)
+		page.kick.aside:SetPoint("RIGHT", 0, 0)
+		page.kick.aside:SetWordWrap(false)
+		scroll:SetWidth(listW - 16)
+		card:ClearAllPoints()
+		card:SetPoint("TOPLEFT", 10 + listW + 8 + 10, -14)
+		card:SetPoint("BOTTOMRIGHT", -20, 16)
+		dirty.list = true
+	end
 	if dirty.list or drawn.w ~= width or drawn.h ~= height then
 		dirty.list, drawn.w, drawn.h = false, width, height
 		local viewH = height - 46
-		scroll.content:SetWidth(L.list - 16 - ((#goods * L.row) > (viewH + 1) and 7 or 0))
+		scroll.content:SetWidth(listW - 16 - ((#goods * L.row) > (viewH + 1) and 7 or 0))
 		list:Lay(#goods, Fill, viewH)
 		scroll:Update()
 	end
-	DrawCard(width - 10 - L.list - 8 - 10 - 20, height - 30)
+	DrawCard(width - 10 - listW - 8 - 10 - 20, height - 30)
 	Keys()
 end
 
@@ -1156,15 +1359,60 @@ end
 local function Build(frame)
 	for _, step in ipairs(Steps) do step(frame) end
 end
-ns.AddPage({ key = "sell", label = "Sell", order = 2, Steps = Steps, Build = Build, Draw = Draw, Count = Count, First = First })
+local sumCache = { dirty = true, items = 0, worth = 0 }
+local sumSeen = {}
+local function Summary()
+	if not sumCache.dirty then return sumCache.items, sumCache.worth end
+	if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo and Enum and Enum.BagIndex) then
+		return 0, 0
+	end
+	wipe(sumSeen)
+	local items, worth = 0, 0
+	for bag = Enum.BagIndex.Backpack, Enum.BagIndex.ReagentBag do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+			local info = C_Container.GetContainerItemInfo(bag, slot)
+			if info and info.itemID and not info.isBound and not issecretvalue(info.itemID) then
+				local id = info.itemID
+				local ok = sellable[id]
+				if not ok and not info.isLocked and ItemLocation and C_AuctionHouse and C_AuctionHouse.IsSellItemValid then
+					ok = C_AuctionHouse.IsSellItemValid(ItemLocation:CreateFromBagAndSlot(bag, slot), false)
+					sellable[id] = ok or nil
+				end
+				if ok then
+					if not sumSeen[id] then
+						sumSeen[id] = true
+						items = items + 1
+					end
+					local unit = ns.Book.MarketPrice(id)
+					if unit and unit > 0 then worth = worth + unit * (info.stackCount or 1) end
+				end
+			end
+		end
+	end
+	sumCache.dirty, sumCache.items, sumCache.worth = false, items, worth
+	return items, worth
+end
+
+ns.AddPage({ key = "sell", label = "Sell", order = 2, Steps = Steps, Build = Build, Draw = Draw, Count = Count, First = First, Edge = Edge })
 -- For tests.
-ns.SellPage = { state = state, Parts = function() return list, card end, Post = Post, Skip = Skip }
+ns.SellPage = { state = state, Parts = function() return list, card end, Post = Post, Skip = Skip, Summary = Summary }
 -- A full scan re-ranks the list by the new prices.
 Shy:On("SHY_AUCTION", function(why)
 	if why == "scan" then Forget() end
-	if why == "scan" or why == "price" then dirty.list = true end
+	if why == "scan" or why == "price" then
+		dirty.list = true
+		sumCache.dirty = true
+	end
 end)
-Shy:On("SHY_GEAR", function() dirty.list = true end)
+Shy:On("SHY_GEAR", function()
+	drawn.ver = drawn.ver + 1
+	wipe(drawn.upgrade)
+	dirty.list = true
+end)
+Shy:On("SHY_THEME", function()
+	drawn.ver = drawn.ver + 1
+	dirty.list = true
+end)
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "BAG_UPDATE_DELAYED", "AUCTION_HOUSE_AUCTION_CREATED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED",
@@ -1191,6 +1439,8 @@ events:SetScript("OnEvent", Shy.Clocked("auction: sell", function(_, event, arg)
 		return Keys()
 	elseif event == "BAG_UPDATE_DELAYED" or event == "ITEM_LOCK_CHANGED" then
 		dirty.bags = true
+		sumCache.dirty = true
+		if ns.Window.Page() == "buy" then ns.Window.Stale() end
 	elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
 		if type(arg) == "number" and not issecretvalue(arg) then Came(arg) end
 	elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
@@ -1225,7 +1475,9 @@ events:SetScript("OnEvent", Shy.Clocked("auction: sell", function(_, event, arg)
 			state.ahead = nil
 			wipe(state.posted)
 			wipe(state.skipped)
+			wipe(drawn.upgrade)
 			Forget()
+			sumCache.dirty = true
 			state.asked, state.askedAt = nil, nil
 		end
 	end

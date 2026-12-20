@@ -951,6 +951,7 @@ function UI.PanelHead(f, shown)
 		f.shyGloss:SetShown(shown and (select(5, UI.LookStrip(look, 0, 0, 0, 1))) or false)
 	end
 	if f.shyLine then UI.LineWanted(f.shyLine, shown) end
+	if f.shyLook and UI.LookChrome and (UI.ChromeOf(f) or f.shyLook.chromeApplied) then UI.LookChrome(f.shyLook) end
 end
 
 -- Whether a header's line shows has two halves. Its owner says whether it wants one (a head shown, a fold open). Its
@@ -983,7 +984,7 @@ local ramped = setmetatable({}, { __mode = "k" })
 -- (Its two colors made once and filled in place: the game copies them as the gradient is set.)
 local LINE_RAMP = { white = { 1, 1, 1, 1 } }
 local function Ramp(line, own)
-	local a = line.shyLineAlpha or 1
+	local a = (line.shyLineAlpha or 1) * UI.ChromeScale(line.shyChromeOwner or line:GetParent(), "headBorder")
 	if line.shyAccent then
 		-- A sample's own accent, one color. (A ramp laid before stays in the corners' colors under a paint: gone first.)
 		line:SetVertexColor(1, 1, 1, a)
@@ -1025,6 +1026,7 @@ function UI.HeadLine(owner, under)
 	line:SetColorTexture(1, 1, 1, 1)
 	UI.LineFit(line)
 	line.shyAccent = owner.shyAccent
+	line.shyChromeOwner = owner
 	ramped[line] = true
 	Ramp(line)
 	return line
@@ -1262,6 +1264,7 @@ function UI.LookLine(owner, line, look, strip)
 		Follow(line)
 		Over(line)
 	end
+	if UI.LineChrome and UI.ChromeOf(owner) then UI.LineChrome(line) end
 end
 
 -- A housing's own colors, each read from the look it wears now (h.look, h.lookZone): made once a housing.
@@ -1348,6 +1351,7 @@ end
 -- metal = the color of its edge, gloss / line / strip = its title strip's. look = false: no look at all, every
 -- region of the looks put away and the forged make's left as its owner has them (an inner piece).
 function UI.LookDress(h, look, p)
+	if h.chromeApplied and Kin.ClearChrome then Kin.ClearChrome(h) end
 	-- (Leaving a look of its own file: it gives back what it changed of the window's own, its `undress`.)
 	local was = h.look and KINDS[h.look]
 	if was and was.undress and h.look ~= (look or Theme.LOOK_DEFAULT) then
@@ -1447,7 +1451,180 @@ function UI.LookDress(h, look, p)
 	UI.LookFit(h, true)
 	Kin.LayShown(h)
 	UI.HeadFit(h)
+	if UI.LookChrome and (UI.ChromeOf(h.owner) or h.chromeApplied) then UI.LookChrome(h) end
 	Kin.dressClock:Lap(debugprofilestop() - began)
+end
+
+-- Per-piece chrome opacity multipliers applied cleanly across every built-in and custom look.
+-- Base alphas are remembered weakly (number values only -> zero Lua 5.1 weak-key leak) so scaling
+-- to 0% and back restores each region's exact original alpha without touching content text or icons.
+do
+	local baseAlpha = setmetatable({}, { __mode = "k" })
+	local BG_PARTS = { "shade", "halo", "frost", "glaze", "sky", "sheen", "foot", "brushed", "plateSheen", "brushedLit",
+		"wellFill", "footFill", "calm" }
+	local BORDER_PARTS = { "edge", "pane", "metalEdge", "light", "well", "footWell",
+		"rimTop", "rimBottom", "rimLeft", "rimRight" }
+	local NATIVE_BG = { "nativeBg", "nativeStreaks", "nativeTipBg", "nativeTipTop", "nativeRock", "nativeHud" }
+	local NATIVE_TOP = { "nativeRockTop", "nativeHudTop" }
+	local NATIVE_EDGE = { "nativeTL", "nativeTR", "nativeBL", "nativeBR", "nativeTop", "nativeBottom", "nativeLeft", "nativeRight" }
+
+	local function Scale(region, mult)
+		if not region then return end
+		local base = baseAlpha[region]
+		if mult >= 0.999 then
+			if base ~= nil then
+				baseAlpha[region] = nil
+				region:SetAlpha(base)
+			end
+			if region.shyChromePaused then
+				region.shyChromePaused = nil
+				if region.shyBreath then region.shyBreath:Play() end
+				if region.shyTwinkle then region.shyTwinkle:Play() end
+				if region.shyDrift then region.shyDrift:Play() end
+			end
+			return
+		end
+		if base == nil then
+			local cur = region:GetAlpha()
+			if issecretvalue(cur) then return end
+			base = cur or 1
+			baseAlpha[region] = base
+		end
+		if mult <= 0.001 then
+			if region.shyBreath or region.shyTwinkle or region.shyDrift then
+				if region.shyBreath then region.shyBreath:Stop() end
+				if region.shyTwinkle then region.shyTwinkle:Stop() end
+				if region.shyDrift then region.shyDrift:Stop() end
+				region.shyChromePaused = true
+			end
+		elseif region.shyChromePaused then
+			region.shyChromePaused = nil
+			if region.shyBreath then region.shyBreath:Play() end
+			if region.shyTwinkle then region.shyTwinkle:Play() end
+			if region.shyDrift then region.shyDrift:Play() end
+		end
+		region:SetAlpha(base * mult)
+	end
+	UI.ScaleChrome = Scale
+
+	local function ClearRegion(region)
+		if not region then return end
+		if baseAlpha[region] ~= nil then
+			region:SetAlpha(baseAlpha[region])
+			baseAlpha[region] = nil
+		end
+		if region.shyChromePaused then
+			region.shyChromePaused = nil
+			if region.shyBreath then region.shyBreath:Play() end
+			if region.shyTwinkle then region.shyTwinkle:Play() end
+			if region.shyDrift then region.shyDrift:Play() end
+		end
+	end
+
+	function Kin.ClearChrome(h)
+		for _, key in ipairs(BG_PARTS) do ClearRegion(rawget(h, key)) end
+		for _, key in ipairs(BORDER_PARTS) do ClearRegion(rawget(h, key)) end
+		for _, t in ipairs(h.rivets or Kin.NONE_LIST) do ClearRegion(t) end
+		for _, t in ipairs(h.forged or Kin.NONE_LIST) do ClearRegion(t) end
+		ClearRegion(rawget(h, "over"))
+		for _, parts in pairs(h.kinds or {}) do
+			for _, t in ipairs(parts) do ClearRegion(t) end
+		end
+		for _, pool in pairs(h.pools or {}) do
+			for _, t in ipairs(pool.list) do ClearRegion(t) end
+		end
+	end
+
+	function UI.LineChrome(line)
+		if not line then return end
+		local owner = line.shyChromeOwner or line:GetParent()
+		local ch = UI.ChromeOf(owner)
+		local headBorder = ch and ch.headBorder or 1
+		local headBg = ch and ch.headBg or 1
+		if ramped[line] then Ramp(line, line.shyLineAlpha ~= nil) else Scale(line, headBorder) end
+		Scale(line.shyTrim, headBorder)
+		Scale(line.shyMarks, headBorder)
+		if line.shyFlare then
+			for _, t in ipairs(line.shyFlare) do Scale(t, headBorder) end
+		end
+		if line.shyKinds then
+			for _, regions in pairs(line.shyKinds) do
+				for _, t in ipairs(regions) do Scale(t, t.shyUnder and headBg or headBorder) end
+			end
+		end
+	end
+
+	local function ScaleNamed(h, name, mult)
+		Scale(rawget(h, name), mult)
+		local pool = h.pools and h.pools[name]
+		if pool then
+			for _, t in ipairs(pool.list) do Scale(t, mult) end
+		end
+	end
+
+	function UI.LookChrome(h)
+		if not h then return end
+		local owner = h.owner
+		local ch = UI.ChromeOf(owner)
+		if not ch and not h.chromeApplied then return end
+		local isHeader = ch and ch.role == "header"
+		local bgM = ch and (isHeader and ch.headBg or ch.bodyBg) or 1
+		local borderM = ch and (isHeader and ch.headBorder or ch.bodyBorder) or 1
+		local headBgM = ch and ch.headBg or 1
+		local headBorderM = ch and ch.headBorder or 1
+		local headed = (h.zoneHead or 0) > 0 and not isHeader and not (owner and owner.shyHeadless)
+
+		for _, key in ipairs(BG_PARTS) do Scale(rawget(h, key), bgM) end
+		for _, key in ipairs(BORDER_PARTS) do Scale(rawget(h, key), borderM) end
+		for _, t in ipairs(h.rivets or Kin.NONE_LIST) do Scale(t, borderM) end
+		local hideTopBrackets = headed and headBgM <= 0.001 and headBorderM <= 0.001
+		local b1 = h.brackets and h.brackets[1]
+		local b2 = h.brackets and h.brackets[2]
+		for _, t in ipairs(h.forged or Kin.NONE_LIST) do
+			if hideTopBrackets and (t == b1 or t == b2) then
+				Scale(t, 0)
+			else
+				Scale(t, borderM)
+			end
+		end
+		Scale(rawget(h, "over"), borderM)
+
+		local look = h.look
+		if look == "native" then
+			for _, key in ipairs(NATIVE_BG) do Scale(rawget(h, key), bgM) end
+			local topM = headed and headBgM or bgM
+			for _, key in ipairs(NATIVE_TOP) do Scale(rawget(h, key), topM) end
+			Scale(rawget(h, "nativeHudBand"), headBgM)
+			for _, key in ipairs(NATIVE_EDGE) do Scale(rawget(h, key), borderM) end
+		elseif type(look) == "string" then
+			local kind = KINDS[look]
+			if kind then
+				for _, name in ipairs(kind.face or Kin.NONE_LIST) do ScaleNamed(h, name, bgM) end
+				for _, name in ipairs(kind.edge or Kin.NONE_LIST) do
+					local m = borderM
+					local low = name:lower()
+					if (kind.behind and Kin.Listed(kind.behind, name) and (low:find("shad") or low:find("halo") or low:find("glow")))
+						or low:find("depth") or low:find("wash") or low:find("drop") then
+						m = bgM
+					end
+					ScaleNamed(h, name, m)
+				end
+			end
+		end
+
+		if h.line then UI.LineChrome(h.line) end
+
+		-- Re-lay fill and outer border when crossing the header-split boundary so header and body never bleed into each other.
+		local split = (headed and (headBgM < 0.999 or bgM < 0.999) and 1 or 0)
+			+ (headed and headBgM <= 0.001 and 2 or 0)
+			+ (headed and headBgM <= 0.001 and headBorderM <= 0.001 and 4 or 0)
+		if h.chromeSplit ~= split and not (InCombatLockdown() and owner and owner.IsProtected and owner:IsProtected()) then
+			h.chromeSplit = split
+			h.fillAt = nil
+			Kin.LayAll(h)
+		end
+		h.chromeApplied = (ch ~= nil) or nil
+	end
 end
 
 -- (For the parts after this one.)

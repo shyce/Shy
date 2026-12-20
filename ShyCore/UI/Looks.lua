@@ -965,6 +965,19 @@ function Kin.LayOne(h, region, o)
 	-- (A face across a join reaches to the gap's middle, where the face beside it meets it: UI.LookJoin.)
 	local j = h.joinOut and Kin.OfFace(h, region, o) and h.joinOut or Kin.NO_JOIN
 	local l, t, r, b = Kin.Reach(inset[1] - out, j[1]), Kin.Reach(inset[2] - out, j[2]), Kin.Reach(inset[3] - out, j[3]), Kin.Reach(inset[4] - out, j[4])
+	-- When a headered housing hides its header background (and border), start the shade/face (and outer border) below the header.
+	local ch = UI.ChromeOf(h.owner)
+	if ch and ch.role ~= "header" and (h.zoneHead or 0) > 0 and not h.owner.shyHeadless then
+		if ch.headBg <= 0.001 and (region == rawget(h, "shade") or region == rawget(h, "halo")
+			or region == rawget(h, "frost") or region == rawget(h, "glaze") or region == rawget(h, "sky")
+			or region == rawget(h, "sheen") or region == rawget(h, "brushed") or region == rawget(h, "plateSheen")
+			or region == rawget(h, "brushedLit") or region == rawget(h, "galaxyDepth") or Kin.OfFace(h, region, o)
+			or (ch.headBorder <= 0.001 and (region == rawget(h, "edge") or region == rawget(h, "pane")
+				or region == rawget(h, "metalEdge") or region == h.owner.shyEdge
+				or (h.plateSet and region == h.plateSet.edge)))) then
+			t = t + h.zoneHead
+		end
+	end
 	-- (Its two corners set again replace the last: only this lays it, so nothing else is there to clear.)
 	region:SetPoint("TOPLEFT", to, "TOPLEFT", UI.Px(l, per) / k, -UI.Px(t + drop, per) / k)
 	region:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -UI.Px(r, per) / k, UI.Px(b - drop, per) / k)
@@ -1004,6 +1017,11 @@ function Kin.LayFill(h)
 	l, t, r, b = Kin.Fitted(h.look, h, l, t, r, b)
 	local per, at = h.per, lay.at
 	local j = h.joinOut or Kin.NO_JOIN
+	local ch = UI.ChromeOf(h.owner)
+	if ch and ch.role ~= "header" and (h.zoneHead or 0) > 0 and not h.owner.shyHeadless
+		and (ch.headBg < 0.999 or ch.bodyBg < 0.999) then
+		t = max(t, h.zoneHead)
+	end
 	l, t = UI.Px(at[1] + Kin.Reach(l, j[1]), per), UI.Px(at[2] + Kin.Reach(t, j[2]), per)
 	r, b = UI.Px(at[3] + Kin.Reach(r, j[3]), per), UI.Px(at[4] + Kin.Reach(b, j[4]), per)
 	local was = h.fillAt
@@ -2088,6 +2106,7 @@ function UI.LookFit(h, again)
 		studded[h] = true
 	end
 	Kin.LayShown(h)
+	if UI.LookChrome and (UI.ChromeOf(h.owner) or h.chromeApplied) then UI.LookChrome(h) end
 	-- (Its corners against another piece's: looked at next frame, with every other fitted in this one.)
 	if UI.Meet then UI.Meet.Fitted(h) end
 	Kin.fitClock:Lap(debugprofilestop() - began)

@@ -724,6 +724,7 @@ local function Fill(tray, list, most, unit, low, leaving, frozen)
 	end
 	-- The run by the shelf may wrap onto another line, so what you'd offer sits under all of it.
 	if tray.shelf and ns.Offer then ns.Offer.Stand() end
+	if tray.shelf and ns.Shelf.AskChanged then ns.Shelf.AskChanged() end
 end
 
 
@@ -969,12 +970,12 @@ end
 
 function M.Start()
 	R = ns.Remind
-	local box = ns.Shelf.End()
+	local box = ns.Shelf.AskEnd()
 	local mine = NewTray(box, nil, nil, true)
-	ns.Shelf.Beyond(mine, box, ns.Shelf.Shape().out)
+	ns.Shelf.AskAnchor(mine)
 	trays.player = { tray = mine, memory = {}, list = {}, low = {} }
 	ns.Shelf.OnSide(function()
-		ns.Shelf.Beyond(mine, box, ns.Shelf.Shape().out)
+		ns.Shelf.AskAnchor(mine)
 		M.From(mine, mine.start or 0)
 	end)
 	local frames = Shy.addons.Frames

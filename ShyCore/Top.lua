@@ -78,6 +78,25 @@ local Relay            -- (defined below, "The tray": every tray lays its cells 
 -- stands, and the last piece in it.
 local wrapping = setmetatable({}, { __mode = "k" })
 local headBox, lastBox
+-- Notifications tray (shy.top.tray): holds wrapped notification rows (Death recap, Group, Timers, Messages)
+-- as a real HUD piece docked to the Head by default via Shy.HUD, and freely splittable / re-dockable in Edit Mode.
+local TRAY = {
+	pool = {}, items = {}, inside = {}, offsets = setmetatable({}, { __mode = "k" }),
+	count = 0, real = 0, need = 0, tall = 0, want = 0, cellWide = 0,
+	box = nil, house = nil, lid = nil, sample = nil,
+	fitting = false, laying = false, vert = nil, side = nil, wasHanging = false,
+	ALIGN = {
+		{ value = "CENTER", text = "Center outwards" },
+		{ value = "LEFT", text = "Left to right" },
+		{ value = "RIGHT", text = "Right to left" },
+		{ value = "auto", text = "Auto" },
+	},
+	GROW = {
+		{ value = "auto", text = "Auto" },
+		{ value = "DOWN", text = "Down" },
+		{ value = "UP", text = "Up" },
+	},
+}
 -- Where the column hangs from now (Apply): its head, which leads it; the column's middle across from the screen's;
 -- `base`, what a piece's place (pos) is measured down from; `home`, how far under the screen's top the head stands
 -- at home; `up`, turned over its head.
@@ -95,20 +114,46 @@ end
 -- Where a piece stands among the others: by its order, but what hangs in the head's drawer stands right under the
 -- head, in its own order there, before anything else the column holds (the drawer is one piece with the head).
 local function Rank(box)
-	if headBox and box ~= headBox and wrapping[box] then return Of(headBox).order + Of(box).order / 1000 end
+	local h = headBox or TRAY.Head()
+	if h and box ~= h and (wrapping[box] or (Of(box) and Of(box).wrap and not Of(box).head)) then
+		return Of(h).order + Of(box).order / 1000
+	end
 	return Of(box).order
 end
 
 -- What arranging the column works in, kept: it runs at every change, and makes nothing of its own each time.
 -- (Each asker has its own list: one may ask while another's is still read.)
-local S = { lead = {}, wrap = {}, plan = {}, applied = {}, inside = {}, now = {}, takes = {} }
+local S = { lead = {}, wrap = {}, plan = {}, applied = {}, inside = {}, now = {}, takes = {}, foot = {}, footMembers = {},
+	topBoxes = {}, topDirty = true, topCount = -1 }
+
+local function CollectTop(box)
+	if not box.foreign and Of(box) then S.topBoxes[#S.topBoxes + 1] = box end
+end
+
+local function SyncTopBoxes()
+	local count = HUD.Count and HUD.Count() or -1
+	if not S.topDirty and count == S.topCount then return end
+	S.topDirty, S.topCount = false, count
+	TRAY.headChecked = false
+	S.footDirty = true
+	wipe(S.topBoxes)
+	HUD.Each(CollectTop)
+end
 
 local function Gather(box)
-	if not box.foreign and Of(box) and not theirs[box] and not box.docked and not (box.awayFn ~= nil and box.awayFn() == true) then
-		local list = S.filling
-		list[#list + 1] = box
+	if box.foreign or theirs[box] or box.docked then return end
+	local top = Of(box)
+	if not top or (box.awayFn ~= nil and box.awayFn() == true) then return end
+	if top.head then TRAY.head = box end
+	if top.wrap and not top.head and TRAY.Head() ~= nil then
 		Watch(box)
+		if S.trayFilling then S.trayFilling[#S.trayFilling + 1] = box end
+		if S.planAll and S.filling then S.filling[#S.filling + 1] = box end
+		return
 	end
+	local list = S.filling
+	if list then list[#list + 1] = box end
+	Watch(box)
 end
 local function ByRank(a, b) return Rank(a) < Rank(b) end
 
@@ -116,11 +161,23 @@ local function ByRank(a, b) return Rank(a) < Rank(b) end
 local function Members(list)
 	list = list or {}
 	wipe(list)
+	SyncTopBoxes()
 	local was = S.filling
 	S.filling = list
-	HUD.Each(Gather)
+	local topBoxes = S.topBoxes
+	for i = 1, #topBoxes do Gather(topBoxes[i]) end
 	S.filling = was
-	table.sort(list, ByRank)
+	local n = #list
+	if n > 1 then
+		local sorted = true
+		local prev = Rank(list[1])
+		for i = 2, n do
+			local r = Rank(list[i])
+			if r < prev then sorted = false break end
+			prev = r
+		end
+		if not sorted then table.sort(list, ByRank) end
+	end
 	return list
 end
 
@@ -165,9 +222,9 @@ local function HeadOf(list)
 	end
 end
 
--- The head stands where the player put it: the column hangs from there.
+-- The head stands where the player put it (placed free or docked to another piece): the column hangs from there.
 local function Moved(head)
-	return head ~= nil and HUD.IsPlaced(head)
+	return head ~= nil and (HUD.IsPlaced(head) or HUD.Docked(head) ~= nil)
 end
 
 function Top.Moved()
@@ -211,46 +268,73 @@ end
 local function PlanInto(list, members, drawn)
 	members = Members(members)
 	local head = HeadOf(members)
-	-- (The head put in the screen's lower half, or dragged there: the column turns over it. HUD.Turns measures it, below.
-	-- At home it stands at the top.)
-	local up = not drawn and head ~= nil and (Moved(head) or HUD.IsDragging(head)) and HUD.TurnedUp(head)
+	local up = false
+	if not drawn and head ~= nil then
+		local hg = Shy.core and Shy.core.db and Shy.core.db.headGrow
+		if hg == "UP" then
+			up = true
+		elseif hg == "DOWN" then
+			up = false
+		else
+			up = (Moved(head) or HUD.IsDragging(head)) and HUD.TurnedUp(head)
+		end
+	end
 	local takes, y, headAt, at = S.takes, 0, 0, nil
-	wipe(takes)
-	for i, box in ipairs(members) do
+	if not drawn then wipe(takes) end
+	local n = #members
+	for i = 1, n do
+		local box = members[i]
 		local scale = box:GetScale()
 		local height = box:GetHeight() * scale
 		if box == head then headAt, at = y, i end
-		local piece = list[i] or {}
-		list[i] = piece
+		local piece = list[i]
+		if not piece then
+			piece = {}
+			list[i] = piece
+		end
 		piece.id, piece.title, piece.box, piece.rel, piece.width, piece.height = box.id, box.title, box, y, box:GetWidth() * scale, height
 		local top = Of(box)
 		piece.scale, piece.sample, piece.passing = scale, top.sample, top.passing
-		-- A piece the player has elsewhere takes no room: its place is kept for it, where it would stand. (The head
-		-- always takes its room: the column goes where it goes.) Nor does one with nothing to show now: what
-		-- stands under it closes up (and glides, Apply).
-		takes[i] = drawn or (Showing(box) and (box == head or not HUD.IsPlaced(box)))
-		if takes[i] then
-			y = y + height + (not drawn and Under(box) or SEAM)
+		if drawn then
+			y = y + height + SEAM
+		else
+			-- A piece the player has elsewhere takes no room: its place is kept for it, where it would stand. (The head
+			-- always takes its room: the column goes where it goes.) Nor does one with nothing to show now: what
+			-- stands under it closes up (and glides, Apply).
+			local take = Showing(box) and (box == head or not HUD.IsPlaced(box))
+			takes[i] = take
+			if take then y = y + height + Under(box) end
 		end
 	end
-	for i = #list, #members + 1, -1 do list[i] = nil end
+	for i = #list, n + 1, -1 do list[i] = nil end
 	if up then Overturn(list, takes, at) end
 	local x, start = 0, EDGE
 	if not drawn then x, start = Origin(head, headAt) end
-	for _, piece in ipairs(list) do piece.x, piece.y = x, start + piece.rel end
+	for i = 1, n do
+		local piece = list[i]
+		piece.x, piece.y = x, start + piece.rel
+	end
 	return list, head, headAt, up
 end
 
 -- (A caller's list keeps its own list of members, filled again each time.)
 S.membersOf = setmetatable({}, { __mode = "k" })
 function Top.Plan(drawn, into)
-	if not into then return PlanInto({}, nil, drawn) end
-	local members = S.membersOf[into]
-	if not members then
-		members = {}
-		S.membersOf[into] = members
+	local was = S.planAll
+	S.planAll = true
+	local out
+	if not into then
+		out = PlanInto({}, nil, drawn)
+	else
+		local members = S.membersOf[into]
+		if not members then
+			members = {}
+			S.membersOf[into] = members
+		end
+		out = PlanInto(into, members, drawn)
 	end
-	return PlanInto(into, members, drawn)
+	S.planAll = was
+	return out
 end
 
 function Top.Up()
@@ -263,9 +347,19 @@ end
 function Top.Foot()
 	local foot = Start()
 	if Top.Moved() then return foot end
-	S.foot = S.foot or {}
-	for _, piece in ipairs(Top.Plan(nil, S.foot)) do
-		if Showing(piece.box) and not HUD.IsPlaced(piece.box) then foot = math.max(foot, piece.y + piece.height + Under(piece.box)) end
+	local fresh = not S.footDirty and #S.applied > 0 and S.topCount == (HUD.Count and HUD.Count() or -1)
+	local plan = fresh and S.applied or PlanInto(S.foot, S.footMembers)
+	for i = 1, #plan do
+		local piece = plan[i]
+		local b = piece.box
+		if Showing(b) and not HUD.IsPlaced(b) then foot = math.max(foot, piece.y + piece.height + Under(b)) end
+	end
+	if TRAY.wasShown and TRAY.box and TRAY.box:IsShown() and TRAY.DockedVertical() and HUD.Docked(TRAY.box) == "BOTTOM" then
+		local bottom = TRAY.box:GetBottom()
+		if bottom and not issecretvalue(bottom) then
+			local k = TRAY.box:GetEffectiveScale() / UIParent:GetEffectiveScale()
+			foot = math.max(foot, UIParent:GetHeight() - bottom * k + Top.SEAM)
+		end
 	end
 	return foot
 end
@@ -354,11 +448,14 @@ function Top.Apply()
 		return
 	end
 	arranging = true
+	if TRAY.Sync then TRAY.Sync() end
 	Lead()
 	Widen()
 	if Top.Wrap then Top.Wrap() end
+	if TRAY.Lay then TRAY.Lay() end
 	local now, quiet = GetTime(), InCombatLockdown()
 	local plan, head, headAt, up = PlanInto(S.applied, S.plan)
+	S.footDirty = false
 	-- Measured from the screen's top while the column is at home (the game's widgets push it down, and it glides),
 	-- from the column's own top while the head is elsewhere (dragged, it moves as one).
 	local moved = Moved(head)
@@ -404,10 +501,31 @@ function Top.Apply()
 	end
 	-- Turned: every tray is laid again (what opens out of one opens the other way) and the head lays its own list,
 	-- before the drawer is stood round them.
+	local trayTurned = false
+	if TRAY.box and TRAY.DockedVertical() and not HUD.DockedByHand(TRAY.box) then
+		local tg = Shy.core and Shy.core.db and Shy.core.db.trayGrow
+		local wantSide
+		if tg == "UP" then wantSide = "TOP"
+		elseif tg == "DOWN" then wantSide = "BOTTOM"
+		else
+			wantSide = up and "TOP" or "BOTTOM"
+			-- If the head is docked under another piece, keep notifications below the head instead of colliding above.
+			if head and HUD.Docked(head) == "BOTTOM" then wantSide = "BOTTOM"
+			elseif head and HUD.Docked(head) == "TOP" then wantSide = "TOP" end
+		end
+		if TRAY.box.dock.side ~= wantSide or HUD.Docked(TRAY.box) ~= wantSide then
+			TRAY.box.dock.side = wantSide
+			local saved = Shy.core and Shy.core.db and Shy.core.db.hud and Shy.core.db.hud[TRAY.box.id]
+			if saved and saved.dock and not saved.dockTo then saved.dock = nil end
+			HUD.Apply(TRAY.box)
+			trayTurned = true
+		end
+	end
 	if turned then
 		Relay()
 		Shy:Fire("SHY_TOP_TURNED", up)
 	end
+	if (turned or trayTurned) and TRAY.Lay then TRAY.Lay() end
 	if Top.Follow then Top.Follow() end
 	arranging = false
 	if again then
@@ -451,7 +569,13 @@ local function Half(head)
 end
 
 local function Led(box)
-	if Of(box) and not box.foreign then HUD.Lead(box, S.inside[box] and S.head or nil) end
+	if Of(box) and not box.foreign then
+		if TRAY.inside[box] then
+			HUD.Lead(box, TRAY.box)
+		else
+			HUD.Lead(box, S.inside[box] and S.head or nil)
+		end
+	end
 end
 
 function Lead()
@@ -466,6 +590,7 @@ function Lead()
 	if head and not turns[head] then
 		turns[head] = true
 		HUD.Turns(head, head, function() return Half(head) end)
+		Top.AttachHeadPanel(head)
 	end
 end
 
@@ -512,10 +637,14 @@ local width = 0
 function Widen()
 	local most = 0
 	for box, want in pairs(wants) do
-		if Of(box) and not theirs[box] and not box.docked and Showing(box) and (box == column.head or not HUD.IsPlaced(box))
+		if Of(box) and not theirs[box] and not box.docked and not TRAY.inside[box] and Showing(box)
+			and (box == column.head or not HUD.IsPlaced(box))
 			and not (box.awayFn ~= nil and box.awayFn() == true) then
 			most = math.max(most, want + (Indent(box)))
 		end
+	end
+	if TRAY.want and TRAY.want > 0 and TRAY.DockedVertical() then
+		most = math.max(most, TRAY.want)
 	end
 	most = 2 * math.ceil(most / 2)
 	if most ~= width then
@@ -528,12 +657,17 @@ end
 function Top.Want(box, plate)
 	if wants[box] == plate then return end
 	wants[box] = plate
+	if TRAY.inside[box] then
+		if TRAY.Lay and not TRAY.laying then TRAY.Lay() end
+	end
 	Widen()
 end
 
 -- (A piece in the head's drawer is laid narrower, by as much as the drawer sets it in: Top.Width(box). A tray
 -- wants its box's width, the others their plate's.)
 function Top.Width(box)
+	if box and TRAY.inside[box] and TRAY.cellWide > 0 then return TRAY.cellWide end
+	if box and (theirs[box] or box.docked or (HUD.IsPlaced(box) and box ~= column.head)) then return 0 end
 	return box and width - (Indent(box)) or width
 end
 
@@ -874,12 +1008,14 @@ local function Below(up)
 end
 
 function Top.Hung(box)
-	return box ~= nil and headBox ~= nil and box ~= headBox and wrapping[box] == true
+	if box == nil then return false end
+	if TRAY.inside[box] then return true end
+	return headBox ~= nil and box ~= headBox and wrapping[box] == true
 end
 
--- Whether the drawer stands: something hangs under the head.
+-- Whether the drawer stands: something hangs under the head (its own list, or the Notifications tray docked to it).
 function Top.Hanging()
-	return headBox ~= nil
+	return headBox ~= nil or (TRAY.box ~= nil and TRAY.box:IsShown() and TRAY.DockedVertical())
 end
 
 function Top.Bay()
@@ -947,14 +1083,21 @@ end
 -- next stands right on it), and the last thing in it the drawer's foot and the seam. `up`: the room it leaves over it,
 -- the column turned (the head's from its plate's top).
 function Under(box, up)
-	if not headBox then return Top.SEAM end
+	local extra = 0
+	if box == column.head and TRAY.box and TRAY.box:IsShown() and TRAY.DockedVertical() then
+		local side = HUD.Docked(TRAY.box)
+		if (up and side == "TOP") or (not up and side == "BOTTOM") then
+			extra = TRAY.box:GetHeight() * TRAY.box:GetScale() + Top.SEAM
+		end
+	end
+	if not headBox then return Top.SEAM + extra end
 	if box == headBox then
 		local scale = box:GetScale()
 		local hangs = Hangs(box)
 		local edge = up and Of(box).crown or Of(box).foot
 		local room = Lip() - (edge and edge() or 0) * scale + (hangs and hangs:GetHeight() * scale or 0)
 		if lastBox == box then room = room + Below(up) end
-		return room
+		return room + extra
 	end
 	-- (Under the drawer's foot what comes next stands clear of the drawer's own frame, as the first cell of the plate's.)
 	if wrapping[box] then return box == lastBox and Below(up) or 0 end
@@ -1131,8 +1274,142 @@ end
 Top.Wrap = Wrap
 
 function Top.Drawer()
+	if TRAY.box and TRAY.box:IsShown() and TRAY.house then return TRAY.house end
 	local f = drawer and drawer.frame
 	return f and f:IsShown() and f or nil
+end
+
+function Top.TrayBox()
+	return TRAY.box
+end
+
+-- Resolves horizontal anchor ("CENTER", "LEFT", "RIGHT") for a piece. Defaults to "CENTER" (center outwards);
+-- "auto" follows which third of the screen the piece stands in.
+function Top.ResolveAlign(box, pref)
+	if pref == "LEFT" or pref == "RIGHT" or pref == "CENTER" then return pref end
+	if pref == "auto" and box and HUD.Stands then
+		local across = HUD.Stands(box)
+		if across == "LEFT" or across == "RIGHT" or across == "CENTER" then return across end
+	end
+	return "CENTER"
+end
+
+function Top.HeadAlign(head)
+	local db = Shy.core and Shy.core.db
+	local pref = db and db.headAlign or "CENTER"
+	return Top.ResolveAlign(head or TRAY.Head(), pref)
+end
+
+function Top.TrayAlign()
+	local db = Shy.core and Shy.core.db
+	if TRAY.DockedVertical() then
+		local tp = db and db.trayAlign
+		if tp == "LEFT" or tp == "RIGHT" or tp == "CENTER" then return tp end
+		return Top.HeadAlign()
+	end
+	return Top.ResolveAlign(TRAY.box, db and db.trayAlign or "CENTER")
+end
+
+function Top.TrayUp()
+	local db = Shy.core and Shy.core.db
+	local pref = db and db.trayGrow or "auto"
+	if pref == "UP" then return true end
+	if pref == "DOWN" then return false end
+	if TRAY.DockedVertical() then return HUD.Docked(TRAY.box) == "TOP" end
+	if TRAY.box and HUD.Stands then
+		local _, _, up = HUD.Stands(TRAY.box)
+		if up == "BOTTOM" then return true end
+	end
+	return false
+end
+
+-- Resizes a free/placed box while keeping its chosen anchor corner/center pinned at the exact screen position.
+-- Optional oldL/oldB/oldW/oldH let a caller capture geometry before an earlier HUD.Made() call resized the box.
+-- Never sets HUD.HeldBy so manual LEFT/RIGHT edge drags in Grip.lua move only the dragged edge and snap cleanly.
+function Top.ResizeAnchored(box, newW, newH, align, up, oldL, oldB, oldW, oldH)
+	if not box then return end
+	if HUD.Sizing then
+		local sizing, _, who = HUD.Sizing()
+		if sizing and who == box then return end
+	end
+	oldW, oldH = oldW or box:GetWidth(), oldH or box:GetHeight()
+	local dw, dh = math.abs((oldW or 0) - newW), math.abs((oldH or 0) - newH)
+	if dw <= 0.01 and dh <= 0.01 then return end
+	local pinned = not HUD.IsDragging(box) and HUD.Docked(box) == nil and HUD.IsPlaced(box)
+	if pinned then
+		oldL, oldB = oldL or box:GetLeft(), oldB or box:GetBottom()
+		if not oldL or not oldB or issecretvalue(oldL) or issecretvalue(oldB) then pinned = false end
+	end
+	HUD.Resize(box, newW, newH)
+	if pinned then
+		local newL = align == "RIGHT" and (oldL + oldW - newW)
+			or align == "CENTER" and (oldL + (oldW - newW) / 2)
+			or oldL
+		local newB = up and oldB or (oldB + oldH - newH)
+		local curL, curB = box:GetLeft(), box:GetBottom()
+		if not curL or not curB or issecretvalue(curL) or issecretvalue(curB)
+			or math.abs(newL - curL) > 0.01 or math.abs(newB - curB) > 0.01 then
+			box:ClearAllPoints()
+			box:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", newL, newB)
+			HUD.Release(box)
+		end
+	end
+end
+
+-- Shared inline dropdown row builder for Edit Mode PiecePanel controls on Head and Notifications.
+local function PanelRow(panel, label, items, get, set, width)
+	local row = CreateFrame("Frame", nil, panel)
+	row:SetSize(width, 26)
+	row.label = UI.Text(row, label, UI.TYPE.body, false, C.text)
+	row.label:SetPoint("LEFT", row, "LEFT", 0, 0)
+	local dropW = math.min(148, math.floor(width * 0.56))
+	row.drop = UI.Dropdown(row, nil, items, get, set, { width = dropW })
+	row.drop:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+	return row
+end
+
+function Top.AttachHeadPanel(head)
+	if not head or head.shyTopPanel then return end
+	head.shyTopPanel = true
+	head.panel = function(panel, Put, _, width)
+		local own = panel.shyTopHead
+		if not own then
+			own = {}
+			own.align = PanelRow(panel, "Grow across", TRAY.ALIGN,
+				function() return Shy.core and Shy.core.db and Shy.core.db.headAlign or "CENTER" end,
+				function(v)
+					if Shy.core and Shy.core.db then Shy.core.db.headAlign = v ~= "CENTER" and v or nil end
+					Top.Apply()
+					if HUD.Panel and HUD.Panel.Refresh then HUD.Panel.Refresh() end
+				end, width)
+			own.grow = PanelRow(panel, "Grow vertically", TRAY.GROW,
+				function() return Shy.core and Shy.core.db and Shy.core.db.headGrow or "auto" end,
+				function(v)
+					if Shy.core and Shy.core.db then Shy.core.db.headGrow = v ~= "auto" and v or nil end
+					Top.Apply()
+					if HUD.Panel and HUD.Panel.Refresh then HUD.Panel.Refresh() end
+				end, width)
+			panel.shyTopHead = own
+		end
+		own.align.drop:Refresh()
+		own.grow.drop:Refresh()
+		Put(own.align, 26)
+		Put(own.grow, 26)
+	end
+	if HUD.Undo then
+		HUD.Undo.Keeper({ id = head.id, title = head.title or "Notices",
+			take = function()
+				local db = Shy.core and Shy.core.db
+				return db and { db.headAlign, db.headGrow } or nil
+			end,
+			put = function(kept)
+				local db = Shy.core and Shy.core.db
+				if not db then return end
+				db.headAlign = kept and kept[1] or nil
+				db.headGrow = kept and kept[2] or nil
+				Top.Apply()
+			end })
+	end
 end
 
 Shy:On("SHY_HUD_LAYOUT", function() Top.Apply() end)
@@ -1596,6 +1873,439 @@ function Make.Still(f, wide, rows)
 	return f
 end
 
+local function ByTrayOrder(a, b) return Of(a).order < Of(b).order end
+local function ByTrayOrderDesc(a, b) return Of(a).order > Of(b).order end
+
+local function FindHead(b)
+	if not TRAY.head and not b.foreign and Of(b) and Of(b).head then TRAY.head = b end
+end
+
+function TRAY.Head()
+	if column.head then return column.head end
+	if TRAY.head then return TRAY.head end
+	local count = HUD.Count and HUD.Count() or -1
+	if TRAY.headChecked and count == TRAY.headCount then return nil end
+	TRAY.headChecked, TRAY.headCount = true, count
+	local found = HUD.Find("shy.notices")
+	if found then
+		TRAY.head = found
+		return found
+	end
+	HUD.Each(FindHead)
+	return TRAY.head
+end
+
+function TRAY.DockedToHead()
+	local head = TRAY.Head()
+	return TRAY.box ~= nil and head ~= nil and HUD.HostOf(TRAY.box) == head
+end
+
+function TRAY.DockedVertical()
+	if not TRAY.DockedToHead() then return false end
+	local side = HUD.Docked(TRAY.box)
+	return side == "BOTTOM" or side == "TOP"
+end
+
+function TRAY.In(box)
+	return box ~= nil and TRAY.inside[box] == true
+end
+
+-- Nestled dock offset under/over the Head's plate: starts clear of the 46px circle (2*SPINE + GAP) and tucks
+-- snugly up against the plate's foot/crown, while leaving 1px clear of the circle so Edit Mode movers never overlap.
+function TRAY.DockOffset(_, host, side)
+	if host ~= TRAY.Head() or (side ~= "BOTTOM" and side ~= "TOP") then return nil end
+	local ui = UIParent:GetEffectiveScale()
+	local hs = host:GetEffectiveScale() / ui
+	local headW = host:GetWidth() * hs
+	local headFaceW = host.cover and (host.cover:GetWidth() * host.cover:GetEffectiveScale() / ui) or headW
+	local padL = math.max(0, (headFaceW - headW) / 2)
+	local ox = padL + (2 * Top.SPINE + WRAP.GAP) * hs
+	local tuck = math.min(3, math.max(0, HUD.Seam() - 1))
+	local oy = (side == "BOTTOM" and tuck or -tuck) * hs
+	return ox, oy
+end
+
+-- Keeps a wrapped child parented and anchored inside TRAY.house so C++ handles position, scale, and Edit Mode z-order.
+function TRAY.Seat(box, force)
+	local y = TRAY.offsets[box]
+	if not (TRAY.house and y and TRAY.inside[box]) or box.docked or HUD.IsPlaced(box) then return end
+	local bl = Sides(TRAY.house)
+	local level = TRAY.house:GetFrameLevel() + 2
+	local at = TRAY.seated and TRAY.seated[box]
+	if not force and at and box:GetParent() == TRAY.house and at[1] == bl and at[2] == y and at[3] == level then return end
+	if box:GetParent() ~= TRAY.house then box:SetParent(TRAY.house) end
+	if math.abs(box:GetScale() - 1) > 0.001 then box:SetScale(1) end
+	if box:GetFrameLevel() ~= level then box:SetFrameLevel(level) end
+	HUD.Attach(box, TRAY.house, "TOPLEFT", "TOPLEFT", bl, -y)
+	TRAY.seated = TRAY.seated or setmetatable({}, { __mode = "k" })
+	if at then at[1], at[2], at[3] = bl, y, level else TRAY.seated[box] = { bl, y, level } end
+end
+
+function TRAY.Ensure()
+	if TRAY.box then return TRAY.box end
+	local box = HUD.Create({
+		id = "shy.top.tray", title = "Notifications",
+		width = 240, height = CELL.ROW + 2 * WRAP.BORDER,
+		point = { "TOP", "TOP", 0, -54 }, group = "alerts",
+		shown = function()
+			return TRAY.count > 0 or (TRAY.box ~= nil and HUD.Sampling(TRAY.box))
+		end,
+		empty = function() return TRAY.real == 0 end,
+		sample = function()
+			Soon()
+		end,
+		dock = {
+			to = TRAY.Head,
+			side = "BOTTOM",
+			label = "Under the head",
+			back = "Over notifications",
+			offset = TRAY.DockOffset,
+		},
+		grip = {
+			wide = true, points = { "LEFT", "RIGHT" }, min = { CELL.LEAST, CELL.ROW },
+			flow = function() if not TRAY.fitting then TRAY.Lay() end end,
+			given = function() return TRAY.DockedVertical() end,
+		},
+	})
+	box.tag = "Notifications"
+	local house = CreateFrame("Frame", nil, box)
+	house:EnableMouse(false)
+	house:SetAllPoints(box)
+	house:SetFrameLevel(box:GetFrameLevel())
+	local lid = CreateFrame("Frame", nil, house)
+	lid:EnableMouse(false)
+	lid:SetFrameLevel(box:GetFrameLevel() + WRAP.OVER)
+	house.shyLineOver = lid
+	Make.House(house)
+	lid.shade = lid:CreateTexture(nil, "OVERLAY")
+	lid.shade:SetAllPoints()
+	lid.shade:SetColorTexture(1, 1, 1, 1)
+	Shade(lid, false)
+	lid:Hide()
+	TRAY.box, TRAY.house, TRAY.lid = box, house, lid
+	if Shy.Chrome then
+		Shy.Chrome.Bind(box, house, nil, function(ch)
+			if lid and lid.shade and UI.ScaleChrome then UI.ScaleChrome(lid.shade, ch and ch.bodyBg or 1) end
+		end)
+	end
+	box.panel = function(panel, Put, _, width)
+		local own = panel.shyTopTray
+		if not own then
+			own = {}
+			own.align = PanelRow(panel, "Grow across", TRAY.ALIGN,
+				function()
+					local db = Shy.core and Shy.core.db
+					if TRAY.DockedVertical() then
+						return db and (db.trayAlign or db.headAlign) or "CENTER"
+					end
+					return db and db.trayAlign or "CENTER"
+				end,
+				function(v)
+					local db = Shy.core and Shy.core.db
+					if db then
+						db.trayAlign = v ~= "CENTER" and v or nil
+						if TRAY.DockedVertical() then db.headAlign = db.trayAlign end
+					end
+					Top.Apply()
+					if HUD.Panel and HUD.Panel.Refresh then HUD.Panel.Refresh() end
+				end, width)
+			own.grow = PanelRow(panel, "Grow vertically", TRAY.GROW,
+				function() return Shy.core and Shy.core.db and Shy.core.db.trayGrow or "auto" end,
+				function(v)
+					if Shy.core and Shy.core.db then Shy.core.db.trayGrow = v ~= "auto" and v or nil end
+					Top.Apply()
+					if HUD.Panel and HUD.Panel.Refresh then HUD.Panel.Refresh() end
+				end, width)
+			panel.shyTopTray = own
+		end
+		own.align.drop:Refresh()
+		own.grow.drop:Refresh()
+		Put(own.align, 26)
+		Put(own.grow, 26)
+	end
+	if HUD.Undo then
+		HUD.Undo.Keeper({ id = box.id, title = box.title or "Notifications",
+			take = function()
+				local db = Shy.core and Shy.core.db
+				return db and { db.trayAlign, db.trayGrow } or nil
+			end,
+			put = function(kept)
+				local db = Shy.core and Shy.core.db
+				if not db then return end
+				db.trayAlign = kept and kept[1] or nil
+				db.trayGrow = kept and kept[2] or nil
+				Top.Apply()
+			end })
+	end
+	Shy:OnFor("SHY_HUD_MOVED", box, function()
+		TRAY.Lay()
+		Widen()
+		Soon()
+	end)
+	Shy:OnFor("SHY_HUD_RESIZED", box, function()
+		if not TRAY.fitting then TRAY.Lay() end
+	end)
+	Shy:OnFor("SHY_HUD_SCALED", box, function()
+		TRAY.Lay()
+	end)
+	return box
+end
+
+-- Collects all wrapped non-head Top pieces into TRAY.pool / TRAY.inside so they live in the core-docked Notifications tray.
+function TRAY.Sync()
+	if not TRAY.Head() then return end
+	local pool, inside = TRAY.pool, TRAY.inside
+	wipe(pool)
+	SyncTopBoxes()
+	S.trayFilling = pool
+	local topBoxes = S.topBoxes
+	for i = 1, #topBoxes do Gather(topBoxes[i]) end
+	S.trayFilling = nil
+	if #pool == 0 then
+		if next(inside) ~= nil then
+			for b in pairs(inside) do
+				if b:GetParent() == TRAY.house then b:SetParent(UIParent) end
+				TRAY.offsets[b] = nil
+				if b.leader == TRAY.box then b.leader = nil end
+			end
+			wipe(inside)
+			TRAY.count, TRAY.real, TRAY.want = 0, 0, 0
+			if TRAY.box then HUD.Update(TRAY.box) end
+		end
+		return
+	end
+	TRAY.Ensure()
+	local changed = false
+	local now = S.now
+	wipe(now)
+	for i = 1, #pool do
+		local b = pool[i]
+		if not HUD.IsPlaced(b) and not b.docked then
+			now[b] = true
+			if not inside[b] then changed = true end
+		end
+	end
+	for b in pairs(inside) do
+		if not now[b] then
+			changed = true
+			if b:GetParent() == TRAY.house then b:SetParent(UIParent) end
+			TRAY.offsets[b] = nil
+			if b.leader == TRAY.box then b.leader = nil end
+		end
+	end
+	if changed then
+		wipe(inside)
+		for b in pairs(now) do inside[b] = true end
+		Relay()
+	end
+	-- Dock onto the head once the head exists, unless the user explicitly placed or undocked the tray.
+	if TRAY.box and TRAY.Head() and not HUD.IsPlaced(TRAY.box) and HUD.Docked(TRAY.box) == nil then
+		local saved = Shy.core and Shy.core.db and Shy.core.db.hud and Shy.core.db.hud[TRAY.box.id]
+		if not (saved and saved.dock == false) then HUD.Apply(TRAY.box) end
+	end
+end
+
+function TRAY.Lay()
+	if TRAY.laying or not TRAY.box then return end
+	if HUD.IsDragging(TRAY.box) then return end
+	TRAY.laying = true
+	local box, house, lid = TRAY.box, TRAY.house, TRAY.lid
+	local items = TRAY.items
+	wipe(items)
+	local real = 0
+	for i = 1, #TRAY.pool do
+		local b = TRAY.pool[i]
+		if TRAY.inside[b] and not b.docked and not HUD.IsPlaced(b) then
+			if Showing(b) and b:IsShown() then
+				items[#items + 1] = b
+				if not HUD.IsUnlocked() or not (Of(b).empty and Of(b).empty()) then real = real + 1 end
+			end
+		end
+	end
+	local vert = TRAY.DockedVertical()
+	local side = vert and HUD.Docked(box) or nil
+	local up = Top.TrayUp()
+	local align = Top.TrayAlign()
+	table.sort(items, up and ByTrayOrderDesc or ByTrayOrder)
+	TRAY.count, TRAY.real = #items, real
+
+	-- Show fallback sample cell only when Notifications itself is sampled in Edit Mode with no active child rows.
+	local fallback = TRAY.count == 0 and HUD.Sampling(box)
+	local show = TRAY.count > 0 or fallback
+	if not show then
+		if TRAY.sample and TRAY.sample:IsShown() then TRAY.sample:Hide() end
+		if lid:IsShown() then lid:Hide() end
+		local oldWant = TRAY.want
+		TRAY.want, TRAY.need, TRAY.tall = 0, 0, 0
+		if TRAY.wasShown ~= false or box:IsShown() then
+			TRAY.wasShown, TRAY.wasEmpty = false, true
+			HUD.Update(box)
+		end
+		local hungChanged = TRAY.wasHanging ~= false
+		TRAY.wasHanging = false
+		TRAY.laying = false
+		if oldWant ~= 0 or hungChanged then Widen() end
+		if hungChanged then Shy:Fire("SHY_TOP_HUNG", Top.Hanging()) end
+		return
+	end
+	if fallback then
+		if not TRAY.sample then
+			local cell = Make.Cell(house)
+			cell:Set({ sign = "note", color = Theme.Accent, name = "Notifications", right = "Ready" })
+			cell:Rule(false)
+			TRAY.sample = cell
+		end
+		if not TRAY.sample:IsShown() then TRAY.sample:Show() end
+	elseif TRAY.sample and TRAY.sample:IsShown() then
+		TRAY.sample:Hide()
+	end
+
+	-- Match head scale when docked vertically to head unless the player scaled Notifications independently.
+	local head = TRAY.Head()
+	if vert and head then
+		local saved = Shy.core and Shy.core.db and Shy.core.db.hud and Shy.core.db.hud[box.id]
+		if not (saved and saved.scale) then
+			local hs = head:GetScale()
+			if math.abs(box:GetScale() - hs) > 0.001 then box:SetScale(hs) end
+		end
+	end
+
+	-- TRAY.house is always flush with TRAY.box so bezel edges, Edit Mode outlines, dock alignment, and Grip handles agree 1:1.
+	local padL = 0
+	if vert and head then
+		local ui = UIParent:GetEffectiveScale()
+		local hs = head:GetEffectiveScale() / ui
+		local headW = head:GetWidth() * hs
+		local headFaceW = head.cover and (head.cover:GetWidth() * head.cover:GetEffectiveScale() / ui) or headW
+		padL = math.max(0, (headFaceW - headW) / 2)
+	end
+	local offsetChanged = TRAY.vert ~= vert or TRAY.side ~= side or math.abs((TRAY.padL or -1) - padL) > 0.5
+	TRAY.vert, TRAY.side, TRAY.padL = vert, side, padL
+
+	local bl, bt, br, bb = Sides(house)
+	local need, tall = 0, 0
+	for i = 1, #items do
+		local b = items[i]
+		local w = wants[b] or 0
+		if w > need then need = w end
+		tall = tall + b:GetHeight()
+	end
+	if fallback and TRAY.sample then
+		need = math.max(need, TRAY.sample.need or CELL.LEAST)
+		tall = CELL.ROW
+	end
+	TRAY.need, TRAY.tall = need, tall
+
+	local totalH = math.max(tall, CELL.ROW) + bt + bb
+	-- Capture pre-resize rect before HUD.Made() can resize a detached tray, so ResizeAnchored pins the exact anchor.
+	local oldW, oldH = box:GetWidth(), box:GetHeight()
+	local oldL, oldB = box:GetLeft(), box:GetBottom()
+	local sizing = false
+	if HUD.Sizing then
+		local on, _, who = HUD.Sizing()
+		sizing = on == true and who == box
+	end
+	local boxWide, cellWide
+	local oldWant = TRAY.want
+	if vert and head then
+		-- Nestled under/over the Head's plate: clear of the 46px circle on the left (SPINE + GAP past plate left)
+		-- and inset WRAP.INSET from the plate's right end.
+		local bay = Top.SPINE + WRAP.GAP + WRAP.INSET
+		TRAY.want = (TRAY.count > 0 or fallback) and math.max(0, need + bl + br + bay) or 0
+		local plateW = math.max(head:GetWidth() - 2 * Top.SPINE, TRAY.want)
+		boxWide = math.max(CELL.LEAST + bl + br, plateW - bay)
+		cellWide = math.max(1, boxWide - bl - br)
+	elseif sizing then
+		-- Mid-resize by Grip handle: let Grip own box width, position, and edge snapping; only refit inner rows live.
+		TRAY.want = 0
+		boxWide = oldW
+		cellWide = math.max(1, boxWide - bl - br)
+	else
+		TRAY.want = 0
+		local planned = math.max(need, CELL.LEAST) + bl + br
+		TRAY.fitting = true
+		if HUD.Made then HUD.Made(box, planned, totalH) end
+		boxWide = (HUD.OwnWidth and HUD.OwnWidth(box)) or planned
+		TRAY.fitting = false
+		cellWide = math.max(1, boxWide - bl - br)
+	end
+
+	local wideChanged = math.abs((TRAY.cellWide or 0) - cellWide) > 0.5
+	TRAY.cellWide = cellWide
+
+	if fallback and TRAY.sample then
+		if TRAY.sampleBl ~= bl or TRAY.sampleBt ~= bt then
+			TRAY.sample:ClearAllPoints()
+			TRAY.sample:SetPoint("TOPLEFT", house, "TOPLEFT", bl, -bt)
+			TRAY.sampleBl, TRAY.sampleBt = bl, bt
+		end
+		if TRAY.sampleW ~= cellWide then
+			TRAY.sample:SetWidth(cellWide)
+			TRAY.sampleW = cellWide
+		end
+	end
+
+	-- Resize box only when dimensions changed and not mid-Grip-drag, preserving dock anchors or chosen free anchor.
+	if not sizing and (math.abs(oldW - boxWide) > 0.5 or math.abs(oldH - totalH) > 0.5) then
+		TRAY.fitting = true
+		if vert or HUD.Docked(box) ~= nil then
+			HUD.Resize(box, boxWide, totalH)
+		else
+			Top.ResizeAnchored(box, boxWide, totalH, align, up, oldL, oldB, oldW, oldH)
+		end
+		TRAY.fitting = false
+	end
+	if vert and offsetChanged and not sizing then HUD.Apply(box) end
+
+	-- Subtle shadow on the edge facing the Head when docked vertically; hidden when split apart.
+	local lidWant = vert and show
+	if lidWant then
+		local lidH = math.min(WRAP.LID, math.max(1, tall))
+		if TRAY.lidUp ~= up or TRAY.lidBl ~= bl or TRAY.lidBr ~= br or TRAY.lidBt ~= bt or TRAY.lidBb ~= bb then
+			if TRAY.lidUp ~= up then Shade(lid, up) end
+			lid:ClearAllPoints()
+			if up then
+				lid:SetPoint("BOTTOMLEFT", house, "BOTTOMLEFT", bl, bb)
+				lid:SetPoint("BOTTOMRIGHT", house, "BOTTOMRIGHT", -br, bb)
+			else
+				lid:SetPoint("TOPLEFT", house, "TOPLEFT", bl, -bt)
+				lid:SetPoint("TOPRIGHT", house, "TOPRIGHT", -br, -bt)
+			end
+			TRAY.lidUp, TRAY.lidBl, TRAY.lidBr, TRAY.lidBt, TRAY.lidBb = up, bl, br, bt, bb
+		end
+		if TRAY.lidH ~= lidH then
+			lid:SetHeight(lidH)
+			TRAY.lidH = lidH
+		end
+		if not lid:IsShown() then lid:Show() end
+	elseif lid:IsShown() then
+		lid:Hide()
+	end
+
+	-- Anchor every active wrapped piece directly inside TRAY.house so C++ moves and raises them as one.
+	local y = bt
+	for i = 1, #items do
+		local b = items[i]
+		TRAY.offsets[b] = y
+		TRAY.Seat(b)
+		if math.abs(b:GetWidth() - cellWide) > 0.5 then wideChanged = true end
+		y = y + b:GetHeight()
+	end
+
+	local emptyNow = TRAY.real == 0
+	if TRAY.wasShown ~= show or TRAY.wasEmpty ~= emptyNow or box:IsShown() ~= show then
+		TRAY.wasShown, TRAY.wasEmpty = show, emptyNow
+		HUD.Update(box)
+	end
+	local hanging = vert and box:IsShown()
+	local hungChanged = hanging ~= TRAY.wasHanging
+	TRAY.wasHanging = hanging
+	TRAY.laying = false
+	if TRAY.want ~= oldWant or hungChanged then Widen() end
+	if hungChanged then Shy:Fire("SHY_TOP_HUNG", Top.Hanging()) end
+	if wideChanged then Relay() end
+end
+
 local trays = setmetatable({}, { __mode = "k" })   -- box -> its tray
 local Tray = {}
 Tray.__index = Tray
@@ -1634,7 +2344,8 @@ function Tray:Fit(need, tall)
 	Top.Want(box, tall > 0 and need + l + r or 0)
 	self.fitting = nil
 	local planned, high = math.max(need + l + r, Top.Width(box)), math.max(tall, CELL.ROW) + t + b
-	local wide = self.fixed or planned
+	-- Inside the Notifications tray, rows fit the tray's exact inner width (including when narrowed by the user).
+	local wide = self.fixed or (TRAY.In(box) and TRAY.cellWide > 0 and TRAY.cellWide) or planned
 	-- By itself: the grip is told the size it comes to, and says the width you gave it.
 	local grip = self.grip
 	if HUD.Made and box.grip == grip and not grip.given() then
@@ -1917,22 +2628,61 @@ local function Begin()
 		if box and not box.foreign and Of(box) then Soon() end
 	end
 	Shy:On("SHY_HUD_MOVED", Mine)
-	Shy:On("SHY_HUD_RESIZED", Mine)
-	-- The head moved: the column goes with it now, not a frame later (what it leads hung from it for the drag, and
-	-- is placed again as it is let go of). Sized, the rest take its size.
+	Shy:On("SHY_HUD_RESIZED", function(box)
+		Mine(box)
+		if box ~= nil and box == column.head and TRAY.DockedVertical() then TRAY.Lay() end
+	end)
+	-- The head moved (or carried by a host it is docked to): the column goes with it now, not a frame later.
 	Shy:On("SHY_HUD_MOVED", function(box)
 		if box ~= nil and box == column.head then Top.Apply() end
+	end)
+	Shy:On("SHY_HUD_CARRIED", function(box)
+		if box ~= nil and box == column.head then Soon() end
 	end)
 	-- In hand, the head crossed the screen's middle (HUD.Turns): the column turns over it now, as you drag.
 	Shy:On("SHY_HUD_TURNED", function(box)
 		if box ~= nil and box == column.head then Top.Apply() end
 	end)
 	Shy:On("SHY_HUD_SCALED", Mine)
+	Shy:On("SHY_HUD_RESET", function(box, what)
+		if what == "size" or not (Shy.core and Shy.core.db) then return end
+		local db = Shy.core.db
+		if box == column.head then
+			db.headAlign, db.headGrow = nil, nil
+			Top.Apply()
+		elseif box == TRAY.box then
+			db.trayAlign, db.trayGrow = nil, nil
+			if TRAY.box then
+				TRAY.box.dock.side = "BOTTOM"
+				HUD.Apply(TRAY.box)
+			end
+			Top.Apply()
+		end
+	end)
+	hooksecurefunc(HUD, "ResetAll", function()
+		local db = Shy.core and Shy.core.db
+		if db then db.headAlign, db.headGrow, db.trayAlign, db.trayGrow = nil, nil, nil, nil end
+		if TRAY.box then
+			TRAY.box.dock.side = "BOTTOM"
+			HUD.Apply(TRAY.box)
+		end
+		Top.Apply()
+	end)
 	-- Placed again by anything else (a reset, another Edit Mode layout, a setup): a piece may be back in the
-	-- column, or out of it.
-	hooksecurefunc(HUD, "Apply", Shy.Clocked("top: a box applied", Mine))
+	-- column, or out of it. A piece living in Notifications stays anchored inside TRAY.house.
+	hooksecurefunc(HUD, "Apply", Shy.Clocked("top: a box applied", function(box)
+		if TRAY.In(box) then
+			if box.docked or HUD.IsPlaced(box) then
+				TRAY.Sync()
+				TRAY.Lay()
+			else
+				TRAY.Seat(box, true)
+			end
+			return
+		end
+		Mine(box)
+	end))
 	hooksecurefunc(HUD, "SetHome", Shy.Clocked("top: a box given a home", Given))
-	hooksecurefunc(HUD, "Create", Soon)   -- boxes made after login
 	-- The game lays its top-centre widgets out again whenever one shows, hides or changes.
 	-- (The game lays its widgets out every frame one of them changes: only where the column starts matters.)
 	local started
@@ -1950,4 +2700,17 @@ local function Begin()
 	Soon()   -- and once every addon's login has made its boxes
 end
 
-Shy.OnStarted(Begin)
+function Top.Created()
+	TRAY.headChecked = false
+	S.footDirty = true
+	S.topDirty = true
+	if TRAY.begun then Soon() end
+end
+
+Shy.OnStarted(function()
+	TRAY.begun = true
+	TRAY.headChecked = false
+	S.footDirty = true
+	S.topDirty = true
+	Begin()
+end)

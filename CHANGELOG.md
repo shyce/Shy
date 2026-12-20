@@ -1,5 +1,10 @@
 # Changelog
 
+## 6.1.5 (19 Dec 2026)
+
+### Fixed
+- **Edit mode:** Makes all windows use standard docking, opacity settings, and make buffs and debuffs have origin settings
+
 ## 6.1.4 (19 Dec 2026)
 
 ### Fixed

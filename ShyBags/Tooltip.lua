@@ -93,6 +93,32 @@ function Tooltip.Build(about, out)
 end
 
 function Tooltip.Init()
+	Shy.Tips.Add({ id = "favorite", order = 45, on = function() return not T.asleep end,
+		stamp = function(about)
+			local id = about.id
+			if type(id) ~= "number" or issecretvalue(id) then return false end
+			local ours = about.owner ~= nil and ns.Tile and ns.Tile.Grid(about.owner) ~= nil
+			if Store.IsFavorite(id) then return ours and 2 or 1 end
+			if ours and (Store.FavoriteCount() == 0 or (IsAltKeyDown and IsAltKeyDown())) then return 3 end
+			return false
+		end,
+		per = function(about)
+			local ours = about.owner ~= nil and ns.Tile and ns.Tile.Grid(about.owner) ~= nil
+			if not ours then return "other" end
+			return (IsAltKeyDown and IsAltKeyDown()) and "bag-alt" or "bag"
+		end,
+		build = function(about, out)
+			local id = about.id
+			if type(id) ~= "number" or issecretvalue(id) then return end
+			local ours = about.owner ~= nil and ns.Tile and ns.Tile.Grid(about.owner) ~= nil
+			if Store.IsFavorite(id) then
+				out:Row({ text = "Favorite", color = UI.colors.alert,
+					right = ours and "Alt + Right click to remove" or "Kept from selling",
+					rightColor = UI.colors.dim })
+			elseif ours and (Store.FavoriteCount() == 0 or (IsAltKeyDown and IsAltKeyDown())) then
+				out:Row({ text = "Alt + Right click to favorite", color = UI.colors.dim })
+			end
+		end })
 	Shy.Tips.Add({ id = "where else you have it", order = 50, on = function() return T.db.tooltip == true end,
 		stamp = function(about)
 			local id = about.id

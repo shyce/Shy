@@ -1538,6 +1538,12 @@ local function PaintGround(kit, cluster)
 	CACHE.line.to = Minimap
 	CACHE.line.border = C.edge
 	kit:Plate(MinimapBackdrop, CACHE.line)
+	if Shy.Chrome then
+		local mapBox = Shy.HUD.Adopted(cluster) or "game.MinimapCluster"
+		Shy.Chrome.Bind(mapBox, Under())
+		Shy.Chrome.Bind(mapBox, body)
+		Shy.Chrome.Bind(mapBox, MinimapBackdrop)
+	end
 end
 
 -- grounded: the panel carries the strip and the zone's name is the fold's title. Round: the button carries the strip.
@@ -1565,6 +1571,10 @@ local function PaintHeader(kit, cluster, grounded)
 	button:EnableMouse(not grounded)
 	if grounded then
 		kit:Hide(MinimapZoneText)
+		if Shy.Chrome then
+			local mapBox = Shy.HUD.Adopted(cluster) or "game.MinimapCluster"
+			Shy.Chrome.Unbind(mapBox, button)
+		end
 		MakeFold(cluster)
 		Carry()
 		head:SetTitle(GetMinimapZoneText())
@@ -1577,6 +1587,10 @@ local function PaintHeader(kit, cluster, grounded)
 	CACHE.roundGloss.over = button
 	ns.Gloss(kit, button, CACHE.roundGloss)
 	kit:Line(button, button)
+	if Shy.Chrome then
+		local mapBox = Shy.HUD.Adopted(cluster) or "game.MinimapCluster"
+		Shy.Chrome.Bind(mapBox, button, "header")
+	end
 	kit:FontObject(MinimapZoneText, LabelFont())
 	InkZone(true)
 end

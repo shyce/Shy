@@ -518,6 +518,18 @@ function UI.Skin(f, bg, border)
 	UI.SetBorder(f, border or C.border)
 end
 
+-- Per-surface chrome opacity multipliers (0..1): { headBg, headBorder, bodyBg, bodyBorder, role }.
+-- Stored in a weak-key table so Blizzard frames are never written to; values hold only primitives.
+local chromeOf = setmetatable({}, { __mode = "k" })
+UI.chromeOf = chromeOf
+function UI.ChromeOf(frame)
+	return frame and chromeOf[frame] or nil
+end
+function UI.ChromeScale(frame, part)
+	local ch = frame and chromeOf[frame]
+	return ch and ch[part] or 1
+end
+
 -- P.KeyLook(b, now, easing): a button's make, painted for its state (see "Buttons"; made with the keys)
 
 function UI.SetFill(f, c)
@@ -538,11 +550,17 @@ function UI.SetFill(f, c)
 				-- (A piece with a strength of its own, UI.SetGlass: that one in place of the Background setting's.)
 				if f.shyGlass and f.shyFill == C.hud then a = f.shyGlass end
 				if not (h.solid and f.shyFill ~= C.hud) then a = UI.LookFillAlpha(h, a) end
-				return UI.LookFill(h.look, r, g, b, a, h)
+				r, g, b, a = UI.LookFill(h.look, r, g, b, a, h)
+				local ch = chromeOf[f]
+				if ch then a = a * (ch.role == "header" and ch.headBg or ch.bodyBg) end
+				return r, g, b, a
 			end
 			h.headPaint = function()
-				local r, g, b = Color(f.shyFill)
-				return UI.LookFill(h.look, r, g, b, h.solid and 1 or UI.LookFillAlpha(h, 1), h)
+				local r, g, b, a = Color(f.shyFill)
+				r, g, b, a = UI.LookFill(h.look, r, g, b, h.solid and 1 or UI.LookFillAlpha(h, 1), h)
+				local ch = chromeOf[f]
+				if ch then a = a * ch.headBg end
+				return r, g, b, a
 			end
 			h.repaint = function()
 				Theme.Paint(f.shyBg, h.fillPaint)

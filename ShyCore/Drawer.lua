@@ -941,6 +941,7 @@ local function MakePull(d, def, heads)
 		pull.caret = face:CreateTexture(nil, "OVERLAY")
 		UI.Mipped(pull.caret, Shy.MEDIA .. "GlyphCaret")
 		UI.Panel(pull.plate, { hud = true, line = false, brackets = false })
+		if def.carry and Shy.Chrome then Shy.Chrome.Bind(def.carry, pull.plate, "header") end
 		pull.label = UI.Text(face, d.title, UI.TYPE.small, true, C.text)
 		pull.label:SetPoint("CENTER")
 		pull.caret:SetSize(CARET_STRIP, CARET_STRIP)
@@ -1033,6 +1034,7 @@ function D.Create(def)
 		d.make = { cap = true, facets = false, line = false, brackets = 10, hud = not def.over, bars = def.bars == true }
 	end
 	UI.Panel(panel, d.make)
+	if def.carry and Shy.Chrome then Shy.Chrome.Bind(def.carry, panel) end
 	if heads then
 		d.headed = UI.HEAD_STRIP + UI.LINE
 		d.fold = UI.PieceHead(panel, { button = pull, title = d.title, box = def.carry })   -- (its caret: up where its box opens upward)

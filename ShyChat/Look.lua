@@ -809,7 +809,8 @@ function WASH.Lay(frame)
 	wash:ClearAllPoints()
 	wash:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1], -(set and set.headLine or inset[2]))
 	wash:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -inset[3], inset[4])
-	wash:SetColorTexture(t[1], t[2], t[3], alpha)
+	local bg = UI.ChromeScale and UI.ChromeScale(Under(frame), "bodyBg") or 1
+	wash:SetColorTexture(t[1], t[2], t[3], alpha * bg)
 	wash:Show()
 end
 function WASH.Off()
@@ -878,6 +879,13 @@ local function Wing(frame)
 	if frame == DEFAULT_CHAT_FRAME or frame.isDocked then House() end
 	Grab(frame, set)
 	WASH.Lay(frame)
+	if Shy.Chrome then
+		local host = (frame.isDocked and DEFAULT_CHAT_FRAME) or frame
+		local chatBox = Shy.HUD.Adopted(host)
+		if chatBox then
+			Shy.Chrome.Bind(chatBox, Under(frame), nil, function() WASH.Lay(frame) end)
+		end
+	end
 	if ns.Order and ns.Order.Laid then ns.Order.Laid() end
 end
 -- Timed, because fitting a panel is the costliest thing chat does.

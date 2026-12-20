@@ -24,7 +24,7 @@ local function Tip(owner)
 	UI.Tip(owner, locked and "Screen locked" or "Screen unlocked", nil, {
 		side = owner:TipSide(),
 		sections = { { rows = { { text = locked and "Nothing moves until you unlock it" or "Drag things by their headers and handles", quiet = true } } } },
-		hints = { { "left", locked and "Unlock" or "Lock" } },
+		hints = { { "left", locked and "Unlock" or "Lock" }, { "right", "Options" } },
 	})
 end
 
@@ -54,8 +54,16 @@ local function Start()
 		glyph = function(texture) UI.Mipped(texture, Art()) end,
 		getAngle = function() return core.db.lockAngle or ANGLE end,
 		setAngle = function(v) core.db.lockAngle = v end,
-		onClick = function(_, mouseButton)
-			if mouseButton == "LeftButton" then HUD.SetLocked(not HUD.Locked()) end
+		onClick = function(self, mouseButton)
+			if mouseButton == "LeftButton" then
+				HUD.SetLocked(not HUD.Locked())
+			elseif mouseButton == "RightButton" then
+				UI.ContextMenu(self, function(root)
+					root:CreateTitle("Screen lock")
+					root:CreateCheckbox("Lock the screen", HUD.Locked, function() HUD.SetLocked(not HUD.Locked()) end)
+					root:CreateCheckbox("Show lock icons", HUD.LockHints, function() HUD.SetLockHints(not HUD.LockHints()) end)
+				end)
+			end
 		end,
 		onEnter = Tip,
 		onLeave = function(self) UI.TipHide(self) end,

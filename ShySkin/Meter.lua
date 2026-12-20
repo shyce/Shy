@@ -519,6 +519,10 @@ local function PaintWindow(m, kit, window)
 	PaintClose(kit, breakdown.CloseButton, CLOSE)
 	PaintEntries(m, kit, breakdown)
 	GripWindows(m, window, piece, plate)
+	if Shy.Chrome and box then
+		Shy.Chrome.Bind(box, body)
+		Shy.Chrome.Bind(box, breakdown)
+	end
 end
 
 -- Recolor kit-managed elements on theme swap; housings, headers, keys, and player marks follow SHY_THEME themselves.

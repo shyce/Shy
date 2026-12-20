@@ -101,7 +101,7 @@ end
 local function Tier(info, bag, slot, value)
 	if info.hasLoot then return nil end
 	local id, quality = info.itemID, info.quality
-	if id == HEARTHSTONE or quality == nil then return nil end
+	if id == HEARTHSTONE or quality == nil or ns.Store.IsFavorite(id) then return nil end
 	-- Quest items stay, except leftovers of finished quests: junk whatever their quality or price.
 	local quest = C_Container.GetContainerItemQuestInfo(bag, slot)
 	if quest and (quest.isQuestItem or quest.questID) then

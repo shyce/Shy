@@ -465,7 +465,7 @@ local BLOCKS = {
 	},
 	BOX = { ["shyframes-player"] = "you", ["shyframes-pet"] = "you", ["shyframes-target"] = "target",
 		["shyframes-targettarget"] = "target", ["shyframes-focus"] = "focus", ["shyframes-party"] = "group",
-		["shybuffs-shelf"] = "buffs", ["shybuffs-debuffs"] = "buffs", ["shyquest-tracker"] = "guide",
+		["shybuffs-shelf"] = "buffs", ["shybuffs-debuffs"] = "buffs", ["shybuffs-missing"] = "buffs", ["shyquest-tracker"] = "guide",
 		["shyquest-objectives"] = "quests", ["shydock-deck"] = "deck", ["shydock-shell"] = "cooldowns",
 		["shyskin.meter"] = "meter", ["shychat.second"] = "chat" },
 	LESSER = { ["shyframes-pet"] = true, ["shyframes-targettarget"] = true, ["shyframes-focus"] = true },

@@ -130,7 +130,7 @@ local function ScanRest(rows, taken)
 		for slot = 1, slots do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
 			local id = info and info.itemID
-			if id and not issecretvalue(id) and not taken[id] and not info.hasNoValue then
+			if id and not issecretvalue(id) and not taken[id] and not info.hasNoValue and not Store.IsFavorite(id) then
 				local sell = Vendor(id)
 				if sell and sell > 0 then
 					local existing = rows[id]
@@ -269,8 +269,10 @@ function Sellout.Sell(rows)
 	if sale or not MerchantFrame:IsShown() then return 0 end
 	local queue = {}
 	for _, r in ipairs(rows) do
-		local each = r.count > 0 and r.value / r.count or 0
-		for _, s in ipairs(r.slots) do queue[#queue + 1] = { bag = s.bag, slot = s.slot, id = r.id, each = each } end
+		if not Store.IsFavorite(r.id) then
+			local each = r.count > 0 and r.value / r.count or 0
+			for _, s in ipairs(r.slots) do queue[#queue + 1] = { bag = s.bag, slot = s.slot, id = r.id, each = each } end
+		end
 	end
 	if #queue == 0 then return 0 end
 	sale = { queue = queue, done = 0, of = #queue, value = 0 }

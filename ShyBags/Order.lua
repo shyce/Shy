@@ -83,26 +83,33 @@ local REST = Ranks({ CLASS.Tradegoods, CLASS.Gem, CLASS.ItemEnhancement, CLASS.R
 local OTHER = 100
 
 -- Where an item sorts by type. Returns its group, its kind within the group, and the kind within that.
---   1 the hearthstone   2 what you wear   3 what you use up   4 what your class runs on (ammunition, then
---   poisons, stones and oils, then reagents)   5 the rest   6 what your quests need (now, then later. Within
---   each, the sooner its quest comes, the earlier.)   7 what can go (quest leftovers, then junk)
+--   1 the hearthstone   2 favorites (in their natural type order)   3 what you wear   4 what you use up
+--   5 what your class runs on (ammunition, then poisons, stones and oils, then reagents)   6 the rest
+--   7 what your quests need (now, then later. Within each, the sooner its quest comes, the earlier.)
+--   8 what can go (quest leftovers, then junk)
 local QUESTS = { now = 1, later = 2 }
 local GOES = { over = 0, junk = 1 }
-local function Stand(id, quality, bag, slot)
-	if id == HEARTHSTONE then return 1, 0, 0 end
+local function Natural(id, quality, bag, slot)
 	local how, soon = ns.Marks.Stands(id, bag, slot)
-	if how == "over" then return 7, GOES.over, 0 end
-	if how then return 6, QUESTS[how], soon or math.huge end
+	if how == "over" then return 8, GOES.over, 0 end
+	if how then return 7, QUESTS[how], soon or math.huge end
 	local _, _, _, _, _, class, sub = C_Item.GetItemInfoInstant(id)
 	class, sub = class or CLASS.Miscellaneous, sub or 0
-	if quality == POOR then return 7, GOES.junk + class, sub end
-	if class == CLASS.Weapon or class == CLASS.Armor then return 2, class, sub end
-	if class == CLASS.Projectile then return 4, 1, sub end
+	if quality == POOR then return 8, GOES.junk + class, sub end
+	if class == CLASS.Weapon or class == CLASS.Armor then return 3, class, sub end
+	if class == CLASS.Projectile then return 5, 1, sub end
 	-- The game files these as consumables with no subtype. The list is in Data/Coatings.lua.
-	if ns.coatings and ns.coatings[id] then return 4, 2, 0 end
-	if class == CLASS.Reagent or (class == CLASS.Miscellaneous and sub == MISC.Reagent) then return 4, 3, 0 end
-	if class == CLASS.Consumable then return 3, USED[sub] or (OTHER + sub), 0 end
-	return 5, REST[class] or (OTHER + class), sub
+	if ns.coatings and ns.coatings[id] then return 5, 2, 0 end
+	if class == CLASS.Reagent or (class == CLASS.Miscellaneous and sub == MISC.Reagent) then return 5, 3, 0 end
+	if class == CLASS.Consumable then return 4, USED[sub] or (OTHER + sub), 0 end
+	return 6, REST[class] or (OTHER + class), sub
+end
+
+local function Stand(id, quality, bag, slot)
+	if id == HEARTHSTONE then return 1, 0, 0 end
+	local group, kind, sub = Natural(id, quality, bag, slot)
+	if Store.IsFavorite(id) then return 2, group, kind end
+	return group, kind, sub
 end
 
 -- By type. A place carries its sort position, name and item from the third field on, then its count.

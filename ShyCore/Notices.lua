@@ -955,8 +955,14 @@ function Lay()
 	end
 	Look(plaque)
 	strip:SetHeight(high)
-	-- (The box: the plate and the circle's half either side, so the plate stands on the axis.)
-	HUD.Resize(box, width + 2 * Px(R, ppu), Px(CIRCLE, ppu))
+	-- (The box: the plate and the circle's half either side, so the plate stands on the axis; anchored by the
+	-- user's chosen horizontal growth direction, defaulting to center outwards.)
+	local targetW, targetH = width + 2 * Px(R, ppu), Px(CIRCLE, ppu)
+	if Shy.Top and Shy.Top.ResizeAnchored then
+		Shy.Top.ResizeAnchored(box, targetW, targetH, Shy.Top.HeadAlign(box), false)
+	else
+		HUD.Resize(box, targetW, targetH)
+	end
 	Aim(width)
 	Snap()
 	-- The list in the drawer's bay: from its inner face to its inner face under the plate (the column turned, over it),
@@ -1662,6 +1668,7 @@ local function Build()
 		id = "shy.notices", title = "Notices",
 		width = 200, height = CIRCLE,
 		point = { "TOP", "TOP", 0, -4 }, group = "screen",
+		host = true,
 		-- (With nothing of the family on, the game as it is: it comes only to say something.)
 		shown = function() return parts or next(notices) ~= nil end,
 		grip = false,
@@ -1672,6 +1679,8 @@ local function Build()
 			crown = function() return PLATE_Y end,
 			hangs = function() return list end },
 	})
+	-- Notifications can re-dock anywhere from the bottom of the column cover up to the Notices header itself.
+	box.dockSlack = true
 	-- The plaque on a frame of its own, so its shadow is never cut; the words and notices on one that cuts
 	-- what stands past its edges, so they come into sight as the plate glides wider.
 	strip = CreateFrame("Frame", nil, box)
@@ -1705,6 +1714,13 @@ local function Build()
 	strip.sep:SetColorTexture(1, 1, 1, 1)
 	strip.sep:SetWidth(1)
 	UI.Tint(strip.sep, Theme.skin.metal, 0.35)
+	if Shy.Chrome then
+		Shy.Chrome.Bind(box, housing, "header", function(ch)
+			local bg = ch and ch.headBg or 1
+			if plaque and plaque.floor and UI.ScaleChrome then UI.ScaleChrome(plaque.floor, bg) end
+			if strip and strip.light and UI.ScaleChrome then UI.ScaleChrome(strip.light, bg) end
+		end)
+	end
 	Mouse(strip)
 	medal = Medal()
 	medal:SetPoint("CENTER", strip, "LEFT", 0, 0)

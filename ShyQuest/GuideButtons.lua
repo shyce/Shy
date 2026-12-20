@@ -230,6 +230,7 @@ end
 
 -- Items and spells use GameTooltip; macros and targets use UI.Tip.
 local function Tip(self)
+	if self.faded then return end
 	local use, target = self.use, self.target
 	if use and (use.kind == "item" or use.kind == "spell") then
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
@@ -350,12 +351,27 @@ local function Ping(line)
 	if here then share.Ping({ map = here.map, x = here.x, y = here.y, title = target.name }, markers[target.name]) end
 end
 
+local function SyncLineChrome(line)
+	if not (line and UI.ScaleChrome) then return end
+	local bg = ns.CardBgAlpha and ns.CardBgAlpha() or 1
+	UI.ScaleChrome(line.shyBg, bg)
+	if line.shyEdges then
+		for _, edge in ipairs(line.shyEdges) do UI.ScaleChrome(edge, bg) end
+	end
+end
+
+local function SyncAllLineChrome()
+	for _, line in ipairs(lines) do SyncLineChrome(line) end
+end
+Shy:On("SHY_HUD_CHROME", SyncAllLineChrome)
+
 local CHIP_TEXT, CHIP_END = 22, 7             -- text inset, and padding after it
 local function CreateLine(i)
 	local line = CreateFrame("Button", "ShyQuestTarget" .. i, box, "SecureActionButtonTemplate")
 	line:SetSize(ns.CardWidth() - LEFT - PAD, LINE - 2)
 	line:RegisterForClicks("AnyUp", "AnyDown")
 	UI.Skin(line, C.bg, C.rowEdge)
+	SyncLineChrome(line)
 	line:SetAttribute("type", "macro")
 	-- (Both the press and the release come by: the macro has run by the release, whichever it runs on.)
 	line:SetScript("PostClick", function(self, button, down)
@@ -478,6 +494,8 @@ function Stand()
 	local spans = ns.CardSpans and ns.CardSpans()
 	stood, stoodSlots = {}, slots
 	for _, line in ipairs(lines) do
+		line.faded = nil
+		line:SetAlpha(1)
 		if line.target and line.group then
 			local at = show and slots and slots[line.group]
 			-- (Bare over its count: as tall as the count's line, its mark where the card left room for it.)
@@ -485,7 +503,7 @@ function Stand()
 			if line.over and not span then at = nil end
 			line:SetShown(at ~= nil and at ~= false)
 			if span then
-				stood[line.group] = { at = at, tall = span.tall }
+				stood[line.group] = { at = at, tall = span.tall, over = true }
 				line:ClearAllPoints()
 				line:SetPoint("TOPLEFT", LEFT, -at)
 				line:SetSize(ns.CardWidth() - LEFT - PAD, math.max(1, span.tall))
@@ -499,6 +517,7 @@ function Stand()
 		end
 	end
 	-- Follows the card's "hide in combat" setting.
+	SyncAllLineChrome()
 	local rule = show and (T.db.card.hideInCombat and "[combat] hide; show" or "show") or "hide"
 	if box.rule ~= rule then
 		box.rule = rule
@@ -788,16 +807,35 @@ ns.GuideButtons = {
 	-- Whether the strip is up on the card.
 	Up = function() return box ~= nil and Shown() and box.rule ~= nil and box.rule ~= "hide" end,
 	-- For the card, laid in a fight: where each group of chips stands under the strip's top, by its task, and
-	-- how far down the lowest thing in the strip reaches.
+	-- how far down the lowest visible thing in the strip reaches. A bare chip over a count (`each.over`) has
+	-- no plate or name of its own and fades out when its count no longer wears it (Hold), so it claims no
+	-- block of empty ground.
 	Stood = function()
-		local out = {}
-		for key, each in pairs(stood) do out[key] = each.at end
-		return out
+		local out, bare = {}, {}
+		for key, each in pairs(stood) do
+			out[key] = each.at
+			if each.over then bare[key] = true end
+		end
+		return out, bare
 	end,
 	Extent = function()
 		local most = tall
-		for _, each in pairs(stood) do most = math.max(most, each.at + each.tall) end
+		for _, each in pairs(stood) do
+			if not each.over then most = math.max(most, each.at + each.tall) end
+		end
 		return most
+	end,
+	-- In a fight a bare chip can't be hidden, so one whose count no longer wears it (done, or another step)
+	-- fades out until the fight ends and Stand puts it away.
+	Hold = function(spans)
+		if not box then return end
+		for _, line in ipairs(lines) do
+			if line.over and line.group then
+				local keep = spans ~= nil and spans[line.group] ~= nil
+				line.faded = not keep or nil
+				line:SetAlpha(keep and 1 or 0)
+			end
+		end
 	end,
 	Uses = function() return uses end,
 	Targets = function() return targets end,

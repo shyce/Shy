@@ -30,6 +30,7 @@ local WORDS = {
 	many = "How many", take = "Pick them up", sure = "Sure? %s is gone for good.",
 	empty = "Empty this bag", stop = "Stop emptying", cleanBank = "Clean up bank",
 	showKeys = "Show keys", hideKeys = "Hide keys", shared = "Shared", unshare = "Don't share",
+	favorite = "Favorite", unfavorite = "Remove favorite",
 }
 
 local grids = setmetatable({}, { __mode = "k" })    -- window -> function() -> the grid it shows
@@ -284,6 +285,9 @@ function Pad.Menu(tile, win)
 		end
 		local feed = info and not locked and Feed(bag, slot, id)
 		if feed then Add(feed) end
+		local fav = ns.Store.IsFavorite(id)
+		Add({ text = fav and WORDS.unfavorite or WORDS.favorite, detail = fav and WORDS.favorite or nil,
+			click = function() ns.Store.SetFavorite(id, not fav) end })
 		if name then Add({ text = WORDS.find, click = function() Window.Seek(name) end }) end
 		Share(Add, live and C_Container.GetContainerItemLink(bag, slot)
 			or (stored and stored.item and select(2, C_Item.GetItemInfo(ns.Store.Link(stored.item)))) or nil)

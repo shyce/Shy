@@ -1,6 +1,6 @@
 -- Account-wide data (ShyBagsStore). It's separate from settings so profiles never touch it.
 --   ShyBagsStore = { version, chars = { [guid] = character }, items = { [itemID] = "quality;level;bind;name" },
---       checks = { [id] = { ok, at, note } } }
+--       checks = { [id] = { ok, at, note } }, favorites = { [itemID] = true } }
 --   character = { name, surname, realm, class, faction, level, seen, money, moneyAt,
 --       bags = { at = time, [bag] = { slot, ... } } }     the key ring is bag -1
 --   slot = "<item>;<count>[;<flags>[;<name>]]", "" when empty
@@ -222,6 +222,48 @@ end
 
 function Store.Checks() return db.checks end
 
+function Store.IsFavorite(id)
+	if not db or type(id) ~= "number" or issecretvalue(id) then return false end
+	return db.favorites[id] == true
+end
+
+function Store.Favorites()
+	return db and db.favorites or {}
+end
+
+function Store.FavoriteCount()
+	if not db then return 0 end
+	local n = 0
+	for _ in pairs(db.favorites) do n = n + 1 end
+	return n
+end
+
+function Store.SetFavorite(id, on)
+	if not db or type(id) ~= "number" or issecretvalue(id) then return false end
+	local want = on and true or nil
+	if db.favorites[id] == want then return false end
+	db.favorites[id] = want
+	if ns.Tile and ns.Tile.Restyle then ns.Tile.Restyle() end
+	if T.RefreshMarks then T:RefreshMarks() end
+	if ns.Window and ns.Window.Refresh then
+		local query = ns.Window.Query and ns.Window.Query() or ""
+		local sorted = ns.Order and ns.Order.Now and ns.Order.Now() == "type"
+		if query ~= "" or sorted or (ns.Room and ns.Room.On()) then ns.Window.Refresh() end
+	end
+	Shy:Fire("SHY_BAGS_FAVORITES", id, want == true)
+	return true
+end
+
+function Store.ToggleFavorite(id)
+	local on = not Store.IsFavorite(id)
+	Store.SetFavorite(id, on)
+	return on
+end
+
+function T:IsFavorite(id) return Store.IsFavorite(id) end
+function T:SetFavorite(id, on) return Store.SetFavorite(id, on) end
+function T:ToggleFavorite(id) return Store.ToggleFavorite(id) end
+
 -- Drops cached facts for items nobody holds, has in the mail or has listed.
 local function Sweep()
 	local held = {}
@@ -263,7 +305,7 @@ function Store.Open()
 		end
 		db.version = VERSION
 	end
-	db.chars, db.items, db.checks = db.chars or {}, db.items or {}, db.checks or {}
+	db.chars, db.items, db.checks, db.favorites = db.chars or {}, db.items or {}, db.checks or {}, db.favorites or {}
 	wipe(byName)
 end
 

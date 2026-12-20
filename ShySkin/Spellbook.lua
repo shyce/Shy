@@ -1,7 +1,8 @@
 -- The spellbook and talent window (PlayerSpellsFrame, in load-on-demand Blizzard_PlayerSpells). Both tabs are
 -- styled in place: the talent tab is Talents.lua's (with TalentBuild.lua's build pins and Guide switcher), and the
 -- spellbook tab styles Blizzard's default SpellBookFrame (its background art put away, its category tabs, search box,
--- settings dropdown, paging controls, section headers, and spell slots in your theme).
+-- settings dropdown, paging controls, section headers, and spell slots in your theme). With ShyFrames on, a click
+-- casting tab on the window's right edge opens the click casting page over the book.
 --
 -- How sizing stays safe in a fight:
 --   * TalentsFrame uses our tighter 3-tree size (Talents.Width() + 6, Talents.Height() + 27). In combat, secure
@@ -12,8 +13,11 @@ local ADDON, ns = ...
 local UI = Shy.UI
 local Skin = Shy.Skin
 local Theme = Shy.Theme
+local Slot = Shy.Slot
 local C, SC = UI.colors, Skin.colors
 local Shop, Talents = ns.Shop, ns.Talents
+local WIN = ns.WINDOW
+local TAB = ns.SIDE_TAB
 
 local ICON = UI.ICON_TRIM
 local BOOK_COL = 196
@@ -87,6 +91,7 @@ end
 
 local M
 local sizers = {}
+local Clicks = {}
 
 local function Frame() return PlayerSpellsFrame end
 local function Book() return PlayerSpellsFrame and PlayerSpellsFrame.SpellBookFrame end
@@ -263,6 +268,7 @@ local function LayoutBook(kit, spells)
 		end
 	end
 	laying = false
+	if Clicks.Resize then Clicks.Resize() end
 end
 
 -- In gamepad mode, LB/RB selects the first spell on the new tab and opens its tooltip: anchor upper-row spell
@@ -571,6 +577,7 @@ local function Size()
 		return
 	end
 	f:SetSize(w, h)
+	if Clicks.Resize then Clicks.Resize() end
 end
 
 local function GameSize()
@@ -583,13 +590,995 @@ local function GameSize()
 	if f.UpdateSize then f:UpdateSize() end
 end
 
+---------------------------------------------------------------------------
+-- Click casting (ShyFrames bindings, on the default spellbook)
+---------------------------------------------------------------------------
+-- A side tab on PlayerSpellsFrame's right edge (ShySkinSpellClicks, on a spine as the character window's) opens the
+-- click casting page over SpellBookFrame without touching any of Blizzard's secure spell buttons:
+--   1  Pick a spell           the left: Target, Menu, and every castable spell from C_SpellBook, with its own search
+--                             box, All spells and All ranks checks, and scroll wheel. Bound spells show their clicks
+--                             and keys in gold where their rank stood.
+--   2  Give it a click or key the right: the pad shows the picked spell and listens for any mouse button or key (with
+--                             Shift, Ctrl or Alt held), above ShyFrames' live bindings panel (T:ClickPanel).
+-- Combat, Done, the tab pressed again, switching to Talents, or closing the window hides the page cleanly.
+do
+	local own = {}
+	Clicks.own = own
+
+	local PAGE = {
+		padX = 12,
+		top = 70,
+		step = 24,
+		searchH = 22,
+		searchGap = 6,
+		row = 36,
+		icon = 28,
+		pad = 92,
+		checks = 26,
+		gutter = 14,
+		colGap = 10,
+		wide = 600,
+		fade = UI.MOTION.slow,
+		slide = 22,
+		beat = 0.8,
+		flash = 0.45,
+	}
+	local ACTS = {
+		{ kind = "act", name = "Target", what = "target", sub = "What a left click does" },
+		{ kind = "act", name = "Menu", what = "menu", sub = "What a right click does" },
+	}
+	local MODS = {
+		{ key = "shift", label = "Shift", down = function() return IsShiftKeyDown() end },
+		{ key = "ctrl", label = "Ctrl", down = function() return IsControlKeyDown() end },
+		{ key = "alt", label = "Alt", down = function() return IsAltKeyDown() end },
+	}
+	local TAB_ICON = TAB.slot
+	local DIM = UI.TAB_DIM
+	local binding = false
+	local syncing = false
+	local asked = {}
+	local visualRows = {}   -- reused each draw: { head = item } or { a = item, b = item }
+	local DrawPage, Sync
+
+	local function Binder()
+		local frames = Shy.addons.Frames
+		return frames and frames.BindClick and frames.ClickInput and frames.ClickKeyInput and frames.ClicksOf
+			and frames.ClickWords and frames.ClickPanel and frames.ClickIcon and frames.ClickArt and frames or nil
+	end
+
+	local function OnBook()
+		local f, spells = Frame(), Book()
+		return f ~= nil and spells ~= nil and f:IsShown() and spells:IsShown()
+			and f:IsFrameTabActive(PlayerSpellsUtil.FrameTabs.SpellBook)
+	end
+
+	local function Text(parent, font, color)
+		return UI.Words(parent, font, color)
+	end
+
+	local function Gradient(tex, way, r, g, b, a, r2, g2, b2, a2)
+		tex:SetColorTexture(1, 1, 1, 1)
+		Shy.Gradient(tex, way, r, g, b, a, r2, g2, b2, a2)
+	end
+
+	local function RampBar(tex)
+		local r0, g0, b0 = Shy.Brand.Ramp(0)
+		local r1, g1, b1 = Shy.Brand.Ramp(1)
+		Gradient(tex, "VERTICAL", r0, g0, b0, 1, r1, g1, b1, 1)
+	end
+
+	local function AllSpells()
+		return ns.T.db.options.clickAll ~= false
+	end
+
+	local function AllRanks()
+		if ns.T.db.options.clickRanks ~= nil then return ns.T.db.options.clickRanks == true end
+		return C_CVar ~= nil and C_CVar.GetCVarBool ~= nil and C_CVar.GetCVarBool("ShowAllSpellRanks") == true
+	end
+
+	local function ActiveSkillLine()
+		local spells = Book()
+		local active = spells and spells.GetActiveCategoryMixin and spells:GetActiveCategoryMixin()
+		if type(active) == "table" and type(active.skillLineIndex) == "number" then
+			return active.skillLineIndex
+		end
+		return nil
+	end
+
+	local function OnSpellLoaded()
+		if M and M.on and binding and own.page and own.page:IsShown() then DrawPage() end
+	end
+
+	-- Castable spells in a single player skill line, respecting All ranks and an optional lowercase query.
+	local function LineSpells(line, ranks, query, out)
+		local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
+		if not info or info.shouldHide then return nil end
+		local bank = Enum.SpellBookSpellBank.Player
+		local spellType = Enum.SpellBookItemType.Spell
+		local general = line == Enum.SpellBookSkillLineIndex.General
+		local name = general and GENERAL_SPELLS or info.name
+		local start = #out
+		for i = 1, info.numSpellBookItems or 0 do
+			local slot = info.itemIndexOffset + i
+			if C_SpellBook.GetSpellBookItemType(slot, bank) == spellType
+				and not C_SpellBook.IsSpellBookItemPassive(slot, bank) then
+				local low = C_SpellBook.IsSpellBookItemLowRank(slot, bank) == true
+				if ranks or not low then
+					local itemInfo = C_SpellBook.GetSpellBookItemInfo(slot, bank)
+					if itemInfo and itemInfo.name and itemInfo.spellID and not itemInfo.isPassive then
+						if not query or itemInfo.name:lower():find(query, 1, true) then
+							local sub = itemInfo.subName or ""
+							if sub == "" and C_Spell and C_Spell.GetSpellSubtext then
+								local subtext = C_Spell.GetSpellSubtext(itemInfo.spellID)
+								if subtext and subtext ~= "" then
+									sub = subtext
+								elseif not asked[itemInfo.spellID] and Shy.Load and Shy.Load.Spell then
+									asked[itemInfo.spellID] = true
+									Shy.Load.Spell(itemInfo.spellID, OnSpellLoaded)
+								end
+							end
+							out[#out + 1] = {
+								kind = "spell", slot = slot, bank = bank, name = itemInfo.name,
+								icon = itemInfo.iconID, spell = itemInfo.spellID, sub = sub, low = low,
+							}
+						end
+					end
+				end
+			end
+		end
+		return name, #out - start
+	end
+
+	local function PageItems()
+		local query = own.page and own.page.query
+		local ranks = AllRanks()
+		local list = {}
+		local numLines = C_SpellBook.GetNumSpellBookSkillLines() or 0
+		if query then
+			for _, act in ipairs(ACTS) do
+				if act.name:lower():find(query, 1, true) then list[#list + 1] = act end
+			end
+			for line = 1, numLines do
+				LineSpells(line, ranks, query, list)
+			end
+			return list, nil, nil
+		end
+		for _, act in ipairs(ACTS) do list[#list + 1] = act end
+		local active = ActiveSkillLine()
+		local startItem
+		if not AllSpells() and active and active >= 1 and active <= numLines then
+			LineSpells(active, ranks, nil, list)
+			return list, active, nil
+		end
+		local scratch = {}
+		for line = 1, numLines do
+			wipe(scratch)
+			local title, count = LineSpells(line, ranks, nil, scratch)
+			if title and count and count > 0 then
+				local head = { kind = "head", name = title }
+				if line == active and line ~= Enum.SpellBookSkillLineIndex.General then startItem = head end
+				list[#list + 1] = head
+				for i = 1, count do list[#list + 1] = scratch[i] end
+			end
+		end
+		return list, active, startItem
+	end
+
+	-- Maps flat items into visual rows: headers take a full row; spells pack 1 per row (compact) or 2 per row (wide).
+	local function BuildVisualRows(items, cols, startItem)
+		local n, startRow = 0, nil
+		local i, total = 1, #items
+		while i <= total do
+			local item = items[i]
+			n = n + 1
+			local row = visualRows[n]
+			if not row then row = {}; visualRows[n] = row end
+			if item.kind == "head" then
+				if item == startItem then startRow = n - 1 end
+				row.head, row.a, row.b = item, nil, nil
+				i = i + 1
+			else
+				row.head, row.a, row.b = nil, item, nil
+				i = i + 1
+				if cols == 2 and i <= total and items[i].kind ~= "head" then
+					row.b = items[i]
+					i = i + 1
+				end
+			end
+		end
+		for k = #visualRows, n + 1, -1 do visualRows[k] = nil end
+		return n, startRow
+	end
+
+	-- Highest rank binds by name so it upgrades with training; lower ranks bind by ID so cheaper ranks stay put.
+	local function What(item)
+		if item.kind == "act" then return item.what, nil end
+		if item.low then return nil, item.spell end
+		return item.name, nil
+	end
+
+	local function ClicksOf(frames, item)
+		local words = {}
+		for i, input in ipairs(frames:ClicksOf(What(item))) do words[i] = frames:ClickWords(input) end
+		return table.concat(words, ", ")
+	end
+
+	local function Same(a, b)
+		if not (a and b) then return false end
+		local an, ai = What(a)
+		local bn, bi = What(b)
+		return an == bn and ai == bi
+	end
+
+	local function Bind(item, input)
+		local frames = Binder()
+		if not (frames and item and input) then return end
+		local name, id = What(item)
+		local held = false
+		for _, other in ipairs(frames:ClicksOf(name, id)) do
+			if other == input then held = true end
+		end
+		local what = name or id
+		if held then what = nil end
+		local ok, why = frames:BindClick(input, what)
+		own.page.table:Say((not ok and why) or nil)
+		if ok then
+			local sound = what and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF
+			if sound then PlaySound(sound) end
+			local pad = own.page and own.page.pad
+			if pad and pad.flashAnim then
+				pad.flashAnim:Stop()
+				pad.flashAnim:Play()
+			end
+		end
+		DrawPage()
+	end
+
+	local function DrawPad()
+		local page, frames = own.page, Binder()
+		if not (page and frames) then return end
+		local pad, item = page.pad, page.picked
+		local picture = item and (item.icon or (item.what and frames:ClickIcon(item.what))) or nil
+		pad.icon:SetShown(picture ~= nil)
+		pad.slot:Empty(picture == nil)
+		if picture then UI.Mipped(pad.icon, picture) end
+		local r, g, b = Theme.Accent()
+		local anyMod = false
+		for _, chip in ipairs(pad.chips) do
+			local down = item ~= nil and chip.down ~= nil and chip.down() == true
+			if down then anyMod = true end
+			chip:SetAlpha(item and 1 or 0.45)
+			if down then
+				chip.fill:SetColorTexture(r, g, b, 0.34)
+				UI.SetBorder(chip, C.alert)
+				UI.Ink(chip.text, C.text)
+			else
+				chip.fill:SetColorTexture(0, 0, 0, 0.42)
+				UI.SetBorder(chip, C.border)
+				UI.Ink(chip.text, C.dim)
+			end
+		end
+		if not item then
+			pad.name:SetText("No spell picked")
+			UI.Ink(pad.name, C.dim)
+			pad.words:SetText("Choose a spell on the left")
+			UI.Ink(pad.words, C.dim)
+			pad.hint:SetText("Pick a spell to start binding")
+			UI.Ink(pad.hint, C.dim)
+			pad.glow:Hide()
+			pad.breath:Stop()
+			return
+		end
+		local title = (item.low and item.sub and item.sub ~= "") and (item.name .. " (" .. item.sub .. ")") or item.name
+		pad.name:SetText(title)
+		UI.Ink(pad.name, C.text)
+		local clicks = ClicksOf(frames, item)
+		pad.words:SetText(clicks ~= "" and clicks or "Not bound yet")
+		UI.Ink(pad.words, clicks ~= "" and C.alert or C.dim)
+		pad.hint:SetText(anyMod and "Now click here or press a key" or "Click here or press any key")
+		UI.Ink(pad.hint, anyMod and C.alert or C.dim)
+		pad.glow:Show()
+		if not pad.breath:IsPlaying() then pad.breath:Play() end
+	end
+
+	local function Pad(page)
+		local pad = CreateFrame("Button", nil, page)
+		local well = pad:CreateTexture(nil, "BACKGROUND", nil, -2)
+		well:SetAllPoints()
+		Gradient(well, "VERTICAL", 0, 0, 0, 0.28, 0, 0, 0, 0.52)
+		local edge = pad:CreateTexture(nil, "BORDER")
+		edge:SetAllPoints()
+		edge:SetTexture(Skin.FRAME)
+		edge:SetTextureSliceMargins(Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE)
+		UI.Tint(edge, C.border)
+		pad.glow = CreateFrame("Frame", nil, pad)
+		pad.glow:SetAllPoints()
+		pad.glow:SetFrameLevel(pad:GetFrameLevel())
+		local soft = pad.glow:CreateTexture(nil, "ARTWORK")
+		soft:SetAllPoints()
+		soft:SetTexture(Skin.GLOW)
+		soft:SetTextureSliceMargins(Skin.GLOW_SLICE, Skin.GLOW_SLICE, Skin.GLOW_SLICE, Skin.GLOW_SLICE)
+		soft:SetBlendMode("ADD")
+		UI.Tint(soft, Theme.Accent)
+		pad.breath = pad.glow:CreateAnimationGroup()
+		pad.breath:SetLooping("BOUNCE")
+		local fade = pad.breath:CreateAnimation("Alpha")
+		fade:SetFromAlpha(0.9)
+		fade:SetToAlpha(0.32)
+		fade:SetDuration(PAGE.beat)
+		fade:SetSmoothing("IN_OUT")
+		pad.glow:Hide()
+		-- Brief accent confirmation flash on bind/unbind.
+		local flash = CreateFrame("Frame", nil, pad)
+		flash:SetAllPoints()
+		flash:SetFrameLevel(pad:GetFrameLevel() + 2)
+		flash:SetAlpha(0)
+		local flashTex = flash:CreateTexture(nil, "OVERLAY")
+		flashTex:SetAllPoints()
+		flashTex:SetColorTexture(1, 1, 1, 1)
+		UI.Tint(flashTex, Theme.Accent)
+		pad.flashAnim = flash:CreateAnimationGroup()
+		local flashFade = pad.flashAnim:CreateAnimation("Alpha")
+		flashFade:SetFromAlpha(0.38)
+		flashFade:SetToAlpha(0)
+		flashFade:SetDuration(PAGE.flash)
+		flashFade:SetSmoothing("OUT")
+		pad.icon = pad:CreateTexture(nil, "ARTWORK")
+		pad.icon:SetSize(32, 32)
+		pad.icon:SetPoint("TOPLEFT", 10, -10)
+		pad.icon:SetTexCoord(unpack(ICON))
+		pad.slot = Slot.New(pad, { to = pad.icon, icon = pad.icon, hover = false })
+		pad.name = Text(pad, UI.TitleFont(UI.TYPE.label))
+		pad.name:SetPoint("TOPLEFT", pad.icon, "TOPRIGHT", 8, -1)
+		pad.name:SetWordWrap(false)
+		pad.words = Text(pad, UI.TextFont(UI.TYPE.note), C.dim)
+		pad.words:SetPoint("TOPLEFT", pad.name, "BOTTOMLEFT", 0, -2)
+		pad.words:SetWordWrap(false)
+		local rule = pad:CreateTexture(nil, "BORDER")
+		rule:SetHeight(1)
+		rule:SetPoint("TOPLEFT", pad, "TOPLEFT", 8, -48)
+		rule:SetPoint("TOPRIGHT", pad, "TOPRIGHT", -8, -48)
+		UI.Paint(rule, C.border, UI.RULE.faint)
+		pad.hint = Text(pad, UI.TextFont(UI.TYPE.note), C.dim)
+		pad.hint:SetPoint("TOPLEFT", pad, "TOPLEFT", 10, -53)
+		pad.hint:SetWordWrap(false)
+		pad.chips = {}
+		for i, def in ipairs(MODS) do
+			local chip = CreateFrame("Frame", nil, pad)
+			chip:SetSize(46, 16)
+			chip:SetPoint("BOTTOMLEFT", pad, "BOTTOMLEFT", 10 + (i - 1) * 52, 7)
+			UI.Skin(chip, { 0, 0, 0, 0 }, C.border)
+			chip.fill = chip:CreateTexture(nil, "BACKGROUND")
+			chip.fill:SetPoint("TOPLEFT", 1, -1)
+			chip.fill:SetPoint("BOTTOMRIGHT", -1, 1)
+			chip.fill:SetColorTexture(0, 0, 0, 0.42)
+			chip.text = Text(chip, UI.TextFont(UI.TYPE.note), C.dim)
+			chip.text:SetPoint("CENTER", 0, 0)
+			chip.text:SetText(def.label)
+			chip.down = def.down
+			pad.chips[i] = chip
+		end
+		pad:RegisterForClicks("AnyUp")
+		pad:SetScript("OnClick", function(_, click)
+			if page.search then page.search:ClearFocus() end
+			local frames = Binder()
+			if frames and page.picked then Bind(page.picked, frames:ClickInput(click)) end
+		end)
+		pad:RegisterEvent("MODIFIER_STATE_CHANGED")
+		pad:SetScript("OnEvent", function()
+			if page:IsShown() then DrawPad() end
+		end)
+		return pad
+	end
+
+	local function PageSearch(page)
+		local box = CreateFrame("EditBox", nil, page)
+		box:SetHeight(PAGE.searchH)
+		box:SetAutoFocus(false)
+		box:SetFontObject(UI.TextFont(UI.TYPE.note))
+		box:SetTextInsets(20, 18, 0, 0)
+		box:SetMaxLetters(40)
+		UI.Skin(box, C.bg, C.border)
+		box.glass = box:CreateTexture(nil, "OVERLAY")
+		box.glass:SetSize(10, 10)
+		box.glass:SetPoint("LEFT", 6, 0)
+		box.glass:SetAtlas("common-search-magnifyingglass")
+		box.glass:SetDesaturated(true)
+		UI.Tint(box.glass, C.dim)
+		box.hint = Text(box, UI.TextFont(UI.TYPE.note), C.dim)
+		box.hint:SetPoint("LEFT", 20, 0)
+		box.hint:SetText(SEARCH)
+		local clear = CreateFrame("Button", nil, box)
+		clear:SetSize(16, 16)
+		clear:SetPoint("RIGHT", -2, 0)
+		local x = clear:CreateTexture(nil, "ARTWORK")
+		x:SetSize(8, 8)
+		x:SetPoint("CENTER")
+		UI.Mipped(x, Shy.MEDIA .. "GlyphClose")
+		UI.Tint(x, C.dim)
+		clear:SetScript("OnEnter", function() UI.Tint(x, C.text) end)
+		clear:SetScript("OnLeave", function() UI.Tint(x, C.dim) end)
+		clear:SetScript("OnClick", function()
+			box:SetText("")
+			box:ClearFocus()
+		end)
+		clear:Hide()
+		box.clear = clear
+		box:SetScript("OnEscapePressed", function(self)
+			if (self:GetText() or "") ~= "" then self:SetText("") end
+			self:ClearFocus()
+		end)
+		box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+		box:SetScript("OnEditFocusGained", function(self) UI.SetBorder(self, C.hot) end)
+		box:SetScript("OnEditFocusLost", function(self) UI.SetBorder(self, C.border) end)
+		box:SetScript("OnTextChanged", function(self)
+			local text = strtrim(self:GetText() or "")
+			local empty = text == ""
+			self.hint:SetShown(empty)
+			self.clear:SetShown(not empty)
+			local nextQuery = not empty and text:lower() or nil
+			if page.query ~= nextQuery then
+				page.query = nextQuery
+				page.offset = 0
+				if page:IsShown() then DrawPage() end
+			end
+		end)
+		return box
+	end
+
+	local function PageHeader(page)
+		local head = CreateFrame("Frame", nil, page)
+		head:SetHeight(PAGE.row - 4)
+		head.text = Text(head, UI.TitleFont(UI.TYPE.body), C.head)
+		head.text:SetPoint("BOTTOMLEFT", head, "BOTTOMLEFT", 0, 5)
+		head.rule = head:CreateTexture(nil, "ARTWORK")
+		head.rule:SetHeight(1)
+		head.rule:SetPoint("BOTTOMLEFT", head, "BOTTOMLEFT", 0, 1)
+		head.rule:SetPoint("BOTTOMRIGHT", head, "BOTTOMRIGHT", 0, 1)
+		head:Hide()
+		return head
+	end
+
+	local function ShowCellTip(self)
+		local item = self.item
+		if not (item and GameTooltip) then return end
+		if item.kind == "spell" and item.spell and GameTooltip.SetSpellByID then
+			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+			GameTooltip:SetSpellByID(item.spell, false, true)
+			GameTooltip:Show()
+		elseif item.kind == "act" then
+			UI.Tip(self, item.name, item.sub, { side = "LEFT" })
+		end
+	end
+
+	local function HideCellTip(self)
+		if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+		UI.TipHide(self)
+	end
+
+	local function PageCell(page)
+		local cell = CreateFrame("Button", nil, page)
+		cell:SetHeight(PAGE.row - 4)
+		cell.icon = cell:CreateTexture(nil, "ARTWORK")
+		cell.icon:SetSize(PAGE.icon, PAGE.icon)
+		cell.icon:SetPoint("LEFT")
+		cell.icon:SetTexCoord(unpack(ICON))
+		cell.slot = Slot.New(cell, { to = cell.icon, icon = cell.icon, hover = false })
+		cell.hot = cell:CreateTexture(nil, "HIGHLIGHT")
+		cell.hot:SetPoint("TOPLEFT", cell.icon, "TOPRIGHT", 4, 0)
+		cell.hot:SetPoint("BOTTOMRIGHT", cell, "BOTTOMRIGHT", 0, 0)
+		cell.wash = cell:CreateTexture(nil, "BACKGROUND")
+		cell.wash:SetPoint("TOPLEFT", cell.icon, "TOPRIGHT", 4, 0)
+		cell.wash:SetPoint("BOTTOMRIGHT", cell, "BOTTOMRIGHT", 0, 0)
+		cell.mark = cell:CreateTexture(nil, "ARTWORK")
+		cell.mark:SetWidth(2)
+		cell.mark:SetPoint("TOPRIGHT", cell, "TOPRIGHT", 0, 0)
+		cell.mark:SetPoint("BOTTOMRIGHT", cell, "BOTTOMRIGHT", 0, 0)
+		cell.rank = Text(cell, UI.TextFont(UI.TYPE.note), C.dim)
+		cell.rank:SetPoint("TOPRIGHT", cell, "TOPRIGHT", -6, -2)
+		cell.rank:SetJustifyH("RIGHT")
+		cell.rank:SetWordWrap(false)
+		cell.rank:Hide()
+		cell.name = Text(cell, UI.TitleFont(UI.TYPE.label))
+		cell.name:SetPoint("TOPLEFT", cell.icon, "TOPRIGHT", 8, -1)
+		cell.name:SetWordWrap(false)
+		cell.sub = Text(cell, UI.TextFont(UI.TYPE.note), C.dim)
+		cell.sub:SetPoint("TOPLEFT", cell.name, "BOTTOMLEFT", 0, -1)
+		cell.sub:SetWordWrap(false)
+		cell:SetScript("OnEnter", ShowCellTip)
+		cell:SetScript("OnLeave", HideCellTip)
+		cell:SetScript("OnClick", function(self)
+			local item = self.item
+			if not item then return end
+			if page.search then page.search:ClearFocus() end
+			page.picked = item
+			page.table:Say(nil)
+			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+			DrawPage()
+		end)
+		cell:Hide()
+		return cell
+	end
+
+	local function PageBounds()
+		local head = own.head
+		local l, _, r, b = UI.LookInside(head and (head.look or head.native and Theme.GAME_LOOK) or nil)
+		l, r, b = math.max(2, l or 2), math.max(2, r or 2), math.max(2, b or 2)
+		local f = Frame()
+		local fw, fh = f and f:GetWidth() or 0, f and f:GetHeight() or 0
+		if fw < 100 or fh < 100 then
+			fw, fh = PageSize(PlayerSpellsUtil.FrameTabs.SpellBook)
+		end
+		return l, r, b, math.max(200, (fw or 446) - l - r), math.max(200, (fh or 533) - WIN.head - b)
+	end
+
+	local function PlacePage()
+		local page, frame = own.page, Frame()
+		if not (page and frame) then return end
+		local l, r, b = PageBounds()
+		page:ClearAllPoints()
+		page:SetPoint("TOPLEFT", frame, "TOPLEFT", l, -WIN.head)
+		page:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -r, b)
+	end
+
+	local function LayPage()
+		local page = own.page
+		if not page then return end
+		local _, _, _, width, height = PageBounds()
+		local wide = width >= PAGE.wide
+		local cols = wide and 2 or 1
+		local inner = width - 2 * PAGE.padX - PAGE.gutter
+		local right = wide and math.min(340, math.floor(inner * 0.40)) or math.floor(inner * 0.505)
+		local left = inner - right
+		local cellW = cols == 2 and math.floor((left - PAGE.colGap) / 2) or left
+		local top = PAGE.top + PAGE.step
+		local listTop = top + PAGE.searchH + PAGE.searchGap
+		local count = math.max(3, math.floor((height - listTop - PAGE.checks - 10) / PAGE.row))
+		page.search:ClearAllPoints()
+		page.search:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE.padX, -top)
+		page.search:SetWidth(left)
+		for i = #page.headers + 1, count do page.headers[i] = PageHeader(page) end
+		for i, head in ipairs(page.headers) do
+			head:ClearAllPoints()
+			head:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE.padX, -(listTop + (i - 1) * PAGE.row))
+			head:SetWidth(left)
+			if i > count then head:Hide() end
+		end
+		local needCells = count * cols
+		for i = #page.cells + 1, needCells do page.cells[i] = PageCell(page) end
+		for i, cell in ipairs(page.cells) do
+			if i <= needCells then
+				local rowIdx = math.floor((i - 1) / cols)
+				local colIdx = (i - 1) % cols
+				cell:ClearAllPoints()
+				cell:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE.padX + colIdx * (cellW + PAGE.colGap),
+					-(listTop + rowIdx * PAGE.row))
+				cell:SetWidth(cellW)
+				cell.name:SetWidth(cellW - PAGE.icon - 12)
+				cell.sub:SetWidth(cellW - PAGE.icon - 12)
+			else
+				cell.item = nil
+				cell:Hide()
+			end
+		end
+		page.none:SetWidth(left)
+		local trackH = count * PAGE.row - 4
+		page.track:ClearAllPoints()
+		page.track:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE.padX + left + 3, -listTop)
+		page.track:SetSize(3, trackH)
+		local foot = listTop + count * PAGE.row + 6
+		page.all:ClearAllPoints()
+		page.all:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE.padX, -foot)
+		page.ranks:ClearAllPoints()
+		page.ranks:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE.padX + 94, -foot)
+		local x = PAGE.padX + left + PAGE.gutter
+		page.between:ClearAllPoints()
+		page.between:SetPoint("TOPLEFT", page, "TOPLEFT", x - PAGE.gutter / 2, -PAGE.top)
+		page.between:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", x - PAGE.gutter / 2, 12)
+		page.step2.badge:ClearAllPoints()
+		page.step2.badge:SetPoint("TOPLEFT", page, "TOPLEFT", x, -PAGE.top)
+		local pad = page.pad
+		pad:ClearAllPoints()
+		pad:SetPoint("TOPLEFT", page, "TOPLEFT", x, -top)
+		pad:SetSize(right, PAGE.pad)
+		pad.name:SetWidth(right - 60)
+		pad.words:SetWidth(right - 60)
+		pad.hint:SetWidth(right - 20)
+		page.table:ClearAllPoints()
+		page.table:SetPoint("TOPLEFT", page, "TOPLEFT", x, -(top + PAGE.pad + 10))
+		page.table:Fit(right, height - (top + PAGE.pad + 10) - 10)
+		page.left, page.cellW, page.cols, page.count, page.listTop = left, cellW, cols, count, listTop
+		page.laid = ("%dx%d"):format(math.floor(width + 0.5), math.floor(height + 0.5))
+	end
+
+	local function BuildPage()
+		local frames, spells = Binder(), Book()
+		if not (frames and spells) then return end
+		local page = CreateFrame("Frame", nil, spells)
+		page:SetFrameLevel(math.max(spells:GetFrameLevel() + 30, 220))
+		page:EnableMouse(true)
+		page:EnableMouseWheel(true)
+		page:Hide()
+		page.offset = 0
+
+		local ground = page:CreateTexture(nil, "BACKGROUND", nil, -3)
+		ground:SetAllPoints()
+		UI.Paint(ground, C.panel, 1)
+		local depth = page:CreateTexture(nil, "BACKGROUND", nil, -2)
+		depth:SetAllPoints()
+		Gradient(depth, "VERTICAL", 0, 0, 0, 0.42, 0, 0, 0, 0)
+		local headerBand = page:CreateTexture(nil, "BACKGROUND", nil, -1)
+		headerBand:SetPoint("TOPLEFT", page, "TOPLEFT", 0, 0)
+		headerBand:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, 0)
+		headerBand:SetHeight(PAGE.top - 12)
+		Gradient(headerBand, "VERTICAL", 0, 0, 0, 0.04, 0, 0, 0, 0.28)
+		local under = page:CreateTexture(nil, "BORDER")
+		under:SetHeight(1)
+		under:SetPoint("TOPLEFT", page, "TOPLEFT", 10, -(PAGE.top - 12))
+		under:SetPoint("TOPRIGHT", page, "TOPRIGHT", -10, -(PAGE.top - 12))
+		UI.Paint(under, C.border, UI.RULE.line)
+		page.between = page:CreateTexture(nil, "BORDER")
+		page.between:SetWidth(1)
+		UI.Paint(page.between, C.border, UI.RULE.faint)
+
+		page.icon = page:CreateTexture(nil, "ARTWORK")
+		page.icon:SetSize(34, 34)
+		page.icon:SetPoint("TOPLEFT", PAGE.padX, -13)
+		page.icon:SetTexCoord(unpack(ICON))
+		frames:ClickArt(page.icon)
+		Slot.New(page, { to = page.icon, icon = page.icon, hover = false })
+		page.done = UI.Button(page, "Done", 60, function()
+			binding = false
+			Sync()
+		end)
+		page.done:SetPoint("RIGHT", page, "TOPRIGHT", -PAGE.padX, -30)
+		page.title = Text(page, UI.TitleFont(UI.TYPE.heading), C.head)
+		page.title:SetPoint("TOPLEFT", page.icon, "TOPRIGHT", 10, 2)
+		page.title:SetText("Click casting")
+		page.note = Text(page, UI.TextFont(UI.TYPE.body), C.dim)
+		page.note:SetPoint("TOPLEFT", page.title, "BOTTOMLEFT", 0, -2)
+		page.note:SetPoint("RIGHT", page.done, "LEFT", -10, 0)
+		page.note:SetWordWrap(false)
+		page.note:SetText("Cast on a unit frame with one click or key.")
+
+		local function Step(number, words)
+			local badge = CreateFrame("Frame", nil, page)
+			badge:SetSize(18, 18)
+			UI.Skin(badge, C.bg, C.border)
+			local n = Text(badge, UI.TitleFont(UI.TYPE.label), C.alert)
+			n:SetPoint("CENTER", 0, 0)
+			n:SetText(number)
+			local w = Text(page, UI.TitleFont(UI.TYPE.label), C.head)
+			w:SetPoint("LEFT", badge, "RIGHT", 7, 0)
+			w:SetText(words)
+			w.badge, w.number = badge, n
+			return w
+		end
+		page.step1 = Step("1", "Pick a spell")
+		page.step1.badge:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE.padX, -PAGE.top)
+		page.step2 = Step("2", "Give it a click or a key")
+
+		page.search = PageSearch(page)
+		page.headers = {}
+		page.cells = {}
+		page.rows = page.cells   -- alias for tests/inspection
+		local listTop = PAGE.top + PAGE.step + PAGE.searchH + PAGE.searchGap
+		page.none = Text(page, UI.TextFont(UI.TYPE.body), C.dim)
+		page.none:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE.padX, -(listTop + 8))
+		page.none:SetText("Nothing in your book by that name can go on a click.")
+		page.track = page:CreateTexture(nil, "BACKGROUND", nil, 1)
+		page.track:SetColorTexture(0, 0, 0, 0.35)
+		page.track:Hide()
+		page.thumb = page:CreateTexture(nil, "ARTWORK")
+		page.thumb:SetWidth(3)
+		UI.Paint(page.thumb, C.border)
+		page:SetScript("OnMouseWheel", function(self, delta)
+			local step = IsShiftKeyDown() and 3 or 1
+			self.offset = math.max(0, self.offset - delta * step)
+			DrawPage()
+		end)
+		page.all = UI.Checkbox(page, "All spells", function() return AllSpells() end, function(on)
+			ns.T.db.options.clickAll = on
+			page.offset = 0
+			DrawPage()
+		end, { box = 14, size = 11, desc = "Lists every spell in your book. When off, you only see the open tab's spells." })
+		page.ranks = UI.Checkbox(page, "All ranks", function() return AllRanks() end, function(on)
+			ns.T.db.options.clickRanks = on
+			page.offset = 0
+			DrawPage()
+		end, { box = 14, size = 11, desc = "Lists every rank of a spell you know, so you can bind a cheaper rank to its own click." })
+
+		page.pad = Pad(page)
+		page.table = frames:ClickPanel(page)
+		page.table.how = "Nothing bound yet."
+		page.table.changed = function()
+			if page:IsShown() then DrawPage() end
+		end
+
+		page:EnableKeyboard(true)
+		page:SetScript("OnKeyDown", function(self, key)
+			local typing = self.search and self.search:HasFocus()
+			local binder = Binder()
+			local input = (not typing) and self.picked and binder and self:IsMouseOver() and binder:ClickKeyInput(key)
+			if not InCombatLockdown() then self:SetPropagateKeyboardInput(not input) end
+			if input then Bind(self.picked, input) end
+		end)
+
+		page.arrive = page:CreateAnimationGroup()
+		local fade = page.arrive:CreateAnimation("Alpha")
+		fade:SetFromAlpha(0)
+		fade:SetToAlpha(1)
+		fade:SetDuration(PAGE.fade)
+		fade:SetSmoothing("OUT")
+		page.slides = {}
+		for i, piece in ipairs({ page.pad, page.table }) do
+			local slide = piece:CreateAnimationGroup()
+			local from = slide:CreateAnimation("Translation")
+			from:SetOffset(PAGE.slide, 0)
+			from:SetDuration(0)
+			from:SetOrder(1)
+			local back = slide:CreateAnimation("Translation")
+			back:SetOffset(-PAGE.slide, 0)
+			back:SetDuration(PAGE.fade)
+			back:SetSmoothing("OUT")
+			back:SetOrder(2)
+			page.slides[i] = slide
+		end
+
+		page:SetScript("OnHide", function(self)
+			binding = false
+			if self.search then
+				self.search:ClearFocus()
+				if (self.search:GetText() or "") ~= "" then self.search:SetText("") end
+			end
+			self.query = nil
+			self:Hide()
+			if own.clicks and M and M.on then Sync() end
+		end)
+		page:RegisterEvent("PLAYER_REGEN_DISABLED")
+		page:SetScript("OnEvent", function(self)
+			if not binding then return end
+			binding = false
+			self:Hide()
+			Sync()
+		end)
+		own.page = page
+		PlacePage()
+	end
+
+	local function DrawCell(cell, item, frames, showRank, cellW, hot, r, g, b)
+		cell.item = item
+		cell:SetShown(item ~= nil)
+		if not item then return end
+		local picture = item.icon or (item.what and frames:ClickIcon(item.what)) or nil
+		local picked = Same(item, own.page.picked)
+		cell.icon:SetShown(picture ~= nil)
+		cell.slot:Empty(picture == nil)
+		cell.slot:Steel(picked and SC.hover or nil)
+		if picture then UI.Mipped(cell.icon, picture) end
+		cell.wash:SetShown(picked)
+		cell.mark:SetShown(picked)
+		cell.name:SetText(item.name)
+		UI.Ink(cell.name, C.text)
+		Gradient(cell.hot, "HORIZONTAL", hot[1], hot[2], hot[3], 0.22, hot[1], hot[2], hot[3], 0)
+		if picked then
+			Gradient(cell.wash, "HORIZONTAL", r, g, b, 0.08, r, g, b, 0.34)
+			RampBar(cell.mark)
+		end
+		local clicks = ClicksOf(frames, item)
+		local hasRank = item.kind == "spell" and showRank and clicks ~= "" and item.sub and item.sub ~= ""
+		cell.rank:SetShown(hasRank)
+		if hasRank then
+			cell.rank:SetText(item.sub)
+			local rankW = math.min(54, math.max(34, (cell.rank:GetStringWidth() or 36) + 6))
+			cell.name:SetWidth(math.max(40, cellW - PAGE.icon - 14 - rankW))
+		else
+			cell.name:SetWidth(cellW - PAGE.icon - 12)
+		end
+		if clicks ~= "" then
+			cell.sub:SetText(clicks)
+			UI.Ink(cell.sub, C.alert)
+		else
+			cell.sub:SetText(item.sub or "")
+			UI.Ink(cell.sub, C.dim)
+		end
+	end
+
+	DrawPage = function()
+		local page, frames = own.page, Binder()
+		if not (page and frames) then return end
+		local _, _, _, width, height = PageBounds()
+		local key = ("%dx%d"):format(math.floor(width + 0.5), math.floor(height + 0.5))
+		if page.laid ~= key then LayPage() end
+		local items, at, startItem = PageItems()
+		local cols = page.cols or 1
+		local totalRows, startRow = BuildVisualRows(items, cols, startItem)
+		local most = math.max(0, totalRows - page.count)
+		if at ~= page.at and not page.query then
+			page.at = at
+			page.offset = startRow or 0
+		end
+		page.offset = math.min(page.offset, most)
+		local hot = C.hot
+		local bdr = C.border
+		local r, g, b = Theme.Accent()
+		local showRank = AllRanks()
+		local cellW = page.cellW or page.left
+		for i = 1, page.count do
+			local vr = visualRows[page.offset + i]
+			local head = page.headers[i]
+			local c1 = page.cells[(i - 1) * cols + 1]
+			local c2 = cols == 2 and page.cells[(i - 1) * cols + 2] or nil
+			if vr and vr.head then
+				head:Show()
+				head.text:SetText(vr.head.name)
+				Gradient(head.rule, "HORIZONTAL", bdr[1], bdr[2], bdr[3], 0.55, bdr[1], bdr[2], bdr[3], 0)
+				DrawCell(c1, nil, frames, showRank, cellW, hot, r, g, b)
+				if c2 then DrawCell(c2, nil, frames, showRank, cellW, hot, r, g, b) end
+			else
+				head:Hide()
+				DrawCell(c1, vr and vr.a or nil, frames, showRank, cellW, hot, r, g, b)
+				if c2 then DrawCell(c2, vr and vr.b or nil, frames, showRank, cellW, hot, r, g, b) end
+			end
+		end
+		page.none:SetShown(totalRows == 0)
+		local scrollable = most > 0
+		page.track:SetShown(scrollable)
+		page.thumb:SetShown(scrollable)
+		if scrollable then
+			local track = page.count * PAGE.row - 4
+			local long = math.max(18, track * page.count / totalRows)
+			page.thumb:SetHeight(long)
+			page.thumb:ClearAllPoints()
+			page.thumb:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE.padX + page.left + 3,
+				-(page.listTop + (track - long) * page.offset / most))
+		end
+		local _, class = UnitClass("player")
+		page.all:Refresh()
+		page.ranks:SetShown(class ~= "ROGUE" and class ~= "WARRIOR")
+		page.ranks:Refresh()
+		DrawPad()
+		page.table:Refresh()
+	end
+
+	local function BuildTab()
+		if own.clicks then return own.clicks end
+		local spells = Book()
+		if not spells then return nil end
+		local tab = CreateFrame("Button", "ShySkinSpellClicks", spells)
+		tab:SetSize(TAB.w, TAB.h)
+		tab:SetPoint("TOPLEFT", Frame(), "TOPRIGHT", 0, -TAB.top)
+		tab:SetFrameLevel(spells:GetFrameLevel() + 1)
+		tab.wash = tab:CreateTexture(nil, "BACKGROUND", nil, -7)
+		tab.wash:SetPoint("TOPLEFT", 0, 1)
+		tab.wash:SetPoint("BOTTOMRIGHT", 0, -1)
+		tab.hot = tab:CreateTexture(nil, "HIGHLIGHT")
+		tab.hot:SetPoint("TOPLEFT", 0, 1)
+		tab.hot:SetPoint("BOTTOMRIGHT", 0, -1)
+		tab.line = tab:CreateTexture(nil, "ARTWORK")
+		tab.line:SetPoint("TOPLEFT")
+		tab.line:SetPoint("BOTTOMLEFT")
+		tab.line:SetWidth(2)
+		tab.icon = tab:CreateTexture(nil, "ARTWORK")
+		tab.icon:SetSize(TAB_ICON, TAB_ICON)
+		tab.icon:SetPoint("CENTER", tab, "CENTER", TAB.x, 0)
+		tab.icon:SetTexCoord(unpack(ICON))
+		tab.slot = Slot.New(tab, { to = tab.icon, icon = tab.icon })
+		tab:SetScript("OnEnter", function(self)
+			self.over = true
+			UI.Tip(self, "Click casting", "Bind clicks on your unit frames to spells.", { side = "RIGHT" })
+			Sync()
+		end)
+		tab:SetScript("OnLeave", function(self)
+			self.over = false
+			UI.TipHide(self)
+			Sync()
+		end)
+		tab:SetScript("OnClick", function()
+			if InCombatLockdown() and not binding then
+				ns.T:Print("you can bind clicks once the fight is over.")
+				return
+			end
+			binding = not binding
+			PlaySound(SOUNDKIT.IG_ABILITY_PAGE_TURN)
+			Sync()
+		end)
+		tab:Hide()
+		own.clicks = tab
+		return tab
+	end
+
+	Sync = function()
+		if syncing or not (M and M.on) then return end
+		syncing = true
+		local frames = Binder()
+		local tab = own.clicks
+		local showTab = frames ~= nil and OnBook() and not PadActive()
+		if not showTab then binding = false end
+		if tab then
+			tab:SetShown(showTab)
+			if frames then
+				tab:ClearAllPoints()
+				tab:SetPoint("TOPLEFT", Frame(), "TOPRIGHT", 0, -TAB.top)
+				frames:ClickArt(tab.icon)
+				tab.slot:Steel(binding and SC.hover or nil)
+				local r, g, b = Theme.Accent()
+				tab.wash:SetShown(binding)
+				Gradient(tab.wash, "HORIZONTAL", r, g, b, 0.3, r, g, b, 0)
+				local hot = SC.hover
+				Gradient(tab.hot, "HORIZONTAL", hot[1], hot[2], hot[3], 0.16, hot[1], hot[2], hot[3], 0)
+				tab.line:SetShown(binding)
+				RampBar(tab.line)
+				tab.icon:SetAlpha((binding or tab.over) and 1 or DIM)
+			end
+		end
+		if own.spine then own.spine:Fit(showTab and tab or nil) end
+		local open = binding and showTab and frames ~= nil
+		if open and not own.page then BuildPage() end
+		if own.page then
+			local was = own.page:IsShown()
+			own.page:SetShown(open)
+			if open then
+				PlacePage()
+				DrawPage()
+				if not was then
+					own.page.arrive:Play()
+					for _, slide in ipairs(own.page.slides) do slide:Play() end
+				end
+			end
+		end
+		syncing = false
+	end
+
+	function Clicks.Sync() Sync() end
+
+	function Clicks.Hide()
+		binding = false
+		if own.page then own.page:Hide() end
+		if own.clicks then own.clicks:Hide() end
+		if own.spine then own.spine:Fit(nil) end
+	end
+
+	function Clicks.Resize()
+		if not (M and M.on and own.page) then return end
+		PlacePage()
+		if binding and own.page:IsShown() then DrawPage() end
+	end
+
+	function Clicks.Paint(kit, head)
+		own.head = head
+		own.spine = ns.Spine(kit, Frame(), "bookSpine")
+		BuildTab()
+		if own.page then PlacePage() end
+		Sync()
+	end
+
+	function Clicks.Clear()
+		Clicks.Hide()
+		own.head = nil
+	end
+
+	function Clicks.Watch()
+		if own.watched then return end
+		own.watched = true
+		Shy:On("SHY_SPELLS", function()
+			if M and M.on and binding and own.page and own.page:IsShown() then DrawPage() end
+		end)
+		for _, bus in ipairs({ "SHY_JOINED", "SHY_SLEPT" }) do
+			Shy:On(bus, function()
+				if M and M.on then Sync() end
+			end)
+		end
+	end
+end
+
 local function Hook(m)
 	M = m
 	Talents.Hook(m)
 	local f = Frame()
 	local spells = Book()
 	local function SyncBook()
-		if m.on and spells then Size(); LayoutBook(m.kit, spells); Arm(m.on) end
+		if m.on and spells then Size(); LayoutBook(m.kit, spells); Arm(m.on); Clicks.Sync() end
 	end
 	if type(rawget(f, "UpdateSize")) == "function" then
 		hooksecurefunc(f, "UpdateSize", Size)
@@ -610,18 +1599,20 @@ local function Hook(m)
 	end
 	f.TalentsFrame:HookScript("OnShow", function() if m.on then Size() end end)
 	if spells then
+		spells:HookScript("OnShow", function() if m.on then Clicks.Sync() end end)
+		spells:HookScript("OnHide", function() if m.on then Clicks.Hide() end end)
 		for _, method in ipairs({ "UpdateAttic", "ResizeSearchBox", "SetMinimized", "UpdateAllSpellData" }) do
 			if type(rawget(spells, method)) == "function" then hooksecurefunc(spells, method, SyncBook) end
 		end
 		if spells.CategoryTabSystem and type(rawget(spells.CategoryTabSystem, "SetTabVisuallySelected")) == "function" then
 			hooksecurefunc(spells.CategoryTabSystem, "SetTabVisuallySelected", function()
-				if m.on then LayoutBook(m.kit, spells) end
+				if m.on then LayoutBook(m.kit, spells); Clicks.Sync() end
 			end)
 		end
 		for _, tab in ipairs(spells.CategoryTabSystem and spells.CategoryTabSystem.tabs or {}) do
 			if type(rawget(tab, "SetTabSelected")) == "function" then
 				hooksecurefunc(tab, "SetTabSelected", function()
-					if m.on then LayoutBook(m.kit, spells) end
+					if m.on then LayoutBook(m.kit, spells); Clicks.Sync() end
 				end)
 			end
 		end
@@ -638,6 +1629,7 @@ local function Hook(m)
 			end
 		end
 	end
+	Clicks.Watch()
 end
 
 local function Paint(m, kit)
@@ -647,6 +1639,7 @@ local function Paint(m, kit)
 	if f.PortraitContainer and f.PortraitContainer.portrait then kit:Crop(f.PortraitContainer.portrait, unpack(ICON)) end
 	-- (The maximize and restore pair: ns.Window keys it beside the × in your theme, and leaves the game's own in its look.)
 	PaintBook(kit, native)
+	Clicks.Paint(kit, win)
 	Talents.Paint(m, kit)
 	if ns.TalentBuild then ns.TalentBuild.On(true) end
 	ns.AfterCombat("spells:sizers", function() Arm(M.on) end)
@@ -656,6 +1649,7 @@ end
 local function Clear(m)
 	if m.on then return end
 	local f = Frame()
+	Clicks.Clear()
 	Shop.BringBack(f)
 	LetGoInk()
 	if Talents.Painted() then Talents.Clear(m) end
@@ -677,4 +1671,5 @@ M = ns.Module({
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,
+	own = Clicks.own,
 })

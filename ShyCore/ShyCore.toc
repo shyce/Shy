@@ -3,7 +3,7 @@
 ## Notes: The look, layout and setup every ShyUI addon shares |cff888888/shy|r
 ## Author: Shyce Cream
 ## Category: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffUI|r
-## Version: 6.1.4
+## Version: 6.1.5
 ## X-Date: 2026-12-19
 ## IconTexture: Interface\AddOns\ShyCore\Media\ShyCoreMarkColor
 ## SavedVariables: ShyCoreDB
@@ -102,6 +102,7 @@ Changes.lua
 Docks.lua
 LayoutPicker.lua
 Housings.lua
+Chrome.lua
 Drawer.lua
 Visible.lua
 PadScreen.lua

@@ -3796,7 +3796,10 @@ end
 function Plating.Fill(set)
 	local p = set.plating
 	local fill = p.fill
-	return UI.LookFill(p.look, fill[1], fill[2], fill[3], Plating.Alpha(set, fill[4] or 1, p.ground))
+	local r, g, b, a = UI.LookFill(p.look, fill[1], fill[2], fill[3], Plating.Alpha(set, fill[4] or 1, p.ground))
+	local ch = UI.ChromeOf(p.owner)
+	if ch then a = a * (ch.role == "header" and ch.headBg or ch.bodyBg) end
+	return r, g, b, a
 end
 
 function Plating.Repaint(set)
@@ -3804,7 +3807,10 @@ function Plating.Repaint(set)
 	set.fill:SetColorTexture(Plating.Fill(set))
 	if set.headBack then
 		local fill = p.fill
-		set.headBack:SetColorTexture(UI.LookFill(p.look, fill[1], fill[2], fill[3], Plating.Alpha(set, 1)))
+		local r, g, b, a = UI.LookFill(p.look, fill[1], fill[2], fill[3], Plating.Alpha(set, 1))
+		local ch = UI.ChromeOf(p.owner)
+		if ch then a = a * ch.headBg end
+		set.headBack:SetColorTexture(r, g, b, a)
 	end
 end
 
@@ -4016,13 +4022,14 @@ function Kit:Plate(owner, opts)
 	if set.sunk then SinkPlate(set, owner) end
 	-- The title strip by look (UI.LookStrip): a plate wearing one, or an inner piece of a housing wearing one.
 	local stripLook = set.look and look or (opts.panel and opts.looks == false and Shy.Theme.Look()) or Shy.Theme.LOOK_DEFAULT
+	local headBg = UI.ChromeScale(owner, "headBg")
 	if set.strip then
 		local c = hud and C.hudStrip or C.strip
 		local r, g, b, a = UI.LookStrip(stripLook, c[1], c[2], c[3], Plating.Alpha(set, c[4] or 1))
-		set.strip:SetColorTexture(r, g, b, a)
+		set.strip:SetColorTexture(r, g, b, a * headBg)
 	end
 	if set.gloss then
-		set.gloss:SetAlpha(Plating.Alpha(set, hud and C.hudStrip[4] or 1))
+		set.gloss:SetAlpha(Plating.Alpha(set, hud and C.hudStrip[4] or 1) * headBg)
 		set.gloss:SetShown((select(5, UI.LookStrip(stripLook, 0, 0, 0, 1))))
 	end
 	-- A plate wearing no look of its own (a list's panel) still wears the theme's line.
@@ -4036,7 +4043,72 @@ function Kit:Plate(owner, opts)
 		set.icon:SetSize(opts.iconSize or 12, opts.iconSize or 12)
 		set.icon:SetVertexColor(C.glyph[1], C.glyph[2], C.glyph[3])
 	end
+	if UI.ChromeOf(owner) then Skin.ApplyPlateChrome(set) end
 	return set
+end
+
+-- Applies per-piece chrome opacity multipliers to a Kit:Plate set (never touches Kit:Key buttons).
+function Skin.ApplyPlateChrome(set)
+	local p = set and set.plating
+	if not p then return end
+	local owner, opts = p.owner, p.opts
+	local ch = UI.ChromeOf(owner)
+	local isHeader = ch and ch.role == "header"
+	local borderM = ch and (isHeader and ch.headBorder or ch.bodyBorder) or 1
+	local headBg = ch and ch.headBg or 1
+	Plating.Repaint(set)
+	if set.look then
+		if set.look.refill then set.look.refill() end
+		UI.LookChrome(set.look)
+	else
+		UI.ScaleChrome(set.edge, borderM)
+		for _, t in ipairs(set.edges or {}) do UI.ScaleChrome(t, borderM) end
+		for _, t in ipairs(set.brackets or {}) do UI.ScaleChrome(t, borderM) end
+		for _, t in ipairs(set.caps or {}) do UI.ScaleChrome(t, borderM) end
+		for _, t in ipairs(set.sunk or {}) do UI.ScaleChrome(t, borderM) end
+		if set.band then UI.ScaleChrome(set.band, headBg) end
+	end
+	local hud = opts and opts.hud and true or false
+	local stripLook = set.look and p.look or (opts and opts.panel and opts.looks == false and Shy.Theme.Look()) or Shy.Theme.LOOK_DEFAULT
+	if set.strip then
+		local c = hud and C.hudStrip or C.strip
+		local r, g, b, a = UI.LookStrip(stripLook, c[1], c[2], c[3], Plating.Alpha(set, c[4] or 1))
+		set.strip:SetColorTexture(r, g, b, a * headBg)
+	end
+	if set.gloss then
+		set.gloss:SetAlpha(Plating.Alpha(set, hud and C.hudStrip[4] or 1) * headBg)
+	end
+	if set.line then UI.LineChrome(set.line) end
+end
+
+function Skin.ApplyChrome(owner)
+	local sets = owner and made[owner]
+	if not sets then return end
+	for _, set in pairs(sets) do
+		if set.plating then
+			Skin.ApplyPlateChrome(set)
+		elseif set.line then
+			UI.LineChrome(set.line)
+		end
+	end
+end
+
+function Skin.HasPlate(owner, includePlain)
+	local sets = owner and made[owner]
+	if not sets then return false end
+	for _, set in pairs(sets) do
+		if set.plating and (set.look ~= nil or set.sunk ~= nil or includePlain) then return true end
+	end
+	return false
+end
+
+function Skin.PlateHasHeader(owner)
+	local sets = owner and made[owner]
+	if not sets then return false end
+	for _, set in pairs(sets) do
+		if set.plating and set.strip ~= nil then return true end
+	end
+	return false
 end
 
 -- A button of the game's in the family's make (UI.Button's): the face, gloss and edge under its words, and in

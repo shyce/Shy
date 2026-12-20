@@ -221,8 +221,9 @@ local function Fill()
 			K.Run(icon, row.attrs and 1 or 0, glow)
 			icon.picture:SetAlpha(row.attrs and 1 or FAR)
 			UI.Glimmer(icon.cell, row.attrs ~= nil, glow)
-			if icon.at ~= at or icon.side ~= ns.Shelf.Side() then
-				icon.at, icon.side = at, ns.Shelf.Side()
+			local side, wrap = ns.Shelf.AskSide(), ns.Shelf.AskWrap()
+			if icon.at ~= at or icon.side ~= side or icon.wrap ~= wrap then
+				icon.at, icon.side, icon.wrap = at, side, wrap
 				ns.Shelf.Seat(icon, tray, at)
 			end
 			at = at + (shape.down and icon.height or icon.width) + shape.gap
@@ -247,6 +248,7 @@ local function Fill()
 		end
 	end
 	tray.count = count
+	if ns.Shelf.AskChanged then ns.Shelf.AskChanged() end
 end
 
 -- Lays out the run past the shelf: what you give first, then what you lack. Horizontally both wrap as one
@@ -263,7 +265,7 @@ function V.Place()
 	if shape.down and after then
 		ns.Shelf.After(lack, tray, shape.between)
 	else
-		ns.Shelf.Beyond(lack, (ns.Shelf.End()), shape.out)
+		ns.Shelf.AskAnchor(lack)
 	end
 	M.From(lack, start)
 	if ns.Offer then ns.Offer.Stand() end
@@ -305,7 +307,7 @@ end
 function V.Apply()
 	if not tray then return end
 	-- The look may have changed, so this row and the missing row after it are placed again.
-	ns.Shelf.Beyond(tray, (ns.Shelf.End()), ns.Shelf.Shape().out)
+	ns.Shelf.AskAnchor(tray)
 	local lack = M.Tray()
 	if lack then lack.after = nil end
 	V.Refresh()
@@ -317,10 +319,10 @@ function V.Apply()
 	end
 end
 
--- Where the buff assignment menu opens from: this row, or the shelf while the row is empty.
+-- Where the buff assignment menu opens from: this row, or the missing piece while the row is empty.
 function V.Anchor()
 	if tray and tray:IsShown() then return tray end
-	return (ns.Shelf.End())
+	return (ns.Shelf.AskEnd())
 end
 
 -- The row while it shows, for what hangs under it in bars mode (Offer.lua).
@@ -345,15 +347,15 @@ local function Soon()
 end
 
 function V.Start()
-	local box = ns.Shelf.End()
+	local box = ns.Shelf.AskEnd()
 	tray = CreateFrame("Frame", nil, box)
 	tray.icons = {}
 	tray:SetSize(1, 1)
-	ns.Shelf.Beyond(tray, box, ns.Shelf.Shape().out)
+	ns.Shelf.AskAnchor(tray)
 	tray:Hide()
 	Key()
 	ns.Shelf.OnSide(function()
-		ns.Shelf.Beyond(tray, box, ns.Shelf.Shape().out)
+		ns.Shelf.AskAnchor(tray)
 		for _, icon in pairs(tray.icons) do icon.at = nil end
 		local lack = M.Tray()
 		if lack then lack.after = nil end

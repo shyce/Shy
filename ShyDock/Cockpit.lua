@@ -1169,6 +1169,10 @@ end
 local function Boxed(frame)
 	UI.Panel(frame, HOUSING)
 	UI.SetFill(frame, ns.CockpitGraphite)
+	if Shy.Chrome then
+		local cid = frame == box and "shydock-cockpit" or frame == flap and "shydock-bars" or nil
+		if cid then Shy.Chrome.Bind(cid, frame) end
+	end
 end
 
 -- The plate's housing, made as it first shows. What stood by its edge before (the wing's floor, the light) stands

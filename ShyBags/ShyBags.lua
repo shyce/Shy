@@ -37,8 +37,10 @@
 --                   look = function() return words, says end, run = function() end } (BankWindow.lua).
 --                   :RefreshBank() asks the jobs again.
 --   :SaleList(), :SaleCheck(id, on, kind), :Sell(rows), :Selling()   what to sell at a vendor (Sellout.lua)
+--   :IsFavorite(id), :SetFavorite(id, on), :ToggleFavorite(id)       account-wide favorite items (Store.lua)
 -- Bus: SHY_BAGS_SCANNED(guid, source), SHY_BAGS_ROOM(free, total) once per burst of bag updates,
--- SHY_BAGS_SOLD(copper), SHY_BAGS_REPAIRED(copper, byGuild), SHY_BAGS_SALE("progress" done of | "done").
+-- SHY_BAGS_SOLD(copper), SHY_BAGS_REPAIRED(copper, byGuild), SHY_BAGS_SALE("progress" done of | "done"),
+-- SHY_BAGS_FAVORITES(id, on).
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyBags\\Media\\"

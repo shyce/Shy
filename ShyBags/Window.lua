@@ -1461,6 +1461,17 @@ function Window.Menu()
 		text = "Search all characters", icon = { { "Interface\\Common\\UI-Searchbox-Icon", C.dim } },
 		click = function() Window.OpenSearch() end,
 	}
+	local favCount = Store.FavoriteCount()
+	local favOn = query == "favorite" or query == "fav"
+	items[#items + 1] = {
+		text = "Favorites", icon = { { MEDIA .. "MarkFavorite" } },
+		value = favCount > 0 and tostring(favCount) or "Alt + Right click",
+		on = favOn, disabled = favCount == 0 and not favOn or nil,
+		tip = "Items you starred with Alt + Right click. They sort first and never sell.",
+		click = function()
+			if favOn then Window.Unfind() else Window.Find("favorite") end
+		end,
+	}
 	items[#items + 1] = { text = "Kept searches", value = #T.db.searches > 0 and tostring(#T.db.searches) or nil,
 		tip = "Searches you use often, a click away. Type one, then keep it here.", items = Window.Kept() }
 	items[#items + 1] = { text = "Settings", tool = true, glyph = "options", click = function() T:OpenOptions() end }

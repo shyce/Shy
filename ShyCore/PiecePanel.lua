@@ -63,7 +63,7 @@ local floor, abs, max = math.floor, math.abs, math.max
 local P = { WIDE = 300, PAD = 12, TOP = 10, STEP = 2, ROW = 26, OVER = 18, GAP = 8, LEAST = 110, MOST = 170, NOTE = 12, BUTTON = 22,
 	IN = 9, ROOM = 16, FADE = UI.MOTION.quick,
 	BACK = 14, BACK_GAP = 4, FIELD = 46, NUM = 38, HALF = 6, KNOB = 38, CHECK = 20, SECT = { over = 6, tall = 22, rule = 0.7 },
-	SETTINGS = "Settings", SHOWS = "When it shows", SHOWN = "Show", ON_SAVE = "You'll see this when you press Done.",
+	SETTINGS = "Settings", APPEARANCE = "Background & borders", SHOWS = "When it shows", SHOWN = "Show", ON_SAVE = "You'll see this when you press Done.",
 	PRESET = "The game's presets can't be changed. Make a layout of your own first.",
 	SIZES = " sizes this one", NEW = "New layout", MORE = "More settings", RESET = "Reset", MENU = "Menu",
 	MATCH = "Match size", LET_GO = "Let go", SIZE = "Size", CENTER = "Center", BACK_TO = "Reset", NONE = {},
@@ -233,9 +233,17 @@ function Panel.Rows(box)
 			end
 		end
 	end
-	for _, row in ipairs(OursRows(box)) do rows[#rows + 1] = row end
+	local ours = OursRows(box)
+	local shows = {}
+	for _, row in ipairs(ours) do
+		if row.shows then shows[#shows + 1] = row else rows[#rows + 1] = row end
+	end
 	local backgrounds = Panel.Backgrounds(box)
 	if backgrounds then rows[#rows + 1] = backgrounds end
+	if Shy.Chrome and Shy.Chrome.Rows then
+		for _, row in ipairs(Shy.Chrome.Rows(box)) do rows[#rows + 1] = row end
+	end
+	for _, row in ipairs(shows) do rows[#rows + 1] = row end
 	return rows
 end
 
@@ -334,11 +342,14 @@ local function Control(row, spec, width)
 				if v == nil then return row.spec.min end
 				return v
 			end,
-			function(v) row.asked = v end,
+			function(v)
+				row.asked = v
+				if row.spec.live then row.spec.live(v) end
+			end,
 			{ bare = true, width = width, says = says, format = spec.format, wheel = false, enabled = Can,
 				settle = function(v)
 					row.asked = nil
-					if v ~= Get() then row.spec.set(v) end
+					if v ~= Get() or row.spec.live then row.spec.set(v) end
 				end })
 	end
 	return Drop(UI.Dropdown(row, nil, spec.items or {}, Get, function(v) row.spec.set(v) end, { width = width, enabled = Can }), width)
@@ -918,8 +929,15 @@ local function Lay(box, parent, put, width, before)
 		shown[i] = row
 	end
 	local column = Column(needs, width)
+	local chromeBegun, showsBegun = false, false
 	for i, row in ipairs(shown) do
-		if row.spec.shows and before then before() end
+		if row.spec.chrome and not chromeBegun then
+			chromeBegun = true
+			if before then before("chrome") end
+		elseif row.spec.shows and not showsBegun then
+			showsBegun = true
+			if before then before("shows") end
+		end
 		put(row, Look(row, width, column))
 		-- One quiet line, only when true: a setting of the game's waits for Done.
 		if i == last and not fixed and theirs.Unsaved(box) > 0 then put(Note(parent, P.ON_SAVE, width)) end
@@ -1136,15 +1154,25 @@ local function Fill()
 		panel.extras[#panel.extras + 1] = widget
 		Put(widget, height, 6)
 	end
-	-- (The rows on when it shows come last of all: what its owner lays stands before them.)
-	local late, showing = {}, false
+	-- (The opacity and "when it shows" rows come last: what its owner lays stands before them.)
+	local chromeRows, late, phase = {}, {}, nil
 	Lay(box, panel, function(widget, height)
-		if showing then late[#late + 1] = { widget, height } else Put(widget, height) end
-	end, wide, function() showing = true end)
+		if phase == "shows" then
+			late[#late + 1] = { widget, height }
+		elseif phase == "chrome" then
+			chromeRows[#chromeRows + 1] = { widget, height }
+		else
+			Put(widget, height)
+		end
+	end, wide, function(kind) phase = kind or "shows" end)
 	if box.panel then box.panel(panel, Extra, group, wide) end
 	HUD.Each(function(part)
 		if part.leader == box and part.panel then part.panel(panel, Extra, group, wide) end
 	end)
+	if #chromeRows > 0 then
+		Before(P.APPEARANCE)
+		for _, each in ipairs(chromeRows) do Put(each[1], each[2]) end
+	end
 	if #late > 0 then
 		Before(P.SHOWS)
 		for _, each in ipairs(late) do Put(each[1], each[2]) end

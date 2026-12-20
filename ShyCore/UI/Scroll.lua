@@ -219,11 +219,23 @@ function UI.ScrollArea(parent, width, height, opts)
 	-- (Painted when shown: the surface's color and its strength follow the theme and the Background setting,
 	-- so the shade is the surface itself thickening, never a band on a glassy piece.)
 	-- (Each shade keeps its two colors, filled in place: painted again only when the surface changed.)
+	local function ShadeScale()
+		if not UI.ChromeOf then return 1 end
+		local p = scroll:GetParent()
+		for _ = 1, 5 do
+			if not p then break end
+			local ch = UI.ChromeOf(p.column or p) or UI.ChromeOf(p)
+			if ch then return ch.bodyBg end
+			p = p:GetParent()
+		end
+		return 1
+	end
 	local function Shade(shade, on, up)
-		shade:SetShown(on)
-		if not on then return end
+		local m = on and ShadeScale() or 0
+		shade:SetShown(on and m > 0.001)
+		if not (on and m > 0.001) then return end
 		local c = opts.shades
-		local r, g, b, a = c[1], c[2], c[3], (c[4] or 1) * 0.95
+		local r, g, b, a = c[1], c[2], c[3], (c[4] or 1) * 0.95 * m
 		local solid, clear = shade.shySolid, shade.shyClear
 		if not solid then
 			solid, clear = CreateColor(r, g, b, a), CreateColor(r, g, b, 0)
@@ -328,5 +340,8 @@ function UI.ScrollArea(parent, width, height, opts)
 	end)
 	scroll:SetScript("OnScrollRangeChanged", function(self) self:Update() end)
 	scroll:HookScript("OnHide", Still)
+	if opts.shades then
+		Shy:On("SHY_HUD_CHROME", function() scroll:Update() end)
+	end
 	return scroll
 end

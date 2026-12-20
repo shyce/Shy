@@ -139,6 +139,8 @@ function Kin.PanelDress(f)
 		f.shyStripFace = f.shyStripFace or function()
 			local r, g, b, a = Color(strip)
 			r, g, b, a = UI.LookStrip(h.look, r, g, b, h.solid and a or UI.LookAlpha(h.look, a), h)
+			local ch = UI.ChromeOf(f)
+			if ch then a = a * ch.headBg end
 			return r, g, b, a
 		end
 		Theme.Paint(f.shyStrip, f.shyStripFace)
@@ -146,9 +148,11 @@ function Kin.PanelDress(f)
 			f.shyGloss:SetShown(not f.shyHeadless and (select(5, UI.LookStrip(h.look, 0, 0, 0, 1))) or false)
 			if not h.solid then
 				f.shyGlossTone = f.shyGlossTone or function()
-					return 1, 1, 1, UI.LookAlpha(f.shyLook.look, (select(4, Color(f.shyStripColor))))
+					return 1, 1, 1, UI.LookAlpha(f.shyLook.look, (select(4, Color(f.shyStripColor)))) * UI.ChromeScale(f, "headBg")
 				end
 				Theme.Tint(f.shyGloss, f.shyGlossTone)
+			else
+				f.shyGloss:SetAlpha(UI.ChromeScale(f, "headBg"))
 			end
 		end
 	end
@@ -356,7 +360,48 @@ function UI.Panel(f, opts)
 	UI.SetFill(f, opts.fill or ((opts.hud or opts.glazed or opts.window) and C.hud) or C.panel)
 	UI.SetBorder(f, opts.border or Theme.skin.metal)
 	if f.shyLook then UI.SetLook(f, opts.look or f.shyLookFixed) end
+	if UI.ChromeOf(f) then UI.ApplyChrome(f) end
 	return f
+end
+
+-- Repaints a UI.Panel, plain UI.Skin, or Kit:Plate surface after its UI.chromeOf multipliers change.
+function UI.ApplyChrome(f)
+	if not f then return end
+	local h = f.shyLook
+	if h then
+		Kin.Refill(h)
+		if f.shyStrip and f.shyStripFace then Theme.Paint(f.shyStrip, f.shyStripFace) end
+		if f.shyGloss then
+			if f.shyGlossTone then
+				Theme.Tint(f.shyGloss, f.shyGlossTone)
+			else
+				f.shyGloss:SetAlpha(UI.ChromeScale(f, "headBg"))
+			end
+		end
+		UI.LookChrome(h)
+	elseif f.shyBg or f.shyEdge or f.shyEdges or f.shyStrip or f.shyLine then
+		local ch = UI.ChromeOf(f)
+		local isHeader = ch and ch.role == "header"
+		local bgM = ch and (isHeader and ch.headBg or ch.bodyBg) or 1
+		local borderM = ch and (isHeader and ch.headBorder or ch.bodyBorder) or 1
+		local headBgM = ch and ch.headBg or 1
+		UI.ScaleChrome(f.shyBg, bgM)
+		UI.ScaleChrome(f.shyEdge, borderM)
+		if f.shyEdges then
+			for _, t in ipairs(f.shyEdges) do UI.ScaleChrome(t, borderM) end
+		end
+		if f.shyBrackets then
+			for _, t in ipairs(f.shyBrackets) do UI.ScaleChrome(t, borderM) end
+		end
+		if f.shyFoot then
+			for _, t in ipairs(f.shyFoot) do UI.ScaleChrome(t, borderM) end
+		end
+		UI.ScaleChrome(f.shyStrip, headBgM)
+		UI.ScaleChrome(f.shyGloss, headBgM)
+		UI.ScaleChrome(f.shyHeadBack, headBgM)
+		if f.shyLine then UI.LineChrome(f.shyLine) end
+	end
+	if Shy.Skin and Shy.Skin.ApplyChrome then Shy.Skin.ApplyChrome(f) end
 end
 
 -- A look's card (the setup window's Theme page, the hub): a scene of dusk sky over dark ground with a

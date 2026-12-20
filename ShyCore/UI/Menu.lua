@@ -1095,7 +1095,7 @@ local function MenuRows(m, items, opts)
 		-- edge every row's control shares, as far in as the words start at the left. Words (the value, what the row
 		-- is set to now, then the detail) end at `tail`, left of the carets' slot when the level has one, so they
 		-- line up whether their row has a caret or not. `right` is how far in the next part ends.
-		local right = tail
+		local right = item.items and tail or MENU.tail
 		local switch = row.ticks and MENU.Switch(row) or nil
 		if row.switch then row.switch:SetShown(switch ~= nil) end
 		if switch then

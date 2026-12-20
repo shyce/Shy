@@ -3,6 +3,7 @@
 local ADDON, ns = ...
 local T = ns.T
 local UI = Shy.UI
+local Store = ns.Store
 
 local Vendor = {}
 ns.Vendor = Vendor
@@ -14,23 +15,39 @@ T.defaults.repairGuild = false
 T.defaults.repairReport = true
 
 local function JunkValue()
-	local total = 0
+	local total, hasFav = 0, false
 	for bag = Enum.BagIndex.Backpack, Enum.BagIndex.Bag_4 do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
 			if info and info.quality == Enum.ItemQuality.Poor and not info.hasNoValue then
-				local price = select(11, C_Item.GetItemInfo(info.itemID)) or 0
-				total = total + price * info.stackCount
+				if Store and Store.IsFavorite and Store.IsFavorite(info.itemID) then
+					hasFav = true
+				else
+					local price = select(11, C_Item.GetItemInfo(info.itemID)) or 0
+					total = total + price * info.stackCount
+				end
 			end
 		end
 	end
-	return total
+	return total, hasFav
 end
 
 local function SellJunk()
-	local value = JunkValue()
+	local value, hasFav = JunkValue()
 	if value == 0 then return end
-	C_MerchantFrame.SellAllJunkItems()
+	if hasFav then
+		for bag = Enum.BagIndex.Backpack, Enum.BagIndex.Bag_4 do
+			for slot = 1, C_Container.GetContainerNumSlots(bag) do
+				local info = C_Container.GetContainerItemInfo(bag, slot)
+				if info and info.quality == Enum.ItemQuality.Poor and not info.hasNoValue
+					and not info.isLocked and not (Store and Store.IsFavorite and Store.IsFavorite(info.itemID)) then
+					C_Container.UseContainerItem(bag, slot)
+				end
+			end
+		end
+	else
+		C_MerchantFrame.SellAllJunkItems()
+	end
 	if T.db.sellReport then T:Print("sold junk for " .. UI.Money(value)) end
 	Shy:Fire("SHY_BAGS_SOLD", value)   -- copper
 end

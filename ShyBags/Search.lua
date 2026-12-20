@@ -4,7 +4,7 @@
 --   t:armor  t:chest   item type, subtype or equip slot
 --   lvl:30  lvl:>30  lvl:<30  lvl:30-40     required level
 --   @lil               owner
---   boe, bound, quest, junk, bags, bank, mail, auction, keys, and registered keywords
+--   boe, bound, quest, junk, favorite, fav, bags, bank, mail, auction, keys, and registered keywords
 --   -word              negation
 --   Search.Compile(text)     returns test(item), or nil for an empty search
 --   Search.Run(text)         { { item, id, name, quality, total, places = { { guid, char, source, count, at, exp } } } }
@@ -61,6 +61,9 @@ Search.Register({ word = "junk", help = "grey items and leftovers from finished 
 	Facts(item)
 	return item.quality == Enum.ItemQuality.Poor or ns.Marks.Over(item)
 end })
+local function IsFavorite(item) return Store.IsFavorite(item.id) end
+Search.Register({ word = "favorite", help = "your favorite items", test = IsFavorite })
+Search.Register({ word = "fav", help = "short for favorite", test = IsFavorite })
 
 local function Quality(text)
 	local n = tonumber(text)

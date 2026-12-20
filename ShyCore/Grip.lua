@@ -1683,6 +1683,7 @@ function Follow(g)
 		g.away = true
 	end
 	local locked = Act.IsLocked(box)
+	local hints = HUD.LockHints and HUD.LockHints() or false
 	-- The highest of a game window's own frames, for its handles to stand over (Layer).
 	-- (Looked for again only when the window's level or its count of frames changed: this runs every POLL.)
 	local top
@@ -1710,17 +1711,18 @@ function Follow(g)
 	local plain = show and drag == nil and not HUD.IsUnlocked() and not opts.above and type(opts.points) ~= "function"
 	if plain then
 		local strata, level = box.foreign:GetFrameStrata(), box.foreign:GetFrameLevel()
-		if saw.on and saw.region == region and saw.locked == locked and saw.top == top and saw.strata == strata
+		if saw.on and saw.region == region and saw.locked == locked and saw.hints == hints and saw.top == top and saw.strata == strata
 			and saw.level == level and saw.opts == opts then
 			return
 		end
-		saw.region, saw.locked, saw.top, saw.strata, saw.level, saw.opts = region, locked, top, strata, level, opts
+		saw.region, saw.locked, saw.hints, saw.top, saw.strata, saw.level, saw.opts = region, locked, hints, top, strata, level, opts
 	end
 	saw.on = plain
 	-- (While it wears the picked piece's holds, its own handles are away.)
 	local worn = g.worn
+	local hideLocked = locked and not hints
 	for _, h in ipairs(g.all) do
-		local on = show and not worn and not (h.edge and locked and not Held(h)) and (Held(h) or Offered(h))
+		local on = show and not worn and not (hideLocked and not Held(h)) and not (h.edge and locked and not Held(h)) and (Held(h) or Offered(h))
 		if on then
 			if region then Stand(h, region) end
 			if top then h.top = top end
@@ -1781,12 +1783,17 @@ local function Hook(g)
 	if type(frame.SetShown) == "function" then hooksecurefunc(frame, "SetShown", Look) end
 end
 
+local SyncShown
+
 local function Everywhere()
 	for _, g in ipairs(grips) do
 		if g.box.foreign then
 			Follow(g)
 		else
-			for _, h in ipairs(g.all) do Layer(h) end
+			SyncShown(g)
+			for _, h in ipairs(g.all) do
+				if h.vis ~= false then Layer(h) end
+			end
 		end
 	end
 	looker.Soon()
@@ -1808,7 +1815,9 @@ function Yield.Control(frame, depth, w, h)
 		if not issecretvalue(shown) and shown then
 			if child:IsObjectType("Button") and child:IsMouseOver() then
 				local cw, ch = child:GetWidth(), child:GetHeight()
-				if not (issecretvalue(cw) or issecretvalue(ch)) and cw < w * Yield.TOOL and ch < h * Yield.TOOL then
+				if not (issecretvalue(cw) or issecretvalue(ch))
+					and ((cw < w * Yield.TOOL and ch < h * Yield.TOOL)
+						or ((cw < w * Yield.TOOL or ch < h * Yield.TOOL) and cw * ch < w * h * 0.25)) then
 					return true
 				end
 			end
@@ -2066,6 +2075,27 @@ end
 -- the two corners, and a side is there only where they leave some of it.
 -- (width, height: the frame's, where whoever asks has them. A box that is sized every frame comes through here
 -- every frame: an arm and a side are laid again only when they changed.)
+SyncShown = function(g)
+	if not g.on or not g.at.LEFT or (g.box and g.box.folded) then return end
+	local some = g.opts ~= nil and g.opts.points ~= nil
+	local worn = g.worn == true
+	local locked = g.box ~= nil and Act.IsLocked(g.box) or false
+	local hideLocked = locked and not (HUD.LockHints and HUD.LockHints())
+	local dynamic = some and type(g.opts.points) == "function"
+	local key = (worn and 1 or 0) + (locked and 2 or 0) + (hideLocked and 4 or 0) + (some and 8 or 0)
+	if not dynamic and g.vis == key then return end
+	g.vis = key
+	for _, h in ipairs(g.all) do
+		local shown = not worn and not hideLocked and (not some or Offered(h)) and not (h.edge and (h.none or locked))
+		if h.vis ~= shown then
+			h.vis = shown
+			if not shown and over == h then Leave(h) end
+			h:SetShown(shown)
+			if shown then Layer(h) end
+		end
+	end
+end
+
 function Fit(g, width, height)
 	local on = g.on
 	if not on or not g.at.LEFT or (g.box and g.box.folded) then return end
@@ -2111,19 +2141,10 @@ function Fit(g, width, height)
 			side.fit, side.none, side.region, side.past, side.gone, side.worn = arm, none, on, past, gone, worn
 			side:ClearAllPoints()
 			side.place(side, on)
-			side:SetShown(not none and not worn)
+			g.vis = nil   -- force SyncShown to re-sync side visibility
 		end
 	end
-	-- A piece may offer only some of its handles (opts.points), and not the same ones always: the rest are away.
-	if g.opts and g.opts.points then
-		for _, h in ipairs(g.all) do
-			local shown = not worn and Offered(h) and not (h.edge and h.none)
-			if h:IsShown() ~= shown then
-				if not shown and over == h then Leave(h) end
-				h:SetShown(shown)
-			end
-		end
-	end
+	SyncShown(g)
 end
 
 Shy:On("SHY_HUD_FOLDED", function(box)
@@ -2357,14 +2378,18 @@ function HOLD.Own(g, away)
 		Follow(g)
 		return
 	end
+	g.vis = nil
 	local folded = g.box.folded
 	for _, h in ipairs(g.all) do
 		if away or folded then
+			h.vis = false
 			h:Hide()
 		elseif h.edge then
-			h.fit = nil   -- laid again, and shown where it has room
+			h.fit, h.vis = nil, false   -- laid again, and shown where it has room
 		else
-			h:SetShown(Offered(h))
+			local on = Offered(h)
+			h.vis = on
+			h:SetShown(on)
 		end
 	end
 	if not away then Fit(g) end
@@ -2722,7 +2747,7 @@ Shy:On("SHY_HUD_LOCK", function()
 		if g.at then
 			for _, h in pairs(g.at) do Refresh(h) end
 		end
-		if box.foreign then Follow(g) end
+		if box.foreign then Follow(g) else SyncShown(g) end
 	end
 	if over then
 		Refresh(over)
@@ -2748,6 +2773,7 @@ end)
 
 -- A locked piece was pressed to drag it: its corner shows the padlock for a moment, with a gleam.
 function HUD.OnLocked(box)
+	if not (HUD.LockHints and HUD.LockHints()) then return end
 	local g = byBox[box]
 	if not g or not g:IsShown() or not Mode(g) then return end
 	Dress(g)
@@ -2805,7 +2831,7 @@ function Mark.Hide()
 	Mark.f:Hide()
 end
 Mark.Look = function()
-	if not HUD.Holding() or over or drag then return Mark.Hide() end
+	if not (HUD.LockHints and HUD.LockHints()) or not HUD.Holding() or over or drag then return Mark.Hide() end
 	if Mark.dirty or GetTime() - Mark.at > Mark.AGE then Mark.Read() end
 	local x, y = Shy.Hover.Cursor()
 	local s = UIParent:GetEffectiveScale()
@@ -2828,11 +2854,11 @@ Mark.Look = function()
 	f:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMLEFT", best[1] + best[3] - ELBOW, best[2] + ELBOW)
 	f:Show()
 end
-Mark.Active = function() return Mark.on ~= nil or (HUD.Holding() and not over and not drag) end
+Mark.Active = function() return Mark.on ~= nil or (HUD.LockHints ~= nil and HUD.LockHints() and HUD.Holding() and not over and not drag) end
 if Shy.Hover and Shy.Hover.OnCursor then Shy.Hover.OnCursor(Mark.Look, Mark.Active) end
 Shy:On("SHY_HUD_LOCK", function(on)
 	Mark.dirty = true
-	if not on then Mark.Hide() end
+	if not on or not (HUD.LockHints and HUD.LockHints()) then Mark.Hide() end
 end)
 Shy:On("SHY_HUD_LAYOUT", function()
 	Mark.dirty = true

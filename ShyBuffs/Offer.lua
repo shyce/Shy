@@ -192,6 +192,7 @@ local function Fill()
 		tray:Hide()
 		Stop()
 	end
+	if ns.Shelf.AskChanged then ns.Shelf.AskChanged() end
 end
 
 function O.Refresh()
@@ -214,28 +215,33 @@ function O.Apply()
 	O.Refresh()
 end
 
--- Puts the label above the row, from its near end. Cut to `room` so it never runs into what's beside it.
-local function Over(right, room)
-	label:SetPoint(right and "BOTTOMLEFT" or "BOTTOMRIGHT", tray, right and "TOPLEFT" or "TOPRIGHT", 0, 3)
+-- Puts the label above (or below when wrapping up) the row, from its near end. Cut to `room` so it never runs into what's beside it.
+local function Over(right, room, up)
+	if up then
+		label:SetPoint(right and "TOPLEFT" or "TOPRIGHT", tray, right and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, -3)
+	else
+		label:SetPoint(right and "BOTTOMLEFT" or "BOTTOMRIGHT", tray, right and "TOPLEFT" or "TOPRIGHT", 0, 3)
+	end
 	label:SetJustifyH(right and "LEFT" or "RIGHT")
 	local wide = label:GetUnboundedStringWidth()
 	label:SetWidth(room and wide > room and room or 0)
 end
 
--- Lines the row up under the row by your buffs, on as many lines as that one wraps to.
+-- Lines the row up under (or over when wrapping up) the missing buffs row, on as many lines as that one wraps to.
 function O.Stand()
 	if not tray then return end
 	local shape = ns.Shelf.Shape()
-	local right = ns.Shelf.Side() == "RIGHT"
+	local right = ns.Shelf.AskSide() == "RIGHT"
+	local up = ns.Shelf.AskWrap() == "UP"
 	label:ClearAllPoints()
 	if shape.down then
 		local over = M.Foot() or (ns.Give and ns.Give.Foot())
 		if over then
 			ns.Shelf.After(tray, over, BELOW + OVER)
 		else
-			ns.Shelf.Beyond(tray, box, shape.out, -OVER)
+			ns.Shelf.AskAnchor(tray, OVER)
 		end
-		Over(right)
+		Over(right, nil, up)
 		return
 	end
 	local row = shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
@@ -244,18 +250,18 @@ function O.Stand()
 	local y = row + (lines - 1) * down + BELOW
 	label:SetWidth(0)
 	if room and (tray.long or 0) + LABEL + label:GetUnboundedStringWidth() > room then
-		ns.Shelf.Beyond(tray, box, shape.out, -(y + OVER))
-		Over(right, room)
+		ns.Shelf.AskAnchor(tray, y + OVER)
+		Over(right, room, up)
 		return
 	end
-	ns.Shelf.Beyond(tray, box, shape.out, -y)
+	ns.Shelf.AskAnchor(tray, y)
 	-- Centered on the icons by the middle of the capital letters, not the line's box.
 	local top, foot = Theme.Capitals(label)
-	local up = top and (top + foot) / 2 - label:GetStringHeight() / 2 or 0
+	local upShift = top and (top + foot) / 2 - label:GetStringHeight() / 2 or 0
 	if right then
-		label:SetPoint("LEFT", tray, "RIGHT", LABEL, up)
+		label:SetPoint("LEFT", tray, "RIGHT", LABEL, upShift)
 	else
-		label:SetPoint("RIGHT", tray, "LEFT", -LABEL, up)
+		label:SetPoint("RIGHT", tray, "LEFT", -LABEL, upShift)
 	end
 end
 
@@ -276,7 +282,7 @@ local function Soon()
 end
 
 function O.Start()
-	box = ns.Shelf.End()
+	box = ns.Shelf.AskEnd()
 	tray = CreateFrame("Frame", nil, box)
 	tray.icons = {}
 	tray:SetSize(1, 1)

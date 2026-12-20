@@ -11,13 +11,59 @@ local function Beside()
 	return false, "Your buffs and debuffs are both in the game's own rows."
 end
 
--- Your reminders sit at the end of that row. A party member's sit on their frame.
+local function Buffed()
+	if T.db.shelf then return true end
+	return false, "Your buffs are in the game's own row."
+end
+
+local function Debuffed()
+	if T.db.debuffs then return true end
+	return false, "Your debuffs are in the game's own row."
+end
+
+local function NotBars()
+	if T.db.look == "bars" then return false, "Bars stack one per line." end
+	return true
+end
+
+local function BuffsWidth()
+	local ok, why = Buffed()
+	if not ok then return false, why end
+	return NotBars()
+end
+
+local function DebuffsWidth()
+	local ok, why = Debuffed()
+	if not ok then return false, why end
+	if ns.Shelf and ns.Shelf.UnderBuffs and ns.Shelf.UnderBuffs() then
+		return false, "Move debuffs off your buffs to set their own width."
+	end
+	return NotBars()
+end
+
+-- Your reminders sit in their own piece beside the buffs. A party member's sit on their frame.
 local function Reminded()
 	if Beside() then return true end
 	local frames = Shy.addons.Frames
 	if frames and frames.EachFrame and not (ns.Grid and ns.Grid.On()) then return true end
 	return false, "Needs your buffs or debuffs beside the minimap."
 end
+
+local function MissingWidth()
+	local ok, why = Beside()
+	if not ok then return false, why end
+	return NotBars()
+end
+
+local GROW_ITEMS = {
+	{ value = "auto", text = "Auto" },
+	{ value = "LEFT", text = "Left" },
+	{ value = "RIGHT", text = "Right" },
+}
+local WRAP_ITEMS = {
+	{ value = "DOWN", text = "Down" },
+	{ value = "UP", text = "Up" },
+}
 
 local function Asks()
 	if not T.db.missing then return false, "Needs Missing buffs on." end
@@ -78,21 +124,59 @@ local list = {
 			if v ~= "off" then T.db.look = v end
 		end,
 		desc = "How your buffs look. Whatever runs out first sits next to the minimap." },
-	{ key = "debuffs", label = "Debuffs", desc = "Puts your debuffs under your buffs in the same style. Turn it off and they stay in the game's own row." },
-	-- Named on its own: a window's size is how many icons it holds, and Edit Mode controls that.
-	{ id = "icons", piece = { "shybuffs-shelf", "shybuffs-debuffs" }, label = "Icon size", min = 20, max = 44, step = 2, settle = true,
+	{ key = "buffsGrow", piece = "shybuffs-shelf", label = "Buffs grow", sub = true, items = GROW_ITEMS, enabled = Buffed,
+		words = "direction left right side auto",
+		desc = "Which way your buffs grow. Auto runs away from whatever they rest against." },
+	{ key = "buffsWrap", piece = "shybuffs-shelf", label = "Buffs wrap", sub = true, items = WRAP_ITEMS, enabled = Buffed,
+		words = "direction up down rows stack",
+		desc = "Which way extra rows of buffs stack." },
+	{ id = "buffsAcross", piece = "shybuffs-shelf", label = "Buffs per row", sub = true, min = 2, max = 20, step = 1, settle = true,
+		enabled = BuffsWidth, words = "width columns line icons",
+		get = function() return ns.Shelf and ns.Shelf.GetAcross and ns.Shelf.GetAcross("buffs") or 8 end,
+		set = function(v) if ns.Shelf and ns.Shelf.SetAcross then ns.Shelf.SetAcross("buffs", v) end end,
+		default = function() return ns.Shelf and ns.Shelf.DefaultAcross and ns.Shelf.DefaultAcross("buffs") or 8 end,
+		desc = "How many buffs fit on one line before wrapping." },
+	{ key = "debuffs", label = "Debuffs", desc = "Puts your debuffs in the same style. Dock them under your buffs or anywhere on screen." },
+	{ key = "debuffsGrow", piece = "shybuffs-debuffs", label = "Debuffs grow", sub = true, items = GROW_ITEMS, enabled = Debuffed,
+		words = "direction left right side auto",
+		desc = "Which way your debuffs grow. Auto follows your buffs while under them, or runs away from whatever they rest against." },
+	{ key = "debuffsWrap", piece = "shybuffs-debuffs", label = "Debuffs wrap", sub = true, items = WRAP_ITEMS, enabled = Debuffed,
+		words = "direction up down rows stack",
+		desc = "Which way extra rows of debuffs stack." },
+	{ id = "debuffsAcross", piece = "shybuffs-debuffs", label = "Debuffs per row", sub = true, min = 2, max = 20, step = 1, settle = true,
+		enabled = DebuffsWidth, words = "width columns line icons",
+		get = function() return ns.Shelf and ns.Shelf.GetAcross and ns.Shelf.GetAcross("harm") or 8 end,
+		set = function(v) if ns.Shelf and ns.Shelf.SetAcross then ns.Shelf.SetAcross("harm", v) end end,
+		default = function() return ns.Shelf and ns.Shelf.DefaultAcross and ns.Shelf.DefaultAcross("harm") or 8 end,
+		desc = "How many debuffs fit on one line when placed on their own." },
+	{ id = "icons", piece = { "shybuffs-shelf", "shybuffs-debuffs", "shybuffs-missing" }, label = "Icon size", min = 20, max = 44, step = 2, settle = true,
 		enabled = Beside, words = "size big small scale",
 		get = function() return T.db.size end,
 		set = function(v) T.db.size = v end,
 		default = function() return T.defaults.size end,
 		desc = "How big the icons are." },
+	{ key = "fadeHandles", piece = { "shybuffs-shelf", "shybuffs-debuffs", "shybuffs-missing" }, label = "Fade toggle buttons",
+		enabled = Beside, words = "fade hide handle pull toggle buttons buffs debuffs missing ask hover",
+		desc = "Fades out the toggle handles for buffs, debuffs and missing buffs until you point at them or tuck a row away." },
 	position,
 	{ note = "A debuff's frame is the color of its type. Right-click a buff to remove it. Changes you make in a fight kick in after it." },
 
 	{ section = "What you're missing" },
-	{ key = "missing", piece = "shybuffs-shelf", label = "Missing buffs", words = "intellect fortitude spirit mark of the wild blessing ask whisper armor aura reminder remind forgot",
+	{ key = "missing", piece = "shybuffs-missing", label = "Missing buffs", words = "intellect fortitude spirit mark of the wild blessing ask request whisper armor aura reminder remind forgot",
 		enabled = Reminded,
 		desc = "Shows buffs you forgot and ones someone nearby could give you. Click a bright one to cast it, a gold one to ask." },
+	{ key = "missingGrow", piece = "shybuffs-missing", label = "Requests grow", sub = true, items = GROW_ITEMS, enabled = Beside,
+		words = "direction left right side auto missing ask",
+		desc = "Which way your missing and request buff icons grow." },
+	{ key = "missingWrap", piece = "shybuffs-missing", label = "Requests wrap", sub = true, items = WRAP_ITEMS, enabled = Beside,
+		words = "direction up down rows stack missing ask",
+		desc = "Which way extra rows of missing and request buffs stack." },
+	{ id = "missingAcross", piece = "shybuffs-missing", label = "Requests per row", sub = true, min = 1, max = 12, step = 1, settle = true,
+		enabled = MissingWidth, words = "width columns line icons missing ask",
+		get = function() return ns.Shelf and ns.Shelf.GetAcross and ns.Shelf.GetAcross("ask") or 3 end,
+		set = function(v) if ns.Shelf and ns.Shelf.SetAcross then ns.Shelf.SetAcross("ask", v) end end,
+		default = function() return ns.Shelf and ns.Shelf.DefaultAcross and ns.Shelf.DefaultAcross("ask") or 3 end,
+		desc = "How many missing or request buffs fit on one line before wrapping." },
 	Reminder("righteousFury", "Righteous Fury", "PALADIN", "Reminds you while you tank.", "paladin tank threat"),
 	Reminder("paladinAura", "Your aura", "PALADIN", "Reminds you when no aura of yours is running.", "paladin devotion retribution concentration"),
 	Reminder("seal", "Seal", "PALADIN", "Reminds you when you face an enemy with no seal up.", "paladin righteousness command"),
@@ -113,12 +197,12 @@ local list = {
 	Reminder("pet", "Your pet", function(class) return class == "HUNTER" or class == "WARLOCK" end,
 		"Reminds you when your pet is gone, dead or unhappy. A click calls, revives or feeds it.", "hunter warlock demon summon call revive feed happiness"),
 	{ note = "Reminders stay quiet in town, on a mount or a flight, and at a bank, mailbox or vendor. A ready check shows them all." },
-	{ key = "give", piece = "shybuffs-shelf", label = "Buff your group", words = "blessing fortitude intellect mark of the wild buff party raid key",
+	{ key = "give", piece = "shybuffs-missing", label = "Buff your group", words = "blessing fortitude intellect mark of the wild buff party raid key",
 		enabled = Beside,
 		desc = "Shows the buffs you give and how many people nearby still need each. Click one to buff the next person." },
-	{ key = "offer", label = "Buff your target", words = "target stranger passing blessing kings wisdom might renew",
+	{ key = "offer", piece = "shybuffs-missing", label = "Buff your target", words = "target stranger passing blessing kings wisdom might renew",
 		enabled = Reminded,
-		desc = "Shows what you can cast on a friendly target, in a row below these. Anything they're missing lights up." },
+		desc = "Shows what you can cast on a friendly target, next to your missing buffs. Anything they're missing lights up." },
 	{ id = "assign", label = "Who gets your buffs", button = "Choose", words = "assign blessing class might wisdom kings",
 		shown = function() return ns.Assign ~= nil and ns.Assign.Any() end,
 		run = function(button) ns.Assign.Open(button) end,
@@ -263,6 +347,7 @@ if Shy.Settings.Shows and at then
 	local shows = {}
 	Shy.Settings.Shows(shows, "shybuffs-shelf", "Your buffs", { enabled = Beside, words = "buffs shelf minimap hide fade" })
 	Shy.Settings.Shows(shows, "shybuffs-debuffs", "Your debuffs", { enabled = Beside, words = "debuffs hide fade" })
+	Shy.Settings.Shows(shows, "shybuffs-missing", "Buff requests", { enabled = Beside, words = "missing ask request remind hide fade" })
 	for n, entry in ipairs(shows) do table.insert(list, at + n, entry) end
 end
 

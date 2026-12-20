@@ -889,14 +889,15 @@ function K.Place(c, frame, corner, x, y)
 	plans[c].at = { frame = frame, corner = corner, x = x or 0, y = y or 0 }
 end
 
--- The first icon at `point`, rows running `across` ("Left" | "Right"). Call Place again after.
-function K.Flow(c, point, across)
+-- The first icon at `point`, rows running `across` ("Left" | "Right") and wrapping `up` ("Down" | "Up"). Call Place again after.
+function K.Flow(c, point, across, up)
 	local flow = plans[c].flow
-	if flow.point == point and flow.across == across then return end
-	flow.point, flow.across = point, across
+	up = up or flow.up
+	if flow.point == point and flow.across == across and flow.up == up then return end
+	flow.point, flow.across, flow.up = point, across, up
 	Remade(c)
 	c:SetFlowLayoutAnchorPoint(point)
-	c:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection[across], AnchorUtil.FlowDirection[flow.up])
+	c:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection[across], AnchorUtil.FlowDirection[up])
 end
 
 -- Updates a row's max line length.

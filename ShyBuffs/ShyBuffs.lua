@@ -12,10 +12,13 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = MEDIA .. "ShyBuffsSmall",
 	savedVariables = "ShyBuffsDB",
 	-- What a shared setup code carries. `mine` stays personal: who you ask for buffs, and how.
-	share = { settings = "debuffs frames frameText give look missing offer remind rows shelf size", places = "fit",
+	share = { settings = "buffsGrow buffsWrap debuffs debuffsGrow debuffsWrap fadeHandles frames frameText give look missing missingGrow missingWrap offer remind rows shelf size", places = "fit",
 		mine = "askAgain askBlessings askFare askNear askNext askNowThen askRank askStones askThanks askVoice never wish",
 		range = { ["rows.target.most"] = { 4, 24 }, fit = { 1, 40 }, size = { 20, 44 } },
-		items = { remind = { "all", "group", "off" }, ["rows.target.lead"] = { "mine", "only", "all" }, ["rows.focus.lead"] = { "mine", "only", "all", "off" },
+		items = { buffsGrow = { "auto", "LEFT", "RIGHT" }, buffsWrap = { "DOWN", "UP" },
+			debuffsGrow = { "auto", "LEFT", "RIGHT" }, debuffsWrap = { "DOWN", "UP" },
+			missingGrow = { "auto", "LEFT", "RIGHT" }, missingWrap = { "DOWN", "UP" },
+			remind = { "all", "group", "off" }, ["rows.target.lead"] = { "mine", "only", "all" }, ["rows.focus.lead"] = { "mine", "only", "all", "off" },
 			["rows.target.buffs"] = { "all", "magic", "off" }, ["rows.focus.buffs"] = { "all", "magic", "off" },
 			["rows.target.size"] = { "small", "normal", "large" } } },
 	-- Everything off, without a reload.
@@ -24,6 +27,13 @@ local T = Shy:NewAddon(ADDON, {
 		shelf = true,          -- long buffs beside the minimap
 		look = "run",          -- how they stand there: "run", "pills", "bars" or "watch" (Shelf.lua)
 		debuffs = true,        -- every debuff on you in a row under them
+		buffsGrow = "auto",    -- horizontal growth: "auto", "LEFT" or "RIGHT"
+		buffsWrap = "DOWN",    -- vertical wrap: "DOWN" or "UP"
+		debuffsGrow = "auto",
+		debuffsWrap = "DOWN",
+		missingGrow = "auto",
+		missingWrap = "DOWN",
+		fadeHandles = true,    -- fade out toggle handles until hovered or tucked away
 		frames = true,
 		missing = true,        -- what you lack that someone with you can cast
 		askNear = true,        -- people near you can be asked too, not just your group and target

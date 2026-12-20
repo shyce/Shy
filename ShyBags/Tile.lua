@@ -11,9 +11,10 @@
 --   Tile.Item(tile), Tile.Dimmed(tile)           what it shows; whether a search dims it
 
 local ADDON, ns = ...
-local Skin, Slot = Shy.Skin, Shy.Slot
+local Skin, Slot, UI = Shy.Skin, Shy.Slot, Shy.UI
 local C = Skin.colors
 local Store, Marks = ns.Store, ns.Marks
+local FAVORITE_ART = ns.MEDIA .. "MarkFavorite"
 
 local Tile = {}
 ns.Tile = Tile
@@ -99,7 +100,23 @@ local function PlainLeave()
 	GameTooltip:Hide()
 end
 
-local function PlainMouseUp(self)
+local function AltFavorite(tile, button)
+	if button ~= "RightButton" or not IsAltKeyDown() or IsShiftKeyDown() or IsControlKeyDown() then return false end
+	if CursorHasItem() then return false end
+	local s = tiles[tile]
+	local id = s and s.item and s.item.id
+	if type(id) ~= "number" or issecretvalue(id) then return false end
+	local on = Store.ToggleFavorite(id)
+	PlaySound(on and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
+	return true
+end
+
+local function LiveClick(self, button)
+	AltFavorite(self, button)
+end
+
+local function PlainMouseUp(self, button)
+	if AltFavorite(self, button) then return end
 	local item = tiles[self].item
 	if not (item and IsModifiedClick("CHATLINK")) then return end
 	local _, link = C_Item.GetItemInfo(Store.Link(item.item))
@@ -122,6 +139,7 @@ function Tile.Live(parent)
 	s.lift = tile:GetFrameLevel() - parent:GetFrameLevel()   -- how far above the grid the template draws it
 	s.slot:Light(tile:GetPushedTexture(), C.lit)
 	Slot.Swipe(tile.Cooldown)
+	tile:HookScript("OnClick", LiveClick)
 	return tile
 end
 
@@ -201,6 +219,15 @@ local function BagIcon(s)
 	return BAG_ICONS[s.bag] or GetInventoryItemTexture("player", C_Container.ContainerIDToInventoryID(s.bag))
 end
 
+local FAVORITE_OFFSET = { TOPLEFT = { 1, -1 }, BOTTOMRIGHT = { -1, 1 } }
+local function PlaceFavorite(tile, pin, corner)
+	if pin.at == corner then return end
+	pin.at = corner
+	local off = FAVORITE_OFFSET[corner]
+	pin.texture:ClearAllPoints()
+	pin.texture:SetPoint("CENTER", tile, corner, off[1] * Slot.PIN_SEAT, off[2] * Slot.PIN_SEAT)
+end
+
 local function Draw(tile, s, item)
 	local found = item and Marks.For(item) or {}
 
@@ -218,6 +245,21 @@ local function Draw(tile, s, item)
 			s.marks[channel] = pin
 		end
 		if pin then pin:Set(kind) end
+	end
+
+	-- Favorite star: sits top-left normally, or bottom-right when an upgrade arrow holds top-left (gear never stacks).
+	local fav = found.favorite ~= nil
+	local favPin = s.marks.favorite
+	if fav and not favPin then
+		local tex = tile:CreateTexture(nil, "OVERLAY", nil, 6)
+		tex:SetSize(Slot.PIN, Slot.PIN)
+		UI.Mipped(tex, FAVORITE_ART)
+		favPin = { texture = tex }
+		s.marks.favorite = favPin
+	end
+	if favPin then
+		if fav then PlaceFavorite(tile, favPin, found.tl and "BOTTOMRIGHT" or "TOPLEFT") end
+		favPin.texture:SetShown(fav)
 	end
 
 	-- Marks with their own art (def.make), created on first use.

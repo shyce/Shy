@@ -1209,6 +1209,7 @@ function G.JoinLine(x1, y1, x2, y2)
 		line:SetPoint("TOPRIGHT", f, "BOTTOMLEFT", x2, y2)
 		if border then UI.Paint(line, UI.colors.border) else Shy.Theme.Paint(line, Shy.Theme.Accent, alpha) end
 	end
+	if UI.ScaleChrome then UI.ScaleChrome(line, UI.ChromeScale(f, "bodyBorder")) end
 	if not line:IsShown() then line:Show() end
 end
 -- (`a`: the line's low edge, a whole pixel; it runs from `lo` to `hi` along the join, inside the border.)

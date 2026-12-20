@@ -1,6 +1,6 @@
 -- Item marks. Each mark has a channel. One shows per channel, and the first registered (or `after`) wins.
 --   border quality; glow new; tr quest; bl junk or bind on equip; tl upgrade (Gear.lua); top count (Fresh.lua);
---   tint unusable
+--   tint unusable; favorite starred item
 -- A test takes an item and returns what to show, or nil. item = { id, quality, count, bound, quest, starter,
 --   bind, live, bag, slot (when live), guid, source, over, needed, ahead }
 -- The quest mark has three states: needed now (`quest`, `needed`, `starter`), needed later (`ahead`: it can wait in
@@ -19,7 +19,7 @@ local Store = ns.Store
 local Marks = {}
 ns.Marks = Marks
 
-Marks.CHANNELS = { "border", "glow", "tr", "bl", "tl", "top", "tint" }
+Marks.CHANNELS = { "border", "glow", "tr", "bl", "tl", "top", "tint", "favorite" }
 
 T.defaults.marks = {}   -- mark id -> shown; nil means the mark's default
 
@@ -235,6 +235,12 @@ Marks.Register({
 	id = "boe", channel = "bl", title = "Bind on equip",
 	desc = "Gear that binds when equipped gets a tag while you can still trade it.",
 	test = function(item) return item.bind == Enum.ItemBind.OnEquip and not item.bound end,
+})
+
+Marks.Register({
+	id = "favorite", channel = "favorite", title = "Favorite",
+	desc = "Alt + Right click an item to star it. Favorites sort first and never sell.",
+	test = function(item) return Store.IsFavorite(item.id) and true or nil end,
 })
 
 -- For other addons.

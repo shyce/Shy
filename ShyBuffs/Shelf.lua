@@ -55,12 +55,22 @@ local TURN = { right = math.pi / 2, left = -math.pi / 2 }
 -- The empty pulled-away debuff row (Ghost). linger: seconds it stays after you let go. line: line strength.
 local GHOST = { linger = 4, fade = 0.25, alpha = 0.85, line = 0.7, size = 12, words = "No debuffs" }
 
--- near: the handle's corner. foot: the veil's far bottom corner. toward: x sign toward the handle.
+-- near: the handle's corner. foot: the veil's far bottom/top corner. toward: x sign toward the handle.
+-- vdir: y sign toward the anchor (+1 wraps down from top, -1 wraps up from bottom).
 -- inward, outward: the chevron's direction to tuck under the handle and to come back out.
-local SIDES = {
-	LEFT = { near = "TOPRIGHT", far = "TOPLEFT", foot = "BOTTOMLEFT", toward = 1, across = "Left", inward = "right", outward = "left" },
-	RIGHT = { near = "TOPLEFT", far = "TOPRIGHT", foot = "BOTTOMRIGHT", toward = -1, across = "Right", inward = "left", outward = "right" },
+local CORNERS = {
+	LEFT = {
+		DOWN = { near = "TOPRIGHT", far = "TOPLEFT", foot = "BOTTOMLEFT", toward = 1, vdir = 1, across = "Left", up = "Down", inward = "right", outward = "left" },
+		UP = { near = "BOTTOMRIGHT", far = "BOTTOMLEFT", foot = "TOPLEFT", toward = 1, vdir = -1, across = "Left", up = "Up", inward = "right", outward = "left" },
+	},
+	RIGHT = {
+		DOWN = { near = "TOPLEFT", far = "TOPRIGHT", foot = "BOTTOMRIGHT", toward = -1, vdir = 1, across = "Right", up = "Down", inward = "left", outward = "right" },
+		UP = { near = "BOTTOMLEFT", far = "BOTTOMRIGHT", foot = "TOPRIGHT", toward = -1, vdir = -1, across = "Right", up = "Up", inward = "left", outward = "right" },
+	},
 }
+local SIDES = { LEFT = CORNERS.LEFT.DOWN, RIGHT = CORNERS.RIGHT.DOWN }
+local GROW = { LEFT = true, RIGHT = true }
+local WRAP = { DOWN = true, UP = true }
 
 local SLOTS = { AuraContainerItemEnchantmentSlot.MainHand, AuraContainerItemEnchantmentSlot.OffHand }
 
@@ -113,17 +123,18 @@ local SHAPES = {
 
 S.LOOKS, S.WIDTH, S.GAP, S.APART, S.PULL, S.SPINE, S.SIDES, S.GHOST = LOOKS, WIDTH, GAP, APART, PULL, SPINE, SIDES, GHOST
 
-local box, hbox                  -- the buffs' window, and the debuffs' window
+local box, hbox, rbox            -- the buffs', debuffs', and missing/request buffs' windows
 local sided = {}                 -- S.OnSide callbacks
 local made = {}                  -- style -> { buffs = container, harm = debuff container }, built on first use
 local set = setmetatable({}, { __mode = "k" })   -- frame -> the width Refit gave it
 local depth                      -- the status bar the debuffs hang from under the buffs
 local apart                      -- below it, the gap above the debuffs (none under an empty row)
--- Each row: hidden flag, window, veil, lay, handle (pull), the mover's frame (area), side, and out (1 out, 0 tucked).
+-- Each row: hidden flag, window, veil, lay, handle (pull), the mover's frame (area), side, wrap, and out (1 out, 0 tucked).
 local parts = {
-	buffs = { key = "buffsTucked", out = 1, side = "LEFT" },
-	harm = { key = "debuffsTucked", out = 1, side = "LEFT", harm = true },
+	buffs = { key = "buffsTucked", growKey = "buffsGrow", wrapKey = "buffsWrap", out = 1, side = "LEFT", wrap = "DOWN" },
+	harm = { key = "debuffsTucked", growKey = "debuffsGrow", wrapKey = "debuffsWrap", out = 1, side = "LEFT", wrap = "DOWN", harm = true },
 }
+local ask = { key = "missingTucked", growKey = "missingGrow", wrapKey = "missingWrap", out = 1, side = "LEFT", wrap = "DOWN", ask = true }
 
 -- Returns the width a handle takes at its row's start.
 local function Room()
@@ -145,7 +156,47 @@ local function Across(L)
 	return math.floor(((L.line or WIDTH) + GAP) / L.step + 0.5)
 end
 
--- Returns buffs per line, buff lines, debuff lines, and loose debuffs per line. T.db.fit if set, else the style's.
+-- In ShyCore's dock, dockedBy is what a docked box hangs from. Only BOTTOM combines the two rows.
+local function Under()
+	return hbox ~= nil and HUD.Docked(hbox) == "BOTTOM" and hbox.dockedBy == box
+end
+
+-- Debuffs standing on their own: placed, docked beside/above the buffs or to another piece, or being dragged.
+local function Loose()
+	return hbox ~= nil and (HUD.IsDragging(hbox) or not Under())
+end
+
+-- Whether debuffs ride dynamically under the buffs' rows via the depth bar with joined handles.
+local function Riding()
+	local buffs, harm = parts.buffs, parts.harm
+	return not Loose() and buffs.side == harm.side and buffs.wrap == "DOWN" and harm.wrap == "DOWN"
+end
+
+-- Missing/request buffs docked right past the buffs' far end at their default width (not resized by hand).
+local function AskBeside()
+	return rbox ~= nil and not HUD.IsDragging(rbox) and rbox.dockedBy == box
+		and not HUD.IsPlaced(rbox) and not HUD.DockedByHand(rbox)
+		and not (T.db.fit and T.db.fit.askAcross) and not HUD.HasSize(rbox)
+end
+
+-- Default row count in Edit Mode: compact (1 row) for horizontal looks when buffs and debuffs are separate,
+-- full multi-row reserve when combined one over the other (Under) or stacked vertically (bars).
+-- Frozen while dragging so grabbing Debuffs off Buffs never changes height or teleports the cursor grab point.
+local wasLoose
+local function DefaultLines(part, L)
+	if L.bars then return part.ask and BEYOND.keep or (part.harm and L.harms or L.rows) end
+	if part.ask then return 1 end
+	local separated
+	if (box and HUD.IsDragging(box)) or (hbox and HUD.IsDragging(hbox)) then
+		separated = wasLoose == true
+	else
+		separated = not Under()
+	end
+	if separated then return 1 end
+	return part.harm and L.harms or L.rows
+end
+
+-- Returns buffs per line, buff lines, debuff lines, loose debuffs per line, missing slots per line, and missing lines.
 local function Fitted()
 	local L = LOOKS[Look()]
 	local fit = T.db.fit or NONE_FIT
@@ -155,41 +206,36 @@ local function Fitted()
 		if fit.across then line = fit.across * L.step - GAP end
 		if fit.harmAcross then harm = fit.harmAcross * L.step - GAP end
 	end
-	return line, fit.lines or L.rows, fit.harms or L.harms, harm
+	return line, fit.lines or DefaultLines(parts.buffs, L), fit.harms or DefaultLines(parts.harm, L), harm,
+		fit.askAcross or BEYOND.keep, fit.askLines or DefaultLines(ask, L)
 end
 
 -- Never read back: the debuffs hang from a size the game may make secret.
 local function Tall(part)
-	local _, lines, harms = Fitted()
-	return (part.harm and harms or lines) * LOOKS[Look()].row * Scale()
+	local _, lines, harms, _, _, askLines = Fitted()
+	return (part.ask and askLines or part.harm and harms or lines) * LOOKS[Look()].row * Scale()
 end
 
 local function Way(part)
-	return SIDES[part.side]
+	return (CORNERS[part.side] or CORNERS.LEFT)[part.wrap or "DOWN"]
 end
 
 -- Whether a row is switched on in settings.
 local function Wanted(part)
+	if part.ask then return (T.db.shelf or T.db.debuffs) and (T.db.missing or T.db.give or T.db.offer) and true or false end
 	if part.harm then return T.db.debuffs and true or false end
-	return (T.db.shelf or T.db.missing or T.db.give or T.db.offer) and true or false
+	return (T.db.shelf or T.db.debuffs) and true or false
 end
 
 local function Away(part)
-	return T.db[part.key] == true
-end
-
--- In ShyCore's dock, dockedBy is what a docked box hangs from.
-local function Under()
-	return hbox ~= nil and HUD.Docked(hbox) ~= nil and hbox.dockedBy == box
-end
-
--- Debuffs standing on their own: placed, docked to another piece, or being dragged.
-local function Loose()
-	return hbox ~= nil and (HUD.IsDragging(hbox) or not Under())
+	return part.key ~= nil and T.db[part.key] == true or false
 end
 
 -- Placed with nothing holding it, so its handle is its anchor. Defaults to the debuffs.
 local function Free(part)
+	if part and part.ask then
+		return rbox ~= nil and not HUD.IsDragging(rbox) and HUD.Docked(rbox) == nil and HUD.IsPlaced(rbox)
+	end
 	if part and not part.harm then
 		return box ~= nil and not HUD.IsDragging(box) and HUD.Docked(box) == nil and HUD.IsPlaced(box)
 	end
@@ -209,23 +255,37 @@ local function Scaled(frame)
 	return frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
 end
 
--- Returns the center and top of a row's handle in UIParent units. A flip keeps x in place.
+-- Returns the center and anchor edge (top when wrapping down, bottom when wrapping up) of a row's handle in UIParent units.
 local function Handle(part)
 	part = part or parts.harm
 	local own, way = part.box, Way(part)
-	if not way then return nil end
+	if not (way and part.pull) then return nil end
 	local k = Scaled(own)
-	local near, top = way.toward == 1 and own:GetRight() or own:GetLeft(), own:GetTop()
-	if not (near and top) or issecretvalue(near) or issecretvalue(top) then return nil end
-	return { near * k - way.toward * (part.pull.wide or SPINE.width) * k / 2, top * k }
+	local near = way.toward == 1 and own:GetRight() or own:GetLeft()
+	local edgeY = way.vdir == 1 and own:GetTop() or own:GetBottom()
+	if not (near and edgeY) or issecretvalue(near) or issecretvalue(edgeY) then return nil end
+	return { near * k - way.toward * (part.pull.wide or SPINE.width) * k / 2, edgeY * k }
 end
 
-local function Halves(part)
+-- Screen edge zone (fraction of screen width, capped in UI units): free rows only auto-flip when approaching an edge.
+local EDGE_SHARE, EDGE_MOST = 0.15, 220
+
+local function EdgeSide(part)
 	local at = part.box
 	local left, right = at:GetLeft(), at:GetRight()
-	if not (left and right) then return part.side end
+	if not (left and right) or issecretvalue(left) or issecretvalue(right) then return part.side end
 	local k = at:GetEffectiveScale() / UIParent:GetEffectiveScale()
-	return (left + right) / 2 * k < UIParent:GetWidth() / 2 and "RIGHT" or "LEFT"
+	local sw = UIParent:GetWidth()
+	local margin = math.min(EDGE_MOST, sw * EDGE_SHARE)
+	local l, r = left * k, right * k
+	if part.side == "LEFT" then
+		if l <= margin then return "RIGHT" end
+		return "LEFT"
+	elseif part.side == "RIGHT" then
+		if r >= sw - margin then return "LEFT" end
+		return "RIGHT"
+	end
+	return (l + r) / 2 < sw / 2 and "RIGHT" or "LEFT"
 end
 
 local RUNS = { RIGHT = "LEFT", LEFT = "RIGHT" }
@@ -238,29 +298,45 @@ local function Alone(part)
 	return not (RUNS[against] or RUNS[level])
 end
 
--- The side a row runs from, or while dragging, where it would land. It runs away from what it rests against, else
--- from the nearer screen edge. Docked debuffs follow the buffs. A dragged row flips around its handle (Regrip).
+local function WrapOf(part)
+	local wrap = part.wrapKey and T.db[part.wrapKey]
+	return WRAP[wrap] and wrap or "DOWN"
+end
+
+-- The side a row runs from, or while dragging, where it would land. An explicit Grow setting wins; otherwise it runs
+-- away from what it docks to or rests against, and only auto-flips when approaching a screen edge (never at center).
 local function SideOf(part)
+	local forced = part.growKey and T.db[part.growKey]
+	if GROW[forced] then return forced end
 	if part.harm and not Loose() then return parts.buffs.side end
-	if not part.box then return part.side end
-	local against, level = HUD.Against(part.box)
-	local held = part.side and HUD.IsDragging(part.box)
-	-- Near a seat it would join it waits, since flipping there would leave the seat. Dropping decides.
-	if held and (RUNS[against] or RUNS[level] or part.box.docking) then return part.side end
-	if held or (part.side and Alone(part)) then
-		local at = Handle(part)
-		if not at then return part.side end
-		return at[1] < UIParent:GetWidth() / 2 and "RIGHT" or "LEFT"
+	if part.ask and rbox and not HUD.IsDragging(rbox) and rbox.dockedBy == box then
+		if not HUD.IsPlaced(rbox) and not HUD.DockedByHand(rbox) then return parts.buffs.side end
+		local on = HUD.Docked(rbox)
+		if on == "LEFT" or on == "RIGHT" then return on end
 	end
+	if not part.box then return part.side end
+	local held = part.side and HUD.IsDragging(part.box)
+	if held then
+		local d = part.box.docking
+		if d then
+			local side, host = d[1], d[2]
+			if side == "LEFT" or side == "RIGHT" then return side end
+			if part.harm and host == box and side == "BOTTOM" then return parts.buffs.side end
+			return part.side
+		end
+		if part.preDockSide then return part.preDockSide end
+		return EdgeSide(part)
+	end
+	local against, level = HUD.Against(part.box)
 	if RUNS[against] or RUNS[level] then return RUNS[against] or RUNS[level] end
-	if part.harm or HUD.IsPlaced(part.box) or HUD.IsDragging(part.box) then return Halves(part) end
+	if part.harm or part.ask or HUD.IsPlaced(part.box) then return EdgeSide(part) end
 	return "LEFT"
 end
 
 -- Re-anchors an undocked row so its handle's center is back at `at` and saves that, so a flip or resize keeps it.
 local function Pin(at, part)
 	part = part or parts.harm
-	if not (at and Free(part)) then return end
+	if not (at and Free(part) and part.pull) then return end
 	local own = part.box
 	local now = Handle(part)
 	local way, k = Way(part), Scaled(own)
@@ -280,6 +356,7 @@ local function Regrip(part, at)
 	own:ClearAllPoints()
 	own:SetPoint(way.near, UIParent, "BOTTOMLEFT", x / k, at[2] / k)
 	own:StartMoving()
+	if HUD.Regrab then HUD.Regrab(own) end
 end
 
 -- Both skip spells on your "Never show" list.
@@ -299,7 +376,7 @@ local function Build(look)
 	local L = LOOKS[look]
 	local function Row(part)
 		local way = Way(part)
-		local c = K.Container(part.lay, { point = way.near, across = way.across, up = "Down", line = L.line or WIDTH })
+		local c = K.Container(part.lay, { point = way.near, across = way.across, up = way.up, line = L.line or WIDTH })
 		K.Place(c, part.lay, way.near, 0, 0)
 		return c
 	end
@@ -375,7 +452,7 @@ local function Tell()
 		apart:SetValue(room)
 		apart.told = readable and room or nil
 	end
-	if Loose() or hung then return end
+	if not Riding() or hung then return end
 	hung = true
 	-- The depth fill starts one unit long so it's never zero; that unit comes off here. The row starts a handle in.
 	local scale, way = Scale(), Way(parts.harm)
@@ -422,12 +499,30 @@ local Fade = Shy.Clocked("buffs: a handle changing", function(pull, elapsed)
 	local a, b, now = pull.from, pull.goal, pull.now
 	for i = 1, 3 do now[i] = a[i] + (b[i] - a[i]) * p end
 	pull.fill:SetVertexColor(now[1], now[2], now[3])
+	if pull.aFrom ~= nil and pull.aGoal ~= nil then
+		pull.aNow = pull.aFrom + (pull.aGoal - pull.aFrom) * p
+		pull:SetAlpha(pull.aNow)
+	end
 	if pull.t >= 1 then pull:SetScript("OnUpdate", nil) end
 end)
 
 local function Hue(part)
 	if part.harm then return C.bad[1], C.bad[2], C.bad[3] end
+	if part.ask then return C.alert[1], C.alert[2], C.alert[3] end
 	return Theme.Accent()
+end
+
+-- Alpha goal for a toggle handle: 1 when fading is off, in Edit Mode, tucked away, hovered/pressed, or dragged;
+-- 0 at rest when `fadeHandles` is on. Joined buffs+debuffs handles fade in together when either is hovered.
+local function PullAlpha(pull)
+	if T.db.fadeHandles == false or HUD.IsUnlocked() then return 1 end
+	local part = pull.part
+	if part.to == 0 or Away(part) or pull.over or pull.pressed or HUD.IsDragging(part.box) then return 1 end
+	if (part == parts.buffs or part == parts.harm) and Riding() then
+		local mate = (part == parts.buffs and parts.harm or parts.buffs).pull
+		if mate and (mate.over or mate.pressed) then return 1 end
+	end
+	return 0
 end
 
 -- `now`: skip the fade.
@@ -438,18 +533,31 @@ local function Ink(pull, now)
 	local k = (out and SPINE.out or SPINE.away) * (pull.pressed and SPINE.press or 1)
 	local r, g, b = Hue(part)
 	local goal = { r * k, g * k, b * k }
+	local aGoal = PullAlpha(pull)
 	if now or not pull.now then
 		pull:SetScript("OnUpdate", nil)
 		pull.now = goal
 		pull.fill:SetVertexColor(goal[1], goal[2], goal[3])
+		pull.aNow, pull.aFrom, pull.aGoal = aGoal, aGoal, aGoal
+		pull:SetAlpha(aGoal)
 	else
 		pull.from, pull.goal, pull.t = { pull.now[1], pull.now[2], pull.now[3] }, goal, 0
+		pull.aFrom, pull.aGoal = pull.aNow ~= nil and pull.aNow or aGoal, aGoal
 		pull:SetScript("OnUpdate", Fade)
 	end
 	pull.glow:SetShown(over == true)
 	UI.Tint(pull.rim, over and C.hot or Theme.skin.metal)
 	local c = (out or over) and CARET.out or CARET.away
 	pull.caret:SetVertexColor(c[1], c[2], c[3])
+end
+
+local function InkPair(pull, now)
+	Ink(pull, now)
+	local part = pull.part
+	if (part == parts.buffs or part == parts.harm) and Riding() then
+		local mate = (part == parts.buffs and parts.harm or parts.buffs).pull
+		if mate then Ink(mate, now) end
+	end
 end
 
 -- The chevron points where a click sends the row, turning `p` of the way round as it slides.
@@ -498,7 +606,7 @@ end
 local function Put(part, x)
 	local way = Way(part)
 	part.lay:ClearAllPoints()
-	part.lay:SetPoint(way.near, part.veil, way.near, way.toward * (x - PULL.edge), -PULL.edge)
+	part.lay:SetPoint(way.near, part.veil, way.near, way.toward * (x - PULL.edge), -way.vdir * PULL.edge)
 end
 
 -- How far a row slides to vanish under its veil's edge, in the lay's units. Includes ask and give past the buffs.
@@ -508,7 +616,7 @@ local function Reach(part)
 	local s = lay:GetEffectiveScale()
 	local edge = left and part.veil:GetRight() or part.veil:GetLeft()
 	local reach = left and lay:GetLeft() or lay:GetRight()
-	local most = (set[part.box] or (LOOKS[Look()].line or WIDTH) * Scale() + Room()) + 2 * PULL.edge + (part.harm and 0 or WIDTH)
+	local most = (set[part.box] or (LOOKS[Look()].line or WIDTH) * Scale() + Room()) + 2 * PULL.edge + ((part.harm or part.ask) and 0 or WIDTH)
 	if not (edge and reach) or issecretvalue(edge) or issecretvalue(reach) then return most end
 	edge, reach = edge * part.veil:GetEffectiveScale(), reach * s
 	for _, child in ipairs({ lay:GetChildren() }) do
@@ -536,7 +644,7 @@ local Move = Shy.Clocked("buffs: a row slid away or back", function(mover, elaps
 		Put(part, 0)
 		part.veil:SetClipsChildren(false)
 	end
-	if not part.harm then Tell() end
+	if not part.harm and not part.ask then Tell() end
 end)
 
 local function Slide(part, away)
@@ -562,7 +670,7 @@ local function Slide(part, away)
 	Ink(part.pull)
 	part.veil:SetClipsChildren(true)
 	part.mover:Show()
-	if not part.harm then Stir() end
+	if not part.harm and not part.ask then Stir() end
 end
 
 local function Settle(part)
@@ -579,6 +687,13 @@ end
 -- The empty pulled-away debuff row: a fading line from the handle with a label, showing which way it grows.
 -- Never while there are debuffs.
 local function Empty(part)
+	if part.ask then
+		local given = ns.Give and ns.Give.Shown and ns.Give.Shown() or 0
+		local missed = ns.Missing and ns.Missing.Shown and ns.Missing.Shown("player") or 0
+		local asked = ns.Missing and ns.Missing.AskButton and ns.Missing.AskButton()
+		local offered = ns.Offer and ns.Offer.Shown and ns.Offer.Shown() or 0
+		return given == 0 and missed == 0 and offered == 0 and not (asked and asked:IsShown())
+	end
 	local pair = made[Look()]
 	if not pair then return true end
 	local tall = pair[part.harm and "harm" or "buffs"]:GetHeight()
@@ -684,24 +799,24 @@ local function MakePull(part)
 	pull.caret:SetSize(SPINE.caret, SPINE.caret)
 	pull:SetScript("OnEnter", function(self)
 		self.over = true
-		Ink(self)
+		InkPair(self)
 		if part.harm then Haunt() end
 	end)
 	pull:SetScript("OnLeave", function(self)
 		self.over, self.pressed = false, false
-		Ink(self)
+		InkPair(self)
 		Seat(self)
 		if part.harm then Haunt() end
 	end)
 	pull:SetScript("OnMouseDown", function(self, button)
 		if button ~= "LeftButton" then return end
 		self.pressed = true
-		Ink(self, true)
+		InkPair(self, true)
 		Seat(self)
 	end)
 	pull:SetScript("OnMouseUp", function(self)
 		self.pressed = false
-		Ink(self)
+		InkPair(self)
 		Seat(self)
 	end)
 	pull:SetScript("OnHide", function(self) self.pressed = false end)
@@ -734,13 +849,13 @@ local function Stand()
 	local up, down = Wanted(buffs), Wanted(harm)
 	buffs.pull:SetShown(up)
 	harm.pull:SetShown(down)
-	local loose = Loose()
-	local joined = up and down and not loose
+	local riding = Riding()
+	local joined = up and down and riding
 	local bw, hw = Way(buffs), Way(harm)
 	buffs.pull:ClearAllPoints()
 	buffs.pull:SetPoint(bw.near, box, bw.near)
 	harm.pull:ClearAllPoints()
-	if loose then
+	if not riding then
 		harm.pull:SetPoint(hw.near, hbox, hw.near)
 	elseif up then
 		harm.pull:SetPoint("TOP", buffs.pull, "BOTTOM")
@@ -752,16 +867,32 @@ local function Stand()
 	-- Movers use our own sizes, never anything hung from the game's secret ones.
 	Cover(buffs, box, Tall(buffs))
 	Cover(harm, hbox, Tall(harm))
+	if rbox and ask.pull then
+		local aw = Way(ask)
+		ask.pull:SetShown(Wanted(ask))
+		ask.pull:ClearAllPoints()
+		ask.pull:SetPoint(aw.near, rbox, aw.near)
+		Fit(ask.pull, tall, nil)
+	end
+	if rbox and ask.area then Cover(ask, rbox, Tall(ask)) end
 	Ghost(set[harm.lay], harm.pull.tall or tall)
 	Haunt()
+	for _, part in ipairs({ buffs, harm, ask }) do
+		if part.pull then Ink(part.pull, true) end
+	end
 end
 
--- Reaches past the window's bottom and far end to cover what sits beyond the buffs.
+-- Reaches past the window's bottom/top and far end to cover what sits beyond the row.
 local function Veil(part)
 	local way, veil = Way(part), part.veil
 	veil:ClearAllPoints()
-	veil:SetPoint(way.near, part.box, way.near, way.toward * (PULL.edge - Room()), PULL.edge)
-	veil:SetPoint(way.foot, part.box, way.far, -way.toward * PULL.spill, -PULL.spill)
+	veil:SetPoint(way.near, part.box, way.near, way.toward * (PULL.edge - Room()), way.vdir * PULL.edge)
+	veil:SetPoint(way.foot, part.box, way.far, -way.toward * PULL.spill, -way.vdir * PULL.spill)
+end
+
+-- Returns a slot past the rows and the step to the next one, in the style's units.
+local function Slot(shape)
+	return shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
 end
 
 -- Layout-mode samples: made-up auras in an empty row. They live in the row's lay, so they hide with it.
@@ -770,6 +901,7 @@ end
 local EXAMPLE = {
 	buffs = { { 1243, 1740 }, { 1126, 1500 }, { 1459, 1080 }, { 14752, 600 }, { 467, 25 }, { 19740 } },
 	harm = { { 172, 14, "Magic" }, { 2818, 9, "Poison" }, { 11196, 48, "None" } },
+	ask = { { 1459, "missing" }, { 1243, "missing" }, { nil, "ask" } },
 	shapes = {
 		run = { kind = "icon", size = ICON }, watch = { kind = "icon", size = WATCH },
 		pills = { kind = "pill", size = ICON, pill = PILL }, bars = { kind = "bar", size = K.BAR, width = WIDTH },
@@ -779,7 +911,9 @@ local EXAMPLE = {
 
 local function Exampled(part)
 	if not (part.box and part.lay) or not HUD.Sampling(part.box) then return false end
-	if part.harm then
+	if part.ask then
+		if not Wanted(part) or not T.db.missing then return false end
+	elseif part.harm then
 		if not T.db.debuffs then return false end
 	elseif not T.db.shelf then
 		return false
@@ -818,11 +952,12 @@ end
 
 -- Built out of sight as the loading screen ends, so the first layout mode only has to lay them out.
 local function ExamplesAhead()
-	for _, part in pairs(parts) do
+	for _, part in ipairs({ parts.buffs, parts.harm, ask }) do
 		if part.lay and not Exampled(part) then
 			local ex = ExampleOf(part)
 			ex:Hide()
-			for i = 1, #(part.harm and EXAMPLE.harm or EXAMPLE.buffs) do
+			local list = part.ask and EXAMPLE.ask or part.harm and EXAMPLE.harm or EXAMPLE.buffs
+			for i = 1, #list do
 				local e, new = ExampleEntry(ex, i)
 				if new then e:Hide() end
 			end
@@ -843,75 +978,130 @@ local function Example(part)
 	end
 	ex = ExampleOf(part)
 	local look, way, scale = Look(), Way(part), Scale()
-	local L, shape = LOOKS[look], EXAMPLE.shapes[look]
-	local list = part.harm and EXAMPLE.harm or EXAMPLE.buffs
-	local _, lines, harms = Fitted()
+	local L = LOOKS[look]
+	local shape = part.ask and SHAPES[look] or EXAMPLE.shapes[look]
+	local list = part.ask and EXAMPLE.ask or part.harm and EXAMPLE.harm or EXAMPLE.buffs
+	local _, lines, harms, _, askAcross, askLines = Fitted()
 	local wide = (set[part.lay] or part.lay:GetWidth()) / scale
-	local per = L.step and math.max(1, math.floor((wide + GAP) / L.step + 0.5)) or 1
-	local count = math.min(#list, per * (part.harm and harms or lines))
+	local slot = part.ask and Slot(shape) or nil
+	local step = part.ask and (slot + shape.gap) or L.step
+	local per
+	if part.ask then
+		per = shape.down and 1 or math.max(1, math.floor((wide + shape.gap) / step + 0.5))
+	else
+		per = L.step and math.max(1, math.floor((wide + GAP) / L.step + 0.5)) or 1
+	end
+	local maxRows = part.ask and askLines or part.harm and harms or lines
+	local count = math.min(#list, per * maxRows)
 	ex:Show()
 	-- Only re-laid when its inputs change, since this runs every time the rows move.
-	local key = look .. part.side .. scale .. " " .. count .. " " .. per
+	local key = look .. part.side .. part.wrap .. scale .. " " .. count .. " " .. per
 	if ex.key == key then return end
 	ex.key = key
 	ex:SetScale(scale)
 	ex:ClearAllPoints()
 	ex:SetPoint(way.near, part.lay, way.near)
-	ex:SetSize(math.max(1, wide), math.max(1, math.ceil(count / per) * L.row))
+	local rowH = part.ask and (shape.down and (shape.size + shape.gap) or step) or L.row
+	ex:SetSize(math.max(1, wide), math.max(1, math.ceil(count / per) * rowH))
 	ex.count = count
 	local r, g, b = Theme.Accent()
+	local gold = C.alert
 	for i, def in ipairs(list) do
 		local e = ex.entries[i]
 		if i > count then
 			if e then e:Hide() end
 		else
 			e = ExampleEntry(ex, i)
-			local spell, seconds, kind = def[1], def[2], def[3]
-			local color = kind and Theme.HARM[kind] or nil
 			K.Shape(e, shape)
-			e.slot:Set({ icon = e.picture, size = shape.size, hover = false, color = color })
-			e.picture:SetTexture(C_Spell.GetSpellTexture(spell))
-			local under = look == "run"
-			K.Say(e, C_Spell.GetSpellName(spell) or "", under and "" or Left(seconds), seconds ~= nil)
-			K.Run(e, seconds and seconds / EXAMPLE.of or 1, color)
-			e.under:SetShown(under)
-			e.under:SetText(under and Left(seconds) or "")
-			e.hair:SetShown(under and seconds ~= nil)
-			if color then e.hair:SetVertexColor(color[1], color[2], color[3]) else e.hair:SetVertexColor(r, g, b) end
-			e.hair:SetWidth(math.max(1, shape.size * (seconds or 0) / EXAMPLE.of))
-			local col, row = (i - 1) % per, math.floor((i - 1) / per)
-			e:ClearAllPoints()
-			e:SetPoint(way.near, ex, way.near, -way.toward * col * (L.step or 0), -row * L.row)
+			if part.ask then
+				local isAsk = def[2] == "ask"
+				e.slot:Set({ icon = e.picture, size = shape.size, hover = false, color = gold })
+				if isAsk then
+					UI.Mipped(e.picture, Shy.MEDIA .. "GlyphPeople")
+					e.picture:SetVertexColor(gold[1], gold[2], gold[3])
+					e.picture:SetAlpha(1)
+					K.Say(e, "Ask for buffs", "")
+				else
+					e.picture:SetTexture(C_Spell.GetSpellTexture(def[1]))
+					e.picture:SetVertexColor(1, 1, 1)
+					e.picture:SetAlpha(0.75)
+					K.Say(e, C_Spell.GetSpellName(def[1]) or "", "")
+				end
+				K.Mark(e, gold[1], gold[2], gold[3])
+				K.Run(e, 0)
+				e.under:Hide()
+				e.hair:Hide()
+				local col, row = (i - 1) % per, math.floor((i - 1) / per)
+				e:ClearAllPoints()
+				if shape.down then
+					e:SetPoint(way.near, ex, way.near, 0, -way.vdir * (i - 1) * (shape.size + shape.gap))
+				else
+					e:SetPoint(way.near, ex, way.near, -way.toward * col * step, -way.vdir * row * step)
+				end
+			else
+				local spell, seconds, kind = def[1], def[2], def[3]
+				local color = kind and Theme.HARM[kind] or nil
+				e.slot:Set({ icon = e.picture, size = shape.size, hover = false, color = color })
+				e.picture:SetTexture(C_Spell.GetSpellTexture(spell))
+				e.picture:SetVertexColor(1, 1, 1)
+				e.picture:SetAlpha(1)
+				local under = look == "run"
+				K.Say(e, C_Spell.GetSpellName(spell) or "", under and "" or Left(seconds), seconds ~= nil)
+				K.Run(e, seconds and seconds / EXAMPLE.of or 1, color)
+				e.under:SetShown(under)
+				e.under:SetText(under and Left(seconds) or "")
+				e.hair:SetShown(under and seconds ~= nil)
+				if color then e.hair:SetVertexColor(color[1], color[2], color[3]) else e.hair:SetVertexColor(r, g, b) end
+				e.hair:SetWidth(math.max(1, shape.size * (seconds or 0) / EXAMPLE.of))
+				local col, row = (i - 1) % per, math.floor((i - 1) / per)
+				e:ClearAllPoints()
+				e:SetPoint(way.near, ex, way.near, -way.toward * col * (L.step or 0), -way.vdir * row * L.row)
+			end
 			e:Show()
 		end
 	end
 end
 
--- `again`: re-lay both samples (another style's colors).
+-- `again`: re-lay all samples (another style's colors).
 function Examples(again)
-	for _, part in pairs(parts) do
+	for _, part in ipairs({ parts.buffs, parts.harm, ask }) do
 		if again and part.example then part.example.key = nil end
 		Example(part)
 	end
 end
 
 -- For tests: a row's sample frame (shown while it's up) with its entries.
-function S.Example(harm) return parts[harm and "harm" or "buffs"].example end
+function S.Example(which)
+	if which == "ask" then return ask.example end
+	return parts[which and "harm" or "buffs"].example
+end
 
--- From their own window when loose, else from the depth bar under the buffs.
+-- Called by Missing, Give, Offer when their icons change so the missing piece's Edit Mode sample stays current.
+function S.AskChanged()
+	if ask.box then Example(ask) end
+end
+
+-- From their own window when loose or unjoined, else from the depth bar under the buffs.
 local function Hang()
-	if Loose() then Veil(parts.harm) else hung = nil end
-	Tell()   -- the debuffs hang from the buffs' depth either way
+	if not Riding() then Veil(parts.harm) else hung = nil end
+	Tell()   -- the debuffs hang from the buffs' depth when riding
 	Stand()
 	Examples()
 end
 
 -- Containers only change direction while auras are readable.
 local function Lay(part)
+	if part.ask then
+		Veil(part)
+		Settle(part)
+		for _, fn in ipairs(sided) do fn(part.side) end
+		Examples()
+		return
+	end
 	local way = Way(part)
 	for _, pair in pairs(made) do
 		local c = pair[part.harm and "harm" or "buffs"]
-		K.Flow(c, way.near, way.across)
+		K.Flow(c, way.near, way.across, way.up)
 		K.Place(c, part.lay, way.near, 0, 0)
 	end
 	K.ArriveFrom(part.harm and "harm" or "buffs", way.toward)
@@ -919,38 +1109,47 @@ local function Lay(part)
 		Hang()
 	else
 		Veil(part)
-		if not Loose() then hung = nil end
+		if not Riding() then hung = nil end
 	end
 	Settle(part)
-end
-
--- Returns a slot past the rows and the step to the next one, in the style's units.
-local function Slot(shape)
-	return shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
 end
 
 -- across: slots per line. room: the width they have. nil means unlimited.
 local fold = { across = nil, room = nil }
 
--- A row's length in its own units: the style's line, cut in whole icons where another piece sits closer. Never
--- below the style's fewest. Bars keep their length. The room left past the rows goes to the slots (fold).
+-- A row's length in its own units: the style's line, cut in whole icons where another piece sits closer unless the
+-- user set an explicit width. Never below the style's fewest. Bars keep their length.
 local function Line()
 	local L = LOOKS[Look()]
 	local full = Fitted()
-	local room = L.step and HUD.DockRoom(box, nil, hbox)
-	if not room then
-		fold.across, fold.room = nil, nil
-		return full
-	end
+	local fit = T.db.fit or NONE_FIT
+	local beside = AskBeside()
 	local shape = SHAPES[Look()]
 	local step = Slot(shape) + shape.gap
+	local room = L.step and not fit.across and HUD.DockRoom(box, nil, hbox)
+	if not room then
+		if fit.askAcross and not shape.down then
+			fold.across = fit.askAcross
+			fold.room = fit.askAcross * step - shape.gap
+		else
+			fold.across, fold.room = nil, nil
+		end
+		return full
+	end
 	local k = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
-	local keep = (T.db.missing or T.db.give or T.db.offer) and BEYOND.keep * step + shape.out or 0
+	local keep = beside and (T.db.missing or T.db.give or T.db.offer) and BEYOND.keep * step + shape.out or 0
 	local free = (room / k - Room()) / Scale()
 	local line = math.min(full, math.max(L.fewest, math.floor((free - keep + GAP) / L.step)) * L.step - GAP)
-	local left = math.max(0, free - line - shape.out)
-	fold.room = left
-	fold.across = math.max(1, math.floor((left + shape.gap) / step))
+	if fit.askAcross and not shape.down then
+		fold.across = fit.askAcross
+		fold.room = fit.askAcross * step - shape.gap
+	elseif beside then
+		local left = math.max(0, free - line - shape.out)
+		fold.room = left
+		fold.across = math.max(1, math.floor((left + shape.gap) / step))
+	else
+		fold.across, fold.room = nil, nil
+	end
 	return line
 end
 
@@ -962,29 +1161,40 @@ local function Width(frame, wide)
 	end
 end
 
+local function AskWidth(askAcross)
+	local shape = SHAPES[Look()]
+	if shape.down then return shape.width end
+	return askAcross * (Slot(shape) + shape.gap) - shape.gap
+end
+
 local function Refit()
 	local scale = Scale()
 	local across, room = fold.across, fold.room
 	local line = Line()
 	-- Line() changed how the slots fold, so they're laid out again.
 	if fold.across ~= across or fold.room ~= room then
-		for _, fn in ipairs(sided) do fn(parts.buffs.side) end
+		for _, fn in ipairs(sided) do fn(ask.side) end
 	end
-	local _, _, _, own = Fitted()
+	local _, _, _, own, askAcross = Fitted()
 	local harm = Loose() and own or line
+	local askW = AskWidth(askAcross) * scale
 	Width(box, line * scale + Room())
 	Width(hbox, harm * scale + Room())
 	Width(parts.buffs.lay, line * scale)
 	Width(parts.harm.lay, harm * scale)
 	Width(parts.harm.veil, harm * scale + 2 * PULL.edge)
+	if rbox then
+		Width(rbox, askW + Room())
+		Width(ask.lay, askW)
+	end
 	for _, pair in pairs(made) do
 		K.Line(pair.buffs, line)
 		K.Line(pair.harm, harm)
 	end
 end
 
--- Rechecks each row's side (after a drop, a map move or a setting) and re-lays any that changed.
-local Turned
+-- Rechecks each row's side and wrap (after a drop, a map move or a setting) and re-lays any that changed.
+local Turned, inMoved
 function Turn()
 	if not box then return end
 	ns.WhenFree("shelf-side", Turned)
@@ -997,26 +1207,81 @@ function Turned()
 	harm.at = nil
 	local held = Alone(buffs) and Handle(buffs) or nil
 	-- A dragged row flips around its handle.
-	local carried = HUD.IsDragging(box) and buffs or HUD.IsDragging(hbox) and harm or nil
+	local carried = HUD.IsDragging(box) and buffs or HUD.IsDragging(hbox) and harm or (rbox and HUD.IsDragging(rbox) and ask) or nil
 	local grip = carried and Handle(carried)
-	local turned
-	local to = SideOf(buffs)
-	if to ~= buffs.side then
-		buffs.side = to
-		Lay(buffs)
-		for _, fn in ipairs(sided) do fn(to) end
-		turned = turned or carried == buffs
+	local loose = Loose()
+	-- Switching between combined (Under) and separate (Loose) adjusts default Edit Mode heights when not custom-sized.
+	-- Deferred past synchronous SHY_HUD_MOVED (inMoved) so HUD's drop glide finishes first; keeps anchor edge pinned.
+	if wasLoose ~= nil and wasLoose ~= loose and not inMoved and not HUD.IsDragging(box) and not HUD.IsDragging(hbox) then
+		wasLoose = loose
+		local L, scale = LOOKS[Look()], Scale()
+		local bOldH, hOldH = box:GetHeight(), hbox:GetHeight()
+		local bTop = Free(buffs) and (buffs.wrap == "UP" and box:GetBottom() or box:GetTop()) or nil
+		local bLeft = Free(buffs) and box:GetLeft() or nil
+		Plan(L, scale)
+		local _, lines, harms = Fitted()
+		local bNewH, hNewH = lines * L.row * scale, harms * L.row * scale
+		box:SetHeight(bNewH)
+		hbox:SetHeight(hNewH)
+		buffs.lay:SetHeight(bNewH)
+		if HUD.Docked(box) then
+			HUD.Apply(box)
+		elseif Free(buffs) then
+			if bLeft and bTop and not issecretvalue(bLeft) and not issecretvalue(bTop) and math.abs(bOldH - bNewH) > 0.5 then
+				box:ClearAllPoints()
+				local newB = buffs.wrap == "UP" and bTop or (bTop - bNewH)
+				box:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", bLeft, newB)
+			end
+			HUD.Release(box)
+		end
+		if Free(harm) then
+			if at then
+				local hw, hk = Way(harm), Scaled(hbox)
+				local hx = at[1] + hw.toward * (harm.pull.wide or SPINE.width) * hk / 2
+				hbox:ClearAllPoints()
+				hbox:SetPoint(hw.near, UIParent, "BOTTOMLEFT", hx / hk, at[2] / hk)
+			end
+			HUD.Release(hbox)
+		elseif HUD.Docked(hbox) then
+			HUD.Apply(hbox)
+		end
+	elseif wasLoose == nil then
+		wasLoose = loose
 	end
-	if Alone(buffs) then T.db.buffsSide = buffs.side end
-	to = SideOf(harm)
-	if to ~= harm.side then
-		harm.side = to
-		Lay(harm)
-		turned = turned or carried == harm
+	local turned, fromDock
+	local function ApplySide(part)
+		local to, toWrap = SideOf(part), WrapOf(part)
+		if to ~= part.side or toWrap ~= part.wrap then
+			local wasSide = part.side
+			part.side, part.wrap = to, toWrap
+			Lay(part)
+			if carried == part and to ~= wasSide then
+				turned = true
+				if part.box.docking then
+					part.preDockSide = part.preDockSide or wasSide
+					fromDock = true
+				elseif part.preDockSide then
+					part.preDockSide = nil
+					fromDock = true
+				end
+			end
+		elseif carried == part and not part.box.docking and part.preDockSide then
+			part.preDockSide = nil
+		end
 	end
-	if turned and grip then Regrip(carried, grip) end
+	ApplySide(buffs)
+	if rbox and not HUD.IsDragging(box) and not HUD.IsPlaced(rbox) and not HUD.DockedByHand(rbox)
+		and (rbox.dock.side ~= buffs.side or HUD.Docked(rbox) ~= buffs.side) then
+		rbox.dock.side = buffs.side
+		HUD.Apply(rbox)
+	end
+	if Alone(buffs) and not GROW[T.db.buffsGrow] then T.db.buffsSide = buffs.side end
+	ApplySide(harm)
 	-- Saved, because the handle only tells the direction once you know which end it's on.
-	if Free() then T.db.debuffsSide = harm.side end
+	if Free() and not GROW[T.db.debuffsGrow] then T.db.debuffsSide = harm.side end
+	ApplySide(ask)
+	if turned and grip and carried.grabbed and not fromDock and not carried.box.docking then Regrip(carried, grip) end
+	if Free(ask) and not GROW[T.db.missingGrow] then T.db.missingSide = ask.side end
 	Refit()
 	Pin(held, buffs)
 	Hang()
@@ -1030,7 +1295,7 @@ function S.Under()
 	local pair = made[Look()]
 	for key, part in pairs(parts) do
 		local own = part.box
-		if own:IsShown() and Wanted(part) then
+		if not part.ask and own and own:IsShown() and Wanted(part) then
 			local over = own:IsMouseOver()
 			if issecretvalue(over) then return nil end
 			-- Rows that wrap below the window's bottom count as the row too.
@@ -1058,8 +1323,10 @@ function S.Apply()
 	if not box then return end
 	Switched(box, T.db.shelf == true)
 	Switched(hbox, T.db.debuffs == true)
+	if rbox then Switched(rbox, T.db.missing == true) end
 	HUD.Update(box)
 	HUD.Update(hbox)
+	if rbox then HUD.Update(rbox) end
 	ns.WhenFree("shelf", function()
 		local look = Look()
 		if not made[look] then
@@ -1068,21 +1335,27 @@ function S.Apply()
 		local scale = Scale()
 		local L = LOOKS[look]
 		Plan(L, scale)
-		local line, lines, harms = Fitted()
+		local line, lines, harms, harm, askAcross, askLines = Fitted()
 		local wide = line * scale
+		local harmWide = (Loose() and harm or line) * scale
+		local askWide = AskWidth(askAcross) * scale
 		if Free() and not parts.harm.at then parts.harm.at = Handle() end   -- resized, its handle stays put (Turn)
 		box:SetSize(wide + Room(), lines * L.row * scale)
-		hbox:SetSize(wide + Room(), harms * L.row * scale)
+		hbox:SetSize(harmWide + Room(), harms * L.row * scale)
 		parts.buffs.lay:SetSize(wide, lines * L.row * scale)
-		parts.harm.lay:SetSize(wide, 1)
-		parts.harm.veil:SetSize(wide + 2 * PULL.edge, PULL.spill)
+		parts.harm.lay:SetSize(harmWide, 1)
+		parts.harm.veil:SetSize(harmWide + 2 * PULL.edge, PULL.spill)
+		if rbox then
+			rbox:SetSize(askWide + Room(), askLines * L.row * scale)
+			ask.lay:SetSize(askWide, askLines * L.row * scale)
+		end
 		wipe(set)   -- so Refit recomputes every width
 		depth:SetHeight((PULL.deep + 1) * scale)
 		apart:SetHeight(APART * scale)
 		hung = nil
 		for which, pair in pairs(made) do Set(pair, which == look) end
-		for _, part in pairs(parts) do
-			if not part.mover:IsShown() then Settle(part) end
+		for _, part in ipairs({ parts.buffs, parts.harm, ask }) do
+			if part.mover and not part.mover:IsShown() then Settle(part) end
 		end
 		Turn()
 		Hang()
@@ -1090,30 +1363,47 @@ function S.Apply()
 	end)
 end
 
--- Returns the buffs' lay (which hides with them) and the icon size there. For Missing, Give and Offer.
+-- Returns the buffs' lay (for Caster.lua) and the icon size there.
 function S.End()
 	local L = LOOKS[Look()]
 	return parts.buffs.lay, (L.long.size or ICON) * Scale()
 end
 
--- "LEFT": starts at the right and runs leftward. "RIGHT": the mirror. What sits past the buffs follows.
-function S.Side() return parts.buffs.side end
-
--- fn(side) runs whenever what sits past the buffs needs re-laying: their side changed, or how the slots fold.
-function S.OnSide(fn) sided[#sided + 1] = fn end
-
--- Places `frame` past `to`'s far end: its near top corner on `to`'s far one, `gap` out and `y` down.
-function S.Beyond(frame, to, gap, y)
-	local way = Way(parts.buffs)
-	frame:ClearAllPoints()
-	frame:SetPoint(way.near, to, way.far, -way.toward * gap, y or 0)
+-- Returns the missing/request buffs' lay (inside rbox) and the icon size there. For Missing, Give and Offer.
+function S.AskEnd()
+	local L = LOOKS[Look()]
+	return ask.lay or parts.buffs.lay, (L.long.size or ICON) * Scale()
 end
 
--- Places an entry `x` in from a tray's near end (toward the buffs) and `y` down from its top.
+-- "LEFT": starts at the right and runs leftward. "RIGHT": the mirror.
+function S.Side() return parts.buffs.side end
+function S.AskSide() return ask.side end
+function S.AskWrap() return ask.wrap end
+function S.UnderBuffs() return Under() end
+
+-- fn(side) runs whenever what sits in the missing/request piece needs re-laying: side, wrap, or fold changed.
+function S.OnSide(fn) sided[#sided + 1] = fn end
+
+-- Places `frame` at the missing/request piece's starting corner, offset `y` along its wrap direction.
+function S.AskAnchor(frame, y)
+	local way = Way(ask)
+	local to = ask.lay or parts.buffs.lay
+	frame:ClearAllPoints()
+	frame:SetPoint(way.near, to, way.near, 0, -way.vdir * (y or 0))
+end
+
+-- Places `frame` past `to`'s far end: its near corner on `to`'s far one, `gap` out and `y` along its wrap direction.
+function S.Beyond(frame, to, gap, y)
+	local way = Way(ask)
+	frame:ClearAllPoints()
+	frame:SetPoint(way.near, to, way.far, -way.toward * gap, -way.vdir * (y or 0))
+end
+
+-- Places an entry `x` in from a tray's near end and `y` along its wrap direction.
 function S.Place(entry, tray, x, y)
-	local way = Way(parts.buffs)
+	local way = Way(ask)
 	entry:ClearAllPoints()
-	entry:SetPoint(way.near, tray, way.near, -way.toward * x, -(y or 0))
+	entry:SetPoint(way.near, tray, way.near, -way.toward * x, -way.vdir * (y or 0))
 end
 
 -- Returns slots per line and width (nil means unlimited), and a slot's step along a line and down, in style units.
@@ -1132,8 +1422,8 @@ end
 -- Returns the style's shape and its scale from the Size setting.
 function S.Shape() return SHAPES[Look()], Scale() end
 
--- Places an entry `at` out from a tray's near end: across past icons, down past bars. Across, it wraps to the next
--- line (S.Fold). An entry gliding along steps down once it's half a slot past the end of its line.
+-- Places an entry `at` out from a tray's near end: across past icons, down/up past bars. Across, it wraps to the next
+-- line (S.Fold). An entry gliding along steps to the next line once it's half a slot past the end of its line.
 function S.Seat(entry, tray, at)
 	if not SHAPES[Look()].down then
 		local across, _, step, down = S.Fold()
@@ -1146,24 +1436,58 @@ function S.Seat(entry, tray, at)
 		S.Place(entry, tray, at, line * down)
 		return
 	end
-	local top = parts.buffs.side == "RIGHT" and "TOPLEFT" or "TOPRIGHT"
+	local way = Way(ask)
 	entry:ClearAllPoints()
-	entry:SetPoint(top, tray, top, 0, -at)
+	entry:SetPoint(way.near, tray, way.near, 0, -way.vdir * at)
 end
 
--- Places a tray `gap` after another: past its far end, or below it in the bars style.
+-- Places a tray `gap` after another: past its far end, or below/above it in the bars style.
 function S.After(frame, to, gap)
 	if not SHAPES[Look()].down then
 		S.Beyond(frame, to, gap)
 		return
 	end
-	local right = parts.buffs.side == "RIGHT"
+	local way = Way(ask)
+	local edge = way.vdir == 1 and (way.toward == -1 and "BOTTOMLEFT" or "BOTTOMRIGHT")
+		or (way.toward == -1 and "TOPLEFT" or "TOPRIGHT")
 	frame:ClearAllPoints()
-	frame:SetPoint(right and "TOPLEFT" or "TOPRIGHT", to, right and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, -gap)
+	frame:SetPoint(way.near, to, edge, 0, -way.vdir * gap)
+end
+
+-- Default and current icons-per-row helpers for Options.lua sliders.
+function S.DefaultAcross(which)
+	if which == "ask" then return BEYOND.keep end
+	local L = LOOKS[Look()]
+	return L.step and Across(L) or 1
+end
+function S.GetAcross(which)
+	local fit = T.db.fit or NONE_FIT
+	local key = which == "ask" and "askAcross" or which == "harm" and "harmAcross" or "across"
+	return fit[key] or S.DefaultAcross(which)
+end
+function S.SetAcross(which, count)
+	T.db.fit = T.db.fit or {}
+	local key = which == "ask" and "askAcross" or which == "harm" and "harmAcross" or "across"
+	local part = which == "ask" and ask or parts[which]
+	local def = S.DefaultAcross(which)
+	T.db.fit[key] = count ~= def and count or nil
+	if part then
+		part.asked = nil
+		-- Drop stale grip width so the new count takes effect right away without Plan overwriting it.
+		if part.box and Shy.core and Shy.core.db and Shy.core.db.hud and Shy.core.db.hud[part.box.id] then
+			Shy.core.db.hud[part.box.id].w = nil
+		end
+		part.hadSize = part.box and HUD.HasSize(part.box) or false
+	end
+	S.Apply()
 end
 
 -- For tests: the rows, the depth bar, each style's containers and the gap bar.
 function S.Parts() return parts, depth, made, apart end
+function S.AskPart() return ask end
+
+local NO_GRIP = {}
+local function EditOnly() return not HUD.IsUnlocked() and NO_GRIP or nil end
 
 local function MakeRow(part)
 	part.area = CreateFrame("Frame", nil, part.box)
@@ -1179,26 +1503,39 @@ local function MakeRow(part)
 end
 
 -- Each window's minimum size and its style default, which "Reset size" returns to.
-local LEAST = { buffs = { 1, 1 }, harm = { 1, 1 } }
+local LEAST = { buffs = { 1, 1 }, harm = { 1, 1 }, ask = { 1, 1 } }
 local planning = false
 Plan = function(L, scale)
 	T.db.fit = T.db.fit or {}
 	local wide = (L.step and L.fewest * L.step - GAP or L.line or WIDTH) * scale + Room()
-	for _, least in pairs(LEAST) do least[1], least[2] = wide, L.row * scale end
+	LEAST.buffs[1], LEAST.buffs[2] = wide, L.row * scale
+	LEAST.harm[1], LEAST.harm[2] = wide, L.row * scale
+	local shape = SHAPES[Look()]
+	local askMinW = (shape.down and shape.width or Slot(shape)) * scale + Room()
+	LEAST.ask[1], LEAST.ask[2] = askMinW, L.row * scale
 	if not HUD.Made then return end
 	-- A custom size is reapplied here, worked out for this style without laying out twice.
 	planning = true
-	local full = (L.line or WIDTH) * scale + Room()
-	HUD.Made(box, full, L.rows * L.row * scale)
-	HUD.Made(hbox, full, L.harms * L.row * scale)
+	local line, _, _, own, askAcross = Fitted()
+	HUD.Made(box, line * scale + Room(), DefaultLines(parts.buffs, L) * L.row * scale)
+	HUD.Made(hbox, (Loose() and own or line) * scale + Room(), DefaultLines(parts.harm, L) * L.row * scale)
+	if rbox then HUD.Made(rbox, AskWidth(askAcross) * scale + Room(), DefaultLines(ask, L) * L.row * scale) end
 	planning = false
 	local fit = T.db.fit
-	for _, part in pairs(parts) do
-		if not HUD.HasSize(part.box) then
-			part.asked = nil
-			if part.harm then fit.harmAcross, fit.harms = nil, nil else fit.across, fit.lines = nil, nil end
-		elseif part.asked then
-			Keep(part, part.asked[1], part.asked[2])
+	for _, part in ipairs({ parts.buffs, parts.harm, ask }) do
+		if part.box then
+			local has = HUD.HasSize(part.box)
+			if not has then
+				part.asked = nil
+				if part.hadSize then
+					if part.ask then fit.askAcross, fit.askLines = nil, nil
+					elseif part.harm then fit.harmAcross, fit.harms = nil, nil
+					else fit.across, fit.lines = nil, nil end
+				end
+			elseif part.asked then
+				Keep(part, part.asked[1], part.asked[2])
+			end
+			part.hadSize = has
 		end
 	end
 end
@@ -1208,18 +1545,27 @@ end
 Keep = function(part, width, height)
 	local L, scale = LOOKS[Look()], Scale()
 	local fit = T.db.fit
-	local across = L.step and math.max(L.fewest, math.floor(((width - Room()) / scale + GAP) / L.step + 0.5)) or nil
-	if across == (L.step and Across(L)) then across = nil end
 	local lines = math.max(1, math.floor(height / (L.row * scale) + 0.5))
-	if lines == (part.harm and L.harms or L.rows) then lines = nil end
-	local was, were
-	if part.harm then
-		was, were = fit.harmAcross, fit.harms
-		if not Loose() then across = was end
-		fit.harmAcross, fit.harms = across, lines
+	if lines == DefaultLines(part, L) then lines = nil end
+	local was, were, across
+	if part.ask then
+		local shape = SHAPES[Look()]
+		local step = Slot(shape) + shape.gap
+		across = not shape.down and math.max(1, math.floor(((width - Room()) / scale + shape.gap) / step + 0.5)) or nil
+		if across == BEYOND.keep then across = nil end
+		was, were = fit.askAcross, fit.askLines
+		fit.askAcross, fit.askLines = across, lines
 	else
-		was, were = fit.across, fit.lines
-		fit.across, fit.lines = across, lines
+		across = L.step and math.max(L.fewest, math.floor(((width - Room()) / scale + GAP) / L.step + 0.5)) or nil
+		if across == (L.step and Across(L)) then across = nil end
+		if part.harm then
+			was, were = fit.harmAcross, fit.harms
+			if not Loose() then across = was end
+			fit.harmAcross, fit.harms = across, lines
+		else
+			was, were = fit.across, fit.lines
+			fit.across, fit.lines = across, lines
+		end
 	end
 	return was ~= across or were ~= lines
 end
@@ -1232,6 +1578,51 @@ Flowed = function(part)
 		if planning or (HUD.Sizing and HUD.Sizing()) then return end
 		if Keep(part, width, height) then S.Apply() end
 	end
+end
+
+-- Restores a row's direction, wrap and fit settings when a layout step is undone.
+local function TakeState(sideKey, growKey, wrapKey, acrossKey, linesKey)
+	local fit = T.db.fit or NONE_FIT
+	return { T.db[sideKey], T.db[growKey], T.db[wrapKey], fit[acrossKey], fit[linesKey] }
+end
+local function PutState(part, sideKey, growKey, wrapKey, acrossKey, linesKey, kept)
+	if type(kept) ~= "table" then
+		Sided(part, sideKey, kept)
+		return
+	end
+	T.db[sideKey], T.db[growKey], T.db[wrapKey] = kept[1], kept[2] or "auto", kept[3] or "DOWN"
+	T.db.fit = T.db.fit or {}
+	T.db.fit[acrossKey], T.db.fit[linesKey] = kept[4], kept[5]
+	part.asked = nil
+	S.Apply()
+	if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+	if HUD.Panel and HUD.Panel.Refresh then HUD.Panel.Refresh() end
+end
+
+-- Resets a piece's direction, wrap, and/or width/height settings (called on SHY_HUD_RESET and HUD.ResetAll).
+local function ResetPiece(target, what)
+	T.db.fit = T.db.fit or {}
+	local hit = false
+	if target == box or target == nil then
+		hit = true
+		if what ~= "size" then T.db.buffsGrow, T.db.buffsWrap, T.db.buffsSide = "auto", "DOWN", nil end
+		if what ~= "place" then T.db.fit.across, T.db.fit.lines, parts.buffs.asked = nil, nil, nil end
+	end
+	if target == hbox or target == nil then
+		hit = true
+		if what ~= "size" then T.db.debuffsGrow, T.db.debuffsWrap, T.db.debuffsSide = "auto", "DOWN", nil end
+		if what ~= "place" then T.db.fit.harmAcross, T.db.fit.harms, parts.harm.asked = nil, nil, nil end
+	end
+	if (rbox and target == rbox) or target == nil then
+		hit = true
+		if what ~= "size" then T.db.missingGrow, T.db.missingWrap, T.db.missingSide = "auto", "DOWN", nil end
+		if what ~= "place" then T.db.fit.askAcross, T.db.fit.askLines, ask.asked = nil, nil, nil end
+	end
+	if not hit then return end
+	wasLoose = Loose()
+	S.Apply()
+	if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+	if HUD.Panel and HUD.Panel.Refresh then HUD.Panel.Refresh() end
 end
 
 -- Restores a row's side when a layout step is undone.
@@ -1273,12 +1664,13 @@ function S.Start()
 			hung = nil
 			Hang()
 		end,
-		grip = { flow = Flowed(parts.buffs), min = LEAST.buffs },
+		grip = { flow = Flowed(parts.buffs), min = LEAST.buffs, points = EditOnly },
 		shows = { secure = true },   -- your buffs are secure frames, and click-to-cast buttons sit by them
 	})
 	parts.buffs.box = box
 	MakeRow(parts.buffs)
-	parts.buffs.side = (Alone(parts.buffs) and SIDES[T.db.buffsSide or ""] and T.db.buffsSide) or SideOf(parts.buffs)
+	parts.buffs.wrap = WrapOf(parts.buffs)
+	parts.buffs.side = (not GROW[T.db.buffsGrow] and Alone(parts.buffs) and SIDES[T.db.buffsSide or ""] and T.db.buffsSide) or SideOf(parts.buffs)
 	depth = CreateFrame("StatusBar", nil, box)
 	depth:SetOrientation("VERTICAL")
 	depth:SetReverseFill(true)
@@ -1321,19 +1713,48 @@ function S.Start()
 		empty = function() return Empty(parts.harm) end,
 		dock = { to = box, side = "BOTTOM", label = "Under the buffs", back = "Over the debuffs" },
 		seat = false,   -- nothing docks to it
-		grip = { flow = Flowed(parts.harm), min = LEAST.harm },
+		grip = { flow = Flowed(parts.harm), min = LEAST.harm, points = EditOnly },
 		shows = { secure = true },
 	})
 	parts.harm.box = hbox
+	local _, _, _, _, askAcross, askLines = Fitted()
+	local askWide = AskWidth(askAcross) * Scale()
+	rbox = HUD.Create({
+		id = "shybuffs-missing", title = "Missing buffs",
+		group = "buffs",
+		switch = {
+			get = function() return T.db.missing == true end,
+			set = function(on) Shy.Settings.Change("Buffs", "missing", on) end,
+		},
+		sample = function()
+			if ask.lay then Examples() end
+		end,
+		width = askWide + Room(), height = askLines * L.row * Scale(),
+		point = { "TOPRIGHT", "TOPRIGHT", -510, -6 },
+		shown = function() return Wanted(ask) end,
+		dock = { to = box, side = parts.buffs.side, label = "Beside the buffs", back = "Beside missing buffs" },
+		seat = false,   -- nothing docks to it
+		grip = { flow = Flowed(ask), min = LEAST.ask, points = EditOnly },
+		shows = { secure = true },
+	})
+	ask.box = rbox
+	MakeRow(ask)
+	ask.lay:SetSize(askWide, askLines * L.row * Scale())
+	ask.wrap = WrapOf(ask)
+	ask.side = (not GROW[T.db.missingGrow] and Free(ask) and SIDES[T.db.missingSide or ""] and T.db.missingSide) or SideOf(ask)
+	Lay(ask)
 	Plan(L, Scale())
-	-- Each row's direction is saved here, not with its position, so undoing a layout step restores it too.
+	-- Each row's direction, wrap and fit are saved here, not with its position, so undoing a layout step restores them too.
 	if HUD.Undo then
 		HUD.Undo.Keeper({ id = "shybuffs-shelf", title = "Buffs",
-			take = function() return T.db.buffsSide end,
-			put = function(kept) Sided(parts.buffs, "buffsSide", kept) end })
+			take = function() return TakeState("buffsSide", "buffsGrow", "buffsWrap", "across", "lines") end,
+			put = function(kept) PutState(parts.buffs, "buffsSide", "buffsGrow", "buffsWrap", "across", "lines", kept) end })
 		HUD.Undo.Keeper({ id = "shybuffs-debuffs", title = "Debuffs",
-			take = function() return T.db.debuffsSide end,
-			put = function(kept) Sided(parts.harm, "debuffsSide", kept) end })
+			take = function() return TakeState("debuffsSide", "debuffsGrow", "debuffsWrap", "harmAcross", "harms") end,
+			put = function(kept) PutState(parts.harm, "debuffsSide", "debuffsGrow", "debuffsWrap", "harmAcross", "harms", kept) end })
+		HUD.Undo.Keeper({ id = "shybuffs-missing", title = "Missing buffs",
+			take = function() return TakeState("missingSide", "missingGrow", "missingWrap", "askAcross", "askLines") end,
+			put = function(kept) PutState(ask, "missingSide", "missingGrow", "missingWrap", "askAcross", "askLines", kept) end })
 	end
 	-- Placed before they docked, so they stay where you put them.
 	local spot = HUD.Spot(hbox)
@@ -1341,8 +1762,10 @@ function S.Start()
 	MakeRow(parts.harm)
 	parts.harm.lay:SetSize(wide, 1)
 	parts.harm.veil:SetSize(wide + 2 * PULL.edge, PULL.spill)
-	parts.harm.side = (Free() and SIDES[T.db.debuffsSide or ""] and T.db.debuffsSide) or SideOf(parts.harm)
+	parts.harm.wrap = WrapOf(parts.harm)
+	parts.harm.side = (not GROW[T.db.debuffsGrow] and Free() and SIDES[T.db.debuffsSide or ""] and T.db.debuffsSide) or SideOf(parts.harm)
 	Lay(parts.harm)
+	wasLoose = Loose()
 	if Shy.AfterLoading then Shy.AfterLoading(ExamplesAhead) end
 	local events = CreateFrame("Frame")
 	events:RegisterUnitEvent("UNIT_AURA", "player")
@@ -1357,8 +1780,10 @@ function S.Start()
 	screen:RegisterEvent("DISPLAY_SIZE_CHANGED")
 	screen:SetScript("OnEvent", Turn)
 	-- Pulled out from under the buffs, the debuffs stand on their own from where you grabbed them.
+	-- In Edit Mode hbox is already at its mover rect, so never reposition or resize it mid-drag (keeps the grab point exact).
 	Shy:OnFor("SHY_HUD_MOVING", hbox, function()
-		if not Under() then
+		local wasRiding = Under() and parts.buffs.side == parts.harm.side and parts.buffs.wrap == "DOWN" and parts.harm.wrap == "DOWN"
+		if HUD.IsUnlocked() or not wasRiding then
 			Hang()
 			return
 		end
@@ -1388,8 +1813,11 @@ function S.Start()
 		end
 		Hang()
 	end)
+	Shy:On("SHY_HUD_RESET", ResetPiece)
+	hooksecurefunc(HUD, "ResetAll", function() ResetPiece(nil, nil) end)
 	-- Rows recheck their side once what docks to the dropped window is placed.
 	Shy:On("SHY_HUD_MOVED", function(moved)
+		parts.buffs.preDockSide, parts.harm.preDockSide, ask.preDockSide = nil, nil, nil
 		if moved == hbox then
 			if Loose() then
 				parts.harm.lingers = GetTime() + GHOST.linger
@@ -1397,9 +1825,11 @@ function S.Start()
 			end
 			Hang()
 		end
-		local sized = moved == box and parts.buffs or moved == hbox and parts.harm or nil
+		local sized = moved == box and parts.buffs or moved == hbox and parts.harm or moved == rbox and ask or nil
 		if sized and sized.asked and Keep(sized, sized.asked[1], sized.asked[2]) then S.Apply() end
+		inMoved = true
 		Turn()
+		inMoved = false
 		C_Timer.After(0, Turn)
 	end)
 	Shy:On("SHY_MINIMAP_PLACED", Turn)
@@ -1408,16 +1838,25 @@ function S.Start()
 	-- A dragged row flips the moment it crosses the screen center or meets something it would rest against.
 	Shy:OnFor("SHY_HUD_AGAINST", box, Turn)
 	Shy:OnFor("SHY_HUD_AGAINST", hbox, Turn)
+	Shy:OnFor("SHY_HUD_AGAINST", rbox, Turn)
 	local function Dragging(moved)
-		local part = moved == box and parts.buffs or parts.harm
+		local part = moved == box and parts.buffs or moved == hbox and parts.harm or ask
 		if SideOf(part) ~= part.side then Turn() end
 	end
 	Shy:OnFor("SHY_HUD_DRAGGING", box, Dragging)
 	Shy:OnFor("SHY_HUD_DRAGGING", hbox, Dragging)
+	Shy:OnFor("SHY_HUD_DRAGGING", rbox, Dragging)
 	Shy:On("SHY_THEME", function()
-		for _, part in pairs(parts) do Ink(part.pull, true) end
+		for _, part in ipairs({ parts.buffs, parts.harm, ask }) do
+			if part.pull then Ink(part.pull, true) end
+		end
 		Examples(true)
 		Shade(parts.harm.ghost, Way(parts.harm))
+	end)
+	Shy:On("SHY_HUD_LAYOUT", function()
+		for _, part in ipairs({ parts.buffs, parts.harm, ask }) do
+			if part.pull then Ink(part.pull) end
+		end
 	end)
 	Shy:On("SHY_BUFFS_KNOWN", function()
 		ns.WhenFree("shelf-known", function()

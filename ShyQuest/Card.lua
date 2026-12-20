@@ -1886,6 +1886,26 @@ function ns.CreateCard(parent, onResize)
 	first.wash = first:CreateTexture(nil, "BACKGROUND", nil, -1)
 	first.wash:SetAllPoints()
 	UI.Paint(first.wash, C.fill, 0.2)
+	local function SyncWash()
+		if UI.ScaleChrome then
+			local m = UI.ChromeScale(card.column or card, "bodyBg")
+			UI.ScaleChrome(first.wash, m)
+			if card.style then
+				UI.ScaleChrome(card.style.shyBg, m)
+				UI.ScaleChrome(card.style.groove, m)
+			end
+			if card.search then
+				UI.ScaleChrome(card.search.shyBg, m)
+				if card.search.box then UI.ScaleChrome(card.search.box.shyBg, m) end
+			end
+		end
+	end
+	function ns.CardBgAlpha()
+		return UI.ChromeScale and UI.ChromeScale(card.column or card, "bodyBg") or 1
+	end
+	Shy:On("SHY_HUD_CHROME", SyncWash)
+	card:HookScript("OnShow", SyncWash)
+	SyncWash()
 	first.dial = first:CreateTexture(nil, "ARTWORK", nil, -1)
 	UI.Mipped(first.dial, Shy.MEDIA .. "Dial")
 	first.dial:SetSize(DIAL_ART, DIAL_ART)
@@ -3263,7 +3283,7 @@ function ns.CreateCard(parent, onResize)
 			local most = R.Running() and ZONE.runLines or MAX_LINES
 			local ticking = timer:Tick()
 			local shown
-			local function Rows(dock, rooms, stood)
+			local function Rows(dock, rooms, stood, bare)
 				local lines = ZONE.lines.Lead(stop, here ~= nil, rooms, rooms and self.roomsSaid or false)
 				-- Filtered: what matched lit, or a line saying why it leads the list (ZONE.Shown).
 				shown, lines = ZONE.Shown(self, stop, title, lines, most)
@@ -3328,7 +3348,7 @@ function ns.CreateCard(parent, onResize)
 					end
 				end
 				for key in pairs(stood or {}) do
-					if not slots[key] then clash = true end
+					if not slots[key] and not (bare and bare[key]) then clash = true end
 				end
 				if plate then
 					Hang(timer, first, at + PLATE_AIR)
@@ -3336,7 +3356,9 @@ function ns.CreateCard(parent, onResize)
 				end
 				return at, claims, slots, clash, spans
 			end
-			local at, claims, slots, clash, spans = Rows(dock, strip and self.rooms, fight and strip.Stood() or nil)
+			local stood, bare
+			if fight then stood, bare = strip.Stood() end
+			local at, claims, slots, clash, spans = Rows(dock, strip and self.rooms, stood, bare)
 			if clash then
 				at, claims = Rows(math.max(dock, strip.Extent()))
 				slots, spans = {}, {}
@@ -3360,6 +3382,10 @@ function ns.CreateCard(parent, onResize)
 				Hang(timer, inner, y + PLATE_AIR)
 				y = y + timer:GetHeight() + PLATE_AIR * 2
 			end
+		end
+		if self.list and InCombatLockdown() and ns.GuideButtons and ns.GuideButtons.Hold then
+			ns.GuideButtons.Hold(self.leads and self.spans or nil)
+			if not self.fought and ns.GuideButtons.Up and ns.GuideButtons.Up() then self.fought = true end
 		end
 		Head(self, guided, total, stop)
 
@@ -3562,7 +3588,7 @@ function ns.CreateCard(parent, onResize)
 	function card:Recount()
 		local shown = self.layShown
 		if not shown or not self.stops or self.filter ~= nil or self.layWidth ~= width or self.layEpoch ~= written.epoch then
-			return self:Fill(self.all)
+			return self:Refill()
 		end
 		local lead = self.stops[1]
 		if lead then
@@ -3570,7 +3596,7 @@ function ns.CreateCard(parent, onResize)
 			if k.stop ~= lead or ZONE.lines.CountsChanged(lead, k.counts)
 				or (k.readsXP and (UnitXP("player") ~= k.xp or ZONE.lines.Worth(k.readsXP) ~= k.worth))
 				or ZONE.lines.NotesChanged(lead, k) then
-				return self:Fill(self.all)
+				return self:Refill()
 			end
 		end
 		for i = 2, #self.rows do
@@ -3580,15 +3606,15 @@ function ns.CreateCard(parent, onResize)
 				local k = ZONE.lines.kept[stop] or (stop.version == nil and stop.view and stop.view.step and ZONE.lines.ahead[stop.view.step.index])
 				if not (k and k.counts) then
 					if (stop.actions and #stop.actions > 0) or (stop.view and stop.view.lines and #stop.view.lines > 0) then
-						return self:Fill(self.all)
+						return self:Refill()
 					end
 				elseif ZONE.lines.CountsChanged(stop, k.counts) then
 					if i <= shown and row.layOf == self.lays then
 						if Stop(self, row, stop, row.layPlace, row.layY, row.layAbove, row.layEnds, row.layBare) ~= row.layTall then
-							return self:Fill(self.all)
+							return self:Refill()
 						end
 					else
-						return self:Fill(self.all)
+						return self:Refill()
 					end
 				end
 			end

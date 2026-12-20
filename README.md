@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 6.1.4" src="https://img.shields.io/badge/version-6.1.4-29b3ff"></a>
+  <a href="CHANGELOG.md"><img alt="version 6.1.5" src="https://img.shields.io/badge/version-6.1.5-29b3ff"></a>
   <img alt="released 19 Dec 2026" src="https://img.shields.io/badge/released-19_Dec_2026-4a5568">
-  <img alt="tests 71,141 passed" src="https://img.shields.io/badge/tests-71%2C141_passed-4ade80">
+  <img alt="tests 71,455 passed" src="https://img.shields.io/badge/tests-71%2C455_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,10 +94,10 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 6.1.4
+## What's new in 6.1.5
 
 ### Fixed
-- **Taint:** Remove our dropdowns from blizzard frames
+- **Edit mode:** Makes all windows use standard docking, opacity settings, and make buffs and debuffs have origin settings
 
 [Every release](CHANGELOG.md)
 

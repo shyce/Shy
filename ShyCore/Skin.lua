@@ -790,10 +790,16 @@ function Kit:HeadRail(set, pack)
 	UI.HeadRail.Pack(set, pack, self)
 end
 
+-- A protected frame can't be moved in a fight. It stays where it is, and the kit still holds the game's place for it.
+local function Held(region)
+	return region.IsProtected ~= nil and InCombatLockdown() and region:IsProtected() == true
+end
+
 -- Regions only (textures, font strings): never a Blizzard frame.
 function Kit:Place(region, width, height, ...)
 	if not region then return end
 	KeepPlace(Entry(self, region, "points"), region)
+	if Held(region) then return end
 	region:ClearAllPoints()
 	for i = 1, select("#", ...) do region:SetPoint(unpack((select(i, ...)))) end
 	if width then region:SetWidth(width) end
@@ -4754,6 +4760,7 @@ function PUT.bar(_, region, e)
 end
 function PUT.blend(_, region, e) region:SetBlendMode(e.blend) end
 function PUT.points(_, region, e)
+	if Held(region) then return true end   -- (put back after the fight, by a later paint)
 	region:ClearAllPoints()
 	if #e.points == 0 and region:IsObjectType("Frame") then
 		-- A frame with no anchors was not placed yet (one of ours, stood on a header by a rail): it keeps its
@@ -4862,8 +4869,9 @@ function Kit:Finish()
 			if v ~= nil then
 				if marks and marks[prop] == sweep then
 					kept = true
+				elseif v and PUT[prop](self, region, e) == true then
+					kept = true   -- held where it is: the game's own still kept to put back
 				else
-					if v then PUT[prop](self, region, e) end
 					Forget(e, prop)
 				end
 			end

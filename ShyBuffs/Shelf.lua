@@ -921,11 +921,7 @@ local function Exampled(part)
 	return Empty(part)
 end
 
-local function Left(seconds)
-	if not seconds then return "" end
-	if seconds >= 60 then return math.floor(seconds / 60) .. "m" end
-	return seconds .. "s"
-end
+local function Left(seconds) return Shy.UI.TimeLeft(seconds) end
 
 local function ExampleOf(part)
 	local ex = part.example
@@ -1744,6 +1740,9 @@ function S.Start()
 	ask.side = (not GROW[T.db.missingGrow] and Free(ask) and SIDES[T.db.missingSide or ""] and T.db.missingSide) or SideOf(ask)
 	Lay(ask)
 	Plan(L, Scale())
+	-- View walks the pad to the missing buffs' ask button and icons. The buff rows' icons are the game's, and the
+	-- game won't let its pad cursor rest on them in a frame of ours.
+	if UI.PadPiece then UI.PadPiece(rbox) end
 	-- Each row's direction, wrap and fit are saved here, not with its position, so undoing a layout step restores them too.
 	if HUD.Undo then
 		HUD.Undo.Keeper({ id = "shybuffs-shelf", title = "Buffs",

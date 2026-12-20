@@ -5004,6 +5004,20 @@ function ns.SetupCard()
 			end
 		end)
 	end
+	-- The gamepad: View reaches the card from the world, onto its first step. The card's own right-click covers it
+	-- whole, so the pad passes over the card itself and stops on its rows, links and tools.
+	local ui = Shy.UI
+	if ui.PadPiece then
+		ui.PadSkip(card, true)
+		-- (Its marks at the foot you see: the deck's column while docked there.)
+		ui.PadPiece(box, { foot = function() return card.column end, first = function()
+			for _, row in ipairs(card.rows) do
+				if row.stop and row:IsVisible() then return row end
+			end
+			local way = card.first.way
+			return way and way:IsVisible() and way or nil
+		end })
+	end
 
 	-- A quest's count moved and the route did not (a kill, a drop that is not the last). The rows are
 	-- written again from the log; the stops are not chosen again.

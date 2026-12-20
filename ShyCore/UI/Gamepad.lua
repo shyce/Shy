@@ -45,6 +45,7 @@ local UI = Shy.UI
 --   UI.PadGo(frame, to)            the pad to a window of ours now: focused, on `to` (a control, or function() -> one;
 --                                  nil: where it starts). The next frame, so a window that opened with it can't take it
 --   UI.PadStop(frame)              the pad stops on frame, though a press does nothing there (a row with a hover)
+--   UI.PadPiece(frame, opts)       a HUD piece View walks to from the world, one after another (below)
 --   UI.PadShortcut(key, ours, theirs)  the gamepad's HUD shortcut ("QUESTS", "BUFFS") reaches ours in place of the
 --                                  game's out-of-sight frames (below, "The gamepad's shortcuts to the HUD")
 --   UI.PadBind(window, name, pickup, ...)  an action put on the gamepad bars at the button you press next (below)
@@ -88,7 +89,8 @@ end
 -- A part of the frame (a page in a window) that names its own first control (UI.PadFirst on that part), shown.
 function PAD.Named(frame)
 	for _, each in ipairs({ frame:GetChildren() }) do
-		if each:IsShown() then
+		local shown = each:IsShown()   -- (secret on the game's aura buttons)
+		if not issecretvalue(shown) and shown then
 			local first = PAD.first[each]
 			if type(first) == "function" then first = first(each) end
 			if first and first:IsVisible() then return first end
@@ -139,9 +141,81 @@ function UI.PadFirst(frame, first)
 	if PAD.shown[frame] and UI.PadOn() then PAD.Target(frame) end
 end
 function UI.PadFirstOf(frame) return PAD.First(frame) end
+-- The marks at a window's bottom middle, as the game's own windows have them (its jump hints): View's while you are
+-- out in the world and this is the window View brings you back to; LT on the window before the one you're in, RT on
+-- the one after. The game's manager asks for them (ShowFocusJumpHint and the rest, through a secure call): a window
+-- of ours answers with our own glyph. A game window one of ours dresses (UI.WindowIn) keeps its own calls: ours shows
+-- in its place, the game's faded under it.
+PAD.HINTS = { FocusJumpHint = "PADBACK", LeftJumpHint = "PADLTRIGGER", RightJumpHint = "PADRTRIGGER" }
+-- A hint's glyph, the footer's size on the screen whatever the window's scale; its middle this far under the foot
+-- you see (a piece's housing: UI.PadPiece's opts.foot), the same on every window, clear of the words over it.
+PAD.HINT, PAD.HINT_Y = 24, -4
+PAD.hinted = setmetatable({}, { __mode = "k" })   -- frame -> { [hint] = its glyph }
+function PAD.Foot(frame)
+	local opts = PAD.reach[frame]
+	local foot = opts and opts.foot
+	if type(foot) == "function" then foot = foot(frame) end
+	return foot and foot:IsVisible() and foot or frame
+end
+function PAD.Hint(frame, hint, show)
+	local hints = PAD.hinted[frame]
+	local g = hints[hint]
+	if show and not g and UI.PadGlyph then
+		g = UI.PadGlyph(frame, PAD.HINT)
+		g:SetFrameStrata("HIGH")
+		hints[hint] = g
+	end
+	if not g then return end
+	if show then
+		local scale = frame:GetEffectiveScale()
+		g:SetScale(scale > 0 and UIParent:GetEffectiveScale() / scale or 1)
+		g:Set(PAD.HINTS[hint])
+		g:ClearAllPoints()
+		g:SetPoint("CENTER", PAD.Foot(frame), "BOTTOM", 0, PAD.HINT_Y)
+	end
+	g:SetShown(show and true or false)
+end
+function PAD.Hinted(frame)
+	if PAD.hinted[frame] then return end
+	PAD.hinted[frame] = {}
+	for hint in pairs(PAD.HINTS) do
+		frame["Show" .. hint] = function() PAD.Hint(frame, hint, true) end
+		frame["Hide" .. hint] = function() PAD.Hint(frame, hint, false) end
+	end
+end
+-- (A game window: its calls heard after it runs them, ours shown on our window over it and its own faded.)
+PAD.mirrored = setmetatable({}, { __mode = "k" })
+function PAD.Mirror(theirs, ours)
+	-- (Only a window that holds the calls itself, as the game's focus mixin gives them: the post-hooks wrap what is there
+	-- and add no field to the game's window.)
+	if PAD.mirrored[theirs] then return end
+	for hint in pairs(PAD.HINTS) do
+		if type(rawget(theirs, "Show" .. hint)) ~= "function" or type(rawget(theirs, "Hide" .. hint)) ~= "function" then return end
+	end
+	PAD.mirrored[theirs] = true
+	PAD.hinted[ours] = PAD.hinted[ours] or {}
+	local root = type(theirs.GetFocusFrameRoot) == "function" and theirs:GetFocusFrameRoot() or theirs
+	for hint in pairs(PAD.HINTS) do
+		hooksecurefunc(theirs, "Show" .. hint, function()
+			local box = PAD.dressed[theirs]
+			if not (box and box:IsVisible()) then return end
+			local own = rawget(root, hint)
+			if type(own) == "table" and own.SetAlpha then own:SetAlpha(0) end
+			PAD.Hint(box, hint, true)
+		end)
+		hooksecurefunc(theirs, "Hide" .. hint, function()
+			local box = PAD.dressed[theirs]
+			if box and PAD.hinted[box] then PAD.Hint(box, hint, false) end
+			local own = rawget(root, hint)
+			if type(own) == "table" and own.SetAlpha then own:SetAlpha(1) end
+		end)
+	end
+end
+
 function UI.PadShow(frame, popup, first)
 	if not UI.PadOn() or InCombatLockdown() then return false end
 	PAD.Settle()
+	PAD.Hinted(frame)   -- (a card or question too: View's mark is on it while it waits and you're in the world)
 	local manager = GamepadMode.FrameControlsManager
 	PAD.owed[frame] = nil
 	PAD.shown[frame] = popup and "popup" or "frame"
@@ -207,6 +281,11 @@ local clean = securecallfunction or function(f, ...) return f(...) end
 function PAD.Release(frame, popup)
 	local manager = GamepadMode.FrameControlsManager
 	clean(popup and manager.HandlePopupHide or manager.FrameHidden, manager, frame)
+	-- (Off the manager's list it is told nothing more: its marks go with it. A piece stays up after B.)
+	local hints = PAD.hinted[frame]
+	if hints then
+		for _, g in pairs(hints) do g:Hide() end
+	end
 end
 function UI.PadHide(frame)
 	local kind = PAD.shown[frame]
@@ -259,8 +338,12 @@ PAD.view = CreateFrame("Frame")
 function PAD.Unlisted()
 	for i = #PAD.open, 1, -1 do
 		local box = PAD.open[i]
-		if not PAD.shown[box] and not PAD.within[box] and box:IsVisible() then return box end
+		if not PAD.shown[box] and not PAD.within[box] and not PAD.pieces[box] and box:IsVisible() then return box end
 	end
+end
+-- What View hands over from the world: a window of ours left unlisted, else the first piece on the screen.
+function PAD.ViewTarget()
+	return PAD.Unlisted() or PAD.Reachable()[1]
 end
 function PAD.ViewButton()
 	local b = PAD.viewButton
@@ -268,18 +351,39 @@ function PAD.ViewButton()
 	b = CreateFrame("Button", "ShyPadView", UIParent)
 	b:RegisterForClicks("AnyUp")
 	b:SetScript("OnClick", function()
-		local box = PAD.Unlisted()
+		local box = PAD.ViewTarget()
 		if box then UI.PadShow(box) end
 		PAD.ViewCheck()
 	end)
 	PAD.viewButton = b
 	return b
 end
+PAD.viewMarks = { on = setmetatable({}, { __mode = "k" }), now = {} }   -- View's marks shown, and the ones wanted now
 function PAD.ViewCheck()
 	if InCombatLockdown() then return end
 	local manager = UI.PadOn() and PAD.settled and GamepadMode.FrameControlsManager
 	local list = manager and rawget(manager, "shownFrames")
-	local want = manager and not manager.isUIFocused and (type(list) ~= "table" or #list == 0) and PAD.Unlisted() ~= nil
+	local target = manager and not manager.isUIFocused and (type(list) ~= "table" or #list == 0) and PAD.ViewTarget() or nil
+	local want = target ~= nil
+	-- View's mark on everything it reaches from here, as the game marks the window it brings you back to: the window
+	-- it opens on, and every piece it walks after.
+	local marks = PAD.viewMarks
+	wipe(marks.now)
+	if target then
+		marks.now[target] = true
+		for _, piece in ipairs(PAD.Reachable()) do marks.now[piece] = true end
+	end
+	for frame in pairs(marks.on) do
+		if not marks.now[frame] then
+			marks.on[frame] = nil
+			if PAD.hinted[frame] then PAD.Hint(frame, "FocusJumpHint", false) end
+		end
+	end
+	for frame in pairs(marks.now) do
+		PAD.Hinted(frame)
+		marks.on[frame] = true
+		PAD.Hint(frame, "FocusJumpHint", true)   -- (placed again: a piece moved or rescaled since)
+	end
 	if want == PAD.viewBound then return end
 	PAD.viewBound = want
 	if want then
@@ -479,6 +583,10 @@ PAD.watch:SetScript("OnEvent", function(self, event)
 			PAD.viewBound = false
 			ClearOverrideBindings(PAD.view)
 		end
+		for frame in pairs(PAD.viewMarks.on) do
+			if PAD.hinted[frame] then PAD.Hint(frame, "FocusJumpHint", false) end
+		end
+		wipe(PAD.viewMarks.on)
 		return
 	end
 	if event == "PLAYER_ENTERING_WORLD" then
@@ -637,6 +745,11 @@ function PAD.Back(box)
 		UI.ConfirmClose()
 		return true
 	end
+	-- (A piece on the screen: the pad goes back where it was. The piece stays.)
+	if PAD.pieces[box] and UI.PadOn() then
+		UI.PadHide(box)
+		return true
+	end
 	local close = PAD.closes[box]
 	if not close or (InCombatLockdown() and box:IsProtected()) then
 		-- (The × in its head is the one the navigation presses: a secure one a window made itself, too.)
@@ -779,6 +892,7 @@ PAD.dressed = setmetatable({}, { __mode = "k" })   -- the game's window -> ours 
 function UI.WindowIn(box, frame)
 	PAD.within[box] = true
 	PAD.dressed[frame] = box
+	PAD.Mirror(frame, box)
 	box:SetParent(frame)
 	if PAD.shown[box] then UI.PadHide(box) end
 end
@@ -828,7 +942,8 @@ function PAD.Opened(box)
 	-- (Its × is B's: the pad passes over it, onto the first thing in its body, PAD.First.)
 	local x = box.head and box.head.close
 	if type(x) == "table" and x.GetObjectType then UI.PadSkip(x, true) end
-	if PAD.settled and not PAD.within[box] then UI.PadShow(box) end
+	if PAD.settled and not PAD.within[box] and not PAD.pieces[box] then UI.PadShow(box) end
+	if PAD.pieces[box] and UI.PadOn() then PAD.SweepSoon() end   -- (View binds to reach it: PAD.ViewCheck)
 	PAD.Drop(box)
 	PAD.open[#PAD.open + 1] = box
 	PAD.Hear()
@@ -847,8 +962,16 @@ function PAD.Closed(box)
 	end
 	PAD.Hear()
 end
-function PAD.Window(box, close)
+-- A piece on the screen (`piece`: the farm card) shows up by itself, as a session starts. It never takes the pad as it
+-- shows: you may be in another window. View reaches it once nothing else is listed (PAD.Unlisted), and B gives the pad
+-- back rather than putting the piece away.
+PAD.pieces = setmetatable({}, { __mode = "k" })
+-- The pieces View walks (UI.PadPiece): frame -> its opts.
+PAD.reach = setmetatable({}, { __mode = "k" })
+function PAD.Window(box, close, piece)
 	PAD.closes[box] = type(close) == "function" and close or nil
+	PAD.pieces[box] = piece and true or nil
+	if piece then PAD.reach[box] = PAD.reach[box] or {} end
 	-- (Once a window: UI.Window heads its window as UI.Head does, and both say so.)
 	if PAD.windows[box] then return end
 	PAD.windows[box] = true
@@ -856,6 +979,63 @@ function PAD.Window(box, close)
 	box:HookScript("OnShow", PAD.Opened)
 	box:HookScript("OnHide", PAD.Closed)
 	if box:IsShown() then PAD.Opened(box) end
+end
+
+-- The HUD's pieces in reach of View. On the world with no window up, View goes to the first piece on the screen. On a
+-- piece, View goes on to the next and, after the last, back to the game. B gives the pad back to the game too.
+--   UI.PadPiece(frame, opts)        frame (a HUD box: the quest card) is one of them
+--       opts.first      where the pad starts on it: a control, or function(frame) -> one (UI.PadFirst)
+--       opts.can        function() -> true while it can be reached (nil: whenever it is in sight)
+--       opts.foot       the frame whose foot its marks stand under, or function(frame) -> one: the housing you see
+--                       (a deck's column round a docked card). nil, or out of sight: frame's own
+-- Pieces go left to right across the screen, and top to bottom where they stand in one column.
+PAD.COLUMN = 120   -- pieces whose middles are this close across stand in one column
+function UI.PadPiece(frame, opts)
+	opts = opts or {}
+	local was = PAD.reach[frame]
+	PAD.reach[frame], PAD.pieces[frame] = opts, true
+	if opts.first then UI.PadFirst(frame, opts.first) end
+	if UI.PadOn() then PAD.SweepSoon() end   -- (View binds to reach it: PAD.ViewCheck)
+	if was or PAD.windows[frame] then return end
+	if rawget(frame, "SmartNavigationCloseHandler") == nil then
+		frame.SmartNavigationCloseHandler = function() return PAD.Back(frame) end
+	end
+	frame:HookScript("OnShow", function() if UI.PadOn() then PAD.SweepSoon() end end)
+	frame:HookScript("OnHide", function(self)
+		UI.PadHideSoon(self)
+		if UI.PadOn() then PAD.SweepSoon() end
+	end)
+end
+function PAD.Reachable()
+	local list, at = {}, {}
+	for frame, opts in pairs(PAD.reach) do
+		local r = frame:IsVisible() and not PAD.within[frame] and (not opts.can or opts.can()) and PAD.Rect(frame)
+		if r and r[3] > 4 and r[4] > 4 then
+			list[#list + 1] = frame
+			at[frame] = { math.floor((r[1] + r[3] / 2) / PAD.COLUMN), r[2] + r[4] }
+		end
+	end
+	table.sort(list, function(a, b)
+		local pa, pb = at[a], at[b]
+		if pa[1] ~= pb[1] then return pa[1] < pb[1] end
+		return pa[2] > pb[2]
+	end)
+	return list
+end
+-- The piece after `from` on View's walk, or nil: the last.
+function PAD.NextPiece(from)
+	local list = PAD.Reachable()
+	for i, frame in ipairs(list) do
+		if frame == from then return list[i + 1] end
+	end
+	return list[1] ~= from and list[1] or nil
+end
+-- View pressed on a piece: the next one has the pad, or after the last the game has it again.
+function PAD.Onward(from)
+	if InCombatLockdown() or not UI.PadOn() then return end
+	local nxt = PAD.NextPiece(from)
+	UI.PadHide(from)
+	if nxt then UI.PadShow(nxt) end
 end
 
 -- The gamepad's shortcuts to the HUD (both shoulders held: the d-pad's up the quest tracker, Y the buffs) hand the
@@ -884,7 +1064,8 @@ function PAD.Shortcut(key, down)
 		ours.SmartNavigationCloseHandler = ShortcutBack(ours)
 		ours:HookScript("OnHide", function(self) UI.PadHideSoon(self) end)
 	end
-	UI.PadShow(ours)
+	-- (Heard twice for one press, the button's and the frame's own: handed over once, focused the second time.)
+	if PAD.shown[ours] then UI.PadFocus(ours) else UI.PadShow(ours) end
 end
 function PAD.HookShortcuts()
 	local bar = rawget(_G, PAD.SHORTCUTS.BAR)
@@ -903,6 +1084,15 @@ function UI.PadShortcut(key, ours, theirs)
 	PAD.shortcut[key] = PAD.shortcut[key] or {}
 	local s = PAD.shortcut[key]
 	s.ours, s.theirs = ours, theirs or {}
+	-- The game's other ways to the same frames (the main menu's wheel: View Buffs) end in the frame's own
+	-- SetGamepadFocus: heard after it runs, so those reach ours too. Only a call the frame holds itself is hooked.
+	s.heard = s.heard or {}
+	for _, frame in ipairs(s.theirs) do
+		if not s.heard[frame] and type(rawget(frame, "SetGamepadFocus")) == "function" then
+			s.heard[frame] = true
+			hooksecurefunc(frame, "SetGamepadFocus", function() PAD.Shortcut(key, true) end)
+		end
+	end
 	-- (The gamepad's bars may load after this: hooked as they do.)
 	if not PAD.HookShortcuts() and not PAD.waitingBars then
 		PAD.waitingBars = true

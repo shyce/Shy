@@ -10,48 +10,14 @@ ns.Page = Page
 
 local list, foot, added
 local INSET = { left = 10, right = 12, top = 4, bottom = 6 }   -- as the other pages stand in the window
-local ROW_H = 44
-local pad = { rowOrder = {}, viewH = nil, mem = {}, hooked = setmetatable({}, { __mode = "k" }), stops = {} }
+-- (The list scrolls to the pad by the core, UI.PadArea: Up and Down through the crates are its too.)
+local pad = { rowOrder = {}, mem = {}, stops = {} }
 
 local function Focus(to)
 	if not (to and to:IsVisible() and UI and UI.PadOn and UI.PadOn() and AuctionHouseFrame) then return false end
 	UI.PadAim(AuctionHouseFrame, to)
 	if UI.PadFootSoon then UI.PadFootSoon() end
 	return true
-end
-
-local function RevealRow(row)
-	if not (list and list.scroll and row and row.padY and row.padH) then return end
-	local scroll = list.scroll
-	local view = pad.viewH or scroll:GetHeight()
-	if issecretvalue(view) or not view or view <= 0 then return end
-	local range = scroll:Range() or 0
-	if range <= 0 and scroll.content then
-		local ch = scroll.content:GetHeight()
-		if ch and not issecretvalue(ch) and ch > view then range = ch - view end
-	end
-	if range <= 0 then return end
-	local at = scroll:At() or 0
-	local y, h = row.padY, row.padH
-	local to
-	if y + h > at + view - h then
-		to = y + h * 2 - view
-	elseif y < at + h then
-		to = y - h
-	end
-	if not to then return end
-	to = math.max(0, math.min(range, to))
-	if math.abs(to - at) < 0.5 then return end
-	scroll:SetVerticalScroll(to)
-	scroll:Update()
-end
-
-local function HookFollow(btn, row)
-	if pad.hooked[btn] then return end
-	pad.hooked[btn] = true
-	btn:HookScript("OnEnter", function(self)
-		if UI and UI.PadOn and UI.PadOn() and UI.PadAt() == self then RevealRow(row) end
-	end)
 end
 
 local function RowTarget(row)
@@ -97,16 +63,10 @@ local function FootTarget()
 end
 
 local function ListTarget(preferLast)
-	if pad.mem.list and pad.mem.list:IsVisible() then
-		local p = pad.mem.list:GetParent()
-		RevealRow(p and p.padY and p or pad.mem.list)
-		return pad.mem.list
-	end
+	if pad.mem.list and pad.mem.list:IsVisible() then return pad.mem.list end
 	local n = #pad.rowOrder
 	if n == 0 then return nil end
-	local row = pad.rowOrder[preferLast and n or 1]
-	RevealRow(row)
-	return RowTarget(row)
+	return RowTarget(pad.rowOrder[preferLast and n or 1])
 end
 
 local function First()
@@ -133,20 +93,9 @@ local function Edge(dir, at)
 		end
 	end
 	if rowIdx then
-		if dir == "UP" then
-			if rowIdx > 1 then
-				local prev = pad.rowOrder[rowIdx - 1]
-				RevealRow(prev)
-				return Focus(RowTarget(prev)) or true
-			end
-			return true
-		end
+		-- (Past the first crate the pad stays. Past the last it goes down to the shopping list.)
+		if dir == "UP" then return true end
 		if dir == "DOWN" then
-			if rowIdx < #pad.rowOrder then
-				local nxt = pad.rowOrder[rowIdx + 1]
-				RevealRow(nxt)
-				return Focus(RowTarget(nxt)) or true
-			end
 			pad.mem.list = at
 			local to = FootTarget()
 			if to then return Focus(to) end
@@ -228,26 +177,19 @@ local function Add()
 			WirePad(frame)
 		end,
 		Draw = function(_, width, height)
-			pad.viewH = height - INSET.top - INSET.bottom
-			list:Draw(width - INSET.left - INSET.right, pad.viewH)
+			list:Draw(width - INSET.left - INSET.right, height - INSET.top - INSET.bottom)
 			wipe(pad.rowOrder)
 			for _, row in ipairs(list.rows) do
 				if row:IsShown() then
-					local idx = #pad.rowOrder + 1
-					pad.rowOrder[idx] = row
-					row.padY, row.padH = (idx - 1) * ROW_H, ROW_H
+					pad.rowOrder[#pad.rowOrder + 1] = row
 					if UI and UI.PadSkip then UI.PadSkip(row, (row.many or 0) > 0) end
-					HookFollow(row, row)
-					for k = 1, row.many or 0 do
-						local b = row.bundles[k]
-						if b then HookFollow(b, row) end
-					end
 				end
 			end
 		end,
 		Count = function()
 			return ns.Plan.Ready(), false
 		end,
+		Keep = function() return T:Count() > 0 end,   -- (a crate held: the next visit opens here again)
 		First = First,
 		Edge = Edge,
 		Foot = {

@@ -262,9 +262,6 @@ end
 -- category's results are fresh. Returns true when a search went out.
 function S.Look(kind, force)
 	if not ns.Listing.Available() then return false end
-	-- A press made through the game's gamepad navigation reaches us as no click or key of the player's: the game would
-	-- refuse the search (and say an addon was blocked). The listings stay as they are; the game's own Group Finder searches.
-	if Shy.UI.PadAt and Shy.UI.PadAt() then return false end
 	local categoryID = D.category[kind]
 	if not categoryID or S.finder.state == "searching" then return false end
 	local since = GetTime() - finderSent
@@ -471,11 +468,6 @@ end
 function S.Find(role)
 	local run = ns.Run.Get()
 	if not run then return end
-	-- (A /who and a search need the player's own click or key: not a press through the gamepad's navigation. S.Look.)
-	if Shy.UI.PadAt and Shy.UI.PadAt() then
-		T:Print("searching needs a mouse click: the game doesn't count a gamepad press for it.")
-		return
-	end
 	-- A run out in a zone looks there first, then everywhere, then there again: who is near comes first.
 	local d, map = S.RunZone(run)
 	local zone = d and not S.who.wide and { d = d, map = map } or nil

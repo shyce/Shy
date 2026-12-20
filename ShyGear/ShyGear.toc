@@ -2,7 +2,7 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffGear|r
 ## Notes: Marks your upgrades and picks the best quest reward |cff888888/shy gear|r
 ## Author: Shyce Cream
-## Version: 6.1.6
+## Version: 6.1.7
 ## X-Date: 2026-12-20
 ## IconTexture: Interface\AddOns\ShyGear\Media\ShyGearMarkColor
 ## Dependencies: ShyCore
@@ -10,6 +10,7 @@
 ## X-Shy-Load: setup
 ## X-Shy-Feature: Gear upgrades
 ## X-Shy-Group: leveling
+## X-Shy-Default: 1
 ## Group: ShyCore
 ## SavedVariables: ShyGearDB
 ## SavedVariablesPerCharacter: ShyGearCharDB

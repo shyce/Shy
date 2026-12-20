@@ -41,7 +41,7 @@ local SLOT_KEY_BY_ID = {
 
 local page, bar, sideWell, side, slotScroll, slotHolder, midWell, mid, head, scroll, list, emptyText, emptyBtn, cardWell, card
 local slotRows = {}
-local pad = { slotOrder = {}, mem = {}, pending = nil, slotViewH = nil }
+local pad = { slotOrder = {}, mem = {}, pending = nil }
 local state = {
 	target = nil,        -- nil: follow active talents / ShyGear focus; else a build id or role
 	slot = "all",        -- "all", "weapons", "armor", or a slot key ("head", "main", ...)
@@ -792,7 +792,6 @@ local function WriteSortMenu(root)
 end
 
 local SlotEnter = Shy.Clocked("auction: a slot hovered", function(self)
-	P.FollowItem(slotScroll, self, pad.slotViewH)
 	self.hot:Show()
 	self._gameTip, self._shyTip = nil, nil
 	if self.wornLink then
@@ -889,11 +888,10 @@ local function DrawSlots(viewH)
 	local totalSlotsWithUpgrades = 0
 	for _ in pairs(state.countBySlot) do totalSlotsWithUpgrades = totalSlotsWithUpgrades + 1 end
 	wipe(pad.slotOrder)
-	pad.slotViewH = viewH
 
 	local y = 0
 	local all = SlotRow(1)
-	all.slotKey, all.wornLink, all.padY, all.padH = "all", nil, y, L.slotRow
+	all.slotKey, all.wornLink = "all", nil
 	pad.slotOrder[1] = all
 	if all.laidY ~= y then
 		all.laidY = y
@@ -925,7 +923,6 @@ local function DrawSlots(viewH)
 		local r = SlotRow(used)
 		r.slotKey = s.key
 		r.wornLink = s.worn and s.worn.link or nil
-		r.padY, r.padH = y, L.slotRow
 		pad.slotOrder[#pad.slotOrder + 1] = r
 		if r.laidY ~= y then
 			r.laidY = y
@@ -1975,9 +1972,9 @@ local function BarTarget()
 	return nil
 end
 
+-- (A slot the pad lands on is scrolled into view by the core, UI.PadArea.)
 local function FocusSlot(to)
 	if not to then return false end
-	P.RevealItem(slotScroll, to, pad.slotViewH, true)
 	return ns.Window.Focus(to)
 end
 
@@ -2025,8 +2022,8 @@ local function Edge(dir, at)
 		return true
 	end
 	if sideWell and P.In(at, sideWell) then
+		-- (Up and Down within a list that scrolls are the core's: this is past its first or last stop.)
 		if dir == "UP" or dir == "DOWN" then
-			if P.ScrollEdge(slotScroll, pad.slotOrder, dir, at, pad.slotViewH) then return true end
 			if dir == "UP" then
 				pad.mem.slot = at
 				local top = BarTarget()
@@ -2045,7 +2042,6 @@ local function Edge(dir, at)
 	if midWell and P.In(at, midWell) then
 		if list and list:Has(at) then
 			if dir == "UP" or dir == "DOWN" then
-				if list:PadEdge(dir, at) then return true end
 				if dir == "UP" then
 					pad.mem.midIndex = at.index
 					local top = BarTarget()
@@ -2120,10 +2116,23 @@ local function Count()
 	return n, false
 end
 
+-- The auction house closed: the upgrades found go with what was listed (the pool goes on the close itself), and the
+-- next visit starts on all your slots.
+local function Reset()
+	state.slot, state.more = "all", 0
+	wipe(state.rows)
+	wipe(state.bestBySlot)
+	wipe(state.countBySlot)
+	wipe(pad.mem)
+	pad.pending = nil
+	if scroll then scroll:Jump(0) end
+	if slotScroll then slotScroll:Jump(0) end
+end
+
 ns.AddPage({
 	key = "gear", label = "Upgrades", order = 1.5,
 	shown = function() return Shy.addons.Gear ~= nil end,
-	Steps = Steps, Build = Build, Draw = Draw, Count = Count, First = First, Edge = Edge,
+	Steps = Steps, Build = Build, Draw = Draw, Count = Count, First = First, Edge = Edge, Reset = Reset,
 })
 
 -- `target` is a build id, a role or "spec:N". Nil or "" follows what gear is weighed for now.

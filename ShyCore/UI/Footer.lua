@@ -363,7 +363,8 @@ function FOOT.ArmB(step, closer)
 	-- (Its CloseButton, else the × in its head: what its own close is pressed as.)
 	local head = closer and rawget(closer, "head")
 	local x = type(head) == "table" and rawget(head, "close") or nil
-	local press = not step and closer and (rawget(closer, "CloseButton") or (type(x) == "table" and x.GetObjectType and x) or nil) or nil
+	-- (A piece on the screen has no close pressed: B gives the pad back, PAD.Back.)
+	local press = not step and closer and not PAD.pieces[closer] and (rawget(closer, "CloseButton") or (type(x) == "table" and x.GetObjectType and x) or nil) or nil
 	if press ~= FOOT.pressesClose then
 		FOOT.pressesClose = press
 		b:SetAttribute("type", press and "click" or nil)
@@ -426,6 +427,20 @@ FOOT.TAB = {
 	LB = { text = function() return TabWords(-1) end, run = function() local t = FOOT.Neighbour(-1) if t then t:Click() end end },
 	RB = { text = function() return TabWords(1) end, run = function() local t = FOOT.Neighbour(1) if t then t:Click() end end },
 }
+
+-- The windows the game's triggers step between: the frames its manager lists that are in sight.
+FOOT.WINDOWS = { text = "Windows", pair = "Windows", shows = true }
+-- View on a HUD piece, and X on a part of one that has a menu.
+FOOT.ONWARD = { text = function(_, frame) return PAD.NextPiece(frame) and "Next" or "Play" end,
+	run = function(_, frame) PAD.Onward(frame) end }
+FOOT.MENU = { text = "Menu", run = function() if FOOT.menuOpen then FOOT.menuOpen() end end }
+function FOOT.Listed(manager)
+	local n = 0
+	for _, frame in ipairs(rawget(manager, "shownFrames") or FOOT.NONE) do
+		if type(frame) == "table" and frame.IsVisible and not frame:IsForbidden() and frame:IsVisible() then n = n + 1 end
+	end
+	return n
+end
 
 -- (An addon's action that errs is not now: never a look stopped half way, keys left bound to a window gone.)
 local function Asked(fn, ...)
@@ -731,7 +746,10 @@ function FOOT.Refresh()
 	PAD.SweepSoon()   -- (the manager's frames looked over a moment after: PAD.Sweep)
 	-- (A window closed: the navigation may still name the control it was on, out of sight. Nothing of the footer's
 	-- stays bound to it: A held so would keep A from the world, the NPC you'd talk to again.)
-	if at and not at:IsVisible() then at = nil end
+	if at then
+		local seen = at:IsVisible()   -- (secret on the game's aura buttons: nothing of ours binds to those)
+		if issecretvalue(seen) or not seen then at = nil end
+	end
 	at = FOOT.PanelHost(manager, at) or at
 	local focused = at and manager.isUIFocused
 	local window = focused and FOOT.WindowOf(at) or nil
@@ -818,6 +836,19 @@ function FOOT.Refresh()
 			now.RB, from.RB = FOOT.TAB.RB, FOOT.strip
 		end
 	end
+	-- A HUD piece View walks to (UI.PadPiece): View goes on to the next, or back to the game after the last.
+	if window and PAD.reach[window] and now.BACK == nil then now.BACK, from.BACK = FOOT.ONWARD, window end
+	-- A part with a right-click menu (Shy.HUD's pieces): X opens it.
+	FOOT.menuOpen = nil
+	if focused and window and now.X == nil and Shy.HUD and Shy.HUD.MenuOf then
+		FOOT.menuOpen = Shy.HUD.MenuOf(at, window)
+		if FOOT.menuOpen then now.X, from.X = FOOT.MENU, window end
+	end
+	-- More than one window up: the triggers step between them, the game's own keys. Said, never bound.
+	if window and now.LT == nil and now.RT == nil and FOOT.Listed(manager) > 1 then
+		now.LT, from.LT = FOOT.WINDOWS, window
+		now.RT, from.RT = FOOT.WINDOWS, window
+	end
 	local words, any = FOOT.words, false
 	for _, key in ipairs(FOOT.ORDER) do
 		local text = Words(now[key], at, from[key])
@@ -877,7 +908,7 @@ function FOOT.Refresh()
 		return
 	end
 	OwnWord(words, "A", "Select")
-	OwnWord(words, "B", (PAD.windows[window] and not step) and "Close" or "Back")
+	OwnWord(words, "B", (PAD.windows[window] and not PAD.pieces[window] and not step) and "Close" or "Back")
 	FOOT.Bind()
 	FOOT.Lay(window)
 end
@@ -1185,7 +1216,7 @@ function FOOT.Lay(window, align)
 			end
 		end
 	end
-	if same then return end
+	if same then return FOOT.Anchor(foot, window, side, place, level, per) end
 	local Px = UI.Px
 	local tall = Px(FOOT.H, per, 1)
 	foot:SetHeight(tall)
@@ -1251,22 +1282,46 @@ function FOOT.Lay(window, align)
 		width = (pixels + pixels % 2) / per
 	end
 	foot:SetWidth(width)
-	foot:ClearAllPoints()
-	-- Under the window where the screen has room for it, else over its top: never over the window itself, which would
-	-- hide it (a window stood at the screen's foot, as the bags often are).
-	local topAnchor, botAnchor = FOOT.ANCHOR_TOP[side], FOOT.ANCHOR_BOT[side]
-	local off = Px(FOOT.OFF, per)
-	if place == 1 then
-		foot:SetPoint(topAnchor, window, botAnchor, 0, -off)
-	elseif place == 2 then
-		foot:SetPoint(botAnchor, window, topAnchor, 0, off)
-	else
-		foot:SetPoint(botAnchor, window, botAnchor, 0, off)
-		foot:SetFrameLevel(level)
-	end
+	foot.layAnchor = nil   -- (a new width: placed again)
+	FOOT.Anchor(foot, window, side, place, level, per)
 	foot.layWindow, foot.laySide, foot.layPlace, foot.layLevel = window, side, place, level
 	foot.layPer, foot.layStyle, foot.layLead, foot.layPainted = per, style, FOOT.lead, painted
 	foot:Show()
+end
+
+-- Under the window where the screen has room for it, else over its top: never over the window itself, which would
+-- hide it (a window stood at the screen's foot, as the bags often are). Along that edge it stays on the screen: a
+-- window at the screen's side has its footer slid in, as far as it would run off. A few reads a look; it is anchored
+-- again only when where it goes changed (a window dragged near the edge).
+function FOOT.Anchor(foot, window, side, place, level, per)
+	local Px = UI.Px
+	local fs = foot:GetEffectiveScale()
+	local l, r = window:GetLeft(), window:GetRight()
+	local shift = 0
+	if l and r and fs and fs > 0 then
+		local k = window:GetEffectiveScale() / fs
+		l, r = l * k, r * k
+		local width = foot:GetWidth()
+		local start = side and l or (l + r - width) / 2
+		local screen = UIParent:GetWidth() * UIParent:GetEffectiveScale() / fs
+		local edge = Px(FOOT.OFF, per)
+		if start + width > screen - edge then shift = screen - edge - width - start end
+		if start + shift < edge then shift = edge - start end
+		shift = Px(shift, per)
+	end
+	if foot.layAnchor == window and foot.layAt == place and foot.layShift == shift and foot.layAlign == side then return end
+	foot.layAnchor, foot.layAt, foot.layShift, foot.layAlign = window, place, shift, side
+	foot:ClearAllPoints()
+	local topAnchor, botAnchor = FOOT.ANCHOR_TOP[side], FOOT.ANCHOR_BOT[side]
+	local off = Px(FOOT.OFF, per)
+	if place == 1 then
+		foot:SetPoint(topAnchor, window, botAnchor, shift, -off)
+	elseif place == 2 then
+		foot:SetPoint(botAnchor, window, topAnchor, shift, off)
+	else
+		foot:SetPoint(botAnchor, window, botAnchor, shift, off)
+		foot:SetFrameLevel(level)
+	end
 end
 
 function UI.PadFootNow()

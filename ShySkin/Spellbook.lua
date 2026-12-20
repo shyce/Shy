@@ -5,9 +5,11 @@
 -- casting tab on the window's right edge opens the click casting page over the book.
 --
 -- How sizing stays safe in a fight:
---   * TalentsFrame uses our tighter 3-tree size (Talents.Width() + 6, Talents.Height() + 27). In combat, secure
---     sizers on PlayerSpellsFrame and its pages keep that size when switching to the talents tab.
+--   * TalentsFrame uses our tighter 3-tree size (Talents.Width() + 6, Talents.Height() + 27).
 --   * SpellBookFrame tightens round one or two pages of two columns each.
+--   * The game's spell button in the book is protected, so in a fight only secure code may size the window. Secure
+--     sizers of ours stand it at the open page's size after the game sizes it (Arm): as it opens, as a page changes,
+--     and as the book goes to one page or two. They show only in a fight: out of one, Size() does it.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -481,29 +483,46 @@ end
 
 -- Sizing PlayerSpellsFrame and SpellBookFrame for both tabs (in combat, secure sizers keep them at the right size).
 local BOOK_H = 506
-local function BookSize()
+-- The book's size: one page or two. Left out, as the book is now.
+local function BookSize(small)
 	local f = Frame()
 	local spells = Book()
-	local bw = IsMiniBook(f, spells) and 440 or 860
+	if small == nil then small = IsMiniBook(f, spells) end
+	local bw = small and 440 or 860
 	return bw, BOOK_H + WellTop(spells, bw) - WELL
 end
 
-local function PageSize(tab)
+local function PageSize(tab, small)
 	if tab == PlayerSpellsUtil.FrameTabs.ClassTalents then
 		return Talents.Width() + 6, Talents.Height() + 27
 	elseif tab == PlayerSpellsUtil.FrameTabs.SpellBook then
-		local w, h = BookSize()
+		local w, h = BookSize(small)
 		return w + 6, h + 27
 	end
 end
 
-local SIZE = [[
+-- The game's maximize and restore pair, when the window has one.
+local function Pair(f)
+	local pair = f and rawget(f, "MaximizeMinimizeButton")
+	if type(pair) == "table" and type(rawget(pair, "MaximizeButton")) == "table" then return pair end
+end
+
+-- The window's size for the page that shows. The book picks one page or two by its own width, so a book made small or
+-- large in a fight gets the right size: one page is under BOOK_SPLIT wide, ours (440) or the game's (574, 706 on a
+-- gamepad), and two pages over it (860, 1148, 1512). A snippet may read only protected frames in a fight, and the book
+-- is one (the game's spell button in it); the pair's buttons are not.
+local BOOK_SPLIT = 800
+local SIZE = ([[
 	local w, h
 	local book = self:GetFrameRef("book")
 	if self:GetFrameRef("talents"):IsShown() then
 		w, h = self:GetAttribute("talents-w"), self:GetAttribute("talents-h")
 	elseif book:IsShown() then
-		w, h = self:GetAttribute("book-w"), self:GetAttribute("book-h")
+		if book:GetWidth() < %d and self:GetAttribute("small-w") then
+			w, h = self:GetAttribute("small-w"), self:GetAttribute("small-h")
+		else
+			w, h = self:GetAttribute("book-w"), self:GetAttribute("book-h")
+		end
 		if w and h then
 			local bw, bh = w - 6, h - 27
 			if abs(book:GetWidth() - bw) >= 0.5 or abs(book:GetHeight() - bh) >= 0.5 then
@@ -518,7 +537,7 @@ local SIZE = [[
 		window:SetWidth(w)
 		window:SetHeight(h)
 	end
-]]
+]]):format(BOOK_SPLIT)
 
 local function Sizer(parent, events)
 	local f = Frame()
@@ -531,23 +550,49 @@ local function Sizer(parent, events)
 	s:SetFrameRef("talents", f.TalentsFrame)
 	s:SetFrameRef("book", f.SpellBookFrame)
 	for event in pairs(events) do s:SetAttribute("_on" .. event, SIZE) end
+	-- Only there in a fight. Out of one, addon code may open the window, and the game refuses a secure snippet run from
+	-- that ("Invalid 'self' frame handle"); our own Size() sizes the window then. In a fight only the game's own code can
+	-- open or change the window, so the snippets run as the game's. The fight's start and end run them too.
+	s:Hide()
+	RegisterStateDriver(s, "visibility", "[combat] show; hide")
 	sizers[#sizers + 1] = s
 end
 
+-- The sizers made and given the pages' sizes (on), or emptied (off). Attributes can't be set in a fight: they wait.
 local function Arm(on)
+	if InCombatLockdown() then
+		ns.AfterCombat("spells:sizers", function() Arm(M.on) end)
+		return
+	end
 	local f = Frame()
+	local pair = Pair(f)
 	if on and #sizers == 0 then
+		-- The game sizes the window in the open page's OnShow, after the page's children. So a sizer must come later:
+		--   * the window's, made after its pages: it shows with the window, after the open page;
+		--   * each page's, as it hides: from the book to the talents, the talents show first;
+		--   * the pair's: from the talents to the book, the game shows the pair once the book has sized the window;
+		--   * the window's again as the mouse comes onto the bare window, for anything left over.
 		Sizer(f, { show = true, enter = true })
 		Sizer(f.TalentsFrame, { hide = true })
 		Sizer(f.SpellBookFrame, { hide = true })
+		if pair then Sizer(pair, { show = true, hide = true }) end
 	end
 	local tabs = PlayerSpellsUtil.FrameTabs
+	local sizes = {}
+	if on then
+		sizes.talents = { PageSize(tabs.ClassTalents) }
+		if pair then
+			sizes.book = { PageSize(tabs.SpellBook, false) }
+			sizes.small = { PageSize(tabs.SpellBook, true) }
+		else
+			sizes.book = { PageSize(tabs.SpellBook) }
+		end
+	end
 	for _, s in ipairs(sizers) do
-		for key, tab in pairs({ talents = tabs.ClassTalents, book = tabs.SpellBook }) do
-			local w, h
-			if on then w, h = PageSize(tab) end
-			s:SetAttribute(key .. "-w", w)
-			s:SetAttribute(key .. "-h", h)
+		for _, key in ipairs({ "talents", "book", "small" }) do
+			local size = sizes[key]
+			s:SetAttribute(key .. "-w", size and size[1])
+			s:SetAttribute(key .. "-h", size and size[2])
 		end
 	end
 end

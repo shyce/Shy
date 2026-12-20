@@ -20,19 +20,9 @@ local tray, label, shade, ticker, box
 local offers = {}
 local who = { name = nil, class = nil }
 
--- Time left as it fits on an icon: "40m", "45s".
-local function Short(left)
-	if not left then return "" end
-	if left >= 3600 then return ("%dh"):format(math.floor(left / 3600)) end
-	if left >= 60 then return ("%dm"):format(math.floor(left / 60)) end
-	return ("%ds"):format(math.max(0, math.floor(left)))
-end
-
--- Time left in words: "40 min", "45 s".
-local function Long(left)
-	if left >= 60 then return ("%d min"):format(math.floor(left / 60)) end
-	return ("%d s"):format(math.max(0, math.floor(left)))
-end
+-- Time left as it fits on an icon ("40m", "2h"), and in words ("40 min", "1 h 59 min"): never less than there is.
+local function Short(left) return Shy.UI.TimeLeft(left) end
+local function Long(left) return Shy.UI.TimeLeft(left, true) end
 
 local function TipOf(icon)
 	local o = icon.offer

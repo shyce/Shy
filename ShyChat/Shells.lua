@@ -328,6 +328,8 @@ local function Make()
 			if button == "LeftButton" then Sh.Open(frame) end
 		end,
 	})
+	-- View walks the pad to it like the other pieces: its tabs are the stops.
+	if UI.PadPiece then UI.PadPiece(sh.body) end
 	shells[#shells + 1] = sh
 	return sh
 end

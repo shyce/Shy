@@ -1062,6 +1062,7 @@ local function Reagent(i)
 		GameTooltip:Show()
 	end)
 	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	if UI.PadSkip then UI.PadSkip(r, true) end
 	own.reagents[i] = r
 	return r
 end
@@ -1077,6 +1078,7 @@ local function Need(i)
 	n.glyph:SetPoint("LEFT", 9, 0)
 	n.text = Text(n, UI.NameFont(UI.TYPE.body), C.text)
 	n.text:SetPoint("LEFT", 25, 0)
+	if UI.PadSkip then UI.PadSkip(n, true) end
 	own.needs[i] = n
 	return n
 end
@@ -1218,6 +1220,7 @@ local function BuildCraft(box)
 	own.search = Search(craft)
 	own.search:SetPoint("RIGHT", box, "TOPRIGHT", -(HEAD.pad + HEAD.close + 6), -box.head.mid)
 	own.search:SetFrameLevel(box.head:GetFrameLevel() + 10)
+	if own.search.clear and UI.PadSkip then UI.PadSkip(own.search.clear, true) end
 	-- The funnel beside it: the game's sources and slots. In gold, with how many are left out, while it narrows the list.
 	own.funnel = UI.MenuButton(craft, { height = HEAD.control, plate = true, write = WriteFilters, menu = { align = "RIGHT" } })
 	own.funnel:SetIcon(Skin.GLYPH.funnel)
@@ -1298,6 +1301,7 @@ local function BuildCraft(box)
 		if not picked or not IsModifiedClick() then return end
 		HandleModifiedItemClick(self.link or C_TradeSkillUI.GetRecipeLink(picked.recipeID))
 	end)
+	if UI.PadSkip then UI.PadSkip(own.out, true) end
 	own.name = Text(d, UI.TitleFont(UI.TYPE.banner), C.text)
 	own.name:SetPoint("TOPLEFT", L.out + 14, -6)
 	own.name:SetPoint("RIGHT", d, "RIGHT", -60, 0)
@@ -1326,6 +1330,10 @@ local function BuildCraft(box)
 		UI.Tip(self, on and WORDS.untrack or WORDS.track, WORDS.trackSay, { side = "TOP" })
 	end)
 	own.pin:HookScript("OnLeave", function(self) UI.TipHide(self) end)
+	if UI.PadSkip then
+		UI.PadSkip(own.star, true)
+		UI.PadSkip(own.pin, true)
+	end
 
 	own.skillKick = Kicker(d)
 	own.skillKick:SetPoint("LEFT")
@@ -1347,6 +1355,7 @@ local function BuildCraft(box)
 	-- under it what you lack, or a recipe's own price.
 	own.worthPlate = UI.KeyPlate(CreateFrame("Button", nil, d))
 	own.worthPlate:SetHeight(42)
+	if UI.PadSkip then UI.PadSkip(own.worthPlate, true) end
 	own.worthCells = {}
 	for i = 1, 3 do
 		local cell = CreateFrame("Frame", nil, own.worthPlate)
@@ -1406,11 +1415,13 @@ local function BuildCraft(box)
 	into:HookScript("OnLeave", function() GameTooltip:Hide() end)
 	into.clear = UI.GlyphButton(into, UI.CLOSE_GLYPH, L.clear, ClearTarget, { glyph = 10 })
 	into.clear:SetPoint("RIGHT", -8, 0)
+	if UI.PadSkip then UI.PadSkip(into.clear, true) end
 	own.target = into
 	own.itemKick = Kicker(d)
 	own.itemKick:SetPoint("LEFT")
 	own.itemKick:SetPoint("RIGHT")
 	own.item = UI.KeyPlate(CreateFrame("Button", nil, d))
+	if UI.PadSkip then UI.PadSkip(own.item, true) end
 	own.lines = Shop.Lines(own.item, { font = UI.TYPE.body, pad = 10, gap = 2 })
 	-- (What an enchant does: one passage, wrapped.)
 	own.desc = Text(own.item, UI.TextFont(UI.TYPE.body), C.text)
@@ -1963,6 +1974,9 @@ local function DrawList()
 	own.filter:SetCount(3, tally.ups > 0 and tally.ups or nil)
 	own.LayList()
 	local y, rowAt, shown = 0, 0, nil
+	local order = own.padListOrder or {}
+	own.padListOrder = order
+	wipe(order)
 	local width = listW - 8
 	for gi, group in ipairs(heads) do
 		local h = Head(gi)
@@ -1979,6 +1993,8 @@ local function DrawList()
 		h:SetOpen(open)
 		h:Show()
 		local top = y
+		h.padTop, h.padFoot = top, top + L.head
+		order[#order + 1] = h
 		y = y + L.head
 		if open then
 			y = y + L.groupTop
@@ -1992,6 +2008,8 @@ local function DrawList()
 				row:SetWidth(width - L.indent)
 				DrawRow(row, r, inCategory)
 				row:Show()
+				row.padTop, row.padFoot = y, y + L.row
+				order[#order + 1] = row
 				if r.recipeID == reveal then shown = y end
 				nodes[#nodes + 1] = y - top + L.row / 2
 				y = y + L.row + L.rowGap
@@ -2489,23 +2507,52 @@ Refresh = function()
 	local f = Frame()
 	if not (M and M.on and own.box and f and f:IsShown()) then return end
 	Shop.Try(M, Draw)
+	if UI.PadOn() and UI.PadFootSoon then UI.PadFootSoon() end
 end
 
 Stale = Shop.Later(function() Refresh() end)
 
 -- Gamepad
 --
--- The pad starts on the recipe shown (else the first), or on your professions' first card. A recipe picked: on to
--- Create, B back to it.
+-- The pad starts on the recipe shown (else the first), or on your professions' first spell. A recipe picked: on to
+-- Create, B back to it. D-pad edges scroll the recipe list cleanly and route between spine tabs, filters, list and
+-- craft controls with per-pane memory.
 --   X        Create all (how many it makes says so), else Create
---   Y        on a recipe you know: its options (favorite, tracking), as a right click
+--   Y        on a recipe you know: its options (favorite, tracking); on an enchant target: Clear
 --   LB, RB   the list's filters; on the foot, one fewer or one more to make
+--   BACK     focus Search on the recipes page
 
 local function Shows(b) return b ~= nil and b:IsVisible() and not b.off and b or nil end
 
--- The row showing the recipe picked, else the first row.
+local padMem = {}
+local padEdgeHooked = false
+
+local function PadIn(frame, parent)
+	while frame do
+		if frame == parent then return true end
+		frame = frame:GetParent()
+	end
+	return false
+end
+
+local function PadFocus(to)
+	local f = Frame()
+	if not (UI.PadOn() and to and to:IsVisible() and f) then return false end
+	UI.PadAim(f, to)
+	if UI.PadFootSoon then UI.PadFootSoon() end
+	return true
+end
+
+-- The row showing the recipe picked, else the first row (or first spell on the book page).
 local function PadFirst()
-	if page ~= "craft" or not own.craft:IsVisible() then return UI.PadStart(own.box) end
+	if page ~= "craft" or not own.craft:IsVisible() then
+		for _, card in ipairs(own.cards or {}) do
+			for _, b in ipairs(card.spells or {}) do
+				if b:IsVisible() and b.spell then return b end
+			end
+		end
+		return UI.PadStart(own.box)
+	end
 	local first
 	for _, row in ipairs(own.rows) do
 		if row:IsVisible() and row.recipe then
@@ -2513,7 +2560,7 @@ local function PadFirst()
 			first = first or row
 		end
 	end
-	return first or UI.PadStart(own.box)
+	return first or (own.padListOrder and own.padListOrder[1]) or UI.PadStart(own.box)
 end
 
 -- X's words: Create all where it makes any, else Create. Said on the whole recipes page, so X is never left to the
@@ -2529,6 +2576,240 @@ local function Options(at)
 	return r and r.learned and Local() and at:GetParent() == own.list.content and at or nil
 end
 
+local function ActiveTab()
+	for _, t in ipairs(own.tabs or {}) do
+		if t:IsVisible() and t.wash and t.wash:IsShown() then return t end
+	end
+	return own.tabs and own.tabs[1]
+end
+
+local function DetailTarget()
+	if padMem.detail and padMem.detail:IsVisible() and not padMem.detail.off then return padMem.detail end
+	return Shows(own.create) or Shows(own.createAll) or (own.target:IsVisible() and own.target)
+		or (own.build:IsVisible() and own.build) or (own.learn:IsVisible() and own.learn)
+		or (own.qty.box:IsVisible() and own.qty.box) or (own.link:IsVisible() and own.link)
+end
+
+local function ListTarget()
+	if padMem.list and padMem.list:IsVisible() then return padMem.list end
+	return PadFirst()
+end
+
+local function ActiveFilterTab()
+	local sel = own.filter and own.filter.selected
+	local t = sel and own.filter.tabs and own.filter.tabs[sel]
+	if t and t:IsVisible() then return t end
+	return own.filter and own.filter.tabs and own.filter.tabs[1]
+end
+
+local function OnEdge(direction)
+	local f = Frame()
+	if not (M and M.on and own.box and f and f:IsShown() and own.box:IsVisible() and UI.PadOn() and not InCombatLockdown()) then
+		return false
+	end
+	if UI.MenuOwner and UI.MenuOwner() then return false end
+	if UI.ConfirmOf and UI.ConfirmOf() then return false end
+	local at = UI.PadAt()
+	if not (at and at:IsVisible() and (PadIn(at, own.box) or PadIn(at, f))) then return false end
+
+	-- Left spine tabs (Book + Professions).
+	for i, tab in ipairs(own.tabs or {}) do
+		if at == tab then
+			if direction == "UP" or direction == "DOWN" then
+				local step = direction == "DOWN" and 1 or -1
+				local j = i + step
+				while own.tabs[j] do
+					if own.tabs[j]:IsVisible() then return PadFocus(own.tabs[j]) end
+					j = j + step
+				end
+				return true
+			end
+			if direction == "RIGHT" then
+				if page == "craft" and own.craft:IsVisible() then
+					return PadFocus(ListTarget() or ActiveFilterTab())
+				end
+				return PadFocus(padMem.book and padMem.book:IsVisible() and padMem.book or PadFirst())
+			end
+			return true
+		end
+	end
+
+	-- Book page: primary cards 1..2 stacked, secondary cards 3..5 side by side.
+	if page ~= "craft" or not own.craft:IsVisible() then
+		local function CardRow(idx)
+			local c = own.cards and own.cards[idx]
+			if not c then return {} end
+			local out = {}
+			for _, b in ipairs(c.spells or {}) do
+				if b:IsVisible() and b.spell then out[#out + 1] = b end
+			end
+			if c.unlearn and c.unlearn:IsVisible() then out[#out + 1] = c.unlearn end
+			return out
+		end
+		for idx, c in ipairs(own.cards or {}) do
+			if PadIn(at, c) then
+				padMem.book = at
+				local row = CardRow(idx)
+				local pos
+				for k, b in ipairs(row) do if b == at then pos = k end end
+				if direction == "LEFT" or direction == "RIGHT" then
+					if pos then
+						local nxt = row[direction == "RIGHT" and (pos + 1) or (pos - 1)]
+						if nxt then return PadFocus(nxt) end
+					end
+					if idx >= 3 and idx <= 5 then
+						local step = direction == "RIGHT" and 1 or -1
+						local j = idx + step
+						while j >= 3 and j <= 5 do
+							local other = CardRow(j)
+							if other[1] then return PadFocus(other[1]) end
+							j = j + step
+						end
+					end
+					if direction == "LEFT" then return PadFocus(ActiveTab()) end
+					return true
+				end
+				local targetIdx
+				if direction == "DOWN" then
+					targetIdx = idx == 1 and 2 or (idx == 2 and 3 or nil)
+				elseif direction == "UP" then
+					targetIdx = (idx >= 3 and idx <= 5) and 2 or (idx == 2 and 1 or nil)
+				end
+				if targetIdx then
+					local other = CardRow(targetIdx)
+					if other[1] then return PadFocus(other[1]) end
+				end
+				return true
+			end
+		end
+		return false
+	end
+
+	-- Craft page: top bar (funnel, search, link).
+	if at == own.funnel or at == own.search or at == own.link then
+		if direction == "LEFT" or direction == "RIGHT" then
+			local bar = {}
+			if own.funnel:IsVisible() then bar[#bar + 1] = own.funnel end
+			if own.search:IsVisible() then bar[#bar + 1] = own.search end
+			if own.link:IsVisible() then bar[#bar + 1] = own.link end
+			for i, b in ipairs(bar) do
+				if b == at then
+					local nxt = bar[direction == "RIGHT" and (i + 1) or (i - 1)]
+					if nxt then return PadFocus(nxt) end
+					if direction == "LEFT" then return PadFocus(ActiveTab()) end
+					return true
+				end
+			end
+			return true
+		end
+		if direction == "DOWN" then
+			if at == own.link then return PadFocus(DetailTarget()) end
+			return PadFocus(ActiveFilterTab() or ListTarget())
+		end
+		return true
+	end
+
+	-- Craft page: filter tabs.
+	if PadIn(at, own.filter) then
+		local tabs = own.filter.tabs or {}
+		for i, t in ipairs(tabs) do
+			if t == at then
+				if direction == "LEFT" or direction == "RIGHT" then
+					local step = direction == "RIGHT" and 1 or -1
+					local j = i + step
+					while tabs[j] do
+						if tabs[j]:IsVisible() then return PadFocus(tabs[j]) end
+						j = j + step
+					end
+					if direction == "LEFT" then return PadFocus(ActiveTab()) end
+					return PadFocus(DetailTarget())
+				end
+				if direction == "UP" then return PadFocus(own.search:IsVisible() and own.search or own.funnel) end
+				if direction == "DOWN" then return PadFocus(ListTarget()) end
+				return true
+			end
+		end
+		return true
+	end
+
+	-- Craft page: recipe list (virtualized/scrollable heads + rows).
+	if PadIn(at, own.list) then
+		local order = own.padListOrder or {}
+		if direction == "UP" or direction == "DOWN" then
+			for i, item in ipairs(order) do
+				if item == at then
+					local nxt = order[direction == "DOWN" and (i + 1) or (i - 1)]
+					if nxt then
+						if nxt.padTop and nxt.padFoot then own.list:Reveal(nxt.padTop, nxt.padFoot) end
+						padMem.list = nxt
+						return PadFocus(nxt)
+					end
+					if direction == "UP" then
+						padMem.list = at
+						return PadFocus(ActiveFilterTab() or (own.search:IsVisible() and own.search))
+					end
+					return true
+				end
+			end
+			return true
+		end
+		padMem.list = at
+		if direction == "LEFT" then return PadFocus(ActiveTab()) end
+		if direction == "RIGHT" then return PadFocus(DetailTarget()) end
+		return true
+	end
+
+	-- Craft page: detail & foot.
+	if PadIn(at, own.detail) or PadIn(at, own.foot) then
+		padMem.detail = at
+		local footRow = {}
+		if own.qty.less:IsVisible() and not own.qty.less.off then footRow[#footRow + 1] = own.qty.less end
+		if own.qty.box:IsVisible() then footRow[#footRow + 1] = own.qty.box end
+		if own.qty.more:IsVisible() and not own.qty.more.off then footRow[#footRow + 1] = own.qty.more end
+		if own.createAll:IsVisible() and not own.createAll.off then footRow[#footRow + 1] = own.createAll end
+		if own.create:IsVisible() and not own.create.off then footRow[#footRow + 1] = own.create end
+		if own.learn:IsVisible() then footRow[#footRow + 1] = own.learn end
+
+		if PadIn(at, own.foot) then
+			if direction == "LEFT" or direction == "RIGHT" then
+				for i, b in ipairs(footRow) do
+					if b == at then
+						local nxt = footRow[direction == "RIGHT" and (i + 1) or (i - 1)]
+						if nxt then
+							padMem.detail = nxt
+							return PadFocus(nxt)
+						end
+						if direction == "LEFT" then return PadFocus(ListTarget()) end
+						return true
+					end
+				end
+				if direction == "LEFT" then return PadFocus(ListTarget()) end
+				return true
+			end
+			if direction == "UP" then
+				local above = (own.target:IsVisible() and own.target) or (own.build:IsVisible() and own.build)
+					or (own.link:IsVisible() and own.link)
+				return PadFocus(above) or true
+			end
+			return true
+		end
+
+		if direction == "LEFT" then return PadFocus(ListTarget()) end
+		if direction == "DOWN" then
+			if at == own.build and own.target:IsVisible() then return PadFocus(own.target) end
+			return PadFocus(footRow[1]) or true
+		end
+		if direction == "UP" then
+			if at == own.target and own.build:IsVisible() then return PadFocus(own.build) end
+			if own.link:IsVisible() then return PadFocus(own.link) end
+			return true
+		end
+		return true
+	end
+
+	return false
+end
+
 local function Keys(box)
 	-- (Where the pad lands as the game comes back to its window with it on nothing of ours: the bags closed.)
 	UI.PadFirst(box, PadFirst)
@@ -2537,20 +2818,37 @@ local function Keys(box)
 	Shop.Pad(box, {
 		A = { text = function(at)
 			if at and at.recipe and at:GetParent() == own.list.content then return WORDS.choose end
-			if at == own.create or at == own.createAll then return at.text:GetText() end
+			if at and at.fold and at:GetParent() == own.list.content then
+				return folds[at.key] and (EXPAND or "Expand") or (COLLAPSE or "Collapse")
+			end
+			if at == own.create or at == own.createAll or at == own.build then return at.text:GetText() end
+			if at == own.target then return WORDS.pickTarget end
 			return ACTION_LABEL_SELECT
 		end },
 		X = { text = Making, run = function()
 			local b = (allOf >= 1 and Shows(own.createAll)) or Shows(own.create)
 			if b then b:Click() end
 		end },
-		Y = { text = function(at) return Options(at) and CONTEXT_ACTION_LABEL_OPTIONS or nil end,
+		Y = { text = function(at)
+			if Options(at) then return CONTEXT_ACTION_LABEL_OPTIONS end
+			if at == own.target and own.target.guid then return CLEAR or "Clear" end
+			return nil
+		end,
 			run = function(at)
+				if at == own.target and own.target.guid then return ClearTarget() end
 				local row = Options(at)
 				local click = row and row:GetScript("OnClick")
 				if click then click(row, "RightButton") end
 			end },
 		LB = less, RB = more,
+		BACK = {
+			text = function() return (page == "craft" and own.craft:IsVisible() and own.search:IsVisible()) and SEARCH or nil end,
+			run = function()
+				if page == "craft" and own.craft:IsVisible() and own.search:IsVisible() then
+					PadFocus(own.search)
+				end
+			end,
+		},
 	})
 	-- On the foot: the count.
 	local function Step(key)
@@ -2558,6 +2856,10 @@ local function Keys(box)
 	end
 	UI.PadAction(own.foot, "LB", { text = function() return Shows(own.qty.less) and WORDS.fewer or nil end, run = Step("less") })
 	UI.PadAction(own.foot, "RB", { text = function() return Shows(own.qty.more) and WORDS.more or nil end, run = Step("more") })
+	if not padEdgeHooked and UI.PadEdge then
+		padEdgeHooked = true
+		UI.PadEdge(OnEdge)
+	end
 end
 
 -- The module

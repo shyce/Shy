@@ -80,6 +80,9 @@ local floor, max, min = math.floor, math.max, math.min
 -- making them. FADE: a fresh row coming in.
 local LIST = { BAR = 14, ROWS = 2, BUDGET = 1.5, FADE = Shy.UI.MOTION.fade }
 
+function LIST.PadGo(self, y) self:Go(y, true) end
+function LIST.Was(self) return self.scroll:Was() end
+
 function UI.List(parent, width, height, opts)
 	opts = opts or {}
 	local list = { items = {}, n = 0, tall = 0, at = 0, round = 0, shown = {}, was = {}, keep = {}, height = height }
@@ -240,6 +243,9 @@ function UI.List(parent, width, height, opts)
 	view:SetClipsChildren(true)
 	view:SetFrameLevel(scroll:GetFrameLevel() + 2)
 	list.scroll, list.view = scroll, view
+	-- (The gamepad steps through it by the core, UI.PadArea: its rows stand on the view.)
+	list.PadGo, list.Was = LIST.PadGo, LIST.Was
+	UI.PadArea(view, list)
 
 	-- The row under the mouse: a row's own controls take the mouse from it, so the row can't be told its coming
 	-- and going. Looked for as the mouse moves (LIST.Moved) and as the rows are placed.

@@ -334,8 +334,8 @@ end
 
 local function Edge(dir, at)
 	if list and list:Has(at) then
+		-- (Up and Down within the list are the core's: this is past its first or last row.)
 		if dir == "UP" or dir == "DOWN" then
-			if list:PadEdge(dir, at) then return true end
 			if dir == "UP" and figures then
 				local top = (figures[1].check:IsVisible() and figures[1].check)
 					or (figures[2].cancel:IsVisible() and figures[2].cancel)

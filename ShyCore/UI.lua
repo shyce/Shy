@@ -71,6 +71,7 @@
 --   UI\Keys.lua         the button faces of every look ("Buttons"), and how they light, press and fade
 --   UI\Buttons.lua      UI.KeyPress, UI.Button, UI.Checkbox, UI.Slider, UI.Press
 --   UI\Gamepad.lua      the game's gamepad navigation on frames of ours (UI.Pad*), and the windows' (PAD.Window)
+--   UI\PadScroll.lua    the gamepad in what scrolls: Up and Down through a whole list, moved just enough (UI.PadArea)
 --   UI\Footer.lua       the gamepad footer: X, Y and the shoulders on our frames (UI.PadAction, UI.PadTabs), the
 --                       pad's glyphs (UI.PadGlyph), a keyboard's legend in its look (UI.KeyLegend)
 --   UI\PadLegend.lua    the game's gamepad legend (top left) in our look (UI.PadLegend)

@@ -145,6 +145,50 @@ end
 
 -- Tables
 
+-- Tables used again (Shy.Pool). A table taken from a pool counts as a new one: its turn goes up. So a cache
+-- that knows a table by the table itself (the card a frame laid last) keeps its turn too, and sees when the
+-- table now holds something else. A table put back twice is kept once, so it is never handed to two owners.
+--   local pool = Shy.Pool.New(most[, reset])   reset(t) readies a table taken again (wipe if nil)
+--   pool:Get() -> t    pool:Put(t) -> whether it was kept    pool:Size()    pool:Clear()
+--   Shy.Pool.Turn(t)          how many times t was handed out again (0: never)
+--   Shy.Pool.Touch(t)         t was changed where it stands: its turn goes up as if handed out again
+--   Shy.Pool.Same(t, turn)    whether t still holds what it held at that turn
+do
+	local turns = setmetatable({}, { __mode = "k" })
+	local Pool, Each = {}, {}
+	Each.__index = Each
+	Shy.Pool = Pool
+	function Pool.Turn(t) return turns[t] or 0 end
+	function Pool.Touch(t)
+		if type(t) == "table" then turns[t] = (turns[t] or 0) + 1 end
+	end
+	function Pool.Same(t, turn) return turn ~= nil and (turns[t] or 0) == turn end
+	function Pool.New(most, reset)
+		return setmetatable({ most = most or 32, reset = reset or wipe, free = {}, idle = {}, n = 0 }, Each)
+	end
+	function Each:Get()
+		local n = self.n
+		if n == 0 then return {} end
+		local t = self.free[n]
+		self.free[n], self.idle[t], self.n = nil, nil, n - 1
+		self.reset(t)
+		turns[t] = (turns[t] or 0) + 1
+		return t
+	end
+	function Each:Put(t)
+		if type(t) ~= "table" or self.idle[t] or self.n >= self.most then return false end
+		self.n = self.n + 1
+		self.free[self.n], self.idle[t] = t, true
+		return true
+	end
+	function Each:Size() return self.n end
+	function Each:Clear()
+		wipe(self.free)
+		wipe(self.idle)
+		self.n = 0
+	end
+end
+
 function Shy.CopyTable(t)
 	local out = {}
 	for k, v in pairs(t) do out[k] = type(v) == "table" and Shy.CopyTable(v) or v end
@@ -2665,8 +2709,12 @@ function Carried.Met(names, wanted, guid)
 	for _, name in ipairs(names) do
 		local met
 		if known then met = known[name] == true else met = seen[name] == true or Carried.QUIET[name] == true end
-		if met or Carried.on or GetMeta(name, "X-Shy-Always") == "1" or Carried.Held(mine, name) then
+		if met or Carried.on or GetMeta(name, "X-Shy-Always") == "1" then
 			kept[#kept + 1] = name
+		elseif Carried.Held(mine, name) then
+			kept[#kept + 1] = name
+			mine.added = mine.added or {}
+			mine.added[name] = true   -- (on for you as it came: the change card's notice says so, Shy.Added)
 		else
 			wanted[name], dropped = nil, true
 			C_AddOns.DisableAddOn(name, guid)
@@ -2687,21 +2735,32 @@ function Carried.Meet(mine)
 	end
 end
 
--- New to the character and left off by its start: a part it hasn't said yes or no to yet. Home marks it new and
--- the change card offers it (Features). Turning it on or off anywhere, or saving setup, is its answer.
+-- A part the character hasn't said yes or no to yet, off: new to it and left off by its start, or recommended since
+-- it was set up (Carried.Rounds). Home marks it and the change card offers it (Features). Turning it on or off
+-- anywhere, answering the card, or saving setup is its answer, and it is never asked about again.
 --   Shy.IsNew(name)    whether a part waits for an answer on this character
+--   Shy.NewKind(name)  why: "new", or "recommended" (recommended since you set up); nil when it doesn't wait
 --   Shy.NewParts()     -> { name, ... } those still installed and still off
 --   Shy.Unnew(name)    one answered; nil: all of them
-function Carried.Mark(mine, name)
+-- And one new to it that its start switched on as it came (Carried.Met): told once in the card's notice.
+--   Shy.Added()        -> { name, ... } those still installed and on      Shy.Unadd()   told: forgotten
+function Carried.Mark(mine, name, kind)
 	mine.new = mine.new or {}
-	mine.new[name] = true
+	mine.new[name] = kind or "new"
 end
 
-function Shy.IsNew(name)
-	local mine = ShyCoreDB and ShyCoreDB.setup and ShyCoreDB.setup.chars and ShyCoreDB.setup.chars[P.Character()]
-	return mine ~= nil and mine.new ~= nil and mine.new[name] == true
-		and C_AddOns.GetAddOnEnableState(name, UnitGUID("player")) == Enum.AddOnEnableState.None
+local function Mine()
+	return ShyCoreDB and ShyCoreDB.setup and ShyCoreDB.setup.chars and ShyCoreDB.setup.chars[P.Character()]
 end
+
+function Shy.NewKind(name)
+	local mine = Mine()
+	local kind = mine and mine.new and mine.new[name]
+	if not kind or C_AddOns.GetAddOnEnableState(name, UnitGUID("player")) ~= Enum.AddOnEnableState.None then return nil end
+	return kind == true and "new" or kind
+end
+
+function Shy.IsNew(name) return Shy.NewKind(name) ~= nil end
 
 function Shy.NewParts()
 	local mine = ShyCoreDB and Records().chars[P.Character()]
@@ -2722,11 +2781,60 @@ function Shy.NewParts()
 end
 
 function Shy.Unnew(name)
-	local mine = ShyCoreDB and ShyCoreDB.setup and ShyCoreDB.setup.chars and ShyCoreDB.setup.chars[P.Character()]
+	local mine = Mine()
 	if not (mine and mine.new) then return end
 	if name then mine.new[name] = nil end
 	if name == nil or next(mine.new) == nil then mine.new = nil end
 end
+
+function Shy.Added()
+	local mine, out = Mine(), {}
+	if not (mine and mine.added) then return out end
+	local guid = UnitGUID("player")
+	for name in pairs(mine.added) do
+		if C_AddOns.DoesAddOnExist(name) and C_AddOns.GetAddOnEnableState(name, guid) > Enum.AddOnEnableState.None then
+			out[#out + 1] = name
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+function Shy.Unadd()
+	local mine = Mine()
+	if mine then mine.added = nil end
+end
+
+-- Recommended since the character was set up: a part that became recommended (X-Shy-Default) after it. One on
+-- Recommended (or a start from before starts were kept) that has it off is offered it once (Carried.Mark,
+-- "recommended"); Everything has it on and Choose your own picks its own. Each character keeps the recommended
+-- parts it has had offered or set up with (mine.defaults), so a part is asked about once. A character with no list
+-- yet has those that were recommended when it was set up. RECOMMENDED: when each part became recommended, for
+-- those that did after parts were first counted (as a time()); one not listed always was.
+Carried.RECOMMENDED = { ShyPanel = 1797567906, ShyTip = 1797567906, ShyGear = 1797786000 }
+function Carried.Rounds(guid)
+	local mine = Records().chars[P.Character()]
+	if not (mine and Carried.SetUp(mine)) then return end
+	local fresh = mine.defaults == nil
+	mine.defaults = mine.defaults or {}
+	local since, offers = mine.done or 0, mine.start ~= "game" and mine.start ~= "all" and not Carried.on
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local name = C_AddOns.GetAddOnInfo(i)
+		if name and GetMeta(name, "X-Shy-Load") == "setup" and GetMeta(name, "X-Shy-Default") == "1" and not mine.defaults[name] then
+			mine.defaults[name] = true
+			local newer = not fresh or (Carried.RECOMMENDED[name] or 0) > since
+			if newer and offers and C_AddOns.GetAddOnEnableState(name, guid) == Enum.AddOnEnableState.None then
+				Carried.Mark(mine, name, "recommended")
+			end
+		end
+	end
+end
+
+-- A setup just saved: every part was there to pick, and is answered.
+Shy:On("SHY_SETUP_SAVED", function()
+	local mine = Mine()
+	if mine then mine.new, mine.added, mine.defaults = nil, nil, nil end
+end)
 
 -- When parts were first counted, every new one stayed off on a character set up before, whatever its start. A quiet
 -- part was taken for new too. TAKEN: the parts that could go that way. A character that lost one has those its start
@@ -2776,7 +2884,10 @@ end
 local function Family(login)
 	Carried.Carry()
 	local guid = UnitGUID("player")
-	if login then Carried.Mend(guid) end
+	if login then
+		Carried.Mend(guid)
+		Carried.Rounds(guid)
+	end
 	local names, wanted = {}, {}
 	for i = 1, C_AddOns.GetNumAddOns() do
 		local name = C_AddOns.GetAddOnInfo(i)

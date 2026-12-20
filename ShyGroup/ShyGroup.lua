@@ -298,6 +298,31 @@ function T:WindowOpen()
 	return ns.char ~= nil and ns.char.open == true
 end
 
+-- Someone your run reached, by the name chat gives: their entry, or nil.
+local function Reached(name)
+	if type(name) ~= "string" or issecretvalue(name) or name == "" or not (ns.People and ns.People.All()) then return nil end
+	local p = ns.People.Get(name) or ns.People.Get(Ambiguate(name, "none"))
+	if not p or p.status == "found" or p.status == "passed" then return nil end
+	return p
+end
+
+-- Where someone you whisper stands in your run, for chat's list of conversations: words and their color. Nil for
+-- someone the run never reached.
+function T:Standing(name)
+	local p = Reached(name)
+	if not p then return nil end
+	return ns.People.StatusText(p)
+end
+
+-- The window open on someone's conversation (the Replies tab): their seat, the replies and the invite. False for
+-- someone the run never reached.
+function T:ShowPerson(name)
+	local p = Reached(name)
+	if not p then return false end
+	ns.Window.ShowThread(p.name)
+	return true
+end
+
 -- Another addon asks for a group: for a dungeon, by instance map ID, or for a quest (ShyQuest: `want` = { name,
 -- quest, zone, zones, size, level, minLevel }), as a run named after it. A quest's run is listed under its zone in
 -- the Group Finder, where people look for its quests; a custom run only where the Group Finder lists no such zone.

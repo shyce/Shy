@@ -36,7 +36,7 @@ local STARTS = {
 	{ key = "game", glyph = "options", title = "Choose your own", say = "Open the list and turn on only what you want.",
 		own = true, pick = function() return false end },
 	-- (Quests is yours to turn on: its guide comes with it, Quests.)
-	{ key = "default", glyph = "star", title = "Recommended", say = "The game's look, with our frames, bars, tooltips, plates, buffs, bags, chat, info bars, maps and XP.",
+	{ key = "default", glyph = "star", title = "Recommended", say = "The game's look, with our frames, bars, tooltips, plates, buffs, bags, gear upgrades, chat, info bars, maps and XP.",
 		pick = function(part) return part.default or part.name == "ShyQuest" end, native = true, game = true,
 		objectives = true, square = true, look = 2 },
 	{ key = "all", glyph = "up", title = "Everything", say = "Everything on, with the leveling guide.",
@@ -613,8 +613,9 @@ end
 -- (h: a row; seg, segH: its control, `top` under the row's top, level with the name and its sentence; had: "As it was",
 -- `under` the control, with room kept under it above the row's foot.)
 -- (tight: the control in a narrow row (narrow or less), whose sentence may take two lines.)
--- NEW: a part new to you (Shy.IsNew): the mark after its row's name, the gap before it, what its group's line adds.
-local NEW = { word = "New", gap = 6, count = " · %d new" }
+-- NEW: a part waiting for you (Shy.NewKind): the mark after its row's name, by why it waits, the gap before it, and
+-- what its group's line adds.
+local NEW = { new = "New", recommended = "Recommended", gap = 6, count = " · %d new" }
 -- How many of a group's rows are parts new to you.
 local function Fresh(items)
 	local n = 0
@@ -692,10 +693,10 @@ local function Row(parent, width, item, plan, changed)
 	-- (The name gives up room to the mark, which stands just after it.)
 	function b:Mark()
 		local new = self.fresh
-		self.new:SetShown(new)
+		self.new:SetShown(new ~= false)
 		self.name:SetWidth(words)
 		if not new then return end
-		self.new:Set({ text = NEW.word, color = Theme.Accent })
+		self.new:Set({ text = NEW[new], color = Theme.Accent })
 		local room = words - self.new:GetWidth() - NEW.gap
 		local wide = math.min(self.name:GetUnboundedStringWidth(), room)
 		self.name:SetWidth(room)
@@ -719,7 +720,7 @@ local function Row(parent, width, item, plan, changed)
 		local had = ChoiceOf(item, First())
 		-- (Set again only when something it shows changed: every row is asked as the room is read again.)
 		local lit = self.over or false
-		local new = part ~= nil and Shy.IsNew ~= nil and Shy.IsNew(part.name) or false
+		local new = part ~= nil and Shy.NewKind ~= nil and Shy.NewKind(part.name) or false
 		if self.at == at and self.going == going and self.was == had and self.lit == lit and self.inked == read.ink
 			and self.fresh == new then return end
 		self.at, self.going, self.was, self.lit, self.inked, self.fresh = at, going, had, lit, read.ink, new
@@ -1507,27 +1508,63 @@ function Shy.Setup.Defaults()
 	-- (What you see in a fight is left as you have it: it changes only as you pick on the page, or a start there.)
 end
 
--- New parts on the family's change card (Shy.Changes): those new to you that your start left off (Shy.NewParts).
+-- Parts on the family's change card (Shy.Changes), each with what it does.
+-- Off and waiting for you (Shy.NewParts): new to you and left off by your start, or recommended since you set up.
 -- Ticked to begin with: "Turn on" brings in the ticked ones and the rest stay off; "Not now" leaves them all off.
--- Either way they're answered, and no longer marked new. One alone is the card's question, with no box.
+-- Either way they're answered, and never asked about again. One alone is the card's question, with no box.
+-- On for you as they came (Shy.Added): the notice after the card says so, once, and turns them off again.
 local OFFER = { title = "New in Shy", yes = "Turn on", keep = "Not now",
-	one = "%s is new. It's off for you for now.",
-	many = "These are new, and off for you for now. Untick any you'd rather skip." }
+	one = { new = "%s is new. It's off for you for now.", recommended = "%s is recommended now. It's off for you for now." },
+	many = { new = "These are new, and off for you for now. Untick any you'd rather skip.",
+		recommended = "These are recommended now, and off for you. Untick any you'd rather skip.",
+		both = "These are new or recommended now, and off for you. Untick any you'd rather skip." },
+	why = { recommended = "Recommended now. " },
+	added = { one = "%s came with this update and is on for you.", many = "%s came with this update and are on for you.",
+		back = "Turn it off", backs = "Turn them off" } }
+-- A part's line on the card: what it does, as a sentence.
+local function Does(part)
+	local words = part.words or ""
+	if words == "" then return nil end
+	return words:find("[%.!?]$") and words or (words .. ".")
+end
+-- Names as a list: "A", "A and B", "A, B and C".
+local function Listed(names)
+	if #names < 2 then return names[1] or "" end
+	return table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
+end
+local function Titles(names)
+	local out = {}
+	for i, name in ipairs(names) do
+		local part = Find(name)
+		out[i] = part and part.title or name
+	end
+	return out
+end
 -- (Where the family has no change card, Home marks them alone.)
 if Shy.Changes then Shy.Changes.Add({
 	id = "parts", order = 20, title = OFFER.title, yes = OFFER.yes, keep = OFFER.keep,
-	words = function(rows) return #rows > 1 and OFFER.many or nil end,
+	words = function(rows)
+		if #rows < 2 then return nil end
+		local kinds = {}
+		for _, row in ipairs(rows) do kinds[row.kind] = true end
+		return OFFER.many[(kinds.new and kinds.recommended) and "both" or (kinds.new and "new" or "recommended")]
+	end,
 	rows = function()
 		if not Shy.NewParts then return nil end
 		local rows = {}
 		for _, name in ipairs(Shy.NewParts()) do
-			local part = Find(name)
-			if part then rows[#rows + 1] = { id = name, label = part.title, words = part.words ~= "" and part.words or nil } end
+			local part, kind = Find(name), Shy.NewKind(name) or "new"
+			if part then
+				local does = Does(part)
+				local words = (OFFER.why[kind] or "") .. (does or "")
+				rows[#rows + 1] = { id = name, kind = kind, title = part.title, label = part.title, does = does,
+					words = words ~= "" and words or nil }
+			end
 		end
 		if #rows == 0 then return nil end
 		if #rows == 1 then
 			local row = rows[1]
-			row.main, row.says, row.label = true, OFFER.one:format(row.label), OFFER.yes .. " " .. row.label
+			row.main, row.says, row.label, row.words = true, OFFER.one[row.kind]:format(row.title), OFFER.yes .. " " .. row.title, row.does
 		end
 		return rows
 	end,
@@ -1540,8 +1577,23 @@ if Shy.Changes then Shy.Changes.Add({
 	skip = function(rows)
 		for _, row in ipairs(rows) do Shy.Unnew(row.id) end
 	end,
+	told = function() return Shy.Added ~= nil and #Shy.Added() > 0 end,
+	notice = {
+		title = OFFER.title,
+		says = function()
+			local names = Shy.Added()
+			local line = (#names == 1 and OFFER.added.one or OFFER.added.many):format(Listed(Titles(names)))
+			local part = #names == 1 and Find(names[1])
+			local does = part and Does(part)
+			return does and (line .. " " .. does) or line
+		end,
+		back = function() return #Shy.Added() == 1 and OFFER.added.back or OFFER.added.backs end,
+		gone = function() Shy.Unadd() end,
+	},
+	undo = function()
+		if InCombatLockdown() then return false end
+		for _, name in ipairs(Shy.Added()) do Put(name, false) end
+		Shy.Unadd()
+		return true
+	end,
 }) end
--- A setup just saved: every part was there to pick.
-Shy:On("SHY_SETUP_SAVED", function()
-	if Shy.Unnew then Shy.Unnew() end
-end)

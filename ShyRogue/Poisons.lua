@@ -94,8 +94,7 @@ end
 
 local function Status(st)
 	if not st.coated then return "No poison", C.bad end
-	local minutes = math.floor(st.timeLeft / 60)
-	local time = minutes >= 1 and (minutes .. "m left") or (math.floor(st.timeLeft) .. "s left")
+	local time = Shy.UI.TimeLeft(st.timeLeft) .. " left"
 	local text = st.name .. "  \194\183  " .. time
 	if st.charges > 0 then text = text .. "  \194\183  " .. st.charges .. " charges" end
 	return text, st.need and C.alert or C.good

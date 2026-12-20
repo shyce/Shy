@@ -315,9 +315,12 @@ function Hover.Cursor()
 	end
 	return mouse.x, mouse.y
 end
--- The mouse moved and nothing was shown meanwhile: still on the thing, its hover is up again.
+-- The mouse moved and nothing was shown meanwhile: still on the thing, its hover is up again. (Not if the card's
+-- table went back to its pool and holds something else now: its owner shows it again as it next writes it.)
 mouse.Back = Shy.Clocked("hover: up again as the mouse moves", function(back)
-	if back.at == generation and back.by:IsVisible() and back.by:IsMouseOver() then Hover.Show(back.by, back.content, back.opts) end
+	if back.at == generation and Shy.Pool.Same(back.content, back.turn) and back.by:IsVisible() and back.by:IsMouseOver() then
+		Hover.Show(back.by, back.content, back.opts)
+	end
 end)
 local cursor = CreateFrame("Frame")
 cursor:SetScript("OnUpdate", function()
@@ -357,7 +360,7 @@ local function Gone(f)
 	if not Left() then return false end
 	local by, content, opts = f.owner, f.content, f.opts
 	Hover.Close(f)
-	away = { by = by, content = content, opts = opts, at = generation }
+	away = { by = by, content = content, turn = Shy.Pool.Turn(content), opts = opts, at = generation }
 	return true
 end
 
@@ -789,7 +792,8 @@ end
 --     key = "words" | { { text =, color =, arrow = "up" | "down" }, ... },   -- the line under the title
 --     least = 170,                      -- the narrowest the card may be, so a short one doesn't squeeze its rows
 --     fixed = true,                     -- never changed once made: shown again on the frame that laid it last,
---                                       -- it stands as it was laid
+--                                       -- it stands as it was laid. A table from a Shy.Pool may be: one taken
+--                                       -- again is laid anew. Changed where it stands: Shy.Pool.Touch it
 --     body = { block, ... },            -- top to bottom, each one of:
 --       { text = "What it does.", color = }
 --       { rows = { row, ... } }         -- text, color, right, rightColor, indent, done, glyph, tint, icon, seat, count
@@ -2644,9 +2648,10 @@ function Card(f, content, width, asked)
 	local blocks = content.body or SCRATCH.empty
 	local plate = content.plate
 	-- Content that never changes (fixed), laid on this frame last and in the same theme, stands as it was laid.
+	-- (Known by its table and that table's turn: a pooled table taken again holds another card.)
 	local laid = f.laid
-	if content.fixed and not plate and not content.way and laid and laid.content == content and laid.width == width
-		and laid.stamp == laidStamp and laid.rev == content.rev then
+	if content.fixed and not plate and not content.way and laid and laid.content == content and Shy.Pool.Same(content, laid.turn)
+		and laid.width == width and laid.stamp == laidStamp then
 		CardState(f, content, asked, blocks, nil, laid.wide, laid.tall)
 		return f.tall
 	end
@@ -2721,7 +2726,7 @@ function Card(f, content, width, asked)
 	SCRATCH.EndPools(card)
 	laid = laid or {}
 	f.laid = laid
-	laid.content, laid.width, laid.stamp, laid.rev = content, width, laidStamp, content.rev
+	laid.content, laid.turn, laid.width, laid.stamp = content, Shy.Pool.Turn(content), width, laidStamp
 	laid.wide, laid.tall = wide, tall
 	CardState(f, content, asked, blocks, plate, wide, tall)
 	return f.tall

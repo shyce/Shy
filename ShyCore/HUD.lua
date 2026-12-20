@@ -7688,9 +7688,30 @@ end
 -- reach the frame. Not for secure boxes: their buttons take the mouse. The menu's entries are also
 -- offered by the box's mover in layout mode. `menu` false: the frame only drags the box (a frame with
 -- a right-click of its own: a chat tab). `when`: a function; the frame does neither while it is false.
+-- What a right-click on a part of a piece opens, kept for the gamepad: X opens the same menu (the footer reads
+-- HUD.MenuOf). HUD.MenuOn(frame, open) names it for a part whose right-click an addon wires itself.
+local menus = setmetatable({}, { __mode = "k" })
+function HUD.MenuOn(frame, open) menus[frame] = open end
+-- The menu of the part `at` or the nearest part round it, up to `stop`, or nil.
+function HUD.MenuOf(at, stop)
+	local f = at
+	while f do
+		local open = menus[f]
+		if open then return open end
+		if f == stop then return nil end
+		f = f:GetParent()
+	end
+end
+
 function HUD.Manage(box, frame, menu, when)
 	frame = frame or box
 	if menu ~= false then box.menu = menu end
+	if menu ~= false then
+		menus[frame] = function()
+			if unlocked or not Active(box) or (when and not when()) then return end
+			OpenMenu(box, frame, menu)
+		end
+	end
 	frame:EnableMouse(true)
 	frame:HookScript("OnMouseDown", function(_, button)
 		-- (Another button pressed while a box is pressed or in hand is not a new press. It is remembered, so letting
@@ -7717,6 +7738,10 @@ end
 -- What a window holds: a right-click opens the box's menu, as its header's does, but a press never drags it. A
 -- window moves by its header alone (its header's menu stays the box's).
 function HUD.Menu(box, frame, menu)
+	menus[frame] = function()
+		if unlocked or not Active(box) then return end
+		OpenMenu(box, frame, menu)
+	end
 	frame:EnableMouse(true)
 	frame:HookScript("OnMouseDown", function() box.wasDragged = false end)
 	frame:HookScript("OnMouseUp", function(_, button)
@@ -10242,6 +10267,28 @@ function HUD.WroteEditMode() HUD.written = true end
 function HUD.EditModeWritten() return HUD.written == true end
 function HUD.EditModeUsable()
 	return not HUD.EditModeWritten() and EditModeManagerFrame:CanEnterEditMode() == true
+end
+
+-- Every layout of the game's that our code saves or switches to goes through these two. The game lays each of its
+-- Edit Mode pieces out again inside the call (EDIT_MODE_LAYOUTS_UPDATED), so what it sets on them is set as ours.
+-- The gamepad's bars keep their settings so (showHighlight, showButtonIcons): from then on, whenever a window or the
+-- map or a chat line takes the pad or gives it back, the bars read them, and the game refuses their own interact
+-- target as ours ("ShyCore is not allowed to call SetPreferredGamepadInteractTarget()"), until a reload. So in
+-- gamepad mode each write asks for one. (Out of gamepad mode the bars aren't up. Going to gamepad mode reloads.)
+--   Shy.HUD.SaveLayouts(info)       C_EditMode.SaveLayouts, from our code
+--   Shy.HUD.SetActiveLayout(index)  C_EditMode.SetActiveLayout, from our code
+HUD.PAD_RELOAD = "Your layout changed the gamepad's bars. A reload keeps them working."
+local function LaidByUs()
+	local UI = Shy.UI
+	if UI and UI.PadOn and UI.PadOn() and Shy.Reload then Shy.Reload(HUD.PAD_RELOAD, nil, "hud: pad layouts") end
+end
+function HUD.SaveLayouts(info)
+	C_EditMode.SaveLayouts(info)
+	LaidByUs()
+end
+function HUD.SetActiveLayout(index)
+	C_EditMode.SetActiveLayout(index)
+	LaidByUs()
 end
 
 local function Key()

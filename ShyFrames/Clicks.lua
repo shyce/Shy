@@ -9,7 +9,7 @@
 --   A click is set as frame attributes ("shift-type1" = "spell", "shift-spell1").
 --   The frame swallows Mouse 3 to 5. Unbound ones press what their key does on your bars instead (C.Through).
 --   A key can't be a frame attribute. Each key gets its own secure button (KEYS.helpers). Restricted code (ENTER,
---   LEAVE) hands it the frame's unit and binds the key only while the mouse is on the frame.
+--   LEAVE, LET_GO) hands it the frame's unit and binds the key only while the mouse is on the frame.
 -- With "Cast on press" a bound click casts on the down. A button that can open the menu stays on the up, because a
 -- menu opened on the down would take the up as a pick.
 
@@ -271,7 +271,7 @@ end
 
 -- `lit` is the frame the mouse is on, kept in the header's restricted code. A frame can go away without OnLeave
 -- (a member left). So it's released when the next frame is entered, or when it hides.
-local KEYS = { helpers = {}, wrapped = setmetatable({}, { __mode = "k" }) }
+local KEYS = { helpers = {}, wrapped = setmetatable({}, { __mode = "k" }), guarded = setmetatable({}, { __mode = "k" }) }
 local ENTER = [[
 	if lit and lit ~= self then lit:ClearBindings() end
 	lit = self
@@ -286,6 +286,16 @@ local LEAVE = [[
 	self:ClearBindings()
 	if lit == self then lit = nil end
 ]]
+-- A frame that hides with the mouse on it lets its keys go too. In a fight only the game hides a frame, so a guard of
+-- its own (KEYS.Guard) does it in restricted code. The guard is there only in a fight: out of one our own code may hide
+-- a frame, and the game refuses restricted code run from ours. Our hook lets the keys go then. The guard also hides as
+-- the fight ends, with its frame still up: that keeps the keys.
+local LET_GO = [[
+	local button = self:GetParent()
+	if button:IsVisible() then return end
+	button:ClearBindings()
+	if lit == button then lit = nil end
+]]
 
 -- Every clickable button: the frames', and the raid cells made so far.
 function KEYS.Buttons()
@@ -295,6 +305,16 @@ function KEYS.Buttons()
 		for _, cell in ipairs(ns.Raid.cells) do out[#out + 1] = cell.button end
 	end
 	return out
+end
+
+function KEYS.Guard(button, header)
+	local guard = CreateFrame("Frame", nil, button, "SecureFrameTemplate")
+	guard:Hide()
+	RegisterStateDriver(guard, "visibility", "[combat] show; hide")
+	SecureHandlerWrapScript(guard, "OnHide", header, LET_GO)
+	button:HookScript("OnHide", function(self)
+		if not InCombatLockdown() then ClearOverrideBindings(self) end
+	end)
 end
 
 local function Keys(binds)
@@ -328,7 +348,11 @@ local function Keys(binds)
 			KEYS.wrapped[button] = true
 			SecureHandlerWrapScript(button, "OnEnter", header, ENTER)
 			SecureHandlerWrapScript(button, "OnLeave", header, LEAVE)
-			SecureHandlerWrapScript(button, "OnHide", header, LEAVE)
+		end
+		-- (Made once a key is bound: with none, nothing is bound to let go.)
+		if #list > 0 and not KEYS.guarded[button] then
+			KEYS.guarded[button] = true
+			KEYS.Guard(button, header)
 		end
 		ClearOverrideBindings(button)   -- drops stale keys. The new ones bind when the mouse enters again.
 	end

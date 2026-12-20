@@ -147,7 +147,7 @@ local FILTER_KEYS = { "mine", "control", "always" }
 -- Your lists, as the container takes them: every rank of each debuff picked. Built again when a list changes
 -- (Auras.Lists), one set for every plate: the container keeps its own copy.
 local lists = { serial = 0, any = false, always = {}, hidden = {}, never = {},
-	filters = { mine = {}, control = {}, always = {}, steal = { isStealable = true } } }
+	filters = { mine = {}, control = UI.ControlFilters(), always = {}, steal = { isStealable = true } } }
 lists.filters.mine.excludeSpellIDs = lists.hidden
 lists.filters.control.excludeSpellIDs = lists.never
 lists.filters.always.includeSpellIDs = lists.always
@@ -222,7 +222,7 @@ function Auras.Lists()
 	if lists.serial > 0 and Same(always, lists.always) and Same(never, lists.never) then return end
 	lists.always, lists.never, lists.hidden = always, never, hidden
 	lists.filters.mine = { excludeSpellIDs = hidden }
-	lists.filters.control = { excludeSpellIDs = never }
+	lists.filters.control = UI.ControlFilters({ excludeSpellIDs = never })
 	lists.filters.always = { includeSpellIDs = always }
 	lists.any = next(always) ~= nil
 	lists.serial = lists.serial + 1

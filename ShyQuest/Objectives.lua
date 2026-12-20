@@ -732,6 +732,16 @@ local function Build()
 	-- Its header's right-click: the quest window instead (ns.SwapMenu), over the window's own entries.
 	Shy.HUD.Manage(box, bar, function(root) ns.SwapMenu(root) end)
 	O.head = bar
+	-- The gamepad: View reaches the list from the world, onto its topmost quest (the header folds it: never first).
+	if UI.PadPiece then
+		UI.PadPiece(box, { first = function()
+			local best
+			for _, row in ipairs(rows) do
+				if row:IsVisible() and (not best or row:GetTop() > best:GetTop()) then best = row end
+			end
+			return best
+		end })
+	end
 	list.count = UI.Text(list, "", UI.TYPE.small, false, C.dim)
 	O.fold:Stand(list.count, "RIGHT", "RIGHT")
 	list.more = UI.Text(list, "", UI.TYPE.small, false, C.dim)

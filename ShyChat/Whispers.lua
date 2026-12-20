@@ -135,6 +135,14 @@ function Wh.Who(id)
 	return table.concat(parts, DOT)
 end
 
+-- A whisper window's person, for a list of tabs: their class color (nil while unknown) and how many of their
+-- whispers wait unread. Nil for anyone else's window.
+function Wh.Marks(id)
+	local talk = Of(id)
+	if not talk then return nil end
+	return ClassColor(talk), talk.unread
+end
+
 -- Calls each(text, time) for earlier lines, oldest first. The game opens the window empty. It writes the line that
 -- opened it itself, so a line heard this same frame is skipped.
 function Wh.Earlier(id, each)
@@ -269,6 +277,11 @@ function Wh.PersonRows(root, frame)
 	if not frame.isTemporary or issecretvalue(who) or issecretvalue(kind) then return false end
 	if kind ~= "WHISPER" or type(who) ~= "string" or who == "" then return false end
 	local name = Ambiguate(who, "none")
+	-- Someone your group run reached: their conversation there, with their seat and your replies.
+	local group = Shy.addons.Group
+	if group and group.Standing and group:Standing(who) then
+		root:CreateButton("Open in ShyGroup", function() group:ShowPerson(who) end):SetSub((group:Standing(who)))
+	end
 	root:CreateButton("Invite to group", function() C_PartyInfo.InviteUnit(name) end)
 	if not C_FriendList.GetFriendInfo(name) then
 		root:CreateButton("Add friend", function() C_FriendList.AddFriend(name) end)

@@ -28,14 +28,18 @@ local Color, MENU_CELL, Sound = P.Color, P.MENU_CELL, P.Sound
 --                            there scrolling that way. tabs.overflow says whether they do
 --   tabs:ScrollBy(dx)        scrolls them dx along (held within what there is)
 --   tabs:Reveal(i)           scrolls tab i into view
+--   tabs:InView(i)           whether tab i stands whole in the room (true with no room)
+-- While they run past the room, a caret at the strip's end lists them all (UI.TabsMenu): a pick opens that tab and
+-- scrolls it into view. tabs.more is that button.
 
 -- An edge that tabs run past (a strip scrolled along): the strip's own face thickening over them, and at the very edge
 -- a glint in your color, held to read on that face (drawn lighter on a dark strip, darker on a light one, just far
 -- enough: Theme.Legible), so it shows there is more that way. UI.EdgeArt makes the two on a frame along its `side`;
 -- UI.PaintEdge paints them for a face of r, g, b (again as the theme changes).
 -- The face's and the glint's alpha at the edge, and how far it stands off the face. The glint reaches half way
--- across: to the frame's middle, whatever size the frame takes (nothing is measured, at build or after).
-local EDGE = { face = 0.95, glint = 0.5, ratio = 3, OTHER = { LEFT = "RIGHT", RIGHT = "LEFT" } }
+-- across: to the frame's middle, whatever size the frame takes (nothing is measured, at build or after). `news`: the
+-- glint's alpha when a tab out of sight that way has news, and it is gold then (C.alert), so you know to look.
+local EDGE = { face = 0.95, glint = 0.5, news = 0.9, ratio = 3, OTHER = { LEFT = "RIGHT", RIGHT = "LEFT" } }
 
 function UI.EdgeArt(frame, side)
 	local fill = frame:CreateTexture(nil, "ARTWORK")
@@ -48,22 +52,31 @@ function UI.EdgeArt(frame, side)
 	return fill, glint
 end
 
-function UI.PaintEdge(fill, glint, side, r, g, b)
-	local ar, ag, ab = Theme.AccentSolid()
+-- news: a tab out of sight that way has news (the glint gold and stronger).
+function UI.PaintEdge(fill, glint, side, r, g, b, news)
+	local ar, ag, ab
+	if news then
+		local gold = C.alert
+		ar, ag, ab = gold[1], gold[2], gold[3]
+	else
+		ar, ag, ab = Theme.AccentSolid()
+	end
 	local ir, ig, ib = Theme.Legible(ar, ag, ab, r, g, b, EDGE.ratio)
+	local a = news and EDGE.news or EDGE.glint
 	if side == "LEFT" then
 		Shy.Gradient(fill, "HORIZONTAL", r, g, b, EDGE.face, r, g, b, 0)
-		Shy.Gradient(glint, "HORIZONTAL", ir, ig, ib, EDGE.glint, ir, ig, ib, 0)
+		Shy.Gradient(glint, "HORIZONTAL", ir, ig, ib, a, ir, ig, ib, 0)
 	else
 		Shy.Gradient(fill, "HORIZONTAL", r, g, b, 0, r, g, b, EDGE.face)
-		Shy.Gradient(glint, "HORIZONTAL", ir, ig, ib, 0, ir, ig, ib, EDGE.glint)
+		Shy.Gradient(glint, "HORIZONTAL", ir, ig, ib, 0, ir, ig, ib, a)
 	end
 end
 
 -- GLOW the height of the open tab's glow in a title strip; FADE how much of the room tabs that run past it fade
 -- out over; WHEEL how far a notch of the wheel scrolls them; WASH how much of the accent the open tab's glow lays
 -- under its words. MARK: a mark's size after a tab's words; SHUT: a locked tab's alpha.
-local TAB = { GLOW = 28, FADE = 24, WHEEL = 40, WASH = 0.35, MARK = 12, SHUT = 0.55 }
+-- MORE: the room the caret that lists every tab takes at the strip's end; CARET: its glyph's size.
+local TAB = { GLOW = 28, FADE = 24, WHEEL = 40, WASH = 0.35, MARK = 12, SHUT = 0.55, MORE = 22, CARET = 14 }
 -- A tab clicked: its page opens (what the page builds is timed with it).
 TAB.Picked = Shy.Clocked("ui: a tab picked", function(self)
 	if self.locked then return end
@@ -215,8 +228,9 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		f.tabs[i] = t
 		return t
 	end
-	-- Each shown tab after the one before it, less the scroll; with a room, cut to it and faded where cut.
-	local Shade
+	-- Each shown tab after the one before it, less the scroll; with a room, cut to it and faded where cut. Running
+	-- past it, the caret that lists them all takes its room at the end: `seen` is what is left for the tabs.
+	local Shade, More
 	local function Line()
 		local total = 0
 		for _, t in ipairs(f.tabs) do
@@ -224,27 +238,37 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		end
 		local room = f.room
 		f.overflow = room ~= nil and total - gap > room + 0.5
-		f.scroll = f.overflow and math.max(0, math.min(f.scroll, total - gap - room)) or 0
+		local seen = f.overflow and math.max(1, room - TAB.MORE) or room
+		f.seen = seen
+		f.scroll = f.overflow and math.max(0, math.min(f.scroll, total - gap - seen)) or 0
 		local at = -f.scroll
+		local newsLeft, newsRight = false, false
 		for _, t in ipairs(f.tabs) do
 			if t:IsShown() then
 				t:ClearAllPoints()
 				t:SetPoint("LEFT", at, 0)
-				at = at + t:GetWidth() + gap
+				local w = t:GetWidth()
+				-- (A tab with news out of sight: that edge's glint goes gold.)
+				if f.overflow and t.badge and t.badge:IsShown() then
+					if at < -0.5 then newsLeft = true elseif at + w > seen + 0.5 then newsRight = true end
+				end
+				at = at + w + gap
 			end
 		end
 		if not room then
 			f:SetWidth(math.max(1, total))
 			Shade(false, false)
+			More(false)
 			return
 		end
 		f:SetWidth(math.max(1, math.min(total, room)))
 		-- (In a page that scrolls, the wheel is the page's: the shaded edges take a click to slide them.)
 		f:EnableMouseWheel(f.overflow and not UI.InScroll(f))
-		Shade(f.scroll > 0.5, f.overflow and total - gap - f.scroll > room + 0.5)
+		Shade(f.scroll > 0.5, f.overflow and total - gap - f.scroll > seen + 0.5, newsLeft, newsRight)
+		More(f.overflow, newsLeft or newsRight)
 	end
 	-- The edges the tabs run past: the strip's own face thickening over them, a click scrolling that way.
-	function Shade(left, right)
+	function Shade(left, right, newsLeft, newsRight)
 		if not (left or right or f.shades) then return end
 		if not f.shades then
 			f.shades = {}
@@ -263,11 +287,74 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			Shy:On("SHY_THEME", function() if f.room and not Shy.WhenSeen(f, f, Line) then Line() end end)
 		end
 		local r, g, b = face()
+		-- (The right one stands short of the caret while that shows.)
+		local off = f.overflow and -TAB.MORE or 0
+		local edge = f.shades[2]
+		if edge.off ~= off then
+			edge.off = off
+			edge:ClearAllPoints()
+			edge:SetPoint("TOPRIGHT", off, 0)
+			edge:SetPoint("BOTTOMRIGHT", off, 0)
+		end
 		for i, on in ipairs({ left == true, right == true }) do
 			local s = f.shades[i]
 			s:SetShown(on)
-			if on then UI.PaintEdge(s.fill, s.glint, i == 1 and "LEFT" or "RIGHT", r, g, b) end
+			s.news = on and (i == 1 and newsLeft or i == 2 and newsRight) == true
+			if on then UI.PaintEdge(s.fill, s.glint, i == 1 and "LEFT" or "RIGHT", r, g, b, s.news) end
 		end
+	end
+	-- The caret at the strip's end while the tabs run past it: every tab in a list (UI.TabsMenu), on the strip's own
+	-- face so nothing shows through it.
+	-- news: a tab out of sight has news, and the caret is gold.
+	function More(on, news)
+		local b = f.more
+		if not (on or b) then return end
+		if not b then
+			b = CreateFrame("Button", nil, f)
+			b:SetPoint("TOPRIGHT")
+			b:SetPoint("BOTTOMRIGHT")
+			b:SetWidth(TAB.MORE)
+			b:SetFrameLevel(f:GetFrameLevel() + 7)
+			b.back = b:CreateTexture(nil, "BACKGROUND")
+			b.back:SetAllPoints()
+			b.glyph = b:CreateTexture(nil, "ARTWORK")
+			UI.Mipped(b.glyph, Shy.MEDIA .. "FieldCaret")
+			UI.GlyphFit(b.glyph, TAB.CARET)
+			if opts.mid then
+				b.glyph:SetPoint("CENTER", b, "TOP", 0, -Mid())
+			else
+				b.glyph:SetPoint("CENTER", 0, 2)
+			end
+			Theme.Tint(b.glyph, C.dim)
+			b:SetScript("OnEnter", function(self)
+				Theme.Tint(self.glyph, C.text)
+				local hidden = 0
+				for i, t in ipairs(f.tabs) do
+					if t:IsShown() and not f:InView(i) then hidden = hidden + 1 end
+				end
+				UI.Tip(self, "All tabs", hidden == 1 and "1 is out of sight." or hidden .. " are out of sight.", { side = "TOP" })
+			end)
+			b:SetScript("OnLeave", function(self)
+				Theme.Tint(self.glyph, self.news and C.alert or C.dim)
+				UI.TipHide(self)
+			end)
+			b:SetScript("OnClick", function(self)
+				UI.TipHide(self)
+				f:ListAll(self)
+			end)
+			b:Hide()
+			f.more = b
+		end
+		if on then
+			local r, g, bl = face()
+			b.back:SetColorTexture(r, g, bl, 1)
+			news = news == true
+			if b.news ~= news then
+				b.news = news
+				Theme.Tint(b.glyph, news and C.alert or C.dim)
+			end
+		end
+		b:SetShown(on == true)
 	end
 	function f:ScrollBy(dx)
 		self.scroll = self.scroll + dx
@@ -336,13 +423,40 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			if self.tabs[j]:IsShown() then x = x + self.tabs[j]:GetWidth() + gap end
 		end
 		-- Clear of the fade on either side, unless it is the first or last.
-		local w = t:GetWidth()
+		local w, seen = t:GetWidth(), self.seen or self.room
 		if x - self.scroll < (x > 0 and TAB.FADE or 0) then
 			self.scroll = x - (x > 0 and TAB.FADE or 0)
-		elseif x + w - self.scroll > self.room - TAB.FADE then
-			self.scroll = x + w - self.room + TAB.FADE
+		elseif x + w - self.scroll > seen - TAB.FADE then
+			self.scroll = x + w - seen + TAB.FADE
 		end
 		Line()
+	end
+	function f:InView(i)
+		local t = self.tabs[i]
+		if not (t and t:IsShown()) then return false end
+		if not (self.room and self.overflow) then return true end
+		local x = 0
+		for j = 1, i - 1 do
+			if self.tabs[j]:IsShown() then x = x + self.tabs[j]:GetWidth() + gap end
+		end
+		return x >= self.scroll - 0.5 and x + t:GetWidth() <= self.scroll + self.seen + 0.5
+	end
+	-- Every shown tab in a list hung from `owner` (the caret): a pick opens it, as its own click does, and scrolls it
+	-- into view (Select).
+	function f:ListAll(owner)
+		owner = owner or self.more
+		if not owner then return end
+		UI.DropMenu(owner, function(root)
+			local list = {}
+			for i, t in ipairs(self.tabs) do
+				if t:IsShown() then
+					local badge = t.badge and t.badge:IsShown() and tonumber(t.badge.text:GetText())
+					list[#list + 1] = { text = t.text:GetText(), open = self.selected == i, seen = self:InView(i),
+						news = badge, locked = t.locked, click = function() TAB.Picked(t) end }
+				end
+			end
+			UI.TabsMenu(root, list)
+		end, { align = "RIGHT", row = owner })
 	end
 	function f:SetRoom(room)
 		if self.room == room then return end
@@ -500,6 +614,87 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		Fit(t)
 	end
 	return f
+end
+
+-- Every tab of a strip as menu rows, for a strip whose tabs run past its room (UI.Tabs' caret, the chat's gear). One
+-- list for the family, so it reads the same wherever tabs pile up.
+--   UI.TabsMenu(root, list, opts) -> how many rows it wrote (root: a UI.ContextMenu or UI.DropMenu writer)
+--   list: the tabs in the strip's order, each
+--     { text, click = function() end, open = true (the one showing), seen = false (out of sight on the strip),
+--       news = true or a count (new lines or replies: in gold), color = { r, g, b } (its words), icon,
+--       sub = "a second line" (where they stand: a whisper's person in your group run),
+--       secure = { ... } and after (a secure row, UI.Menu's), locked = "why" (shut: greyed, its hover says why) }
+--   opts.title   the section's name ("Tabs")
+--   opts.many    up to this many stand in the list as they are (10). Past it the ones out of sight come first, those
+--                with news before the rest, and every tab is a row further down, in its own list in the strip's order.
+local LIST = { MANY = 10, ROWS = 16 }
+
+local function TabRow(parent, tab)
+	local row = parent:CreateButton(tab.text or "", tab.click)
+	local item = row.item
+	if tab.secure then row:SetSecure(tab.secure, tab.after) end
+	if tab.color then row:SetColor(tab.color) end
+	if tab.icon then row:SetIcon(tab.icon) end
+	if tab.sub then row:SetSub(tab.sub) end
+	if tab.locked then
+		row:SetEnabled(false)
+		row:SetTooltip(tab.locked)
+	end
+	local news = tab.news
+	if news and news ~= 0 and not tab.open then
+		item.detail = type(news) == "number" and news > 1 and news .. " new" or "new"
+		item.detailColor = C.alert
+	elseif tab.open then
+		item.detail = "open"
+	elseif tab.seen == false then
+		item.detail = "hidden"
+	end
+	return row
+end
+
+local function Hidden(list, out)
+	-- (News first, then the rest, each in the strip's order.)
+	for pass = 1, 2 do
+		for _, tab in ipairs(list) do
+			local news = tab.news and tab.news ~= 0 and not tab.open
+			if tab.seen == false and (pass == 1) == (news == true) then out[#out + 1] = tab end
+		end
+	end
+	return out
+end
+
+function UI.TabsMenu(root, list, opts)
+	opts = opts or {}
+	local n = list and #list or 0
+	if n == 0 then return 0 end
+	local title, many = opts.title or "Tabs", opts.many or LIST.MANY
+	if n <= many then
+		root:CreateSection(title)
+		for _, tab in ipairs(list) do TabRow(root, tab) end
+		return n
+	end
+	-- Many: what you came for first (the ones you can't see), then everything.
+	local hidden = Hidden(list, {})
+	local wrote, fresh = 0, 0
+	for _, tab in ipairs(list) do
+		if tab.news and tab.news ~= 0 and not tab.open then fresh = fresh + 1 end
+	end
+	if #hidden > 0 then
+		root:CreateSection("Out of sight")
+		for i = 1, math.min(#hidden, many) do
+			TabRow(root, hidden[i])
+			wrote = wrote + 1
+		end
+	end
+	local all = root:CreateButton("All " .. title:lower())
+	all:SetValue(tostring(n))
+	if fresh > 0 then
+		all.item.detail = fresh .. " new"
+		all.item.detailColor = C.alert
+	end
+	all:SetScrollMode(LIST.ROWS * 20)
+	for _, tab in ipairs(list) do TabRow(all, tab) end
+	return wrote + 1
 end
 
 -- Rail: a window's rooms down its left side, one open at a time: a column flush with the window's edge (the

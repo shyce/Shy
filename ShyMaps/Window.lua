@@ -65,6 +65,13 @@ end
 
 function Window.Tell(fn) told[#told + 1] = fn end
 
+-- Ours closed by our own code (its key, the game's map opening, ShyMaps off): on a gamepad the navigation lets go of
+-- it first (UI.PadLetGo), so its own teardown runs as the game's and not inside our hide.
+local function Close()
+	UI.PadLetGo(box)
+	box:Hide()
+end
+
 -- The action bars on the band of the housing (ShyDock's), side by side: the main block and the groups beside it.
 -- A bar standing up the screen's side (taller than wide) is no part of it. Read off the bars' own rects, out of a
 -- fight; a rect that can't be read is left out. Returns left, bottom, right, top in UIParent units, or nil.
@@ -218,7 +225,7 @@ function Window.Set(on)
 		Make():Show()
 		box:Raise()
 	elseif box then
-		box:Hide()
+		Close()
 	end
 end
 
@@ -306,7 +313,7 @@ local function Watch()
 	if not map or Window.watching then return end
 	Window.watching = true
 	map:HookScript("OnShow", function()
-		if Window.Shown() then box:Hide() end
+		if Window.Shown() then Close() end
 	end)
 	Arm()
 end
@@ -458,7 +465,7 @@ Shy:On("SHY_SLEPT", Again)
 
 
 ns.OnApply(function()
-	if not T.db.on and Window.Shown() then box:Hide() end
+	if not T.db.on and Window.Shown() then Close() end
 	if box and math.abs(box:GetScale() - (T.db.windowScale or 1)) > 0.001 then Shy.HUD.SetScale(box, T.db.windowScale or 1) end
 	Bind()
 end)

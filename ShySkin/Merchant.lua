@@ -1956,11 +1956,12 @@ local function InkSellPrices(row, auction)
 end
 
 local function FillSell(row, r)
-	local same = row.r == r and row.wasChecked == r.checked and row.wasCount == r.count
+	-- (The sell list's rows are used again for other items: known by the table and its turn.)
+	local same = row.r == r and Shy.Pool.Same(r, row.rTurn) and row.wasChecked == r.checked and row.wasCount == r.count
 		and row.wasValue == r.value and row.wasHouse == r.house and row.wasBest == r.best
 		and row.wasAuction == r.auctionable and row.priceTheme == themeGen
 	if same then return end
-	row.r = r
+	row.r, row.rTurn = r, Shy.Pool.Turn(r)
 	row.wasChecked, row.wasCount, row.wasValue, row.wasHouse = r.checked, r.count, r.value, r.house
 	row.wasBest, row.wasAuction = r.best, r.auctionable
 	row.icon:SetTexture(r.icon or 134400)

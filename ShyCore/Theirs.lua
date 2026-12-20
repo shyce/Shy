@@ -813,9 +813,9 @@ end
 local function Refresh(index, info)
 	local editor = HUD.Editor
 	if editor and editor.Hold then editor.Hold(true, info) end
-	C_EditMode.SetActiveLayout(1)
+	Shy.HUD.SetActiveLayout(1)
 	if editor and editor.Hold then editor.Hold(false) end
-	C_EditMode.SetActiveLayout(index)
+	Shy.HUD.SetActiveLayout(index)
 	if Shy.Layouts then Shy.Layouts.Stale() end
 	HUD.Relaid()
 end
@@ -824,6 +824,15 @@ end
 -- One check, a moment after the last write.
 local CHECK = { after = 0.5, off = 1.5 }
 local stood, asked = {}, nil
+
+-- The corner named by an anchor point, from a rect (left, bottom, width, height). Frames that resize with content
+-- (raid frames) only keep their anchored corner, so placement checks compare that corner.
+local function Corner(point, left, bottom, width, height)
+	if not left then return nil end
+	local x = point:find("RIGHT", 1, true) and left + width or left
+	local y = point:find("TOP", 1, true) and bottom + height or bottom
+	return x, y
+end
 local sets = {}   -- the settings written since the last check
 local function Check(index)
 	if InCombatLockdown() then
@@ -835,11 +844,11 @@ local function Check(index)
 	local info = C_EditMode.GetLayouts()
 	if not info or info.activeLayout ~= index then wrong[#wrong + 1] = "the game is on another layout than yours" end
 	for box, at in pairs(stood) do
-		local left, bottom = HUD.Act.Rect(box)
+		local x, y = Corner(at.point, HUD.Act.Rect(box))
 		local saved = core.db.hud[box.id]
 		-- (Moved again since: it is ours to hold, and says nothing of the game.)
-		if left and not (saved and saved.x) and (math.abs(left - at[1]) > CHECK.off or math.abs(bottom - at[2]) > CHECK.off) then
-			wrong[#wrong + 1] = ("%s was saved at %.0f, %.0f and stands at %.0f, %.0f a moment later"):format(box.title or box.id, at[1], at[2], left, bottom)
+		if x and not (saved and saved.x) and (math.abs(x - at[1]) > CHECK.off or math.abs(y - at[2]) > CHECK.off) then
+			wrong[#wrong + 1] = ("%s was saved at %.0f, %.0f and stands at %.0f, %.0f a moment later"):format(box.title or box.id, at[1], at[2], x, y)
 		end
 	end
 	wipe(stood)
@@ -865,8 +874,8 @@ function T.Write()
 			entry.anchorInfo, entry.isInDefaultPosition = anchor, false
 			wrote[#wrote + 1] = box
 			moved[KeyOf(frame.system, frame.systemIndex)] = true
-			local left, bottom = HUD.Act.Rect(box)
-			was[box] = { left = left, bottom = bottom, laid = HUD.Laid(box), entry = Shy.CopyTable(core.db.hud[box.id]) }
+			local x, y = Corner(anchor.point, HUD.Act.Rect(box))
+			was[box] = { x = x, y = y, point = anchor.point, laid = HUD.Laid(box), entry = Shy.CopyTable(core.db.hud[box.id]) }
 		end
 	end
 	-- (The settings that wait go in the same write: the game reads the layout again once for both.)
@@ -886,7 +895,7 @@ function T.Write()
 		end
 	end
 	S.wrote = said
-	C_EditMode.SaveLayouts(info)
+	Shy.HUD.SaveLayouts(info)
 	if Shy.Layouts then Shy.Layouts.Stale() end
 	Stale()
 	for _, box in ipairs(wrote) do
@@ -907,9 +916,9 @@ function T.Write()
 	local wrong = {}
 	for _, box in ipairs(wrote) do
 		local w = was[box]
-		local left, bottom = HUD.Act.Rect(box)
+		local x, y = Corner(w.point, HUD.Act.Rect(box))
 		local still = HUD.Laid(box) == w.laid
-		local off = w.left and left and (math.abs(left - w.left) > CHECK.off or math.abs(bottom - w.bottom) > CHECK.off)
+		local off = w.x and x and (math.abs(x - w.x) > CHECK.off or math.abs(y - w.y) > CHECK.off)
 		if still or off then
 			core.db.hud[box.id] = w.entry
 			ours[box] = { w.entry.x, w.entry.y }
@@ -917,11 +926,11 @@ function T.Write()
 			if still then
 				wrong[#wrong + 1] = ("the game left %s where it was"):format(box.title or box.id)
 			else
-				wrong[#wrong + 1] = ("%s was saved at %d, %d and the game laid it at %d, %d"):format(box.title or box.id, w.left, w.bottom, left, bottom)
+				wrong[#wrong + 1] = ("%s was saved at %d, %d and the game laid it at %d, %d"):format(box.title or box.id, w.x, w.y, x, y)
 			end
-		elseif w.left then
+		elseif w.x then
 			ours[box] = nil
-			stood[box] = { w.left, w.bottom }
+			stood[box] = { w.x, w.y, point = w.point }
 		end
 	end
 	if #wrong > 0 then

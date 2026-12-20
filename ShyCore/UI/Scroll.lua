@@ -97,6 +97,10 @@ end
 --                    content that grew shorter is not scrolled back (keep it tall enough: what it holds may be
 --                    buttons that can't move in a fight)
 -- area:Reveal(top, bottom)  brings that stretch of the content into view (gliding with smooth)
+-- area:Jump(to)             goes to that offset at once and ends any glide, so the wheel's old goal never drags it back
+--                           (the caller keeps it within the range)
+-- area:Was()                where it stood before its first move this frame
+-- The gamepad steps through it by the core (UI.PadArea, UI\PadScroll.lua): nothing of a page's own is needed.
 -- area:Overflows()          whether the content is taller than the area
 -- area:Rest(on)             stands still: no bar, no wheel, at its top, whatever it holds (what it holds
 --                           scrolls by itself, and two bars side by side are one too many)
@@ -143,6 +147,31 @@ Shy:On("SHY_THEME", function()
 	end
 end)
 
+-- Where an area stood before its first move this frame: the game's gamepad navigation centres its target, and the
+-- gamepad's own step puts it back from there.
+function SCROLL.Moved(self, offset)
+	if issecretvalue(offset) then return end
+	local now = GetTime()
+	if self.shyMovedAt ~= now then self.shyWas, self.shyMovedAt = self.shyStood or 0, now end
+	self.shyStood = offset
+end
+function SCROLL.Was(self)
+	if self.shyMovedAt == GetTime() then return self.shyWas end
+	return self:At()
+end
+-- There now, within its range. (The game tells the range a frame late: a list that grew this frame reads it from
+-- its content.)
+function SCROLL.PadGo(self, y)
+	local far
+	if self.shyRange then
+		far = self.shyRange()
+	else
+		local tall, view = self.content:GetHeight(), self:GetHeight()
+		if issecretvalue(tall) or issecretvalue(view) or not (tall and view) then far = self:Range() else far = max(0, tall - view) end
+	end
+	self:Jump(min(y, far))
+end
+
 function UI.ScrollArea(parent, width, height, opts)
 	opts = opts or {}
 	local scroll = CreateFrame("ScrollFrame", nil, parent)
@@ -182,8 +211,9 @@ function UI.ScrollArea(parent, width, height, opts)
 
 	-- Where a smooth wheel is gliding to (nil: still).
 	local goal
+	local placed   -- where the glide last put the area: anywhere else means something else moved it
 	local function Still()
-		goal = nil
+		goal, placed = nil, nil
 		scroll:SetScript("OnUpdate", nil)
 	end
 
@@ -253,6 +283,14 @@ function UI.ScrollArea(parent, width, height, opts)
 		return self:Range() > 0
 	end
 
+	function scroll:Jump(to)
+		Still()
+		to = max(0, to)
+		at = to
+		self:SetVerticalScroll(to)
+		self:Update()
+	end
+
 	function scroll:Rest(on)
 		on = on and true or false
 		if self.rested == on then return end
@@ -293,6 +331,9 @@ function UI.ScrollArea(parent, width, height, opts)
 	local function Glide(self, elapsed)
 		if not goal then return Still() end
 		local now = self:At()
+		-- Moved by something else since the last step (a list following the pad, a page reset): that is where it
+		-- stands now, so the old goal is let go instead of dragging it away again.
+		if placed and math.abs(now - placed) > 1 then return Still() end
 		local gap = goal - now
 		if math.abs(gap) < 0.5 then
 			now = goal
@@ -300,7 +341,7 @@ function UI.ScrollArea(parent, width, height, opts)
 		else
 			now = now + gap * min(1, elapsed * SCROLL.ease)
 		end
-		at = now
+		at, placed = now, now
 		self:SetVerticalScroll(now)
 		self:Update()
 	end
@@ -308,7 +349,7 @@ function UI.ScrollArea(parent, width, height, opts)
 		if Held() then return Still() end
 		to = max(0, min(scroll:Range(), to))
 		if opts.smooth and scroll:IsVisible() then
-			goal = to
+			goal, placed = to, nil
 			scroll:SetScript("OnUpdate", Glide)
 		else
 			Still()
@@ -340,6 +381,12 @@ function UI.ScrollArea(parent, width, height, opts)
 	end)
 	scroll:SetScript("OnScrollRangeChanged", function(self) self:Update() end)
 	scroll:HookScript("OnHide", Still)
+
+	-- The gamepad steps through it by the core (UI.PadArea).
+	scroll.shyRange = opts.range
+	scroll.Was, scroll.PadGo = SCROLL.Was, SCROLL.PadGo
+	scroll:HookScript("OnVerticalScroll", SCROLL.Moved)
+	UI.PadArea(scroll, scroll)
 	if opts.shades then
 		Shy:On("SHY_HUD_CHROME", function() scroll:Update() end)
 	end

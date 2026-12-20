@@ -1826,20 +1826,29 @@ function UI.HurtCurve()
 	return hurt
 end
 
--- An aura's time left in one unit with no space before it ("40m", "8s"), so it never wraps. Each unit is kept to
--- half again its range, as the game keeps it: 90 seconds is "90s", 90 minutes "90m". A formatter for a duration's
--- text (a binding's SetFormatter, an aura button's textFormatter), so a secret time is shown too. Made once.
+-- Crowd control never lasts long: what the game files under it and runs past five minutes, or never runs out, is
+-- something else (a server's Bonus XP aura took a party member's picture). Candidate filters for crowd control.
+UI.CONTROL_LONGEST = 300
+function UI.ControlFilters(filters)
+	filters = filters or {}
+	filters.maxDuration = UI.CONTROL_LONGEST   -- (the game's maxDuration also leaves out what never runs out)
+	return filters
+end
+
+-- An aura's time left in one unit with no space before it ("40m", "8s"), so it never wraps: UI.TimeLeft's rules,
+-- every unit rounded up, so a 2 hour buff reads "2h" and never "1h". A formatter for a duration's text (a binding's
+-- SetFormatter, an aura button's textFormatter), so a secret time is shown too. Made once.
 do
 	local tight
 	function UI.AuraTime()
 		if not tight then
 			tight = C_StringUtil.CreateNumericRuleFormatter()
-			local up, down = Enum.NumericRuleFormatRounding.Up, Enum.NumericRuleFormatRounding.Down
+			local up, at = Enum.NumericRuleFormatRounding.Up, UI.TIME_LEFT
 			tight:SetBreakpoints({
 				{ threshold = 0, format = "%ds", components = { { step = 1, rounding = up } } },
-				{ threshold = 1 + 1.5 * SECONDS_PER_MIN, format = "%dm", components = { { div = SECONDS_PER_MIN, step = 1, rounding = down } } },
-				{ threshold = 1 + 1.5 * SECONDS_PER_HOUR, format = "%dh", components = { { div = SECONDS_PER_HOUR, step = 1, rounding = down } } },
-				{ threshold = 1 + 1.5 * SECONDS_PER_DAY, format = "%dd", components = { { div = SECONDS_PER_DAY, step = 1, rounding = down } } },
+				{ threshold = at.min, format = "%dm", components = { { div = SECONDS_PER_MIN, step = 1, rounding = up } } },
+				{ threshold = at.hour, format = "%dh", components = { { div = SECONDS_PER_HOUR, step = 1, rounding = up } } },
+				{ threshold = at.day, format = "%dd", components = { { div = SECONDS_PER_DAY, step = 1, rounding = up } } },
 			})
 		end
 		return tight

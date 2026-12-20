@@ -768,6 +768,7 @@ function W.Row(parent)
 	row.rule:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT")
 	row.light = UI.RowLight(row)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	row.OnSmartNavClick = UI.NavClick
 	row:SetScript("OnEnter", function(self)
 		self.over = true
 		self.light:Set(true, self.selected)

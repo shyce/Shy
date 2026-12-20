@@ -174,9 +174,9 @@ Leave.Part({ id = "layout", order = 80, title = "Your screen's layout",
 		table.remove(info.layouts, mine)
 		info.activeLayout = target
 		Shy.HUD.WroteEditMode()
-		C_EditMode.SaveLayouts(info)
+		Shy.HUD.SaveLayouts(info)
 		C_EditMode.OnLayoutDeleted(presets + mine)
-		C_EditMode.SetActiveLayout(target)
+		Shy.HUD.SetActiveLayout(target)
 	end })
 
 Leave.Part({ id = "addons", order = 90, title = "Your other addons, back on",

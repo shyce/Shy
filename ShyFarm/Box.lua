@@ -798,6 +798,11 @@ function Card.Start()
 	})
 	card = ns.CreateCard(box, box)
 	HUD.Manage(box, card, Card.Menu)
+	-- On a gamepad B gives the pad back and the × is passed over: Y ends the farm as the × does. X opens its menu.
+	if UI.PadAction then
+		UI.PadAction(card, "Y", { text = function() return Session() and "End farm" or nil end,
+			run = function() Card.Close() end })
+	end
 	-- Joining or leaving a raid shows or hides it.
 	local roster = CreateFrame("Frame")
 	roster:RegisterEvent("GROUP_ROSTER_UPDATE")

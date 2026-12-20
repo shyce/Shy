@@ -121,6 +121,35 @@ function UI.Ago(at)
 	return ("%d days ago"):format(math.floor(seconds / 86400))
 end
 
+-- Time left, never less than there is: a 2 hour buff reads "2h" until it is down to 90 minutes. Each unit is kept to
+-- half again its range, as the game keeps it (90 seconds is "90s", 90 minutes "90m"), and every unit rounds up. The
+-- aura buttons' own formatter (UI.AuraTime) keeps the same rules, for times that may be secret.
+--   UI.TimeLeft(seconds)          "45s", "40m", "2h", "3d": fits on an icon. "" for none
+--   UI.TimeLeft(seconds, true)    "45 s", "40 min", "1 h 59 min", "2 h", "1 d 4 h": for words on a card
+UI.TIME_LEFT = { min = 1 + 1.5 * 60, hour = 1 + 1.5 * 3600, day = 1 + 1.5 * 86400 }
+function UI.TimeLeft(seconds, long)
+	if type(seconds) ~= "number" or seconds ~= seconds then return "" end
+	seconds = math.max(0, seconds)
+	if long then
+		local s = math.ceil(seconds)
+		if s < 60 then return ("%d s"):format(s) end
+		local m = math.ceil(seconds / 60)
+		if m < 60 then return ("%d min"):format(m) end
+		if m < 1440 then
+			local h, rest = math.floor(m / 60), m % 60
+			return rest == 0 and ("%d h"):format(h) or ("%d h %d min"):format(h, rest)
+		end
+		local h = math.ceil(seconds / 3600)
+		local d, rest = math.floor(h / 24), h % 24
+		return rest == 0 and ("%d d"):format(d) or ("%d d %d h"):format(d, rest)
+	end
+	local at = UI.TIME_LEFT
+	if seconds >= at.day then return ("%dd"):format(math.ceil(seconds / 86400)) end
+	if seconds >= at.hour then return ("%dh"):format(math.ceil(seconds / 3600)) end
+	if seconds >= at.min then return ("%dm"):format(math.ceil(seconds / 60)) end
+	return ("%ds"):format(math.ceil(seconds))
+end
+
 -- Money with coin icons. size: the size of the text it stands in (12 unless told). at: the font string it is set
 -- on, when the caller has it (see UI.MoneyFit).
 --   short true    silver and copper are dropped from 100 gold up

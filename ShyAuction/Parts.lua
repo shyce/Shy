@@ -1053,7 +1053,6 @@ end
 P.ShowItemTip = ShowItemTip
 
 local Enter = Shy.Clocked("auction: a row hovered", function(self)
-	if self.follow then self.follow(self) end   -- in a list, the gamepad scrolls the next row into view
 	self.hot:Show()
 	self._shyTip, self._gameTip = nil, nil
 	if not self.id then
@@ -1207,60 +1206,9 @@ function P.In(frame, ancestor)
 	return false
 end
 
--- Scrolls a non-virtualized UI.ScrollArea so `item` (carrying .padY and .padH) stays in view.
-function P.RevealItem(scroll, item, viewH, margin)
-	if not (scroll and item and item.padY and item.padH) then return false end
-	local view = viewH or scroll:GetHeight()
-	if issecretvalue(view) or not view or view <= 0 then return false end
-	local range = scroll:Range() or 0
-	if range <= 0 and scroll.content then
-		local ch = scroll.content:GetHeight()
-		if ch and not issecretvalue(ch) and ch > view then range = ch - view end
-	end
-	if range <= 0 then return false end
-	local at = scroll:At() or 0
-	local y, h = item.padY, item.padH
-	local pad = margin and h or 0
-	local to
-	if y + h > at + view - pad then
-		to = y + h + pad - view
-	elseif y < at + pad then
-		to = y - pad
-	end
-	if not to then return false end
-	to = math.max(0, math.min(range, to))
-	if math.abs(to - at) < 0.5 then return false end
-	scroll:SetVerticalScroll(to)
-	scroll:Update()
-	return true
-end
-
-function P.FollowItem(scroll, item, viewH)
-	if not (UI.PadOn() and UI.PadAt() == item) then return end
-	P.RevealItem(scroll, item, viewH, true)
-end
-
--- Moves focus up/down along an ordered list of visible rows in a non-virtualized scroll area.
-function P.ScrollEdge(scroll, items, dir, at, viewH)
-	if (dir ~= "UP" and dir ~= "DOWN") or not (items and at) then return false end
-	local idx
-	for i = 1, #items do
-		if items[i] == at then
-			idx = i
-			break
-		end
-	end
-	if not idx then return false end
-	local target = items[dir == "DOWN" and (idx + 1) or (idx - 1)]
-	if not (target and target:IsVisible()) then return false end
-	P.RevealItem(scroll, target, viewH, true)
-	if AuctionHouseFrame then UI.PadAim(AuctionHouseFrame, target) end
-	if UI.PadFootSoon then UI.PadFootSoon() end
-	return true
-end
-
 -- A list in a scroll area that only holds the rows in view. list:Lay(n, fill(row, i)) says there are n entries and how
 -- to fill each. When the area scrolls or resizes, the few visible rows are filled again for the entries under them.
+-- The gamepad steps through it by the core (UI.PadArea): the scroll area is one.
 --   P.List(scroll, opts)   scroll: a UI.ScrollArea. opts as for P.Row (height)
 function P.List(scroll, opts)
 	opts = opts or {}
@@ -1268,38 +1216,6 @@ function P.List(scroll, opts)
 	local holder = scroll.content
 	local list = { rows = {}, n = 0 }
 	local Fill
-	-- On a gamepad the pad moves from row to row, but only the visible rows exist. Landing on a row at the edge of the
-	-- view scrolls the next one into view, and the pad stays on its entry (now one row further in).
-	local function Follow(row)
-		if not (UI.PadOn() and UI.PadAt() == row and AuctionHouseFrame) then return end
-		local i = row.index
-		if not i then return end
-		local view = list.view or scroll:GetHeight()
-		if issecretvalue(view) or not view or view <= 0 then return end
-		local at = scroll:At() or 0
-		local to
-		if i < list.n and i * tall > at + view - tall then
-			to = (i + 1) * tall - view
-		elseif i * tall > at + view then
-			to = i * tall - view
-		elseif i > 1 and (i - 1) * tall < at + tall then
-			to = (i - 2) * tall
-		elseif (i - 1) * tall < at then
-			to = (i - 1) * tall
-		end
-		if not to then return end
-		to = math.max(0, math.min(math.max(0, list.n * tall - view), to))
-		if math.abs(to - at) < 0.5 then return end
-		scroll:SetVerticalScroll(to)
-		scroll:Update()
-		Fill()
-		for _, other in ipairs(list.rows) do
-			if other:IsShown() and other.index == i then
-				UI.PadAim(AuctionHouseFrame, other)
-				return
-			end
-		end
-	end
 	local filling, again = false, false
 	Fill = function()
 		if filling then
@@ -1316,16 +1232,18 @@ function P.List(scroll, opts)
 			local at = scroll:At() or 0
 			local first = math.max(1, math.floor(at / tall) + 1)
 			local count = math.ceil(view / tall) + 1
+			-- An entry keeps its own row while it is in view (slot = its place in the cycle), so scrolling never
+			-- hands a row to another entry under the pad's cursor.
 			for k = 1, math.max(count, #list.rows) do
-				local i = first + k - 1
+				local i = first + (k - first) % count
 				local row = list.rows[k]
 				if k <= count and i <= list.n then
 					if not row then
 						row = P.Row(holder, opts)
-						row.follow = Follow
 						row.shown = true
 						list.rows[k] = row
 					end
+					local stale = row.index ~= i or not row.shown or row.laid ~= list.laid
 					if row.index ~= i or not row.shown then
 						if row.index ~= nil then row:ClearAllPoints() end
 						row:SetPoint("TOPLEFT", 0, -(i - 1) * tall)
@@ -1337,7 +1255,12 @@ function P.List(scroll, opts)
 							row:Show()
 						end
 					end
-					fill(row, i)
+					-- (A row already showing this entry from this Lay stays as it is: a held pad button scrolls a
+					-- row a step, and only the row that came into view is filled.)
+					if stale then
+						row.laid = list.laid
+						fill(row, i)
+					end
 				elseif row and row.shown then
 					row.shown = false
 					row:Hide()
@@ -1352,12 +1275,18 @@ function P.List(scroll, opts)
 	function list:Has(frame)
 		return frame ~= nil and frame:GetParent() == holder
 	end
+	-- The picked row if it is in view, else the topmost row in view (the row past the foot doesn't count, and the
+	-- rows aren't kept in their entries' order).
 	function list:First()
+		local at = scroll:At() or 0
+		local view = self.view or scroll:GetHeight()
+		if issecretvalue(view) or not view or view <= 0 then view = 400 end
 		local first
 		for _, row in ipairs(self.rows) do
-			if row:IsVisible() then
+			local i = row.index
+			if row:IsVisible() and i and (i - 0.5) * tall > at and (i - 0.5) * tall < at + view then
 				if row.picked then return row end
-				first = first or row
+				if not first or i < first.index then first = row end
 			end
 		end
 		return first
@@ -1377,8 +1306,7 @@ function P.List(scroll, opts)
 		if to then
 			to = math.max(0, math.min(math.max(0, self.n * tall - view), to))
 			if math.abs(to - at) >= 0.5 then
-				scroll:SetVerticalScroll(to)
-				scroll:Update()
+				scroll:Jump(to)
 				Fill()
 			end
 		end
@@ -1387,48 +1315,11 @@ function P.List(scroll, opts)
 		end
 		return self:First()
 	end
-	function list:PadEdge(dir, at)
-		if (dir ~= "UP" and dir ~= "DOWN") or not self:Has(at) then return false end
-		local i = at.index
-		if not i then return false end
-		local target = dir == "DOWN" and (i + 1) or (i - 1)
-		if target < 1 or target > self.n then return false end
-		local view = self.view or scroll:GetHeight()
-		if issecretvalue(view) or not view or view <= 0 then view = 400 end
-		local cur = scroll:At() or 0
-		local maxScroll = math.max(0, self.n * tall - view)
-		local to
-		if dir == "DOWN" then
-			local want = math.min(self.n, target + 1) * tall
-			if want > cur + view then to = math.max(0, math.min(maxScroll, want - view)) end
-		else
-			local want = math.max(0, target - 2) * tall
-			if want < cur then to = math.max(0, math.min(maxScroll, want)) end
-		end
-		if to and math.abs(to - cur) >= 0.5 then
-			scroll:SetVerticalScroll(to)
-			scroll:Update()
-			Fill()
-		end
-		for _, other in ipairs(self.rows) do
-			if other:IsShown() and other.index == target then
-				if other == at then
-					local enter = other:GetScript("OnEnter")
-					if enter then enter(other) end
-				end
-				if AuctionHouseFrame then UI.PadAim(AuctionHouseFrame, other) end
-				if UI.PadFootSoon then UI.PadFootSoon() end
-				return true
-			end
-		end
-		return false
-	end
 	-- Pre-creates hidden rows up to `target` (at most `step` per call) so the first tab draw creates none.
 	function list:Warm(step, target)
 		local goal = math.min(target or 14, #self.rows + (step or 3))
 		for k = #self.rows + 1, goal do
 			local row = P.Row(holder, opts)
-			row.follow = Follow
 			row.shown = false
 			row:Hide()
 			self.rows[k] = row
@@ -1437,11 +1328,13 @@ function P.List(scroll, opts)
 	-- view: the list area's height. The page knows it. The area's own height may not be set yet while it's laid out.
 	function list:Lay(n, fill, view)
 		self.n, self.fill, self.view = n, fill, view
+		self.laid = (self.laid or 0) + 1
 		filling = true
 		holder:SetHeight(math.max(1, n * tall))
 		filling, again = false, false
 		Fill()
 	end
+	-- (Filled as it moves: the gamepad's step nudges the area and looks for the row that came into view at once.)
 	scroll:HookScript("OnVerticalScroll", Fill)
 	scroll:HookScript("OnSizeChanged", Fill)
 	return list

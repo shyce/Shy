@@ -139,8 +139,8 @@ local SYSTEM = { player = { "PlayerFrame", "Player" }, target = { "TargetFrame",
 local FRAME_SIZE = { least = 100, step = 5 }   -- the frame size slider's stored steps (EditModeSettingDisplayInfo)
 
 -- Where the game's layout puts one of its unit frames, from its anchor, size and Frame Size setting. Returns left,
--- bottom, right, top in UIParent units, or nil. A pet in its default place returns nil because the game seats it
--- under your frame.
+-- bottom, right, top and the anchor point's x, y in UIParent units, or nil. A pet in its default place returns nil
+-- because the game seats it under your frame.
 local function LayoutRect(layout, kind)
 	local def = SYSTEM[kind]
 	local index = def and Enum.EditModeUnitFrameSystemIndices and Enum.EditModeUnitFrameSystemIndices[def[2]]
@@ -169,8 +169,9 @@ local function LayoutRect(layout, kind)
 	w, h = w * scale, h * scale
 	local ax, ay = Spot(rl, rb, rr - rl, rt - rb, a.relativePoint or a.point)
 	local px, py = Spot(0, 0, w, h, a.point)
-	local left, bottom = ax + (a.offsetX or 0) * scale - px, ay + (a.offsetY or 0) * scale - py
-	return left, bottom, left + w, bottom + h
+	local x, y = ax + (a.offsetX or 0) * scale, ay + (a.offsetY or 0) * scale
+	local left, bottom = x - px, y - py
+	return left, bottom, left + w, bottom + h, x, y
 end
 
 -- Homes while ShyDock is on but its console isn't in use (the Edit Mode layout is Modern, Classic or the player's).
@@ -233,10 +234,16 @@ local function Said()
 	saidAs = P.GAME_AT .. table.concat(parts, ",")
 	return saidAs
 end
+-- PartyFrame's size changes with group size, so only its anchor point is recorded for GiveWay.
 local function GameAt(kind)
-	local l, b, r, t = LayoutRect(gamed.layout, kind)
-	if l then return Saw(kind, l, b, r, t) end
-	return Saw(kind, GameRect(GAME[kind]))
+	local l, b, r, t, x, y = LayoutRect(gamed.layout, kind)
+	if not l then l, b, r, t = GameRect(GAME[kind]) end
+	if kind == "party" then
+		if l and not x then x, y = l, t end
+		Saw(kind, x, y, 0, 0)
+		return l, b, r, t
+	end
+	return Saw(kind, l, b, r, t)
 end
 local function Put(at, point, relative, x, y)
 	at[1], at[2], at[3], at[4] = point, relative, x, y
@@ -746,19 +753,35 @@ function P.House()
 	House()
 end
 
--- While ours stand in for the game's frames, the game's Edit Mode places them. When its layout moves its frames
--- (Modern or Classic picked, one moved in Edit Mode, or the first time ours stand in), our saved places give way. A
--- place you set after that stays until the game's layout moves its frames again. `gameAt` in the profile records
--- where the game's layout had them.
+-- Splits a saved gameAt string into one entry per frame kind.
+local function Places(at)
+	local out = {}
+	for part in at:sub(#P.GAME_AT + 1):gmatch("[^,]+") do
+		local kind = part:match("^(%S+)")
+		if kind and not out[kind] then out[kind] = part end
+	end
+	return out
+end
+
+-- Which game frames each box's home is computed from (GameHomes).
+P.FOLLOWS = { pet = { "pet", "player" }, focus = { "focus", "player" }, targettarget = { "target" } }
+
+-- Drops a box's saved position when the game frame its home comes from moved in the Edit Mode layout. Boxes whose
+-- source frames didn't move keep the user's position. With no previous record, every box is reset.
 local function GiveWay(homes)
 	local at = homes.game and homes.gameAt
 	if not at or T.db.gameAt == at then return end
 	local was = T.db.gameAt
 	T.db.gameAt = at
-	-- The old value records where ours sat, not the game's places. Nothing of the game's moved, so nothing gives way.
+	-- Legacy format without the prefix: adopt it, reset nothing.
 	if type(was) == "string" and was:sub(1, #P.GAME_AT) ~= P.GAME_AT then return end
-	for _, box in pairs(P.boxes) do
-		if HUD.IsPlaced(box) then HUD.Forget(box) end
+	local old, now = type(was) == "string" and Places(was) or {}, Places(at)
+	for kind, box in pairs(P.boxes) do
+		local moved = was == nil
+		for _, of in ipairs(P.FOLLOWS[kind] or { kind }) do
+			if old[of] ~= now[of] then moved = true end
+		end
+		if moved and HUD.IsPlaced(box) then HUD.Forget(box) end
 	end
 end
 

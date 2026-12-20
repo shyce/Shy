@@ -213,10 +213,8 @@ function ns.HudMenu(box, frame, menu, row)
 		Shy.HUD.Menu(box, frame, menu)
 		return
 	end
-	frame:EnableMouse(true)
-	frame:HookScript("OnMouseDown", function() box.wasDragged = false end)
-	frame:HookScript("OnMouseUp", function(_, button)
-		if button ~= "RightButton" or Shy.HUD.IsUnlocked() then return end
+	local function Open()
+		if Shy.HUD.IsUnlocked() then return end
 		if box.activeFn and box.activeFn() ~= true then return end
 		local to = row
 		if type(to) == "function" then to = to() end
@@ -225,6 +223,13 @@ function ns.HudMenu(box, frame, menu, row)
 		else
 			Shy.HUD.Act.Menu(box, frame)
 		end
+	end
+	-- (The gamepad's X opens the same menu.)
+	if Shy.HUD.MenuOn then Shy.HUD.MenuOn(frame, Open) end
+	frame:EnableMouse(true)
+	frame:HookScript("OnMouseDown", function() box.wasDragged = false end)
+	frame:HookScript("OnMouseUp", function(_, button)
+		if button == "RightButton" then Open() end
 	end)
 end
 

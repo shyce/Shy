@@ -3514,7 +3514,7 @@ function L.CooldownsInCombat()
 	local info = C_EditMode.GetLayouts()
 	local mine = Mine(info.layouts)
 	if not (mine and Visibility(info.layouts[mine])) then return end
-	C_EditMode.SaveLayouts(info)
+	Shy.HUD.SaveLayouts(info)
 	Forget()
 	Shy.Settings.Refresh()
 	Shy.Reload("Your cooldown setting is saved. Reload to see it.")
@@ -3767,15 +3767,15 @@ local function Activate(index, call)
 	Shy.HUD.WroteEditMode()   -- (Edit Mode runs tainted until the reload: its ways in reload first)
 	applied = false
 	applying:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
-	if call then call() else C_EditMode.SetActiveLayout(index) end
+	if call then call() else Shy.HUD.SetActiveLayout(index) end
 	if not applied then
 		-- (The other layout is only passed through: nothing of the family's follows it there.)
 		local editor = Shy.HUD.Editor
 		local hold = editor and editor.Hold
 		if hold then hold(true) end
-		C_EditMode.SetActiveLayout(index == 1 and 2 or 1)
+		Shy.HUD.SetActiveLayout(index == 1 and 2 or 1)
 		if hold then hold(false) end
-		C_EditMode.SetActiveLayout(index)
+		Shy.HUD.SetActiveLayout(index)
 	end
 	applying:UnregisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
 	Forget()
@@ -3846,7 +3846,7 @@ function L.Unpreview(places)
 	before = nil
 	Shy.HUD.WroteEditMode()
 	local added = not Mine(was.info.layouts) and Mine(C_EditMode.GetLayouts().layouts)
-	C_EditMode.SaveLayouts(was.info)
+	Shy.HUD.SaveLayouts(was.info)
 	if added then C_EditMode.OnLayoutDeleted(Presets() + added) end
 	Activate(was.info.activeLayout)
 	Shy.Bars.Want(Shy.Bars.FromSwitches(was.toggles), { by = "console" })
@@ -4022,12 +4022,12 @@ function L.SetUp(size, style, opts)
 	if not opts.live then Shy.HUD.WroteEditMode() end   -- (live, Activate says it)
 	if mine then
 		saved[mine] = layout
-		C_EditMode.SaveLayouts(info)
+		Shy.HUD.SaveLayouts(info)
 		Forget()
-		if opts.live then Activate(presets + mine) elseif not again then C_EditMode.SetActiveLayout(presets + mine) end
+		if opts.live then Activate(presets + mine) elseif not again then Shy.HUD.SetActiveLayout(presets + mine) end
 	else
 		table.insert(saved, index - presets, layout)
-		C_EditMode.SaveLayouts(info)
+		Shy.HUD.SaveLayouts(info)
 		local function Add() C_EditMode.OnLayoutAdded(index, true, false) end
 		if opts.live then Activate(index, Add) else Add() end
 	end
@@ -4121,12 +4121,12 @@ function L.PlateUp(opts)
 	if not apply then Shy.HUD.WroteEditMode() end
 	if mine then
 		saved[mine] = layout
-		C_EditMode.SaveLayouts(info)
+		Shy.HUD.SaveLayouts(info)
 		Forget()
-		if apply then Activate(presets + mine) elseif not again then C_EditMode.SetActiveLayout(presets + mine) end
+		if apply then Activate(presets + mine) elseif not again then Shy.HUD.SetActiveLayout(presets + mine) end
 	else
 		table.insert(saved, index - presets, layout)
-		C_EditMode.SaveLayouts(info)
+		Shy.HUD.SaveLayouts(info)
 		local function Add() C_EditMode.OnLayoutAdded(index, true, false) end
 		if apply then Activate(index, Add) else Add() end
 	end
@@ -4166,7 +4166,7 @@ function L.PlateDown(opts)
 	ns.char.plate, ns.char.preset, ns.char.placed, ns.char.written = nil, nil, {}, nil
 	if opts.live then Activate(target) else
 		Shy.HUD.WroteEditMode()
-		C_EditMode.SetActiveLayout(target)
+		Shy.HUD.SetActiveLayout(target)
 	end
 	Forget()
 	T:Apply()
@@ -4257,7 +4257,7 @@ function L.GoBack()
 	local target = Previous()
 	local leaving, coming = L.Key(), L.KeyAt(target)
 	Shy.HUD.WroteEditMode()
-	C_EditMode.SetActiveLayout(target)
+	Shy.HUD.SetActiveLayout(target)
 	Forget()
 	L.Move(leaving, coming)
 	Shy.Reload("You're back on your old layout. Reload to finish.")
@@ -4277,7 +4277,7 @@ function L.Return(opts)
 	local leaving = L.Key()
 	if live then Activate(Presets() + mine) else
 		Shy.HUD.WroteEditMode()
-		C_EditMode.SetActiveLayout(Presets() + mine)
+		Shy.HUD.SetActiveLayout(Presets() + mine)
 	end
 	Forget()
 	L.Move(leaving, L.Key())
@@ -4304,7 +4304,7 @@ function L.UsePreset(preset)
 	if L.Plated() then return L.PlateUp({ preset = preset, words = GAME_WORDS }) end
 	local leaving = L.Key()
 	Shy.HUD.WroteEditMode()
-	C_EditMode.SetActiveLayout(preset + 1)
+	Shy.HUD.SetActiveLayout(preset + 1)
 	Forget()
 	L.Move(leaving, L.KeyAt(preset + 1))
 	if ns.Bars then ns.Bars.Game() end
@@ -4375,7 +4375,7 @@ function L.Leave()
 		table.remove(info.layouts, mine)
 		if target > presets + mine then target = target - 1 end
 		info.activeLayout = target
-		C_EditMode.SaveLayouts(info)
+		Shy.HUD.SaveLayouts(info)
 		C_EditMode.OnLayoutDeleted(presets + mine)
 		Activate(target)
 	end
@@ -4467,7 +4467,7 @@ local function Commit(info, mine, copy, placed, written)
 	for key, values in pairs(written) do set[key] = values end
 	ns.char.placed, ns.char.written = kept, set
 	info.layouts[mine] = copy
-	C_EditMode.SaveLayouts(info)
+	Shy.HUD.SaveLayouts(info)
 	Forget()
 end
 
@@ -4551,7 +4551,7 @@ function L.UndoUpdate()
 	ns.char.placed, ns.char.written, ns.char.shape, ns.char.settle = undo.placed, undo.written, undo.shape, undo.settle
 	ns.char.drop = undo.drop
 	ns.char.skipped, ns.char.undo, ns.char.updated = L.SHAPE, nil, nil
-	C_EditMode.SaveLayouts(info)
+	Shy.HUD.SaveLayouts(info)
 	Forget()
 	-- (The bars it made ours go back as they were: ShyBars off asks for its own reload, the one asked for below.)
 	if undo.bars and ns.Bars then ns.Bars.Give() end

@@ -1422,29 +1422,48 @@ local function WindowName(tab)
 	return name
 end
 
-local function Gold(text)
-	local c = UI.colors.alert
-	return ("|cff%02x%02x%02x%s|r"):format(math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5),
-		math.floor(c[3] * 255 + 0.5), text)
-end
-
--- The docked tabs in order, each a secure row that clicks its tab, so any tab is reachable once the row is full.
--- Marks the open one, and new lines in gold. Returns true when there were any.
-local function TabRows(root)
-	local dock = GeneralDockManager
-	local list = type(dock) == "table" and (Look.RowFrames and Look.RowFrames() or dock.DOCKED_CHAT_FRAMES)
+-- Every tab of the row this window sits in (the dock's, or a group of windows out of it), so any tab is reachable
+-- once the row is full. Each is a secure row that clicks its tab, the game's own switch, and then brings it into
+-- view. The open one, ones with news and ones out of sight are marked (UI.TabsMenu). A row of whisper windows only
+-- is your conversations: each person in their class color. Returns true when there were any.
+local function TabRows(root, frame)
+	local Row, Wh, dock = ns.Row, ns.Whispers, GeneralDockManager
+	local row = Row and Row.Rowed and Row.Rowed(frame)
+	local list
+	if row then
+		list = row.Frames()
+	elseif type(dock) == "table" then
+		list = Look.RowFrames and Look.RowFrames() or dock.DOCKED_CHAT_FRAMES
+	end
 	if type(list) ~= "table" or #list < 2 then return false end
-	root:CreateSection("Tabs")
+	local open = row and row.Window() or dock.selected
+	local group = Shy.addons.Group
+	local tabs, people = {}, true
 	for _, other in ipairs(list) do
 		local tab = _G[other:GetName() .. "Tab"]
-		local row = root:CreateButton(WindowName(tab))
-		row:SetSecure({ type = "macro", macrotext = SELECT_TAB:format(other:GetName()) })
-		if other == dock.selected then
-			row:SetDetail("open")
-		elseif tab and (Look.Unread(other) or ChatFrameUtil.IsTabAlerting(tab)) then
-			row:SetDetail(Gold("new"))
+		local color, waiting, standing
+		if other.isTemporary then
+			if Wh and Wh.Marks and Row.Id then color, waiting = Wh.Marks(Row.Id(other)) end
+			-- (Someone your group run reached: where they stand, under their name.)
+			local who = other.chatTarget
+			if group and group.Standing and other.chatType == "WHISPER" and not issecretvalue(who) then standing = group:Standing(who) end
+		else
+			people = false
 		end
+		local news = waiting and waiting > 0 and waiting or nil
+		if not news and tab and (Look.Unread(other) or ChatFrameUtil.IsTabAlerting(tab)) then news = true end
+		local seen = row and row.InView and row.InView(other)
+		tabs[#tabs + 1] = { text = WindowName(tab), open = other == open, news = news, color = color, sub = standing,
+			seen = seen == false and false or nil,
+			secure = { type = "macro", macrotext = SELECT_TAB:format(other:GetName()) },
+			after = function()
+				if row then
+					row.Clicked(other, "LeftButton")
+					row.Picked()
+				end
+			end }
 	end
+	UI.TabsMenu(root, tabs, { title = people and "Conversations" or "Tabs" })
 	root:CreateDivider()
 	return true
 end
@@ -1558,11 +1577,9 @@ function W.LockRow(root, frame)
 	end
 end
 
--- `between(root)` writes its own section after the window's tools (the gear's tabs). It ends with its own divider and
--- returns true when it wrote any.
-local function MenuRows(root, frame, between)
+local function MenuRows(root, frame)
 	ToolRows(root, frame)
-	if not (between and between(root)) then root:CreateDivider() end
+	root:CreateDivider()
 	root:CreateButton("Settings", function() ns.T:OpenOptions() end):SetTool("options")
 	-- On a gamepad no game window opens from our code. The channel list's own button is pressed for you, and friends
 	-- use the game's own key.
@@ -1615,9 +1632,11 @@ function W.ChatMenu(owner, frame)
 		UI.CloseMenu()
 		return
 	end
+	-- The row's tabs first: the gear is where the ones that don't fit are found.
 	UI.DropMenu(owner, function(root)
 		root:CreateTitle(WindowName(_G[frame:GetName() .. "Tab"]))
-		MenuRows(root, frame, TabRows)
+		TabRows(root, frame)
+		MenuRows(root, frame)
 	end)
 end
 

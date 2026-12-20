@@ -61,17 +61,9 @@ end
 UI.CLOSE_GLYPH = Shy.MEDIA .. "GlyphClose"
 
 -- A secure one (`secure` = its name) presses the button its attributes name, in a fight too: the caller sets them.
--- Hidden in GamepadUI mode (B closes windows, matching Blizzard's own frames), and shown again on MKB.
-local closes = setmetatable({}, { __mode = "k" })
-local padCloseOwed = false
 function UI.Close(parent, size, glyph, onClick, secure)
-	local b = UI.GlyphButton(parent, UI.CLOSE_GLYPH, size, onClick, { glyph = glyph, fill = C.bg, cross = true,
+	return UI.GlyphButton(parent, UI.CLOSE_GLYPH, size, onClick, { glyph = glyph, fill = C.bg, cross = true,
 		secure = secure ~= nil, name = secure })
-	closes[b] = true
-	if InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled() then
-		if b:IsProtected() and InCombatLockdown() then padCloseOwed = true else b:Hide() end
-	end
-	return b
 end
 
 -- Custom headers stand their × once; a look option (Heritage Frame) moves the inner edge, so they
@@ -201,30 +193,6 @@ Shy:On("SHY_FONT", function()
 			end
 		end
 	end
-end)
-
-local function SyncCloses()
-	local hide = InputUtil ~= nil and InputUtil.IsGamepadUIEnabled ~= nil and InputUtil.IsGamepadUIEnabled() == true
-	local fight = InCombatLockdown()
-	padCloseOwed = false
-	for b in pairs(closes) do
-		if b:IsProtected() and fight then
-			padCloseOwed = true
-		else
-			b:SetShown(not hide)
-		end
-	end
-	for head in pairs(heads) do
-		if head.close then
-			if not Shy.WhenSeen(head, head, Replace) then Replace(head) end
-		end
-	end
-end
-local padWatch = CreateFrame("Frame")
-padWatch:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
-padWatch:RegisterEvent("PLAYER_REGEN_ENABLED")
-padWatch:SetScript("OnEvent", function(_, event)
-	if event == "INPUT_DEVICE_INTERFACE_TRANSITION" or padCloseOwed then SyncCloses() end
 end)
 
 -- A header: the title strip, the accent line and what stands in the strip, in one of the three
@@ -363,9 +331,11 @@ function UI.Head(f, opts)
 	if f.shyBody then UI.PlaceBody(f) end
 	head:Place()
 	-- A window's head with a × of ours: the window is the game's gamepad navigation's as it opens, its × being B
-	-- (PAD.Window), however the window was made (a HUD box with a head of its own: the bags).
+	-- (PAD.Window), however the window was made (a HUD box with a head of its own: the bags). A piece on the screen
+	-- (panel.hud: the farm card) comes up by itself, so it waits to be reached instead.
 	if (opts.size == "window" or opts.size == "main") and (type(opts.close) == "function" or type(opts.close) == "table") then
-		PAD.Window(f, type(opts.close) == "function" and opts.close or nil)
+		local hud = type(opts.panel) == "table" and opts.panel.hud and true or nil
+		PAD.Window(f, type(opts.close) == "function" and opts.close or nil, hud)
 	end
 	return head
 end

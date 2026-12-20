@@ -22,7 +22,7 @@ local RECENT_MAX = 5
 local WATCH_MAX = 4
 
 local page, side, search, searchBtn, catWell, cats, midWell, mid, scroll, list, head, sortBtn, gearChip, savedChip, emptyText, cardWell, card
-local pad = { catOrder = {}, mem = {}, pending = nil, viewH = nil }
+local pad = { catOrder = {}, mem = {}, pending = nil }
 local state = {
 	find = "", cat = nil, open = nil, subOpen = nil,
 	rows = {}, view = {}, savedRows = {}, pick = nil, ladder = {}, count = 1,
@@ -993,7 +993,6 @@ local function Head(i)
 		end })
 	h.OnSmartNavClick = PickCat
 	h:HookScript("OnEnter", function(self)
-		P.FollowItem(side.scroll, self, pad.viewH)
 		if self.cat and P.Truncated(self.text) and UI.Tip then
 			UI.Tip(self, self.cat.name, nil, { side = "RIGHT" })
 		end
@@ -1021,7 +1020,6 @@ local function CatRow(i)
 	row.text:SetPoint("RIGHT", -4, 0)
 	row.text:SetWordWrap(false)
 	row:SetScript("OnEnter", function(self)
-		P.FollowItem(side.scroll, self, pad.viewH)
 		self.hot:Show()
 		if self.cat and P.Truncated(self.text) and UI.Tip then
 			UI.Tip(self, self.cat.name, self.parentName, { side = "RIGHT" })
@@ -1039,12 +1037,11 @@ end
 local function DrawSide(viewH)
 	DrawFilters()
 	wipe(pad.catOrder)
-	pad.viewH = viewH
 	local y, heads, subs = 0, 0, 0
 	for _, cat in ipairs(Categories()) do
 		heads = heads + 1
 		local h = Head(heads)
-		h.cat, h.padY, h.padH = cat, y, HEAD.height
+		h.cat = cat
 		pad.catOrder[#pad.catOrder + 1] = h
 		h:ClearAllPoints()
 		h:SetPoint("TOPLEFT", 0, -y)
@@ -1063,7 +1060,7 @@ local function DrawSide(viewH)
 			for _, sub in ipairs(cat.subCategories) do
 				subs = subs + 1
 				local row = CatRow(subs)
-				row.cat, row.parentName, row.padY, row.padH = sub, cat.name, y, HEAD.sub
+				row.cat, row.parentName = sub, cat.name
 				pad.catOrder[#pad.catOrder + 1] = row
 				row:SetHeight(HEAD.sub)
 				row:ClearAllPoints()
@@ -1090,7 +1087,6 @@ local function DrawSide(viewH)
 						subs = subs + 1
 						local lr = CatRow(subs)
 						lr.cat, lr.parentName = leaf, (cat.name or "") .. "  ·  " .. (sub.name or "")
-						lr.padY, lr.padH = y, HEAD.leaf
 						pad.catOrder[#pad.catOrder + 1] = lr
 						lr:SetHeight(HEAD.leaf)
 						lr:ClearAllPoints()
@@ -2283,17 +2279,17 @@ local function MidHeaderTarget()
 	return nil
 end
 
+-- (A category the pad lands on is scrolled into view by the core, UI.PadArea.)
 local function FocusSide(to)
 	if not to then return false end
-	if P.In(to, cats) then P.RevealItem(side.scroll, to, pad.viewH, true) end
 	return ns.Window.Focus(to)
 end
 
+-- (Up and Down within a list that scrolls are the core's: what lands here is past its first or last stop.)
 local function Edge(dir, at)
 	if P.In(at, side) then
 		if dir == "UP" or dir == "DOWN" then
 			if P.In(at, cats) then
-				if P.ScrollEdge(side.scroll, pad.catOrder, dir, at, pad.viewH) then return true end
 				if dir == "UP" then
 					return ns.Window.Focus(filters.boxes.min) or ns.Window.Focus(filters.usable) or true
 				end
@@ -2343,7 +2339,6 @@ local function Edge(dir, at)
 		end
 		if list and list:Has(at) then
 			if dir == "UP" or dir == "DOWN" then
-				if list:PadEdge(dir, at) then return true end
 				if dir == "UP" then
 					pad.mem.midIndex = at.index
 					local to = ActiveDealTab() or MidHeaderTarget()
@@ -2680,7 +2675,37 @@ local function Draw(_, width, height)
 	end
 end
 
-ns.AddPage({ key = "buy", label = "Buy", order = 1, Steps = Steps, Build = Build, Draw = Draw, First = First, Edge = Edge })
+-- The auction house closed: the search, the category and the filters go, so the next visit starts on the deals.
+-- The sort and your recent searches stay.
+local function Reset()
+	state.find, state.cat, state.open, state.subOpen, state.searchAt = "", nil, nil, nil, nil
+	state.browsing, state.wide, state.hits, state.more = false, nil, nil, false
+	state.savedOnly, state.upgradesOnly, state.dealKind = false, false, "all"
+	state.browseSeq = state.browseSeq + 1
+	wipe(state.rows)
+	whole = false
+	ns.Forget("browse")
+	ns.Forget("more")
+	local f = Filter()
+	f.usable, f.exact, f.quality, f.min, f.max = false, false, 0, 0, 0
+	if filters then
+		for _, box in pairs(filters.boxes) do
+			if box:HasFocus() then box:ClearFocus() end
+		end
+	end
+	if search and search:GetText() ~= "" then
+		syncingSearch = true
+		search:SetText("")
+		syncingSearch = false
+	end
+	wipe(pad.mem)
+	pad.pending = nil
+	if scroll then scroll:Jump(0) end
+	if side and side.scroll then side.scroll:Jump(0) end
+end
+
+ns.AddPage({ key = "buy", label = "Buy", order = 1, Steps = Steps, Build = Build, Draw = Draw, First = First, Edge = Edge,
+	Reset = Reset })
 -- For tests.
 ns.BuyPage = { state = state, Parts = function() return list, card, search, filters, sortBtn, gearChip, savedChip, searchBtn end,
 	Dashboard = function() return cardWell and cardWell.brief, mid and mid.dealBar end,

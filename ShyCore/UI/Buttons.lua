@@ -659,4 +659,4 @@ end
 
 -- (For the parts after this one.)
 P.PressLook, P.SLIDER = PressLook, SLIDER
-P.NavClick = NavClick   -- (the mark of a button of ours the gamepad's A clicks: UI\Footer.lua binds A to it)
+UI.NavClick, P.NavClick = NavClick, NavClick   -- (the mark of a button of ours the gamepad's A clicks: UI\Footer.lua binds A to it)

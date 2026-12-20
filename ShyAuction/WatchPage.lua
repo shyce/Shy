@@ -635,8 +635,7 @@ local function MakeSteps(v, host)
 		v.filterSeg = UI.Segments(bar, { FILTER_LABELS[1] }, function(i)
 			v.filter = FILTERS[i] or "all"
 			if v.scroll then
-				v.scroll:SetVerticalScroll(0)
-				v.scroll:Update()
+				v.scroll:Jump(0)
 			end
 			RefreshView(v)
 		end, { height = 24 })
@@ -1023,8 +1022,8 @@ local function ViewEdge(v, dir, at)
 		return true
 	end
 	if v.list and v.list:Has(at) then
+		-- (Up and Down within the list are the core's: this is past its first or last row.)
 		if dir == "UP" or dir == "DOWN" then
-			if v.list:PadEdge(dir, at) then return true end
 			if dir == "UP" then
 				local active = v.filterSeg and v.filterSeg.buttons and (v.filterSeg.buttons[v.filterSeg.selected or 1] or v.filterSeg.buttons[1])
 				if active and active:IsVisible() then
@@ -1124,6 +1123,7 @@ ns.AddPage({
 	Count = Count,
 	First = First,
 	Edge = Edge,
+	Keep = function() return WL.Count() > 0 end,   -- (something tracked: the next visit opens here again)
 })
 
 ---------------------------------------------------------------------------

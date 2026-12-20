@@ -123,14 +123,20 @@ end
 local function Near(a, b) return math.abs(a - b) < 0.02 end
 
 -- Shared scratch tables, color caches, and bounded table pools for card building (keeps upvalue count low).
+-- (The pools are ShyCore's: a table taken again counts as new, so a card laid from it before is laid anew.)
 local rec = {
-	content = {}, sec = {}, arr = {}, row = {},
 	owned = setmetatable({}, { __mode = "k" }),
 	hosted = setmetatable({}, { __mode = "k" }),
 	shoppingOwner = setmetatable({}, { __mode = "k" }),
 	markSig = setmetatable({}, { __mode = "k" }),
 	compareArg = {}, plateArg = {}, quality = {},
-	MOST_CONTENT = 8, MOST_SEC = 32, MOST_ARR = 32, MOST_ROW = 128,
+	content = Shy.Pool.New(8, function(c)
+		local b = c.body
+		wipe(c)
+		if b then wipe(b) end
+		c.body = b
+	end),
+	sec = Shy.Pool.New(32), arr = Shy.Pool.New(32), row = Shy.Pool.New(128),
 }
 local Recycle   -- defined below after cards.ring and sides
 
@@ -142,59 +148,20 @@ local function LeadingSpaces(text)
 end
 
 local function AcquireContent()
-	local n = #rec.content
-	if n > 0 then
-		local c = rec.content[n]
-		rec.content[n] = nil
-		local b, rev = c.body, (c.rev or 0) + 1
-		wipe(c)
-		wipe(b)
-		c.card, c.fixed, c.body, c.rev = true, true, b, rev
-		return c
-	end
-	local c = { card = true, fixed = true, body = {} }
+	local c = rec.content:Get()
+	c.card, c.fixed, c.body = true, true, c.body or {}
 	rec.owned[c] = "c"
 	return c
 end
 
-local function AcquireSection()
-	local n = #rec.sec
-	if n > 0 then
-		local s = rec.sec[n]
-		rec.sec[n] = nil
-		wipe(s)
-		return s
-	end
-	local s = {}
-	rec.owned[s] = "s"
-	return s
+local function Owned(pool, kind)
+	local t = pool:Get()
+	rec.owned[t] = kind
+	return t
 end
-
-local function AcquireArray()
-	local n = #rec.arr
-	if n > 0 then
-		local a = rec.arr[n]
-		rec.arr[n] = nil
-		wipe(a)
-		return a
-	end
-	local a = {}
-	rec.owned[a] = "a"
-	return a
-end
-
-local function AcquireRow()
-	local n = #rec.row
-	if n > 0 then
-		local r = rec.row[n]
-		rec.row[n] = nil
-		wipe(r)
-		return r
-	end
-	local r = {}
-	rec.owned[r] = "r"
-	return r
-end
+local function AcquireSection() return Owned(rec.sec, "s") end
+local function AcquireArray() return Owned(rec.arr, "a") end
+local function AcquireRow() return Owned(rec.row, "r") end
 
 -- A line's color when it isn't one of the two default text colors; second return is true for gold.
 -- One table a color, kept: a tooltip has few, written again five times a second. Read it, never change it.
@@ -385,6 +352,50 @@ local function UnitWord(tip)
 	local reaction = UnitReaction(unit, "player")
 	if issecretvalue(reaction) or type(reaction) ~= "number" then return "Creature" end
 	return reaction <= 3 and "Enemy" or reaction == 4 and "Neutral" or "Friendly"
+end
+
+-- An aura's time left, to the minute: the game's tooltip says only whole hours ("1 hour remaining" for an hour and
+-- a half). AuraTime.Left(info) reads the aura the tooltip was made from, nil when it can't (a secret, no aura, none
+-- that runs out); AuraTime.Line(text) says whether a line is the game's time remaining.
+local AuraTime = { patterns = nil,
+	BY_ID = { GetUnitBuffByAuraInstanceID = true, GetUnitDebuffByAuraInstanceID = true, GetUnitAuraByAuraInstanceID = true },
+	BY_INDEX = { GetUnitAura = false, GetUnitBuff = "HELPFUL", GetUnitDebuff = "HARMFUL" } }
+function AuraTime.Left(info)
+	local getter, args = Open(info.getterName), Open(info.getterArgs)
+	if type(getter) ~= "string" or type(args) ~= "table" then return nil end
+	local unit, which = Open(args[1]), Open(args[2])
+	if type(unit) ~= "string" or which == nil then return nil end
+	local ok, aura
+	if AuraTime.BY_ID[getter] then
+		ok, aura = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID, unit, which)
+	elseif AuraTime.BY_INDEX[getter] ~= nil then
+		local filter = Open(args[3])
+		if type(filter) ~= "string" then filter = AuraTime.BY_INDEX[getter] or nil end
+		ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, which, filter)
+	end
+	if not ok or type(aura) ~= "table" or issecretvalue(aura) then return nil end
+	local ends, lasts = Open(aura.expirationTime), Open(aura.duration)
+	if type(ends) ~= "number" or type(lasts) ~= "number" or lasts <= 0 or ends <= 0 then return nil end
+	return math.max(0, ends - GetTime())
+end
+function AuraTime.Line(text)
+	local patterns = AuraTime.patterns
+	if not patterns then
+		patterns = {}
+		for _, said in ipairs({ SPELL_TIME_REMAINING_SEC, SPELL_TIME_REMAINING_MIN, SPELL_TIME_REMAINING_HOURS, SPELL_TIME_REMAINING_DAYS }) do
+			if type(said) == "string" then
+				-- "%d |4hour:hours; remaining" -> "^%d+ .- remaining$" (the count and the plural marked, the rest escaped)
+				local p = said:gsub("|4[^;]*;", "\001"):gsub("%%d", "\002"):gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
+				p = p:gsub("\001", ".-"):gsub("\002", "%%d+")
+				patterns[#patterns + 1] = "^" .. p .. "$"
+			end
+		end
+		AuraTime.patterns = patterns
+	end
+	for _, p in ipairs(patterns) do
+		if text:match(p) then return true end
+	end
+	return false
 end
 
 -- Returns the tooltip's kind as a word, its icon, and true for a unit.
@@ -879,6 +890,8 @@ local function Say(tip, label, open, guess)
 	local body = content.body
 	local word, icon, unit
 	if data then word, icon, unit = Kind(tip, info, data) end
+	-- (An aura's time to the minute, where the game says only hours: read again as the minute changes, Shows.)
+	local auraLeft = data and Open(data.type) == Enum.TooltipDataType.UnitAura and AuraTime.Left(info) or nil
 	local from = 2
 	-- An item keeps the game's own lines, order and colors; only how it stands against yours is added.
 	local item = word == "Item"
@@ -974,6 +987,7 @@ local function Say(tip, label, open, guess)
 				end
 				local row = AcquireRow()
 				row.text = words
+				if auraLeft and not line.right and AuraTime.Line(words) then row.text = UI.TimeLeft(auraLeft, true) .. " left" end
 				row.indent = math.floor(blanks / 3)
 				row.color = line.color or (item and line.gold and GOLD) or nil
 				row.right, row.rightColor = line.right, line.rightColor
@@ -1394,6 +1408,13 @@ local function Shows(host)
 	end
 	local list = tip.infoList
 	local first   -- the tooltip's own data, for what addons add to it
+	-- (An aura's card says its time to the minute: a new minute is something new.)
+	local aura = type(list) == "table" and type(list[1]) == "table" and list[1] or nil
+	local auraData = aura and aura.tooltipData
+	if type(auraData) == "table" and not issecretvalue(auraData) and Open(auraData.type) == Enum.TooltipDataType.UnitAura then
+		local left = AuraTime.Left(aura)
+		Put(left and (left < 60 and math.ceil(left) or 1000 + math.ceil(left / 60)) or false)
+	end
 	Put(type(list) == "table")
 	if type(list) == "table" then
 		for index, info in ipairs(list) do
@@ -1650,13 +1671,15 @@ end
 
 RecycleCompared = function(bands, worn)
 	if not ns.Compare then return end
+	-- (Each band on its own: a card may hold the second and not the first.)
+	if bands and ns.Compare.RecycleBand then
+		for i = 1, #bands do
+			if not AnyCardHolds(bands[i], nil) then ns.Compare.RecycleBand(bands[i]) end
+		end
+	end
+	if worn and ns.Compare.RecycleWorn and not AnyCardHolds(nil, worn) then ns.Compare.RecycleWorn(worn) end
 	-- Outer `bands` wrapper array is never stored on card content, so it can always be recycled immediately.
 	if bands and ns.Compare.RecycleBandsList then ns.Compare.RecycleBandsList(bands) end
-	if AnyCardHolds(bands and bands[1], worn) then return end
-	if bands and ns.Compare.RecycleBand then
-		for i = 1, #bands do ns.Compare.RecycleBand(bands[i]) end
-	end
-	if worn and ns.Compare.RecycleWorn then ns.Compare.RecycleWorn(worn) end
 end
 
 -- Returns an unreferenced Say()-owned content table and its owned sections/rows (plus orphaned comparison bands) to bounded pools.
@@ -1678,17 +1701,15 @@ Recycle = function(c)
 				if rec.owned[arr] == "a" then
 					for j = 1, #arr do
 						local r = arr[j]
-						if rec.owned[r] == "r" and #rec.row < rec.MOST_ROW then
-							rec.row[#rec.row + 1] = r
-						end
+						if rec.owned[r] == "r" then rec.row:Put(r) end
 					end
-					if #rec.arr < rec.MOST_ARR then rec.arr[#rec.arr + 1] = arr end
+					rec.arr:Put(arr)
 				end
-				if #rec.sec < rec.MOST_SEC then rec.sec[#rec.sec + 1] = sec end
+				rec.sec:Put(sec)
 			end
 		end
 	end
-	if #rec.content < rec.MOST_CONTENT then rec.content[#rec.content + 1] = c end
+	rec.content:Put(c)
 end
 
 -- Cache key from tooltip data: item GUID/link, unit GUID, or spell ID. Secret keys return nil.
@@ -1823,12 +1844,12 @@ if Shy.Memory and Shy.Memory.Cache then
 		for _, kept in pairs(sides) do
 			kept.ring, kept.at = {}, 0
 		end
-		wipe(rec.content)
-		wipe(rec.sec)
-		wipe(rec.arr)
-		wipe(rec.row)
+		rec.content:Clear()
+		rec.sec:Clear()
+		rec.arr:Clear()
+		rec.row:Clear()
 		wipe(rec.quality)
-	end, function() return #cards.ring + #rec.content + #rec.row end)
+	end, function() return #cards.ring + rec.content:Size() + rec.row:Size() end)
 end
 
 -- Notes what the host's tooltip shows as its card is said.
@@ -2075,7 +2096,12 @@ function Wing.Start()
 	for _, event in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "UPDATE_BINDINGS", "PLAYER_LEVEL_UP", "UPDATE_INVENTORY_DURABILITY" }) do
 		more:RegisterEvent(event)
 	end
-	more:SetScript("OnEvent", Shy.Clocked("tip: what a card adds changed", Beyond))
+	-- (A poison or a stone on your weapon changes what you wear's card, not its link.)
+	more:RegisterEvent("UNIT_INVENTORY_CHANGED")
+	more:SetScript("OnEvent", Shy.Clocked("tip: what a card adds changed", function(_, event, unit)
+		if event == "UNIT_INVENTORY_CHANGED" and unit ~= "player" then return end
+		Beyond()
+	end))
 	local come = CreateFrame("Frame")
 	come:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 	come:SetScript("OnEvent", Arrived)

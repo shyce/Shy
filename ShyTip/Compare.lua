@@ -73,20 +73,6 @@ local function Stats(item)
 	statsOf.by[link], statsOf.n = out, statsOf.n + 1
 	return out
 end
-if Shy.Memory and Shy.Memory.Cache then
-	Shy.Memory.Cache("tip: item stats, by link", function()
-		wipe(statsOf.by)
-		statsOf.n = 0
-		wipe(scratch.named)
-		scratch.namedN = 0
-		wipe(pool.bands)
-		wipe(pool.band)
-		wipe(pool.rows)
-		wipe(pool.row)
-		wipe(pool.worn)
-	end, function() return statsOf.n + scratch.namedN + #pool.row end)
-end
-
 -- DPS and armor lead the changes: cached per gear provider state.
 local leading, leadingGear = {}, false
 local function ByLead(a, b)
@@ -95,80 +81,48 @@ local function ByLead(a, b)
 	return a < b
 end
 
--- Reusable scratch tables and bounded pools for comparison bands/rows (no weak-value cycles).
+-- Reusable scratch tables, and pools for comparison bands and rows. The pools are ShyCore's: a table taken
+-- again counts as new, and one put back twice is kept once, so no two cards share it.
 local scratch = { by = {}, order = {}, stats = {}, wornLinks = {}, before = {}, sum = {}, uncountedMine = {}, uncountedWorn = {},
 	probe = {}, oneWorn = {}, twoWorn = {}, named = {}, namedN = 0, NAMED_MOST = 32 }
-local pool = { bands = {}, band = {}, rows = {}, row = {}, worn = {},
-	MOST_BANDS = 16, MOST_BAND = 32, MOST_ROWS = 32, MOST_ROW = 128, MOST_WORN = 16 }
+local pool = { bands = Shy.Pool.New(16), band = Shy.Pool.New(32), rows = Shy.Pool.New(32), row = Shy.Pool.New(128),
+	worn = Shy.Pool.New(16) }
 local SAME_STATS_ROWS = { { text = "Same stats", quiet = true } }
-
-local function AcquireRow()
-	local n = #pool.row
-	if n > 0 then
-		local r = pool.row[n]
-		pool.row[n] = nil
-		r.text, r.right, r.rightColor, r.quiet = nil, nil, nil, nil
-		return r
-	end
-	return {}
+if Shy.Memory and Shy.Memory.Cache then
+	Shy.Memory.Cache("tip: item stats, by link", function()
+		wipe(statsOf.by)
+		statsOf.n = 0
+		wipe(scratch.named)
+		scratch.namedN = 0
+		for _, each in pairs(pool) do each:Clear() end
+	end, function() return statsOf.n + scratch.namedN + pool.row:Size() end)
 end
 
-local function AcquireRows()
-	local n = #pool.rows
-	if n > 0 then
-		local a = pool.rows[n]
-		pool.rows[n] = nil
-		wipe(a)
-		return a
-	end
-	return {}
-end
+local function AcquireRow() return pool.row:Get() end
+local function AcquireRows() return pool.rows:Get() end
+local function AcquireBand() return pool.band:Get() end
+local function AcquireList(bucket) return bucket:Get() end
 
-local function AcquireBand()
-	local n = #pool.band
-	if n > 0 then
-		local b = pool.band[n]
-		pool.band[n] = nil
-		b.seat, b.title, b.titleColor, b.lead, b.rows, b.others = nil, nil, nil, nil, nil, nil
-		return b
-	end
-	return {}
-end
-
-local function AcquireList(bucket)
-	local n = #bucket
-	if n > 0 then
-		local a = bucket[n]
-		bucket[n] = nil
-		wipe(a)
-		return a
-	end
-	return {}
+-- A list of rows back to the pools, the rows with it. (The shared "Same stats" list is never pooled.)
+local function PutRows(rows)
+	if type(rows) ~= "table" or rows == SAME_STATS_ROWS then return end
+	for j = 1, #rows do pool.row:Put(rows[j]) end
+	pool.rows:Put(rows)
 end
 
 function Compare.RecycleBand(b)
 	if type(b) ~= "table" then return end
-	local rows = b.rows
-	if type(rows) == "table" and rows ~= SAME_STATS_ROWS then
-		for j = 1, #rows do
-			if #pool.row < pool.MOST_ROW then pool.row[#pool.row + 1] = rows[j] end
-		end
-		if #pool.rows < pool.MOST_ROWS then pool.rows[#pool.rows + 1] = rows end
-	end
+	PutRows(b.rows)
 	b.rows, b.others = nil, nil
-	if #pool.band < pool.MOST_BAND then pool.band[#pool.band + 1] = b end
+	pool.band:Put(b)
 end
 
 function Compare.RecycleWorn(worn)
-	if type(worn) == "table" and #pool.worn < pool.MOST_WORN then
-		pool.worn[#pool.worn + 1] = worn
-	end
+	if type(worn) == "table" then pool.worn:Put(worn) end
 end
 
 function Compare.RecycleBandsList(bands)
-	if type(bands) == "table" and #pool.bands < pool.MOST_BANDS then
-		pool.bands[#pool.bands + 1] = bands
-	end
+	if type(bands) == "table" then pool.bands:Put(bands) end
 end
 
 function Compare.Recycle(bands, worn)
@@ -265,7 +219,7 @@ local function Worth(mine, worn)
 		row.rightColor = C.dim
 		rows[#rows + 1] = row
 	end
-	if #pool.rows < pool.MOST_ROWS then pool.rows[#pool.rows + 1] = uncounted end
+	pool.rows:Put(uncounted)
 	return rows
 end
 
@@ -321,12 +275,7 @@ end
 local function Band(worn, rows, partner, with)
 	local info = NamedInfo(worn)
 	if not info then
-		if type(rows) == "table" and rows ~= SAME_STATS_ROWS and #pool.rows < pool.MOST_ROWS then
-			for j = 1, #rows do
-				if #pool.row < pool.MOST_ROW then pool.row[#pool.row + 1] = rows[j] end
-			end
-			pool.rows[#pool.rows + 1] = rows
-		end
+		PutRows(rows)
 		return nil
 	end
 	local band = AcquireBand()
@@ -337,7 +286,7 @@ local function Band(worn, rows, partner, with)
 	end
 	local paired = with and NamedInfo(with)
 	if #rows == 0 then
-		if rows ~= SAME_STATS_ROWS and #pool.rows < pool.MOST_ROWS then pool.rows[#pool.rows + 1] = rows end
+		if rows ~= SAME_STATS_ROWS then pool.rows:Put(rows) end
 		if paired then
 			rows = AcquireRows()
 			local r = AcquireRow()

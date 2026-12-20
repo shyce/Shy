@@ -79,6 +79,7 @@ local function AcquireRow(id, name, quality, icon, link)
 		rowPool[rowPoolN] = r
 	else
 		wipe(r.slots)
+		Shy.Pool.Touch(r)   -- (another item's row now: a list drawn from it draws it again)
 	end
 	r.id, r.name, r.quality, r.icon, r.link = id, name, quality, icon, link
 	r.count, r.value = 0, 0

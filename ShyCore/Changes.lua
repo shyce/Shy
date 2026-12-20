@@ -24,12 +24,13 @@
 --       report = function(ok, why) end,   optional: says why it couldn't
 --       told = function() end,     -> true when its done notice is due (after its reload too)
 --       notice = { title, says, back, gone },   the notice's title and line, its one row that puts it back, and
---                                  what runs as it goes
+--                                  what runs as it goes. title, says and back: a string, or a function giving one
 --       undo = function() end,     -> true once it's put back (the notice goes)
 --   }
 --   Shy.Changes.Check()     the card up or down, as things stand. An addon calls it as what it offers turns
 --   Shy.Changes.Hide()      the card's ×
 --   Shy.Changes.Waiting()   what the card would show: { { job, rows, sign }, ... }
+--   Shy.Changes.Job(id)     the job added with that id, or nil
 --   Shy.Changes.Tell()      each job's due notice
 
 local UI = Shy.UI
@@ -79,6 +80,12 @@ local function Sign(rows)
 	local ids = {}
 	for i, row in ipairs(rows) do ids[i] = tostring(row.id) end
 	return table.concat(ids, "|")
+end
+
+function CH.Job(id)
+	for _, job in ipairs(jobs) do
+		if job.id == id then return job end
+	end
 end
 
 function CH.Waiting()
@@ -147,15 +154,16 @@ function CH.Tell()
 	for _, job in ipairs(jobs) do
 		if job.notice and Call(job.told) then
 			local id, said = CH.NOTICE .. job.id, job.notice
+			local back = Said(said.back)
 			local function Undo()
 				if InCombatLockdown() then return end
 				if Call(job.undo) then notices.Clear(id) end
 			end
 			notices.Post(id, {
 				order = LOOK.order, glyph = "note", color = C.hot,
-				title = said.title, says = said.says, hold = LOOK.hold,
-				rows = { { glyph = "left", tint = C.hot, text = said.back, click = Undo } },
-				menu = function(root) root:CreateButton(said.back, Undo):SetPrimary() end,
+				title = Said(said.title), says = Said(said.says), hold = LOOK.hold,
+				rows = { { glyph = "left", tint = C.hot, text = back, click = Undo } },
+				menu = function(root) root:CreateButton(back, Undo):SetPrimary() end,
 				gone = said.gone,
 			})
 		end

@@ -1171,10 +1171,8 @@ end
 
 local function Edge(dir, at)
 	if list and list:Has(at) then
-		if dir == "UP" or dir == "DOWN" then
-			if list:PadEdge(dir, at) then return true end
-			return true
-		end
+		-- (Up and Down within the queue are the core's: past its first or last row the pad stays.)
+		if dir == "UP" or dir == "DOWN" then return true end
 		if dir == "RIGHT" then
 			pad.mem.queueIndex = at.index
 			local to = CardTarget()

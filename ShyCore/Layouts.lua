@@ -86,11 +86,11 @@ function L.Store() return (Store()) end
 
 -- Each write tells the cache. (The game says so too, inside the call, but not always.)
 local function Go(index)
-	C_EditMode.SetActiveLayout(index)
+	Shy.HUD.SetActiveLayout(index)
 	Stale()
 end
 local function Save(info)
-	C_EditMode.SaveLayouts(info)
+	Shy.HUD.SaveLayouts(info)
 	Stale()
 end
 

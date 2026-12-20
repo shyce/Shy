@@ -7,6 +7,10 @@
 --               Steps = { function(page) end, ... },     -- optional, instead of Build: built a step at a time
 --               First = function() return control end,   -- optional: where the gamepad starts on it (W.Aim)
 --               Edge = function(dir, at) return true end,-- optional: handles gamepad edge pushes (LEFT/RIGHT/UP/DOWN)
+--               Reset = function() end,                  -- optional: the auction house closed, let go of what would be
+--                                                        -- stale next visit (searches, filters, results)
+--               Keep = function() return on end,         -- optional: closed on this page, the next visit opens on it
+--                                                        -- again while true (something still going); else on Buy
 --               Foot = { Build = function(band, L) end, Draw = function(band, width) end } }
 --   Foot: the page's own foot in place of the scan bar, a band like it (Foot.Band). L holds the scan bar's measures.
 -- W.Draw() redraws the page in view, W.Stale() next frame. Pages out of view are built in turns once the window is
@@ -523,11 +527,36 @@ local function Hook()
 	if AuctionHouseFrame:IsShown() then Shop.Try(W, Take, function(text) T:Print(text) end) end
 end
 
+-- The auction house closed: every page lets go of what would be stale next visit (its Reset), and the next visit
+-- opens on Buy, unless the page you left still has something going (its Keep).
+local function Closed()
+	for _, def in ipairs(pages) do
+		if def.Reset then Safely(def.Reset) end
+	end
+	local def = byKey[current]
+	local keep = false
+	if def and def.Keep then
+		local ok, on = pcall(def.Keep)
+		if not ok then geterrorhandler()(on) end
+		keep = ok and on and true or false
+	end
+	if not keep and byKey.buy then
+		current = "buy"
+		T.db.page = "buy"
+	end
+end
+W.Closed = Closed
+
 -- The game's auction house loads when first opened.
 local events = CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
-events:SetScript("OnEvent", function(_, _, name)
-	if name == "Blizzard_AuctionHouseUI" then Hook() end
+events:RegisterEvent("AUCTION_HOUSE_CLOSED")
+events:SetScript("OnEvent", function(_, event, name)
+	if event == "AUCTION_HOUSE_CLOSED" then
+		Closed()
+	elseif name == "Blizzard_AuctionHouseUI" then
+		Hook()
+	end
 end)
 local function StaleIfUp()
 	if W.IsUp() then W.Stale() end

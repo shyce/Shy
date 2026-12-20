@@ -91,6 +91,7 @@ local function Auras(unit, filter, list)
 		token = Slots(C_UnitAuras.GetAuraSlots(unit, filter, nil, token))
 	until token == nil
 	r.unit, r.list = nil, nil
+	if not r.whole then last.hidden, last.hiddenAt = filter, GetTime() end
 	return r.whole and list or nil
 end
 
@@ -121,8 +122,15 @@ local function Row(rows, n, layout, hit)
 	wipe(row.list)
 	return row
 end
--- Shared aura snapshot per (unit, filter) for watched units, stamped with heard[unit] / heard.everyone so multiple
--- containers on the same unit do not re-allocate Blizzard aura tables on the same change.
+-- Who a unit token is now: their GUID, or false while it can't be told (none, or secret). A kept read is only good for
+-- the one it was read of. A token can point at someone else with no aura event for it (a new focus, a party shuffle).
+local function Who(unit)
+	local guid = UnitGUID(unit)
+	if guid == nil or issecretvalue(guid) then return false end
+	return guid
+end
+-- Shared aura snapshot per (unit, filter) for watched units, stamped with heard[unit] / heard.everyone and who the unit
+-- is, so multiple containers on the same unit do not re-allocate Blizzard aura tables on the same change.
 local function Snapshot(unit, filter)
 	if not HEARD[unit] then return Auras(unit, filter, all) end
 	local by = snaps[unit]
@@ -135,8 +143,9 @@ local function Snapshot(unit, filter)
 		s = { list = {} }
 		by[filter] = s
 	end
-	if s.heard ~= heard[unit] or s.everyone ~= heard.everyone then
-		s.heard, s.everyone = heard[unit], heard.everyone
+	local who = Who(unit)
+	if s.heard ~= heard[unit] or s.everyone ~= heard.everyone or not who or s.who ~= who then
+		s.heard, s.everyone, s.who = heard[unit], heard.everyone, who
 		s.whole = Auras(unit, filter, s.list) ~= nil
 	end
 	return s.whole and s.list or nil
@@ -313,8 +322,9 @@ local function PlanCells(plan, u, v)
 	local now = GetTime()
 	local unit = plan.unit
 	local kept = worked[plan]
-	if kept and kept.heard == heard[unit] and kept.everyone == heard.everyone and kept.made == plan.made
-		and now < kept.ends and HEARD[unit] then
+	local who = HEARD[unit] and Who(unit)
+	if kept and who and kept.who == who and kept.heard == heard[unit] and kept.everyone == heard.everyone
+		and kept.made == plan.made and now < kept.ends then
 		return kept.readable and kept.cells
 	end
 	if u and v then
@@ -327,6 +337,7 @@ local function PlanCells(plan, u, v)
 	end
 	-- (Stamped before reading, so a read that fails isn't retried on every check.)
 	kept.heard, kept.everyone, kept.made, kept.ends, kept.readable = heard[unit], heard.everyone, plan.made, math.huge, false
+	kept.who = who
 	local rows = Rows(plan, kept.rows)
 	kept.ends = now + coatedFor
 	kept.readable = rows ~= nil
@@ -612,6 +623,10 @@ function C.Report()
 		end
 		if last.seen then Say(("Last icon the mouse was on: %s, %d s ago."):format(last.seen, math.floor(GetTime() - last.seenAt))) end
 	end
+	if last.hidden then
+		Say(("Last row the game kept secret: %s, %d s ago. Its icons get no tooltip of ours."):format(
+			last.hidden == "HARMFUL" and "debuffs" or "buffs", math.floor(GetTime() - last.hiddenAt)))
+	end
 	if last.error then Say("Last error: " .. last.error) end
 	return table.concat(lines, "\n")
 end
@@ -641,6 +656,7 @@ function C.Start()
 	local others = CreateFrame("Frame")
 	others:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
 	others:RegisterEvent("PLAYER_TARGET_CHANGED")
+	others:RegisterEvent("PLAYER_FOCUS_CHANGED")
 	others:RegisterEvent("GROUP_ROSTER_UPDATE")
 	others:SetScript("OnEvent", stirred)
 	-- A box dropped, or combat ending: icons may have moved, or the tooltip may be ours again.

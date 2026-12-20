@@ -33,7 +33,7 @@ local WORDS = {
 local page, views, context, listWell, scroll, rows, missing, lead, finder
 local view = "best"
 local want                 -- the item For an item shows after a favorite was clicked
-local pad = { rowOrder = {}, viewH = nil }
+local pad = { rowOrder = {} }
 
 local function Farm()
 	local farm = Shy.addons.Farm
@@ -41,8 +41,7 @@ local function Farm()
 end
 
 local function Top()
-	scroll:SetVerticalScroll(0)
-	scroll:Update()
+	scroll:Jump(0)
 end
 
 -- The item For an item shows: a clicked favorite, else the one last picked on Buy or Sell.
@@ -108,10 +107,7 @@ local function Go(b)
 	if f and quest and quest.FarmAt and f.camp then quest:FarmAt(row.item, f.camp.map, f.camp.x, f.camp.y, f.name) end
 end
 
-local function RowEnter(self)
-	P.FollowItem(scroll, self, pad.viewH)
-	self.hot:Show()
-end
+local function RowEnter(self) self.hot:Show() end
 local function RowLeave(self) self.hot:Hide() end
 local function RowClick(self)
 	if view == "favorites" then
@@ -444,7 +440,6 @@ local function Draw(frame, width, height)
 	scroll:SetShown(entries > 0)
 	local viewH = height - 40 - top - 6
 	wipe(pad.rowOrder)
-	pad.viewH = viewH
 	scroll.content:SetWidth(width - 36 - ((entries * L.row) > (viewH + 1) and 7 or 0))
 	scroll.content:SetHeight(math.max(1, entries * L.row))
 	local best = list and list[1] and (item and list[1].items or list[1].net)
@@ -452,7 +447,6 @@ local function Draw(frame, width, height)
 		local row = rows[i]
 		if i <= entries then
 			row = Row(i)
-			row.padY, row.padH = (i - 1) * L.row, L.row
 			pad.rowOrder[#pad.rowOrder + 1] = row
 			row:Zebra(i % 2 == 0)
 			row:ClearAllPoints()
@@ -481,10 +475,7 @@ end
 local function Edge(dir, at)
 	if views and P.In(at, views) then
 		if dir == "DOWN" then
-			if pad.rowOrder[1] and pad.rowOrder[1]:IsVisible() then
-				P.RevealItem(scroll, pad.rowOrder[1], pad.viewH, true)
-				return ns.Window.Focus(pad.rowOrder[1])
-			end
+			if pad.rowOrder[1] and pad.rowOrder[1]:IsVisible() then return ns.Window.Focus(pad.rowOrder[1]) end
 			if finder and finder:IsVisible() then return ns.Window.Focus(finder) end
 			return true
 		end
@@ -500,8 +491,8 @@ local function Edge(dir, at)
 		return true
 	end
 	if scroll and at:GetParent() == scroll.content then
+		-- (Up and Down within the rows are the core's: this is past the first or last.)
 		if dir == "UP" or dir == "DOWN" then
-			if P.ScrollEdge(scroll, pad.rowOrder, dir, at, pad.viewH) then return true end
 			if dir == "UP" then
 				local v = ViewTarget()
 				if v then return ns.Window.Focus(v) end
@@ -520,7 +511,14 @@ local function Edge(dir, at)
 	return false
 end
 
-ns.AddPage({ key = "farm", label = "Farm", order = 4, Steps = Steps, Build = Build, Draw = Draw, First = First, Edge = Edge })
+-- (A farm set up, going or paused: the next visit opens here again.)
+local function Keep()
+	local farm = Farm()
+	return farm ~= nil and farm:Session() ~= nil
+end
+
+ns.AddPage({ key = "farm", label = "Farm", order = 4, Steps = Steps, Build = Build, Draw = Draw, First = First, Edge = Edge,
+	Keep = Keep })
 -- Where to farm an item (from Buy's card). Opens For an item with it.
 local function For(item)
 	if not item then return end

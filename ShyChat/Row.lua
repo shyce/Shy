@@ -540,6 +540,7 @@ function R.Paint()
 		Flash(slot, alerting and not open)
 	end
 	S.syncing = false
+	if S.News then S.News() end
 end
 
 -- Frees a window's tab for reuse. It goes back on the row's line, or it would sit off the row for the next window.
@@ -732,6 +733,34 @@ local function Shades()
 	if after ~= S.after then
 		S.after = after
 		shades[2]:SetShown(after)
+	end
+	S.News()
+end
+
+-- A tab with news out of sight past a shaded end: that end's glint is gold (UI.PaintEdge), so you know to look.
+function S.News()
+	local shades = S.shades
+	if not (shades and S.left) then return end
+	local before, after = false, false
+	if S.before or S.after then
+		local from, till = S.at, S.at + S.wide
+		for _, slot in ipairs(S.own) do
+			if slot.ink == 1 and not slot.open then
+				if slot.x < from - 0.5 then before = true elseif slot.x + slot.w > till + 0.5 then after = true end
+			end
+		end
+	end
+	before, after = before and S.before == true, after and S.after == true
+	if before == S.newsBefore and after == S.newsAfter then return end
+	S.newsBefore, S.newsAfter = before, after
+	S.Edges()
+end
+
+function S.Edges()
+	local face = C.hudStrip
+	for i, shade in ipairs(S.shades or NONE) do
+		UI.PaintEdge(shade.fill, shade.glint, i == 1 and "LEFT" or "RIGHT", face[1], face[2], face[3],
+			i == 1 and S.newsBefore or i == 2 and S.newsAfter)
 	end
 end
 
@@ -1157,6 +1186,13 @@ function R.Scroll(delta)
 	return true
 end
 
+-- Whether a window's tab stands whole in the row's view. Nil while the row isn't laid out.
+function R.InView(frame)
+	local slot = on and slotOf[frame]
+	if not (slot and S.left) then return nil end
+	return slot.to >= S.to - 0.5 and slot.to + slot.w <= S.to + S.wide + 0.5
+end
+
 -- Returns the screen x where the row's tabs reach, however it's scrolled, or nil. The toolbar folds to its gear
 -- there.
 function R.Right()
@@ -1339,10 +1375,7 @@ function R.Stand(up)
 		wipe(S.sigName)
 	end
 	for _, slot in ipairs(slots) do slot.tabs:Restand() end
-	local face = C.hudStrip
-	for i, shade in ipairs(S.shades) do
-		UI.PaintEdge(shade.fill, shade.glint, i == 1 and "LEFT" or "RIGHT", face[1], face[2], face[3])
-	end
+	S.Edges()
 	R.Fill(true)
 	if not was and spec.rowed then spec.rowed() end
 	R.Settle()
@@ -1351,10 +1384,7 @@ end
 -- Theme changed: repaint shades and tab inks; only re-stand tabs and re-fill when the look or font changed.
 function R.OnTheme(layoutChanged)
 	if not on then return end
-	local face = C.hudStrip
-	for i, shade in ipairs(S.shades) do
-		UI.PaintEdge(shade.fill, shade.glint, i == 1 and "LEFT" or "RIGHT", face[1], face[2], face[3])
-	end
+	S.Edges()
 	if layoutChanged then
 		for _, slot in ipairs(slots) do slot.tabs:Restand() end
 		R.Fill(true)

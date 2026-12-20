@@ -855,7 +855,8 @@ local function MakeCover(plate)
 	c:SetPoint("TOPLEFT", owner, "TOPLEFT", 0, 0)
 	c:SetSize(1, 1)
 	c:SetFrameLevel(owner:GetFrameLevel() + LEVELS.cover)
-	c:AddAuraSlot("control", COVER_FILTER, { initializeFrame = function(button) MakeButton(button, plate) end })
+	c:AddAuraSlot("control", COVER_FILTER, { initializeFrame = function(button) MakeButton(button, plate) end,
+		candidateFilters = UI.ControlFilters() })
 	plate.portrait.cover = c
 	return c
 end

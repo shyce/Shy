@@ -19,10 +19,12 @@ if Shy.Memory then
 	end, function() return saying end)
 end
 
--- Cached until your bags change, since the section asks on every hover.
+-- Cached until your bags or bank change, since the section asks on every hover. (The bank's own slots say so with
+-- an event of their own.)
 local stacks = {}    -- bag * 1000 + slot -> stack count, or false
 local bags = CreateFrame("Frame")
 bags:RegisterEvent("BAG_UPDATE")
+bags:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
 bags:SetScript("OnEvent", function() wipe(stacks) end)
 
 -- The game's bag buttons and ShyBags' both answer GetBagID and GetID.

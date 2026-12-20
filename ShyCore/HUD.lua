@@ -501,9 +501,12 @@ local function Scaled(box)
 	return box:GetEffectiveScale() / (carry.ui or UIParent:GetEffectiveScale())
 end
 
--- Protected frames can't be moved in combat.
+-- What the game guards can't be moved, shown or hidden in a fight: a secure piece of ours, a game frame that is
+-- protected, and one of ours the game guards for what it holds (a window with a secure ×, the shops' and the flight
+-- master's: a frame with a protected frame in it, or one a protected frame is anchored to, is protected too).
 local function Busy(box)
-	return (box.secure or (box.foreign ~= nil and box.foreign:IsProtected())) and InCombatLockdown()
+	if box.secure or (box.foreign ~= nil and box.foreign:IsProtected()) then return InCombatLockdown() end
+	return InCombatLockdown() and box:IsProtected()
 end
 
 local function Active(box)
@@ -2299,9 +2302,18 @@ function HUD.Update(box)
 		m:SetShown(on)
 	end
 	if not box.secure then
-		-- (Going, with the gamepad's navigation on it: let go of first, UI.PadLetGo.)
-		if not show and box:IsShown() and Shy.UI and Shy.UI.PadLetGo then Shy.UI.PadLetGo(box) end
-		box:SetShown(show)
+		-- Only as it changes: the game refuses even a show of what is already up when it guards it, in a fight. A
+		-- window the game guards (Busy) that has to change in one waits for its end, Hand.Flush. (The flight master's
+		-- stays up inside the game's window, so the game's window opening in a fight shows it without us.)
+		if (box:IsShown() and true or false) ~= box.up then
+			if Busy(box) then
+				waiting[box] = true
+			else
+				-- (Going, with the gamepad's navigation on it: let go of first, UI.PadLetGo.)
+				if not box.up and Shy.UI and Shy.UI.PadLetGo then Shy.UI.PadLetGo(box) end
+				box:SetShown(box.up)
+			end
+		end
 	elseif InCombatLockdown() then
 		waiting[box] = true
 	else

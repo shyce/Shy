@@ -52,6 +52,9 @@
 --   to the next stop on the walk there, and `short` is that stop ({ north, west, via = its name, stop })
 --   Shy.Way.Along(way, at, north, west) -> at, off   which of a way's points someone walks toward, from
 --        the one they walked toward before, and how many yards off the way they are
+--   Shy.Way.Jumps(way) -> { [point] = yards } or nil   where a way jumps down off an edge: the stretch that ends
+--        at that point comes down that many yards, steeper than any stair (no spell slows it: way.drop's are
+--        those). Read off the heights its points tell, so found up close; nil where it has none
 
 local T = Shy.Way
 
@@ -821,4 +824,29 @@ if Shy.Memory then
 		wipe(chunks)
 		count, chunkCount = 0, 0
 	end, function() return count + chunkCount end)
+end
+
+-- Jumps down off an edge: the stretch between two points that tell their heights coming down more than the
+-- ground counts as a fall (Tier.FALL_STRAIGHT), steeper than any stair (1.88 yards down a yard along). A
+-- slowed fall (way.drop) and a lift's ride (way.lift) are not. Worked out once a way: ways are kept.
+local jumps = setmetatable({}, { __mode = "k" })
+local STEEP = 1.8807
+function T.Jumps(way)
+	local kept = jumps[way]
+	if kept ~= nil then return kept or nil end
+	local least = T.Tier and T.Tier.FALL_STRAIGHT or 8
+	local up, found = way.up, false
+	for point = 2, up and way.n or 0 do
+		local high, low = up[point - 1], up[point]
+		local down = high and low and high - low
+		if down and down > least and not (way.drop and way.drop[point]) and not (way.lift and way.lift[point]) then
+			local along = math.sqrt((way[point * 3 - 2] - way[point * 3 - 5]) ^ 2 + (way[point * 3 - 1] - way[point * 3 - 4]) ^ 2)
+			if down >= along * STEEP then
+				found = found or {}
+				found[point] = down
+			end
+		end
+	end
+	jumps[way] = found
+	return found or nil
 end

@@ -11,6 +11,9 @@
 --   Glide.Saves(continent, north, west) -> seconds the way saves over one with neither, or nil
 --   Glide.Swim(continent, north, west [, level, up]) -> seconds of swimming still ahead on that trail, and
 --     the share of what is left of it they are; nil while water is walked on (then Ahead says it)
+-- A jump down off an edge with no spell (Shy.Way.Jumps), the hop from where the line ends down onto a
+-- ledge (Shy.Way.Ledge), and the climb where the ground knows no way up (the trail's foot) are said too, close
+-- to them: kind "jump", "ledge" or "climb", with no spell.
 -- The card's leading row says it (ns.cardNotes), and so do the arrow and the row's hover. A long swim
 -- ahead is said there too: a line over the sea reads as a boat otherwise.
 -- A known spell with no reagent in any bag can't be counted on. Then the auction house is an errand
@@ -27,6 +30,9 @@ local Glide = {}
 ns.Glide = Glide
 
 local NEAR = 60              -- yards from where a drop or the water begins: time to cast
+local JUMP_NEAR = 30         -- yards from an edge to jump down, or from where the line ends, to say it
+local CLIMB_NEAR = 20        -- yards from the foot of a way up the ground doesn't know, to say where to look
+local HERE = 8               -- yards: at the edge
 local RUN = 7                -- yards a second running
 local SWIM = 4.7222          -- yards a second swimming
 local SWIM_SAID = 90         -- seconds of swimming ahead, at the least, for the card to say it
@@ -37,6 +43,7 @@ local AGAIN = 10             -- seconds before a saving not worked out is asked 
 local KEPT = 40              -- places whose saving is kept
 
 local saved, savedCount = {}, 0   -- [place] = { seconds or false, at }
+local ledges, ledgeCount = {}, 0  -- [place] = whether it is on a ledge under an edge (Shy.Way.Ledge)
 local moves                  -- what Shy.Way.Moves said when the savings were worked out
 local put                    -- "Not now": the reagent whose errand stays away until the bags hold one
 
@@ -60,12 +67,14 @@ end
 -- The first drop or water on a way from its point `at` on, and the yards from the player to where it
 -- begins (0: on its stretch already).
 local function Find(way, at, north, west)
-	if not (way.drop or way.water) then return nil end
+	local jump = Shy.Way.Jumps and Shy.Way.Jumps(way)
+	if not (way.drop or way.water or jump) then return nil end
 	local _, fallSpell, _, waterSpell = Shy.Way.Moves()
 	local yards = 0
 	for i = math.max(2, at), way.n do
 		local starts = i == at and 0 or yards
 		if way.drop and way.drop[i] then return "fall", way.fall or fallSpell, starts end
+		if jump and jump[i] then return "jump", nil, starts end
 		if way.water and Wet(way, i) and (not Wet(way, i - 1) or i == at) then return "water", way.water or waterSpell, starts end
 		local toNorth, toWest = way[i * 3 - 2], way[i * 3 - 1]
 		if i == at then
@@ -88,11 +97,60 @@ local function Trail(continent, north, west, level, up)
 	return way, at, hereNorth, hereWest
 end
 
+-- Yards from the player along a way to its end.
+local function ToEnd(way, at, north, west)
+	local yards, fromNorth, fromWest = 0, north, west
+	for i = math.max(2, at), way.n do
+		yards = yards + W.Between(fromNorth, fromWest, way[i * 3 - 2], way[i * 3 - 1])
+		fromNorth, fromWest = way[i * 3 - 2], way[i * 3 - 1]
+	end
+	return yards
+end
+
 function Glide.Ahead(continent, north, west, level, up)
 	local way, at, hereNorth, hereWest = Trail(continent, north, west, level, up)
 	if not way then return nil end
 	local kind, spell, yards = Find(way, at, hereNorth, hereWest)
-	if kind and spell then return { kind = kind, spell = spell, yards = yards } end
+	if kind == "jump" or (kind and spell) then return { kind = kind, spell = spell, yards = yards } end
+	return nil
+end
+
+-- What is left at the line's end, close to it: "climb" where the ground knows no way up to the place (the line
+-- ends at the foot of the way up, the trail's `short`), "ledge" where the place is on a ledge under the edge
+-- the line ends at (Shy.Way.Ledge). Then the yards to the end. Nil otherwise.
+function Glide.End(continent, north, west, level, up)
+	if not (north and W.Known()) or continent ~= W.continent then return nil end
+	if ns.Carried() or UnitIsDeadOrGhost("player") then return nil end
+	local way, at, short = W.Way(continent, north, west, level, up)
+	if short and short.stop then return nil end
+	local hereNorth, hereWest = W.Here()
+	-- (At the foot already: no way left to walk, only the foot.)
+	local yards
+	if way and type(at) == "number" then
+		yards = ToEnd(way, at, hereNorth, hereWest)
+	elseif short and short.north then
+		yards = W.Between(hereNorth, hereWest, short.north, short.west)
+	else
+		return nil
+	end
+	if short then
+		if yards > CLIMB_NEAR then return nil end
+		return "climb", yards
+	end
+	if yards > JUMP_NEAR then return nil end
+	if not Shy.Way.Ledge then return nil end
+	-- (Asked at every frame near the end: kept by place.)
+	local key = continent .. ":" .. math.floor(north) .. ":" .. math.floor(west)
+	local ledge = ledges[key]
+	if ledge == nil then
+		if ledgeCount >= KEPT then
+			wipe(ledges)
+			ledgeCount = 0
+		end
+		ledge = Shy.Way.Ledge(continent, north, west) and true or false
+		ledges[key], ledgeCount = ledge, ledgeCount + 1
+	end
+	if ledge then return "ledge", yards end
 	return nil
 end
 
@@ -175,7 +233,17 @@ end
 
 function Glide.Cue(continent, north, west, level, up)
 	local ahead = Glide.Ahead(continent, north, west, level, up)
-	if not ahead then return nil end
+	-- A jump with no spell: said only close to the edge.
+	if ahead and ahead.kind == "jump" then
+		if ahead.yards > JUMP_NEAR then ahead = nil
+		else return { kind = "jump", text = ahead.yards <= HERE and "Jump down here" or "Jump down ahead", on = true, yards = ahead.yards } end
+	end
+	if not ahead then
+		local kind, yards = Glide.End(continent, north, west, level, up)
+		if kind == "climb" then return { kind = kind, text = "Find a way up: a ladder, a cart or rocks", yards = yards } end
+		if kind == "ledge" then return { kind = kind, text = "It's over the edge. Jump down to it", on = true, yards = yards } end
+		return nil
+	end
 	local name, icon, verb, row = Spell(ahead.spell)
 	if not name or ahead.yards > Reach(row) then return nil end
 	local on = On(ahead.spell)
@@ -194,7 +262,7 @@ end
 
 function Glide.Coming(continent, north, west, level, up)
 	local ahead = Glide.Ahead(continent, north, west, level, up)
-	if not ahead then return nil end
+	if not ahead or not ahead.spell then return nil end
 	local saves = Glide.Saves(continent, north, west)
 	if not saves or saves < WORTH then return nil end
 	local name, icon = Spell(ahead.spell)
@@ -205,6 +273,7 @@ end
 
 -- The picture as a line of text shows it, its rim trimmed.
 function Glide.IconText(icon, size)
+	if not icon then return "" end
 	return ("|T%s:%d:%d:0:0:64:64:5:59:5:59|t"):format(tostring(icon), size, size)
 end
 

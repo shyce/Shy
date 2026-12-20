@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 6.1.5" src="https://img.shields.io/badge/version-6.1.5-29b3ff"></a>
-  <img alt="released 19 Dec 2026" src="https://img.shields.io/badge/released-19_Dec_2026-4a5568">
-  <img alt="tests 71,455 passed" src="https://img.shields.io/badge/tests-71%2C455_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 6.1.6" src="https://img.shields.io/badge/version-6.1.6-29b3ff"></a>
+  <img alt="released 20 Dec 2026" src="https://img.shields.io/badge/released-20_Dec_2026-4a5568">
+  <img alt="tests 71,506 passed" src="https://img.shields.io/badge/tests-71%2C506_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,10 +94,18 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 6.1.5
+## What's new in 6.1.6
+
+### Added
+- **ShyQuest:** The arrow tells you where to jump down a ledge or climb up a rock. The map line marks each jump too
 
 ### Fixed
-- **Edit mode:** Makes all windows use standard docking, opacity settings, and make buffs and debuffs have origin settings
+- **ShyAuction:** Turning its window on in a fight could throw an error sizing it. It keeps its size until the fight ends
+- **ShyCore:** Opening the flight master in a fight threw a ShyCore error. A window with a secure close now waits for the fight's end to show, hide or move
+- **ShyWay:** A quest bag on a rock you can't climb had you flying to Ironforge from the Wetlands. You run to the rock's foot now
+- **ShyWay:** A quest item on a ledge just under you sent the route on a long loop round the hills. It stops at the edge above it now
+- **Taint:** Windows with a secure close: no errors opening them in a fight
+- **Tooltips:** Tooltips content was rendering stale
 
 [Every release](CHANGELOG.md)
 

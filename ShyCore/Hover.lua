@@ -2646,7 +2646,7 @@ function Card(f, content, width, asked)
 	-- Content that never changes (fixed), laid on this frame last and in the same theme, stands as it was laid.
 	local laid = f.laid
 	if content.fixed and not plate and not content.way and laid and laid.content == content and laid.width == width
-		and laid.stamp == laidStamp then
+		and laid.stamp == laidStamp and laid.rev == content.rev then
 		CardState(f, content, asked, blocks, nil, laid.wide, laid.tall)
 		return f.tall
 	end
@@ -2721,7 +2721,7 @@ function Card(f, content, width, asked)
 	SCRATCH.EndPools(card)
 	laid = laid or {}
 	f.laid = laid
-	laid.content, laid.width, laid.stamp = content, width, laidStamp
+	laid.content, laid.width, laid.stamp, laid.rev = content, width, laidStamp, content.rev
 	laid.wide, laid.tall = wide, tall
 	CardState(f, content, asked, blocks, plate, wide, tall)
 	return f.tall

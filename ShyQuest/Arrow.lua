@@ -492,7 +492,7 @@ local function Write()
 	-- Close to a cliff the way goes down or water it walks over: the spell to cast, in its picture.
 	local cue = yards and ns.Glide and ns.Glide.Cue(target.continent, target.north, target.west, target.floor, target.up)
 	if cue then
-		sub:SetText(ns.Glide.IconText(cue.icon, 12) .. " " .. cue.text)
+		sub:SetText(cue.icon and (ns.Glide.IconText(cue.icon, 12) .. " " .. cue.text) or cue.text)
 		UI.Ink(sub, cue.on and C.good or C.alert)
 	end
 end
@@ -1053,7 +1053,7 @@ local function WriteHead()
 	if cue then
 		if shown.cueIcon ~= cue.icon or shown.cueText ~= cue.text then
 			shown.cueIcon, shown.cueText = cue.icon, cue.text
-			shown.cueOut = ns.Glide.IconText(cue.icon, 11) .. " " .. cue.text
+			shown.cueOut = cue.icon and (ns.Glide.IconText(cue.icon, 11) .. " " .. cue.text) or cue.text
 		end
 		saying = shown.cueOut
 		voice.underColor = cue.on and C.good or C.alert

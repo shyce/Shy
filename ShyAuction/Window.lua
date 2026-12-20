@@ -465,17 +465,24 @@ local function Build()
 	PadKeys()
 end
 
+-- At least its smallest size. (Its secure × makes the game guard it: in a fight it keeps its size, as the HUD keeps
+-- it where it stands.)
+local function Least()
+	if InCombatLockdown() and box:IsProtected() then return end
+	local bw, bh = box:GetWidth(), box:GetHeight()
+	if type(bw) == "number" and not issecretvalue(bw) and type(bh) == "number" and not issecretvalue(bh)
+		and (bw < L.least[1] or bh < L.least[2]) then
+		box:SetSize(math.max(bw, L.least[1]), math.max(bh, L.least[2]))
+	end
+end
+
 -- Empties the game's window for ours. It's given back when the setting is off.
 local function Take()
 	if not T.db.window then return end
 	if not box then Build() end
 	kit = kit or Shy.Skin.NewKit()
 	Shy.HUD.Update(box)
-	local bw, bh = box:GetWidth(), box:GetHeight()
-	if type(bw) == "number" and not issecretvalue(bw) and type(bh) == "number" and not issecretvalue(bh)
-		and (bw < L.least[1] or bh < L.least[2]) then
-		box:SetSize(math.max(bw, L.least[1]), math.max(bh, L.least[2]))
-	end
+	Least()
 	Shop.Veil(kit, AuctionHouseFrame, box)
 	SkipTabs()
 	-- Laid out a frame later, so nothing a page draws can undo the swap.
@@ -490,11 +497,7 @@ local function GiveBack()
 	Shop.Unveil(AuctionHouseFrame)
 	if kit then kit:Restore() end
 	Shy.HUD.Update(box)
-	local bw, bh = box:GetWidth(), box:GetHeight()
-	if type(bw) == "number" and not issecretvalue(bw) and type(bh) == "number" and not issecretvalue(bh)
-		and (bw < L.least[1] or bh < L.least[2]) then
-		box:SetSize(math.max(bw, L.least[1]), math.max(bh, L.least[2]))
-	end
+	Least()
 end
 
 function W.Apply()

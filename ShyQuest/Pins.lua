@@ -1168,7 +1168,17 @@ local function Smoothed(path, way, toNorth, toWest, bare)
 	path.depth = depth
 	if not bare then path.first, path.fall, path.water = first, fall, water end
 	local levels = way.look
+	-- (A jump down off an edge is drawn as a slowed fall is: Shy.Way.Jumps.)
 	local drop = way.drop
+	local jump = Shy and Shy.Way.Jumps and Shy.Way.Jumps(way)
+	if jump then
+		local both = path.dropped or {}
+		path.dropped = both
+		wipe(both)
+		for i in pairs(jump) do both[i] = true end
+		for i in pairs(drop or both) do both[i] = true end
+		drop = both
+	end
 	if not bare then fall[1], water[1] = 0, 0 end
 	local count, n = way.n, 1
 	if way.cut then toNorth, toWest = way[count * 3 - 2], way[count * 3 - 1] end
@@ -1866,7 +1876,12 @@ table.insert(ns.cardNotes, function(stop)
 	local way, _, short = Shy.Way.Trailed(stop.continent, stop.north, stop.west, fromNorth, fromWest)
 	-- (A long walk is led a stop at a time: the line ends at the next one, and goes on from there.)
 	if short and short.stop then return "The line leads by " .. (short.via or "a stop on the way") .. " first." end
-	if short then return "Find the way up from where the line ends." end
+	if short then
+		-- (At the line's end the arrow and the leading row say where to look: Glide.Cue.)
+		local cue = ns.Glide and ns.Glide.Cue(stop.continent, stop.north, stop.west, W.Prefer(stop))
+		if cue and cue.kind == "climb" then return nil end
+		return "Find the way up from where the line ends. Look for a ladder, a cart or rocks to climb."
+	end
 	if type(way) == "table" and way.deadly then return "This way crosses ground far above your level." end
 end)
 

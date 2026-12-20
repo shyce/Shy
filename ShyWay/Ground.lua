@@ -85,6 +85,9 @@
 --                                                              -- attacks your side (0: nothing; nil: not known), and
 --                                                              -- "weighed", "heavy" or "shunned" where that is 10, 15
 --                                                              -- or 20 levels over you or more (false: less) (Roads)
+--   Shy.Way.Ledge(world, north, west)                     -- true where a place has no floor under it and the floors
+--                                                              -- round it stand well apart in height: a ledge over a drop,
+--                                                              -- hopped down onto from the edge the way ends at
 --   Shy.Way.Water(world, north, west)                      -- true where every floor at a place is swum, false
 --                                                              -- where one is walked (a pier, a bridge); nil unknown
 --   Shy.Way.Report()                                       -- what is kept and what it cost, as text
@@ -5097,6 +5100,11 @@ function Tier.Goals(data, ground, row, col, north, west, on, up)
 		-- looks), only the floors that high are the place.)
 		local round_ = up ~= nil and not aimed and Tier.NearRound(ground, cellRow, cellCol, up)
 		local span = round_ or 1
+		-- (No floor under it at all, and no height told: it stands on something the floors don't know, a
+		-- ledge on a dam's face. The floors round it as far as Close.GOAL_ROUND, but none more than a safe
+		-- drop under the highest: Tier.Unfloored.)
+		local low = up == nil and Tier.Unfloored(data, ground, cellRow, cellCol)
+		if low then span = Close.GOAL_ROUND end
 		-- The place's own cell first, so a floor round it is kept only beside one of those.
 		for pass = 1, 2 do
 			for r = cellRow - span, cellRow + span do
@@ -5111,6 +5119,7 @@ function Tier.Goals(data, ground, row, col, north, west, on, up)
 								local _, swum, _, look, height = Floor(tile, cell, k)
 								local high = height and up and math.abs(height - up) <= Tier.UP_NEAR
 								local off = (aimed and own and not high) or (round_ and not high) or (dry and swum)
+									or (low and (Tier.FloorUp(data, ground, k * FSTRIDE + r * CSTRIDE + c) or low) < low)
 								if not (on ~= nil and look ~= on) and not off then
 									local beside = true
 									if not own and heights and #heights > 0 then
@@ -5242,6 +5251,32 @@ function Tier.NearRound(ground, row, col, up)
 		end
 	end
 	return false
+end
+
+-- A place whose cell has no floor at all stands on something the floors don't know: a ledge on a dam's
+-- face, a beam, a rock's top. Something walked to that is jumped down onto, or reached over. Whoever
+-- stands on the floors round it far under the highest is at the foot of what it stands on, and no way
+-- up is known: at Stonewrought Dam that was the valley seventy yards under the ledge, and a way of half
+-- a mile round to it. So the place is the floors round it (Close.GOAL_ROUND cells) a safe drop under the
+-- highest of them or higher. The least height kept; nil where its cell has a floor or none is round it.
+-- Then the highest, and the lowest of them all.
+function Tier.Unfloored(data, ground, row, col)
+	local falls = T.data.falls
+	local tile, cell = CellIn(ground, row, col)
+	if not falls or Floors(tile, cell) > 0 then return nil end
+	local top, bottom
+	for r = row - Close.GOAL_ROUND, row + Close.GOAL_ROUND do
+		for c = col - Close.GOAL_ROUND, col + Close.GOAL_ROUND do
+			local round, at = CellIn(ground, r, c)
+			for k = 0, Floors(round, at) - 1 do
+				local height = Pocket.Leads(round, at, k) and Tier.FloorUp(data, ground, k * FSTRIDE + r * CSTRIDE + c)
+				if height and (not top or height > top) then top = height end
+				if height and (not bottom or height < bottom) then bottom = height end
+			end
+		end
+	end
+	if not top then return nil end
+	return top - falls.safe, top, bottom
 end
 
 -- Whether a goal asked for on `level` is reached on only some of its node's tiers: those of that look, a
@@ -5583,6 +5618,19 @@ local function FloorHeight(data, ground, id)
 	local row, col = NodeAt(data, north, west)
 	local tile, at = Record(data, row, col)
 	if tile then return select(5, Place(data, row, col, tile, at)) end
+end
+-- ... where it tells none, the height of the tier it is on (FloorHeight takes its node's first, which on a dam's
+-- top may be the valley under it).
+function Tier.FloorUp(data, ground, id)
+	local k, cell = floor(id / FSTRIDE), id % FSTRIDE
+	local r, c = floor(cell / CSTRIDE), cell % CSTRIDE
+	local _, _, _, _, up = Floor(CellIn(ground, r, c), (r % CELLS) * CELLS + c % CELLS, k)
+	if up then return up end
+	local row, col = floor(r / 8), floor(c / 8)
+	local n, text, at = Tier.Of(data, row, col)
+	if n == 0 then return nil end
+	local tier = n > 1 and Tier.OfFloor(data, ground, row, col, n, text, at, id) or 0
+	return select(5, Tier.Place(data, tier * Tier.SPAN + row * STRIDE + col))
 end
 
 -- A node a way over nodes goes by, and the eight round it, as lane[row * STRIDE + col] = true.
@@ -5931,6 +5979,23 @@ function Pocket.IsHigh(ground, id, up)
 end
 function Pocket.Floors(data, ground, north, west, into, level, up)
 	local count = FloorsAt(data, ground, north, west, into)
+	-- (No floor under it, no height told: the same floors round it as its goals, Tier.Goals.)
+	local row, col = CellAt(data, north, west)
+	local low = count == 0 and up == nil and Tier.Unfloored(data, ground, row, col)
+	if low then
+		for r = row - Close.GOAL_ROUND, row + Close.GOAL_ROUND do
+			for c = col - Close.GOAL_ROUND, col + Close.GOAL_ROUND do
+				local tile, at = CellIn(ground, r, c)
+				for k = 0, Floors(tile, at) - 1 do
+					local id = k * FSTRIDE + r * CSTRIDE + c
+					if (Tier.FloorUp(data, ground, id) or low) >= low then
+						count = count + 1
+						into[count] = id
+					end
+				end
+			end
+		end
+	end
 	for ring = 1, Close.GOAL_ROUND do
 		if count > 0 then break end
 		for dr = -ring, ring do
@@ -6827,6 +6892,17 @@ function T.Levels(world, north, west)
 		if level == T.UNDER then under = true elseif level == T.ABOVE then above = true else onGround = true end
 	end
 	return onGround, under, above
+end
+
+-- Whether a place stands on a ledge over a drop: no floor under it at all, and the floors round it stand well
+-- apart in height (Tier.Unfloored). The way ends on the highest of them, and the rest is a hop down.
+function T.Ledge(world, north, west)
+	local data = T.data.nodes[world]
+	local ground = data and GroundOf(world, data)
+	if not ground then return false end
+	local row, col = CellAt(data, north, west)
+	local _, top, bottom = Tier.Unfloored(data, ground, row, col)
+	return top ~= nil and top - bottom > Tier.UP_NEAR
 end
 
 -- Whether a place is water: true where every floor there is swum (the open sea, a lake), false where any
@@ -8202,7 +8278,10 @@ function Tier.SealedOf(search)
 		for key, have in Tier.Costs(search) do
 			if have % 2 == 1 then
 				local body, reached = What(data, key)
-				if body == 0 or reached then
+				-- (A pocket's floor, a hollow under the rock a ledge is on: walked to only by a way in found floor
+				-- by floor, which would have led from ground that is. Not known until those are looked for.)
+				if body == 0 and not reached and not search.entered then return false end
+				if reached then
 					search.sealed = false
 					return false
 				end
@@ -8214,11 +8293,12 @@ function Tier.SealedOf(search)
 	end
 	for goal in pairs(search.goalAt) do
 		local body, reached = What(data, goal)
-		-- (A pocket too small to be a body, or ground the heart reaches: not sealed.)
-		if body == 0 or reached then
+		-- (Ground the heart reaches: not sealed. A pocket too small to be a body: not yet, till its search is done.)
+		if reached then
 			search.sealed = false
 			return false
 		end
+		if body == 0 then return false end
 		if Tier.Reaches(data, body * 4 + 3, Kind(data, goal)) then return false end
 		any = true
 	end

@@ -146,10 +146,10 @@ local function AcquireContent()
 	if n > 0 then
 		local c = rec.content[n]
 		rec.content[n] = nil
-		local b = c.body
+		local b, rev = c.body, (c.rev or 0) + 1
 		wipe(c)
 		wipe(b)
-		c.card, c.fixed, c.body = true, true, b
+		c.card, c.fixed, c.body, c.rev = true, true, b, rev
 		return c
 	end
 	local c = { card = true, fixed = true, body = {} }

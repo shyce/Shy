@@ -1,5 +1,18 @@
 # Changelog
 
+## 6.1.6 (20 Dec 2026)
+
+### Added
+- **ShyQuest:** The arrow tells you where to jump down a ledge or climb up a rock. The map line marks each jump too
+
+### Fixed
+- **ShyAuction:** Turning its window on in a fight could throw an error sizing it. It keeps its size until the fight ends
+- **ShyCore:** Opening the flight master in a fight threw a ShyCore error. A window with a secure close now waits for the fight's end to show, hide or move
+- **ShyWay:** A quest bag on a rock you can't climb had you flying to Ironforge from the Wetlands. You run to the rock's foot now
+- **ShyWay:** A quest item on a ledge just under you sent the route on a long loop round the hills. It stops at the edge above it now
+- **Taint:** Windows with a secure close: no errors opening them in a fight
+- **Tooltips:** Tooltips content was rendering stale
+
 ## 6.1.5 (19 Dec 2026)
 
 ### Fixed

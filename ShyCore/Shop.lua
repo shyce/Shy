@@ -994,6 +994,8 @@ end
 -- The window on its way from where the talk stood to its own place, k of the way there.
 function Desk:Glide(k)
 	local m, box = self.motion, self.box
+	-- (A fight begun on the way: a guarded window stays where it got to, and is placed as the fight ends, HUD.Apply.)
+	if InCombatLockdown() and box:IsProtected() then return end
 	local a, b, s = m.from, m.to, m.scale
 	box:ClearAllPoints()
 	box:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", (a[1] + (b[1] - a[1]) * k) / s, (a[2] + (b[2] - a[2]) * k) / s)
@@ -1006,6 +1008,9 @@ function Desk:Begin(unit)
 	local left, top, wide, tall = Shy.Talk.Yield()
 	local m = { t = 0, fresh = left == nil }
 	self.motion = m
+	-- (A window with a secure × is guarded by the game: in a fight it can't be moved, so it opens where it stands,
+	-- fading in, rather than gliding from the talk before it.)
+	if left and InCombatLockdown() and box:IsProtected() then left, m.fresh = nil, true end
 	if left then
 		local s = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
 		local l, t, w, h = box:GetLeft(), box:GetTop(), box:GetWidth(), box:GetHeight()

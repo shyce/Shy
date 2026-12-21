@@ -372,7 +372,7 @@ end
 -- What you do with a member
 
 local function Whisper(m)
-	ChatFrameUtil.SendTell(m.full)
+	Shy.UI.Whisper(m.full)
 end
 
 -- The game's own menu for a guild member, as its roster opens it; the guild's rows are added to it (Extend).

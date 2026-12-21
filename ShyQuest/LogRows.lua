@@ -423,6 +423,11 @@ local function NewMark(row)
 	mark:SetScript("OnEnter", Safe(MarkEnter))
 	mark:SetScript("OnLeave", Safe(MarkLeave))
 	mark:SetScript("OnMouseUp", Safe(MarkClick))
+	-- On the gamepad: A as the left button (on the map or off it), X as the right (go there).
+	Shy.UI.PadMouse(mark, function()
+		if not mark.id then return false end
+		return (Holding() and kept.id == mark.id and not kept.objective) and "Unmap" or "Map"
+	end, function() return mark.id and "Go" or false end)
 	marks[row] = mark
 	return mark
 end
@@ -1013,6 +1018,14 @@ local function ListRow(parent)
 		-- Its page; its ground is lit and the map flies to it.
 		ListOpen(id)
 	end))
+	-- On the gamepad: A opens its page, X its menu (the right button), Y puts it on your screen or takes it off.
+	UI.PadOwn(row)
+	UI.PadAction(row, "A", { text = function() return row.id and "Open" or false end })
+	UI.PadAction(row, "X", { text = function() return row.id and "Menu" or nil end, run = function() ListMenu(row) end })
+	UI.PadAction(row, "Y", { text = function()
+		if not (row.id and row.track:IsShown()) then return nil end
+		return C_QuestLog.GetQuestWatchType(row.id) ~= nil and "Hide" or "Show"
+	end, run = function() row.track:Click("LeftButton") end })
 	return row
 end
 

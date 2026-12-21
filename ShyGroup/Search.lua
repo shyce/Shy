@@ -20,8 +20,9 @@ local LOOK_FRESH = 60     -- a search of the same category within this many seco
 -- state: idle | searching | done | silent. zone: the zone the search under way or done was narrowed to, else nil.
 -- wide: the next search on a zone's run looks everywhere (the one before looked in the zone).
 S.who = { state = "idle", list = {}, found = 0, total = 0, zone = nil, wide = false }
--- state: idle | searching | done | failed; kind: the category searched; when: time() the results came
-S.finder = { state = "idle", all = {}, kind = nil, when = nil }
+-- state: idle | searching | done | failed; kind: the category searched; when: time() the results came; owed: a
+-- category picked with the gamepad's own press, which couldn't search (Refresh does)
+S.finder = { state = "idle", all = {}, kind = nil, when = nil, owed = nil }
 
 -- Who
 
@@ -262,13 +263,21 @@ end
 -- category's results are fresh. Returns true when a search went out.
 function S.Look(kind, force)
 	if not ns.Listing.Available() then return false end
+	-- A press the gamepad's navigation makes itself (a menu's row) is no click or key of the player's: the game would
+	-- refuse the search (and say an addon was blocked). The listings stay as they are, and Refresh asks. A mouse click,
+	-- or A on a button of ours, is the player's own.
+	if Shy.UI.PadNavPress and Shy.UI.PadNavPress() then
+		S.finder.owed = kind
+		ns.Changed()
+		return false
+	end
 	local categoryID = D.category[kind]
 	if not categoryID or S.finder.state == "searching" then return false end
 	local since = GetTime() - finderSent
 	if since < LOOK_WAIT then return false end
 	if not force and kind == S.finder.kind and since < LOOK_FRESH then return false end
 	C_LFGList.Search(categoryID, 0, 0, nil, false, nil, C_LFGList.GetAvailableActivities(categoryID))
-	S.finder.kind = kind
+	S.finder.kind, S.finder.owed = kind, nil
 	Searching()
 	ns.Changed()
 	return true
@@ -468,6 +477,8 @@ end
 function S.Find(role)
 	local run = ns.Run.Get()
 	if not run then return end
+	-- (A /who and a search need the player's own click or key. Find people is a button of ours: a mouse click, or A
+	-- on it with the gamepad, is one. So is Y on the run.)
 	-- A run out in a zone looks there first, then everywhere, then there again: who is near comes first.
 	local d, map = S.RunZone(run)
 	local zone = d and not S.who.wide and { d = d, map = map } or nil

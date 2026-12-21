@@ -1005,9 +1005,9 @@ end
 local function Whisper(e)
 	if not e then return end
 	if e.tell then
-		ChatFrameUtil.SendTell(e.tell)
+		Shy.UI.Whisper(e.tell)
 	elseif e.account then
-		ChatFrameUtil.SendBNetTell(e.account)
+		Shy.UI.Whisper(e.account, { bn = true })
 	end
 end
 

@@ -487,7 +487,7 @@ local function InsertLink()
 	elseif ChatFrameUtil.GetActiveWindow() then
 		ChatFrameUtil.InsertLink(link)
 	else
-		ChatFrameUtil.OpenChat(link)
+		Shy.UI.ChatSay(link)
 	end
 end
 
@@ -1650,6 +1650,7 @@ end
 
 -- Building: the window
 
+local PadFirst
 local function Build()
 	local f = Frame()
 	local box = UI.Window({
@@ -1701,6 +1702,7 @@ local function Build()
 		PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
 		page = "book"
 		Refresh()
+		UI.PadAim(Frame(), PadFirst)
 	end)
 	own.tabs[1].tip = TRADE_SKILLS
 	own.tabs[1].icon:SetTexture("Interface\\Icons\\INV_Misc_Book_09")
@@ -2544,7 +2546,7 @@ local function PadFocus(to)
 end
 
 -- The row showing the recipe picked, else the first row (or first spell on the book page).
-local function PadFirst()
+PadFirst = function()
 	if page ~= "craft" or not own.craft:IsVisible() then
 		for _, card in ipairs(own.cards or {}) do
 			for _, b in ipairs(card.spells or {}) do
@@ -2924,6 +2926,11 @@ local function Hook()
 			if not (asked and asked.id == unit) then asked = { id = unit, n = 1, at = GetTime() } end
 		elseif event == "TRADE_SKILL_SHOW" then
 			page = "craft"
+			if M.on and Frame():IsShown() then
+				Stale()
+				UI.PadAim(Frame(), PadFirst)
+				return
+			end
 		elseif event == "TRADE_SKILL_CLOSE" then
 			making, wanted = nil, nil
 			ResetLists()
@@ -2952,6 +2959,7 @@ local function Paint(m, kit)
 		if C_TradeSkillUI.GetOnlyShowMakeableRecipes() then C_TradeSkillUI.SetOnlyShowMakeableRecipes(false) end
 		if C_TradeSkillUI.GetOnlyShowSkillUpRecipes() then C_TradeSkillUI.SetOnlyShowSkillUpRecipes(false) end
 		Refresh()
+		UI.PadAim(Frame(), PadFirst)
 	end)
 end
 

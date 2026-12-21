@@ -39,6 +39,8 @@ local UI = Shy.UI
 --   UI.PadSkip(frame, skip, all)   the pad passes over frame (a heading, a rule, a row whose parts are its stops);
 --                                  `all`: and over everything on it
 --   UI.PadAt()                     the control the pad is on, or nil
+--   UI.PadNavPress()               the pad is on a control whose A is the navigation's own press (a menu's row), not
+--                                  the player's: what only a click or key may do (a search) waits for one
 --   UI.PadEdge(fn)                 fn(direction) as the pad is pushed past the last stop that way ("LEFT", "UP", ...);
 --                                  true: it did something with the push (a list scrolled). Pushes no one took go on
 --                                  into the window docked on that side (PAD.Cross, below)
@@ -421,6 +423,14 @@ end
 function UI.PadAt()
 	local nav = UI.PadOn() and SmartNavigation
 	return nav and nav.GetCurrentButton and nav:GetCurrentButton() or nil
+end
+-- Whether the pad stands on a control the navigation presses with a press of its own making (a menu's row, a row
+-- not of the family's make), the mouse not on it: what the game allows only from your own click or key is refused now.
+function UI.PadNavPress()
+	local at = UI.PadAt()
+	if not (at and at:IsVisible()) then return false end
+	if rawget(at, "OnSmartNavClick") == P.NavClick and rawget(at, "item") == nil then return false end
+	return not at:IsMouseOver()
 end
 function UI.PadEdge(fn)
 	PAD.edges[#PAD.edges + 1] = fn
@@ -985,7 +995,8 @@ end
 -- piece, View goes on to the next and, after the last, back to the game. B gives the pad back to the game too.
 --   UI.PadPiece(frame, opts)        frame (a HUD box: the quest card) is one of them
 --       opts.first      where the pad starts on it: a control, or function(frame) -> one (UI.PadFirst)
---       opts.can        function() -> true while it can be reached (nil: whenever it is in sight)
+--       opts.can        function() -> true while it can be reached (nil: whenever it is in sight). Told again as
+--                       that changes: View's marks are looked at again, and a piece the pad is on lets it go
 --       opts.foot       the frame whose foot its marks stand under, or function(frame) -> one: the housing you see
 --                       (a deck's column round a docked card). nil, or out of sight: frame's own
 -- Pieces go left to right across the screen, and top to bottom where they stand in one column.
@@ -996,6 +1007,7 @@ function UI.PadPiece(frame, opts)
 	PAD.reach[frame], PAD.pieces[frame] = opts, true
 	if opts.first then UI.PadFirst(frame, opts.first) end
 	if UI.PadOn() then PAD.SweepSoon() end   -- (View binds to reach it: PAD.ViewCheck)
+	if PAD.shown[frame] and opts.can and not opts.can() then UI.PadHide(frame) end
 	if was or PAD.windows[frame] then return end
 	if rawget(frame, "SmartNavigationCloseHandler") == nil then
 		frame.SmartNavigationCloseHandler = function() return PAD.Back(frame) end

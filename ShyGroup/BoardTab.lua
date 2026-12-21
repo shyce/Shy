@@ -176,6 +176,7 @@ end
 
 local function CreateRow(content)
 	local row = W.Row(content)
+	row.padA, row.padMore = "Whisper", true
 	row.class = W.ClassIcon(row, COL.ICON)
 	row.class:SetPoint("LEFT", COL.ICON_X, 0)
 	-- The left: the name, their level and class, what the post is, how long ago; under it the dungeon, then their words.
@@ -229,7 +230,7 @@ local function CreateRow(content)
 			W.PersonMenu(self, self.item.name, self.item)
 		else
 			People.Ensure(self.item.name, self.item)
-			ChatFrameUtil.SendTell(self.item.name)
+			Shy.UI.Whisper(self.item.name)
 		end
 	end)
 	row:HookScript("OnEnter", function(self)
@@ -324,6 +325,7 @@ function Bt.Create(page)
 
 	-- (Refresh on the foot, with what the list holds.)
 	local refresh = W.Button(page, "Refresh", 90, function() Search.Browse() end)
+	W.PadKey(page, "Y", "Refresh", refresh)
 	refresh:SetHeight(24)
 	ns.Window.OnFoot(refresh, "RIGHT")
 	refresh:SetMotionScriptsWhileDisabled(true)
@@ -626,6 +628,8 @@ function Bt.Create(page)
 
 		refresh:SetShown(Listing.Available())
 		W.Countdown(refresh, Search.LookLeft, Searching, "Refresh")
+		-- (A category picked with the gamepad's own press couldn't search: Refresh does, and stands out till then.)
+		refresh:SetPrimary(Search.finder.owed ~= nil)
 
 		local players = #rows - groups
 		local counts = said.counts

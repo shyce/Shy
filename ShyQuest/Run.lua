@@ -1725,6 +1725,13 @@ local function CreateAsk()
 	ask.done = UI.Button(ask.face, "Done", ASK.done, function() Answer(false) end)
 	-- On request: every dungeon your guides have quests for, to run any of them (Run.Pick's list).
 	ask.every = UI.Button(ask.face, "Every dungeon", ASK.every, function(self) Run.Pick(self) end)
+	-- It comes up on its own: on the gamepad the pad starts on the first dungeon's pick, not on a choice for them all.
+	UI.PadFirst(ask, function()
+		for _, row in ipairs(rows) do
+			if row:IsVisible() and row.later then return row.later end
+		end
+		return ask.done
+	end)
 end
 
 -- Asks about the dungeons coming up, if the guide has come to one. Waits for a quiet moment.

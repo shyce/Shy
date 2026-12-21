@@ -66,11 +66,11 @@ events:SetScript("OnEvent", function()
 end)
 
 -- The game's buff shortcut (both shoulders + Y, or View Buffs) would focus a hidden row. While rows are down it goes
--- to the missing buffs. The shelf's icons are the game's, and its pad cursor may not rest on them in a frame of ours.
+-- to the missing buffs, when there are any. The shelf's icons are the game's, and its pad cursor may not rest on them in a frame of ours.
 Shy.UI.PadShortcut("BUFFS", function()
 	if not B.IsDown("BuffFrame") then return nil end
 	local missing = Shy.HUD.Find("shybuffs-missing")
-	if missing and missing:IsVisible() then return missing end
+	if missing and missing:IsVisible() and ns.Shelf.AskReachable() then return missing end
 end, { BuffFrame, DebuffFrame })
 
 function B.Apply()

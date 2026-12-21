@@ -241,6 +241,13 @@ local function Create()
 		off.rows[i] = row
 	end
 	off.more = Lines(11, C.dim)
+	-- On the gamepad the pad starts on the safe choice: Keep on the first quest, else the way it works.
+	UI.PadFirst(off, function()
+		for _, row in ipairs(off.rows) do
+			if row:IsVisible() then return row.keep end
+		end
+		return off.only:IsVisible() and off.only or nil
+	end)
 	-- The sweep: every quest listed, in one confirmed click; one the game won't let go is kept and said.
 	off.all = UI.Button(off, "", 130, function(self)
 		if not Sure(self) then return end

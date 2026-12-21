@@ -172,7 +172,7 @@ local function People(owner, title, list, note, ranked)
 end
 
 -- Who is online as a menu: a click whispers, a right click invites. Then the game's own window.
-local function Whisper(who) ChatFrameUtil.SendTell(who.tell) end
+local function Whisper(who) Shy.UI.Whisper(who.tell) end
 local function Invite(who) C_PartyInfo.InviteUnit(who.tell) end
 
 -- secure: the game's button for its window, when it has one (Shy.GameClick): the row presses it.

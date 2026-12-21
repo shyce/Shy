@@ -86,6 +86,7 @@ local ACTIVITY = { X = 12, GO = 20, EDGE = 8, CHEVRON = 7, STOPS = { 0, 258, 328
 
 local function CreateActivityRow(content)
 	local row = W.Row(content)
+	row.padA = "Pick"
 	row.name = UI.Text(row, "", UI.TYPE.label)
 	row.range = UI.Text(row, "", UI.TYPE.body, false, C.dim)
 	row.groups = W.Chip(row)
@@ -221,6 +222,7 @@ local function CreateStart(page)
 	local foot = UI.Text(start, "", UI.TYPE.body, false, C.dim)
 	ns.Window.OnFoot(foot, "LEFT")
 	local refresh = W.Button(start, "Refresh", START.REFRESH, function() Search.Browse() end)
+	W.PadKey(start, "Y", "Refresh", refresh)
 	refresh:SetHeight(24)
 	ns.Window.OnFoot(refresh, "RIGHT")
 	ns.Window.OnFoot(theirs, "RIGHT", ns.Window.PAD + START.REFRESH + 6)
@@ -293,6 +295,8 @@ local function CreateStart(page)
 		theirs:ClearAllPoints()
 		ns.Window.OnFoot(theirs, "RIGHT", can and (ns.Window.PAD + START.REFRESH + 6) or nil)
 		W.Countdown(refresh, Search.LookLeft, FinderOut, "Refresh")
+		-- (A category picked with the gamepad's own press couldn't search: Refresh does, and stands out till then.)
+		refresh:SetPrimary(Search.finder.owed ~= nil)
 	end
 	return start
 end
@@ -769,6 +773,7 @@ local function CreateAnswers(left, post)
 		local row = rows[i]
 		if row then return row end
 		row = CreateFrame("Button", nil, left)
+		row.padMore = true
 		row:SetSize(LEFT_W, ANSWERS.ROW)
 		row:SetPoint("TOPLEFT", header, "TOPLEFT", 0, -COLS.HEAD_H - (i - 1) * ANSWERS.ROW)
 		row.light = UI.RowLight(row)
@@ -794,6 +799,8 @@ local function CreateAnswers(left, post)
 				ns.Window.ShowThread(p.name)
 			end
 		end)
+		W.PadRow(row)
+		row.padA = function(self) return #self.item.thread > 0 and "Open" or false end
 		rows[i] = row
 		return row
 	end
@@ -1044,6 +1051,12 @@ end
 
 local function CreateRow(content)
 	local row = W.Row(content)
+	row.padMore = true
+	row.padA = function(self)
+		local item = self.item
+		if item.person and #item.person.thread > 0 then return "Open" end
+		return item.isGroup and "Whisper" or false
+	end
 	-- Someone in the run's zone: a faint accent wash and an edge at its left, so the near ones read as one block.
 	row.hereWash = row:CreateTexture(nil, "BACKGROUND", nil, -1)
 	row.hereWash:SetAllPoints()
@@ -1110,7 +1123,7 @@ local function CreateRow(content)
 			ns.Window.ShowThread(item.name)
 		elseif item.isGroup then
 			People.Ensure(item.name, item.post)
-			ChatFrameUtil.SendTell(item.name)
+			Shy.UI.Whisper(item.name)
 		end
 	end)
 	row:HookScript("OnEnter", function(self)
@@ -1294,6 +1307,9 @@ local function CreateRight(main)
 	Rc.strip = classes
 	local find = W.Button(right, "Find people", 120, function() Search.Find(roleFilter ~= "groups" and roleFilter or nil) end, true)
 	find:SetHeight(24)
+	-- On the gamepad: the pad starts on it, and Y presses it from anywhere on the run.
+	UI.PadFirst(main, find)
+	W.PadKey(main, "Y", "Find", find)
 	-- (On the classes' row, at its right: the role filters have the first row to themselves at the least width.)
 	find:SetPoint("TOPRIGHT", 0, -ROWS.FIND)
 	W.Tip(find, "Find people", function()

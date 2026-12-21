@@ -529,24 +529,41 @@ local function WriteDungeons(root)
 	root:CreateButton("All dungeons", function() Journal.Open() end)
 end
 
--- The page's crumb's menu: every page of the dungeon open, headed by its name.
-local function WritePages(root)
+-- Every page of the dungeon open, in order: { page, label, after } (after: a divider follows it in the menu).
+local function Pages()
 	local book = state.map and J.Book(state.map)
-	if not book then return end
-	root:CreateTitle(book.one.name)
-	local function Row(page, label)
-		root:CreateRadio(label, function() return state.page == page end, function() Journal.Page(page) end)
-	end
-	Row("overview", "Overview")
-	root:CreateDivider()
-	for step, index in ipairs(J.Order(state.map)) do Row(index, ("%d  %s"):format(step, book.bosses[index].name)) end
+	if not book then return nil end
+	local list = { { "overview", "Overview", true } }
+	for step, index in ipairs(J.Order(state.map)) do list[#list + 1] = { index, ("%d  %s"):format(step, book.bosses[index].name) } end
 	local rest = #J.Loot(state.map, "trash") + #J.Others(state.map)
 	local quests = #Quests(state.map)
-	if rest > 0 or quests > 0 then root:CreateDivider() end
-	if rest > 0 then Row("trash", "The rest") end
-	if quests > 0 then Row("quests", "Quests") end
-	if #J.Sets(state.map) > 0 then Row("sets", "Sets") end
-	if Run.Of(state.map) or #Run.History(state.map) > 0 then Row("runs", "Your runs") end
+	if rest > 0 or quests > 0 then list[#list][3] = true end
+	if rest > 0 then list[#list + 1] = { "trash", "The rest" } end
+	if quests > 0 then list[#list + 1] = { "quests", "Quests" } end
+	if #J.Sets(state.map) > 0 then list[#list + 1] = { "sets", "Sets" } end
+	if Run.Of(state.map) or #Run.History(state.map) > 0 then list[#list + 1] = { "runs", "Your runs" } end
+	return list, book
+end
+
+-- The page's crumb's menu: every page of the dungeon open, headed by its name.
+local function WritePages(root)
+	local list, book = Pages()
+	if not list then return end
+	root:CreateTitle(book.one.name)
+	for _, each in ipairs(list) do
+		local page = each[1]
+		root:CreateRadio(each[2], function() return state.page == page end, function() Journal.Page(page) end)
+		if each[3] then root:CreateDivider() end
+	end
+end
+
+-- The page before or after the one open (dir -1 or 1), or nil at the end.
+local function PageBeside(dir)
+	local list = Pages()
+	if not list then return nil end
+	for i, each in ipairs(list) do
+		if each[1] == state.page then return list[i + dir] end
+	end
 end
 
 local function FillBar(width, book)
@@ -1814,6 +1831,23 @@ local function Create()
 	face.ground:Hide()
 	own.face = face
 	Journal.face = face
+	-- On the gamepad: the shoulders turn the dungeon's pages, X goes out a step (Journal.Up).
+	local function PadTurn(dir)
+		return {
+			pair = "Pages",
+			text = function()
+				local beside = PageBeside(dir)
+				return beside and (beside[2]:gsub("^%d+%s+", "")) or nil
+			end,
+			run = function()
+				local beside = PageBeside(dir)
+				if beside then Journal.Page(beside[1]) end
+			end,
+		}
+	end
+	UI.PadAction(face, "LB", PadTurn(-1))
+	UI.PadAction(face, "RB", PadTurn(1))
+	UI.PadAction(face, "X", { text = function() return state.map and "Back" or nil end, run = function() Journal.Up() end })
 
 	MakeBar(face)
 

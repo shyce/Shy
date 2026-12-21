@@ -1708,6 +1708,8 @@ function ns.CreateCard(parent, onResize)
 		if button ~= "LeftButton" or (card.wasDragged and card.wasDragged()) then return end
 		ns.CollapseQuests(ns.char.questsShut ~= true)
 	end)
+	-- (On the gamepad, A on the title bar is its click: it folds the card or opens it.)
+	UI.PadMouse(card.titlebar, function() return ns.char.questsShut == true and "Open" or "Fold" end)
 	-- Why the lead leads ("ON YOUR WAY"), under its title.
 	card.caption = UI.Text(card, "", UI.TYPE.tiny, false, C.dim)
 	card.caption:SetWordWrap(true)
@@ -1878,6 +1880,7 @@ function ns.CreateCard(parent, onResize)
 	pick:SetScript("OnMouseUp", function(self, mouse)
 		if mouse == "LeftButton" and ns.GuideList and not (card.wasDragged and card.wasDragged()) then ns.GuideList.Pick(self) end
 	end)
+	UI.PadMouse(pick, "Pick")
 	pick:Hide()
 	card.pick = pick
 
@@ -1951,6 +1954,7 @@ function ns.CreateCard(parent, onResize)
 			UI.TipHide(self)
 		end
 	end)
+	UI.PadMouse(way, "Point")
 	first.way = way
 	-- The countdown (GuideTimers.lua and Escort.lua, if loaded): a plate of its own under the first
 	-- step's lines and over its notes, whatever the step is, or alone when there is no step. It wears

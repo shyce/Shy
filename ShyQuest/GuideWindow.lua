@@ -400,6 +400,8 @@ local function NewRow(slot)
 		if Clicked(mouse) then UI.ContextMenu(self, function(root) RowMenu(root, self) end, { row = self }) end
 	end)
 	card.manage(row, function(root) RowMenu(root, row) end, row)
+	-- (On the gamepad, A is the left click: the step's menu.)
+	UI.PadMouse(row, "Menu")
 	pool[slot] = row
 	return row
 end

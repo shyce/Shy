@@ -418,8 +418,7 @@ end
 -- source: "xp" or "rep"; else what the bar shows.
 function ns.Share(source)
 	local text = (source or S.Mode()) == "rep" and ns.BarText("rep") or S.ShareText()
-	local editBox = ChatFrameUtil.GetActiveWindow()
-	if editBox then editBox:Insert(text) else ChatFrameUtil.OpenChat(text) end
+	Shy.UI.ChatSay(text)
 end
 
 T:Command("share", "put your progress in the chat box", function() ns.Share() end)

@@ -196,8 +196,20 @@ local function Make()
 		Say("hidden")
 	end)
 	box:HookScript("OnSizeChanged", function() Say("sized") end)
+	Window.PadKeys(box)
 	Shy.HUD.SetScale(box, T.db.windowScale or 1)
 	return box
+end
+
+-- The gamepad, which has no wheel and no right button on the map: the shoulders zoom about the middle, X goes out a
+-- step (as a right click does), and Y brings you back into view (your numbers' press).
+local function PadZoom(dir) return function() ns.View.ZoomAt(ns.View.WHEEL ^ dir, true) end end
+function Window.PadKeys(frame)
+	UI.PadAction(frame, "LB", { pair = "Zoom", text = "Out", run = PadZoom(-1) })
+	UI.PadAction(frame, "RB", { pair = "Zoom", text = "In", run = PadZoom(1) })
+	UI.PadAction(frame, "X", { text = function() return ns.Nav.CanOut() and "Back" or nil end,
+		run = function() ns.Nav.Click("RightButton") end })
+	UI.PadAction(frame, "Y", { text = "Me", run = function() if ns.FindMe then ns.FindMe() end end })
 end
 
 -- (Made ahead of its first opening.)

@@ -694,8 +694,7 @@ end
 function Escort.Share()
 	local text = Escort.ShareText()
 	if not text then return end
-	local editBox = ChatFrameUtil.GetActiveWindow()
-	if editBox then editBox:Insert(text) else ChatFrameUtil.OpenChat(text) end
+	Shy.UI.ChatSay(text)
 end
 
 -- What it knows, for /shy quest escort.

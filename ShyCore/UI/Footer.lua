@@ -611,7 +611,7 @@ function FOOT.Proxy(key)
 	return b
 end
 
--- A button of ours the A key clicks: one of the family's make (UI.KeyPress, UI.Press, which mark it), not a menu's
+-- A button of ours the A key clicks: one of the family's make (UI.KeyPress, UI.Press, UI.PadOwn, which mark it), not a menu's
 -- row (a menu binds A on its secure rows itself: MENU.PadSecures).
 function FOOT.Ours(at)
 	return rawget(at, "OnSmartNavClick") == P.NavClick and rawget(at, "item") == nil
@@ -625,7 +625,7 @@ function FOOT.ProxyA()
 	b:RegisterForClicks("AnyUp")
 	b:SetScript("OnClick", function()
 		local at = UI.PadAt()   -- (where the pad is now, not where it was at the last look)
-		if at and FOOT.Ours(at) and at:IsVisible() and not at.dimmed then at:Click("LeftButton") end
+		if at and FOOT.Ours(at) then P.PadPress(at) end
 		FOOT.dirty = true
 		FOOT.Wake()
 	end)

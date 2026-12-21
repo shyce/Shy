@@ -134,6 +134,7 @@ function Rp.Create(page)
 	-- People
 	local list = W.List(page, LIST_W, room.h - 20, ROW.H, function(content)
 		local row = W.Row(content)
+		row.padA, row.padMore = "Open", true
 		row.class = W.ClassIcon(row, ROW.ICON)
 		row.class:SetPoint("LEFT", ROW.ICON_X, 0)
 		row.dot = row:CreateTexture(nil, "OVERLAY")

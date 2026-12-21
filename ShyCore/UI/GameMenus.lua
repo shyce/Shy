@@ -212,3 +212,95 @@ function UI.TellMenu(root, label, line, where, opts)
 	end
 	return tell
 end
+
+-- Talking in the game's chat from a press of ours. Every addon comes through here and never calls the game's chat
+-- itself (ChatFrameUtil.SendTell, SendBNetTell, OpenChat).
+--   UI.Whisper(name, opts)   a whisper to them. opts.bn: name is a Battle.net account. opts.frame: the chat window to
+--                            prefer. opts.shown: their name as shown. Returns true when the line is open for it.
+--   UI.ChatSay(text)         text in the line you have open, else in a line opened with it. Returns the same.
+-- With mouse and keyboard these call the game's own. In gamepad mode they never do. The game's chat-open, run from
+-- our code, writes its two chat-box globals as ours. The chat window's focus code reads them and then puts its
+-- footer's keys on the game's key stack as ours. From then on the game refuses its gamepad bars
+-- (SetPreferredGamepadInteractTarget) until a reload. So in gamepad mode what to say is kept, the chat window is
+-- handed the pad through the game's frame manager (UI.PadFocus), and the line is set as the game reports its focus.
+-- In a fight, or with no chat window in sight, it waits until you open chat.
+local CHAT = { TRIES = 10, VOICE = "chat-door", FOCUSED = "ChatFrame.OnEditBoxFocusGained" }
+local wait = {}
+
+-- The text goes in once the game has written the line's own opening text, a frame later (its `setText`).
+local function Put(box, tries)
+	local text = wait.text
+	if not text or not box:HasFocus() then return end
+	if rawget(box, "setText") == 1 and tries > 0 then
+		C_Timer.After(0, function() Put(box, tries - 1) end)
+		return
+	end
+	wait.text = nil
+	box:Insert(text)
+end
+
+local function Opened(_, box)
+	if not box or not (wait.talkType or wait.text) then return end
+	if wait.talkType then
+		box:SetChatType(wait.talkType)
+		box:SetTellTarget(wait.talk)
+		box:UpdateHeader()
+		wait.talkType, wait.talk, wait.shown = nil, nil, nil
+	end
+	if wait.text then C_Timer.After(0, function() Put(box, CHAT.TRIES) end) end
+end
+
+-- The chat window to hand the pad: the one asked for, else the dock's open one, as the game's own chat key picks.
+local function Window(prefer)
+	if prefer and prefer:IsVisible() then return prefer end
+	local dock, selected = rawget(_G, "GENERAL_CHAT_DOCK"), rawget(_G, "FCFDock_GetSelectedWindow")
+	local frame = dock and selected and selected(dock)
+	return frame and frame:IsVisible() and frame or nil
+end
+
+local function PadSay(prefer)
+	if not CHAT.heard then
+		CHAT.heard = true
+		EventRegistry:RegisterCallback(CHAT.FOCUSED, Opened, CHAT)
+	end
+	local open = ChatFrameUtil.GetActiveWindow()
+	if open and open:HasFocus() then
+		Opened(nil, open)
+		return true
+	end
+	local frame = Window(prefer)
+	if frame and UI.PadFocus(frame) then return true end
+	if Shy.Notices and Shy.Notices.Voice then
+		Shy.Notices.Voice(CHAT.VOICE, { priority = 20, hold = 4, glyph = "talk", color = UI.colors.head,
+			title = wait.shown or (wait.talkType and "Whisper") or "Ready to share", under = "Open chat to send it" })
+	end
+	return false
+end
+
+function UI.Whisper(name, opts)
+	if type(name) ~= "string" or issecretvalue(name) or name == "" then return false end
+	opts = opts or {}
+	if not UI.PadOn() then
+		if opts.bn then ChatFrameUtil.SendBNetTell(name) else ChatFrameUtil.SendTell(name, opts.frame) end
+		return true
+	end
+	local kind, who = opts.bn and "BN_WHISPER" or "WHISPER", name
+	if opts.bn then
+		-- (A Battle.net friend with a character in game gets a character whisper, as the game's own does.)
+		local character = ChatFrameUtil.GetCharacterWhisperTargetIfTitleFriend(name)
+		if character then kind, who = "WHISPER", character end
+	end
+	wait.talkType, wait.talk, wait.shown = kind, who, opts.shown
+	return PadSay(opts.frame)
+end
+
+function UI.ChatSay(text)
+	if type(text) ~= "string" or issecretvalue(text) or text == "" then return false end
+	if not UI.PadOn() then
+		local box = ChatFrameUtil.GetActiveWindow()
+		if box then box:Insert(text) else ChatFrameUtil.OpenChat(text) end
+		return true
+	end
+	wait.text = text
+	return PadSay()
+end

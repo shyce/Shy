@@ -1084,6 +1084,7 @@ local function FavRow(i)
 	row:SetScript("OnEnter", scratch.FavEnter)
 	row:SetScript("OnLeave", scratch.FavLeave)
 	row:SetScript("OnMouseUp", scratch.FavMouseUp)
+	UI.PadMouse(row, "Farm", "Menu")
 	favRows[i] = row
 	return row
 end
@@ -1238,6 +1239,15 @@ function scratch.RowLeave(self)
 	if self.sub then self.sub:SetShown(self.result ~= nil and self.result.farm ~= nil) end
 	Tips.Close(self)
 end
+-- On the gamepad: what A (the left button) and X (the right) do on a row.
+function scratch.RowA(_, row)
+	if not row.result then return false end
+	return row.result.farm and "Pick" or "Open"
+end
+function scratch.RowX(_, row)
+	if not row.result then return false end
+	return row.result.farm and "Menu" or "Route"
+end
 function scratch.RowMouseUp(self, button)
 	if self.result and self.result.farm then
 		if button == "RightButton" then FarmMenu(self, self.result) else Pick(self.result) end
@@ -1361,6 +1371,7 @@ local function Row(i)
 	row:SetScript("OnEnter", scratch.RowEnter)
 	row:SetScript("OnLeave", scratch.RowLeave)
 	row:SetScript("OnMouseUp", scratch.RowMouseUp)
+	UI.PadMouse(row, scratch.RowA, scratch.RowX)
 	rows[i] = row
 	return row
 end
@@ -1372,6 +1383,11 @@ end
 function scratch.HeadLeave(self)
 	UI.Ink(self.text, C.dim)
 	UI.Tint(self.caret, C.text, 0.85)
+end
+function scratch.HeadA(_, head)
+	local entry = head.entry
+	if not (entry and entry.fold) then return false end
+	return folded[entry.key] and "Open" or "Fold"
 end
 function scratch.HeadMouseUp(self, button)
 	if button ~= "LeftButton" or not self.entry or not self.entry.fold then return end
@@ -1401,6 +1417,7 @@ local function Head(i)
 	head:SetScript("OnEnter", scratch.HeadEnter)
 	head:SetScript("OnLeave", scratch.HeadLeave)
 	head:SetScript("OnMouseUp", scratch.HeadMouseUp)
+	UI.PadMouse(head, scratch.HeadA)
 	heads[i] = head
 	return head
 end
@@ -1587,6 +1604,7 @@ end
 local function Pointed(row)
 	row:EnableMouse(true)
 	row:SetScript("OnMouseUp", scratch.PointedMouseUp)
+	UI.PadMouse(row, "Open", "Route")
 end
 
 -- A goal whose chain your guide has stepped aside for (Chain.lua).
@@ -1825,6 +1843,7 @@ local function RouteHead()
 		routeShut = not routeShut
 		Fill()
 	end)
+	UI.PadMouse(head, function() return routeShut and "Open" or "Fold" end)
 	routeHead = head
 	return head
 end
@@ -1884,6 +1903,20 @@ function scratch.StopDragStop(self)
 	local to = math.floor((top - cursor) / (STOP * first:GetEffectiveScale())) + 1
 	ns.Plan.Move(self.index, math.max(1, math.min(to, #ns.Plan.List())))
 end
+function scratch.StopUp(_, row)
+	return row.index and row.index > 1 and "Up" or nil
+end
+function scratch.StopDown(_, row)
+	return row.index and row.index < #ns.Plan.List() and "Down" or nil
+end
+-- (The pad goes with the stop: the row that shows it once the route is laid again.)
+function scratch.StopMove(row, by)
+	local to = row.index + by
+	ns.Plan.Move(row.index, to)
+	UI.PadAim(box, function() return stopRows[to] end)
+end
+function scratch.StopMoveUp(_, row) scratch.StopMove(row, -1) end
+function scratch.StopMoveDown(_, row) scratch.StopMove(row, 1) end
 function scratch.StopMouseUp(self, button)
 	if self.dragged then
 		self.dragged = false
@@ -1928,6 +1961,10 @@ local function StopRow(i)
 	row:SetScript("OnDragStart", scratch.StopDragStart)
 	row:SetScript("OnDragStop", scratch.StopDragStop)
 	row:SetScript("OnMouseUp", scratch.StopMouseUp)
+	-- On the gamepad: A shows it on the map, X its menu, and the shoulders move it up or down the route (a drag's job).
+	UI.PadMouse(row, "Show", "Menu")
+	UI.PadAction(row, "LB", { pair = "Move", text = scratch.StopUp, run = scratch.StopMoveUp })
+	UI.PadAction(row, "RB", { pair = "Move", text = scratch.StopDown, run = scratch.StopMoveDown })
 	stopRows[i] = row
 	return row
 end
@@ -3015,6 +3052,12 @@ local function Create()
 		close = function() F.Toggle(false) end,
 		head = { size = "window", icon = T.mark, title = "Find" },
 	})
+	-- On the gamepad the pad starts on the first thing found, else as the window reads.
+	UI.PadFirst(box, function()
+		for _, row in ipairs(rows) do
+			if row:IsVisible() and row.result then return row end
+		end
+	end)
 	-- Open or shut, however it happened (its lens, Esc, its ×, a command): the quest card's lens stays lit with it.
 	box:HookScript("OnShow", function()
 		Shy:Fire("SHYQUEST_FINDER", true)

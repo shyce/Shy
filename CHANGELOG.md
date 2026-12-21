@@ -1,5 +1,18 @@
 # Changelog
 
+## 6.1.8 (21 Dec 2026)
+
+### Added
+- **ShyMaps:** The map works on a gamepad. The shoulders zoom, X steps out, and Y finds you
+- **ShyQuest:** The quest card's title bar, pointer and pick answer A on a gamepad. So do the guide's steps
+- **ShyQuest:** The quest finder works on a gamepad. A opens a row, X takes you there, and the shoulders reorder your route
+- **ShyWay:** You can answer a route someone sends you on a gamepad. View reaches it, and Y takes it
+
+### Fixed
+- **ShyGroup:** Find people wouldn't search with the gamepad on, even for a mouse click. It searches from a click or A now
+- **What's Missing:** Missing buffs don't show their interface icon if there are non missing or no people around you
+- **Whispers:** Whispering users was not being treated as secure on Gamepad
+
 ## 6.1.7 (20 Dec 2026)
 
 ### Added

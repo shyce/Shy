@@ -578,7 +578,7 @@ local function Items(who, heading)
 	local pings = Pings()
 	local items = Quick({ { heading = heading or who.name } }, who)
 	for _, item in ipairs({
-		{ text = "Whisper", primary = true, click = function() ChatFrameUtil.SendTell(who.name) end },
+		{ text = "Whisper", primary = true, click = function() Shy.UI.Whisper(who.name) end },
 		{ text = "More emotes", items = Emotes(who) },
 		{ divider = true },
 		{ text = "Invite to group", tip = "Sends an invite and tells them in /say, since invites can be slow to arrive.", click = function()

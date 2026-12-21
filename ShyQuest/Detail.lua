@@ -452,6 +452,12 @@ local function Make()
 	win.map:SetLabel("Show on the map")
 	win.go.says, win.map.says = "Take me there", "Show on the map"
 	win.buttons = { win.follow, win.go, win.map }
+	-- On the gamepad the pad starts on the first thing to do about it.
+	UI.PadFirst(win, function()
+		for _, button in ipairs(win.buttons) do
+			if button:IsVisible() then return button end
+		end
+	end)
 	-- The buttons from the foot up, and the page in the room over them. Laid when the window's size or how many
 	-- buttons show changes, not at every page.
 	local function Lay()

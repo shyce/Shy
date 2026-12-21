@@ -1477,8 +1477,9 @@ function View.Outward()
 end
 
 -- Zooms by `factor`, the art point under the mouse staying under it. While the view follows you, the
--- zoom turns about you instead, so you stay in the middle and the view isn't moved by hand.
-function View.ZoomAt(factor)
+-- zoom turns about you instead, so you stay in the middle and the view isn't moved by hand. middle: about the view's
+-- middle instead of the mouse (a gamepad's shoulders: no cursor stands on the map).
+function View.ZoomAt(factor, middle)
 	if not map then return end
 	flight = nil
 	local goal = math.max(Least(), math.min(deep, (want.s or s) * factor))
@@ -1488,8 +1489,8 @@ function View.ZoomAt(factor)
 	end
 	local following = View.Following() and meX ~= nil and not Bare()
 	local px, py
-	if following then px, py = View.ToPort(meX, meY) else px, py = CursorPort() end
 	local pw, ph = Room()
+	if following then px, py = View.ToPort(meX, meY) elseif middle then px, py = pw / 2, ph / 2 else px, py = CursorPort() end
 	travel, vx, vy, seek, chasing = false, 0, 0, 0, false
 	anchor = HELD.anchor
 	anchor.x, anchor.y, anchor.ox, anchor.oy = cx + (px - pw / 2) / (w * s), cy + (py - ph / 2) / (h * s), px - pw / 2, py - ph / 2

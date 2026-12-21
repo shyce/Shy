@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 6.1.7" src="https://img.shields.io/badge/version-6.1.7-29b3ff"></a>
-  <img alt="released 20 Dec 2026" src="https://img.shields.io/badge/released-20_Dec_2026-4a5568">
-  <img alt="tests 71,739 passed" src="https://img.shields.io/badge/tests-71%2C739_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 6.1.8" src="https://img.shields.io/badge/version-6.1.8-29b3ff"></a>
+  <img alt="released 21 Dec 2026" src="https://img.shields.io/badge/released-21_Dec_2026-4a5568">
+  <img alt="tests 71,823 passed" src="https://img.shields.io/badge/tests-71%2C823_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,41 +94,18 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 6.1.7
+## What's new in 6.1.8
 
 ### Added
-- **ShyChat:** Your conversations in the gear, with a list for any tab strip that runs out of room
-- **ShyCore:** After an update, the changes card offers each part you haven't had the chance to pick, and says what it does
-- **ShyCore:** After an update, the changes card offers each part you haven't had the chance to pick, and says what it does A part recommended since you set up on Recommended (Info bars, Tooltips) is offered once, ticked. One new that your start switched on gets a notice that says so, with what it does and a way to turn it off. Whatever you answer is kept for that character, and it never asks again. Home marks a recommended one too. [skip ci]
-- **ShyCore:** Windows with more tabs than fit get a list at the strip's end. A hidden tab with news turns that edge gold
-- **ShyGroup:** Chat's conversation list shows where each person stands in your run. Their tab menu opens them in ShyGroup
-
-### Changed
-- **ShyChat:** The gear lists your conversations first, each in their class color. Whisper groups show their own people now
-- **ShyGear:** Gear upgrades is recommended now. On Recommended you get it from the start, and a character set up before is offered it once [skip ci]
+- **ShyMaps:** The map works on a gamepad. The shoulders zoom, X steps out, and Y finds you
+- **ShyQuest:** The quest card's title bar, pointer and pick answer A on a gamepad. So do the guide's steps
+- **ShyQuest:** The quest finder works on a gamepad. A opens a row, X takes you there, and the shoulders reorder your route
+- **ShyWay:** You can answer a route someone sends you on a gamepad. View reaches it, and Y takes it
 
 ### Fixed
-- **Gamepad:** Close buttons brought back in GamepadUI, search fixed for Group addon
-- **Party:** Party screen reset and gamepad interactions with auction house have been fixed related to scrolling
-- **Scroll:** Scroll and missing buffs are focusable now
-- **Scrolling:** Gamepad scrolling move out of individual components into Core
-- **ShyAuction:** A stack price for an item in your bank could use the stack that was there before. It counts the stack you have now
-- **ShyBuffs:** A 2 hour buff read 1h from the start. Buff times round up now, so 2h stays 2h until 90 minutes are left
-- **ShyBuffs:** Pointing at your focus's buffs after a new focus showed the last one's. You see your new focus's buffs now
-- **ShyCore:** On a gamepad, after a layout save or switch, closing the map or opening chat threw a ShyCore error. Layout writes now ask for a reload in gamepad mode [skip ci]
-- **ShyFrames:** Hiding your frames out of a fight could throw an error from the game's secure code. They let go of your keys quietly now
-- **ShyFrames:** A party member's picture could show a Bonus XP buff as if it were crowd control. Only crowd control that wears off within five minutes covers it now
-- **ShyFrames:** Hiding your frames out of a fight could throw an error from the game's secure code. They let go of your keys quietly now
-- **ShySkin:** A one-page spellbook opened in a fight came out tall, with an error about a frame handle. It fits now
-- **ShySkin:** Opening your spellbook could throw a ShyUI error about a frame handle. It opens quietly now
-- **ShySkin:** Opening your spellbook could throw a ShyUI error about a frame handle. It opens quietly now
-- **ShySkin:** Your spellbook could balloon to the game's big size in a fight. It keeps our snug size now
-- **ShySkin:** A one-page spellbook opened in a fight came out tall, with an error about a frame handle. It fits now
-- **ShySkin:** After a sale, the sell list could keep an old item's name on a row that sells for the same. Each row names its own item now
-- **ShySkin:** Your spellbook could balloon to the game's big size in a fight. It keeps our snug size now
-- **ShyTip:** A buff with an hour and a half left said "1 hour remaining". Its card says the time to the minute now
-- **ShyTip:** Cards show what you point at, and buff times round up
-- **ShyTip:** Pointing at a buff or gear could show the card for the last thing you hovered. Each card shows what you point at now
+- **ShyGroup:** Find people wouldn't search with the gamepad on, even for a mouse click. It searches from a click or A now
+- **What's Missing:** Missing buffs don't show their interface icon if there are non missing or no people around you
+- **Whispers:** Whispering users was not being treated as secure on Gamepad
 
 [Every release](CHANGELOG.md)
 

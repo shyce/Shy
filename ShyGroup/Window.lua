@@ -31,6 +31,7 @@ local function SelectTab(i)
 	ns.char.tab = i
 	for j, page in ipairs(pages) do page:SetShown(j == i) end
 	Refresh()
+	if box and UI.PadOn() then Win.Aim() end
 end
 
 -- look: this comes from the player's own click or key, so the Group Finder may
@@ -47,7 +48,34 @@ function Win.SetOpen(open, tab, look)
 	Shy.HUD.Update(box)
 	Refresh()
 	if open and look then ns.Search.Auto() end
+	if open and box and UI.PadOn() then Win.Aim() end
 	ns.Changed()   -- the status box is shown only while the window is closed
+end
+
+function Win.Box() return box end
+
+function Win.Focus(to)
+	if not (box and UI.PadOn() and to and to:IsVisible()) then return false end
+	UI.PadAim(box, to)
+	if UI.PadFootSoon then UI.PadFootSoon() end
+	return true
+end
+
+function Win.Step(to, back)
+	if not (box and UI.PadOn() and to and back and to:IsVisible() and back:IsVisible()) then return false end
+	UI.PadStep(box, to, back)
+	return true
+end
+
+local function First()
+	local page = pages[ns.char.tab]
+	local to = page and page.First and page:First()
+	if to and to:IsVisible() then return to end
+	return (page and UI.PadStart(page)) or UI.PadStart(box)
+end
+
+function Win.Aim()
+	if box and UI.PadOn() then UI.PadAim(box, First) end
 end
 
 -- What a page stands on the foot: on its middle, `side` "LEFT" or "RIGHT" of it, `x` in from that side. The region is
@@ -91,6 +119,10 @@ function Build()
 		},
 	})
 	tabs = box.head.tabs
+	if UI.PadSkip then
+		UI.PadSkip(tabs, true)
+		for _, t in ipairs(tabs.tabs or {}) do UI.PadSkip(t, true) end
+	end
 	-- A tab clicked by hand is a hardware event: the Group Finder can be asked.
 	for _, t in ipairs(tabs.tabs) do
 		t:HookScript("OnClick", function() ns.Search.Auto() end)
@@ -136,5 +168,55 @@ function Build()
 	leveled:SetScript("OnEvent", function()
 		if box:IsShown() then ns.Changed() end
 	end)
+
+	-- Gamepad: LB/RB switch tabs, A/B prompts, and D-pad edges delegate to the active page.
+	local function Neighbour(dir)
+		local i = tabs and tabs.selected
+		if not i then return nil end
+		local j = i + dir
+		while tabs.tabs[j] do
+			local t = tabs.tabs[j]
+			if t:IsShown() and not t.locked then return j, t end
+			j = j + dir
+		end
+	end
+	local function Side(dir)
+		return {
+			pair = "Tabs",
+			text = function()
+				local _, t = Neighbour(dir)
+				return t and t.text and t.text:GetText() or nil
+			end,
+			run = function()
+				local j = Neighbour(dir)
+				if not j then return end
+				tabs:Select(j)
+				ns.Search.Auto()
+			end,
+		}
+	end
+	UI.PadFirst(box, First)
+	UI.PadAction(box, "A", { text = function() return ACTION_LABEL_SELECT end })
+	UI.PadAction(box, "B", { text = function(at)
+		if UI.PadStepOf and UI.PadStepOf(at) then return BACK end
+		return CLOSE
+	end })
+	UI.PadAction(box, "LB", Side(-1))
+	UI.PadAction(box, "RB", Side(1))
+	if UI.PadEdge then
+		UI.PadEdge(function(direction)
+			if not (box and box:IsVisible() and UI.PadOn() and not InCombatLockdown()) then return false end
+			if UI.MenuOwner and UI.MenuOwner() then return false end
+			if UI.ConfirmOf and UI.ConfirmOf() then return false end
+			local at = UI.PadAt()
+			if not (at and at:IsVisible()) then return false end
+			local up = at
+			while up and up ~= box do up = up:GetParent() end
+			if up ~= box then return false end
+			local page = pages[ns.char.tab]
+			if page and page.Edge then return page:Edge(direction, at) == true end
+			return false
+		end)
+	end
 end
 Win.pages = pages

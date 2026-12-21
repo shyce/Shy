@@ -234,6 +234,13 @@ function Nav.Click(button, x, y)
 	return false
 end
 
+-- Whether a right click would go out a step: zoomed in on the map shown, or a map round it.
+function Nav.CanOut()
+	local map = View.Map()
+	if not map then return false end
+	return View.Scale() > View.Fit() * ZOOMED or Nav.Up(map) ~= nil
+end
+
 -- The map under the mouse, inside the one shown (a zone on a continent); nil off one.
 function Nav.Hovered() return hovered end
 

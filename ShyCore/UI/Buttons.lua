@@ -1,4 +1,4 @@
--- Shy.UI's buttons and the controls made of keys: UI.KeyPress, UI.Button, UI.Checkbox, UI.Slider, UI.Press.
+-- Shy.UI's buttons and the controls made of keys: UI.KeyPress, UI.Button, UI.Checkbox, UI.Slider, UI.Press, UI.PadOwn, UI.PadMouse.
 -- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
 
 local _, ns = ...
@@ -26,9 +26,41 @@ local ToneFill, WashVertex, keyed = P.ToneFill, P.WashVertex, P.keyed
 -- asks the control first (OnSmartNavClick, SmartNavigation's Click): ours click themselves there, inside the A
 -- press, which is yours. Not a secure button (its click from our code would be blocked): the game's press stands.
 -- (A button out of use takes no click: the game's Click does nothing on it.)
+-- UI.PadOwn(control, press): the same for a control of your own making that isn't of the family's make (a list's
+-- row, a frame that acts on OnMouseUp). A on it is your own press, and runs press(control), or its click where none
+-- is given. A frame with no Click of its own needs a press.
 local function KeyLookNow(self) P.KeyLook(self, true) end
-local function NavClick(self)
-	if self:IsVisible() and not self.dimmed and self:GetScript("OnClick") then self:Click("LeftButton") end
+local owned = setmetatable({}, { __mode = "k" })
+local function PadPress(self)
+	if not (self:IsVisible() and not self.dimmed) then return end
+	local press = owned[self]
+	if press then
+		press(self)
+	elseif self.Click and self:GetScript("OnClick") then
+		self:Click("LeftButton")
+	end
+end
+local function NavClick(self) PadPress(self) end
+function UI.PadOwn(f, press)
+	if f.IsProtected and f:IsProtected() then return f end   -- (a secure one keeps the game's own press)
+	owned[f] = press
+	f.OnSmartNavClick = NavClick
+	return f
+end
+-- UI.PadMouse(frame, a, x): a frame that acts on its mouse buttons as they come up (OnMouseUp(self, button): a list's
+-- row with a menu on the right): A is its left button, your own press, and X its right one. a and x: their words in
+-- the footer (a string, or function(at, frame) -> one; false: not now). x nil: X does nothing here.
+local function MouseUp(f, button)
+	local up = f:GetScript("OnMouseUp")
+	if up then up(f, button) end
+end
+local function LeftUp(f) MouseUp(f, "LeftButton") end
+local function RightUp(_, f) MouseUp(f, "RightButton") end
+function UI.PadMouse(f, a, x)
+	UI.PadOwn(f, LeftUp)
+	if a ~= nil then UI.PadAction(f, "A", { text = a }) end
+	if x ~= nil then UI.PadAction(f, "X", { text = x, run = RightUp }) end
+	return f
 end
 function UI.KeyPress(b, opts)
 	opts = opts or {}
@@ -660,3 +692,4 @@ end
 -- (For the parts after this one.)
 P.PressLook, P.SLIDER = PressLook, SLIDER
 UI.NavClick, P.NavClick = NavClick, NavClick   -- (the mark of a button of ours the gamepad's A clicks: UI\Footer.lua binds A to it)
+P.PadPress = PadPress   -- (what A does on one: its press, or its click)

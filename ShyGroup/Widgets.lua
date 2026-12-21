@@ -717,7 +717,9 @@ end
 function W.List(parent, width, height, rowHeight, create, update)
 	local scroll = UI.ScrollArea(parent, width, height)
 	local rows = {}
+	local items = {}
 	local rowWidth = width - 14
+	scroll.rows, scroll.rowHeight, scroll.items = rows, rowHeight, items
 	function scroll:Fit(w, h)
 		w, h = math.floor(w), math.floor(math.max(rowHeight, h))
 		if w == self.fitW and h == self.fitH then return end
@@ -732,7 +734,9 @@ function W.List(parent, width, height, rowHeight, create, update)
 		end
 		self:Update()
 	end
-	function scroll:SetData(items)
+	function scroll:SetData(list)
+		items = list or {}
+		self.items = items
 		local content = self.content
 		for i, item in ipairs(items) do
 			local row = rows[i]
@@ -749,6 +753,44 @@ function W.List(parent, width, height, rowHeight, create, update)
 		for i = #items + 1, #rows do rows[i]:Hide() end
 		content:SetHeight(math.max(1, #items * rowHeight))
 		self:Update()
+	end
+	function scroll:First()
+		local first
+		for i = 1, #items do
+			local row = rows[i]
+			if row and row:IsVisible() then
+				if row.selected then return row end
+				first = first or row
+			end
+		end
+		return first
+	end
+	function scroll:RowIndex(at)
+		for i = 1, #items do
+			local row = rows[i]
+			if row and row:IsVisible() then
+				local f = at
+				while f do
+					if f == row then return i end
+					f = f:GetParent()
+				end
+			end
+		end
+	end
+	function scroll:PadEdge(dir, at, panel)
+		if dir ~= "UP" and dir ~= "DOWN" then return false end
+		local i = self:RowIndex(at)
+		if not i then return false end
+		local target = dir == "DOWN" and (i + 1) or (i - 1)
+		if target < 1 or target > #items then return false end
+		local row = rows[target]
+		if not (row and row:IsVisible()) then return false end
+		self:Reveal((target - 1) * rowHeight, target * rowHeight)
+		if panel and UI.PadOn() then
+			UI.PadAim(panel, row)
+			if UI.PadFootSoon then UI.PadFootSoon() end
+		end
+		return true
 	end
 	return scroll
 end
@@ -768,7 +810,6 @@ function W.Row(parent)
 	row.rule:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT")
 	row.light = UI.RowLight(row)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	row.OnSmartNavClick = UI.NavClick
 	row:SetScript("OnEnter", function(self)
 		self.over = true
 		self.light:Set(true, self.selected)
@@ -781,6 +822,30 @@ function W.Row(parent)
 		self.selected = on and true or false
 		self.light:Set(self.over, self.selected)
 	end
+	W.PadRow(row)
+	return row
+end
+
+-- A gamepad key on `frame` that presses `button` from anywhere in it (Y: Refresh), said greyed while it can't.
+function W.PadKey(frame, key, words, button)
+	UI.PadAction(frame, key, {
+		text = function() return button:IsVisible() and words or nil end,
+		off = function() return button.dimmed == true end,
+		run = function() button:Click("LeftButton") end,
+	})
+end
+
+-- A row on the gamepad: A is your own press (a click, as the mouse's left button), and where the row has a menu on
+-- the right button, X opens it. row.padA: A's words (a string or function(row)), else Select.
+local function PadMore(at, row) row:Click("RightButton") end
+function W.PadRow(row)
+	UI.PadOwn(row)
+	UI.PadAction(row, "A", { text = function()
+		local words = row.padA
+		if type(words) == "function" then words = words(row) end
+		return words
+	end })
+	UI.PadAction(row, "X", { text = function() return row.padMore and "More" or nil end, run = PadMore })
 	return row
 end
 
@@ -888,7 +953,7 @@ function W.PersonMenu(owner, name, info)
 		root:CreateButton("Whisper", function()
 			-- Registered first, so their reply is kept in Replies.
 			ns.People.Ensure(name, info)
-			ChatFrameUtil.SendTell(name)
+			Shy.UI.Whisper(name)
 		end):SetPrimary()
 		root:CreateButton("Invite", function() ns.People.Invite(name) end)
 		if p and #p.thread > 0 then

@@ -477,7 +477,7 @@ local function Person(entry)
 	if tip and tip.PersonItems then return tip:PersonItems(person) end
 	return {
 		{ heading = person.name },
-		{ text = "Whisper", primary = true, click = function() ChatFrameUtil.SendTell(person.name) end },
+		{ text = "Whisper", primary = true, click = function() Shy.UI.Whisper(person.name) end },
 		{ text = "Thank", click = function() C_ChatInfo.PerformEmote("THANK", person.name) end },
 		{ text = "Wave", click = function() C_ChatInfo.PerformEmote("WAVE", person.name) end },
 	}

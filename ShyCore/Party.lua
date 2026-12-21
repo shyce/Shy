@@ -332,6 +332,18 @@ local function Cell(i)
 	cell.decline = Choice(cell, nil, C.dim, function(offer) offer.decline(offer) end)
 	cell.decline:SetPoint("TOPRIGHT")
 	cell.accept:SetPoint("TOPRIGHT", cell.decline, "TOPLEFT")
+	-- The gamepad: A is the row's click, X its menu (the right button), Y accepts an offer.
+	UI.PadOwn(cell)
+	HUD.MenuOn(cell, function() cell:Click("RightButton") end)
+	UI.PadAction(cell, "A", { text = function()
+		if cell.kind == "offer" then return cell.offer and cell.offer.show and "Show" or false end
+		return run and run.open and "Open" or false
+	end })
+	UI.PadAction(cell, "Y", { text = function()
+		return cell.kind == "offer" and cell.offer and not cell.offer.sample and "Accept" or nil
+	end, run = function() cell.accept:Click() end })
+	UI.PadAction(cell.accept, "A", { text = "Accept" })
+	UI.PadAction(cell.decline, "A", { text = "Decline" })
 	cells[i] = cell
 	return cell
 end
@@ -524,6 +536,12 @@ local function Build()
 	box.rows = 0
 	box.toggle = P.toggle
 	tray = Shy.Top.Tray(box, { least = K.LEAST, lay = Lay })
+	-- The gamepad: View reaches it while it says something (a route offered to you), onto its first row.
+	UI.PadPiece(box, { can = function() return (box.rows or 0) > 0 end, first = function()
+		for _, cell in ipairs(cells) do
+			if cell:IsVisible() and cell.kind then return cell end
+		end
+	end })
 	-- Its layout panel: a switch row for each setting the addons gave it (while its `shown`, where it has one, says so).
 	box.panel = function(panel, Put, group, width)
 		for _, key in ipairs(order) do

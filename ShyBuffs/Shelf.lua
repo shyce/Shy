@@ -1072,9 +1072,19 @@ function S.Example(which)
 	return parts[which and "harm" or "buffs"].example
 end
 
--- Called by Missing, Give, Offer when their icons change so the missing piece's Edit Mode sample stays current.
+-- The gamepad reaches the piece only while it holds something to press: missing buffs, the ask button, or what you
+-- give or offer.
+ask.pad = { can = function()
+	local M, V, O = ns.Missing, ns.Give, ns.Offer
+	return (M and M.Slots() or 0) + (V and V.Slots() or 0) + (O and O.Shown() or 0) > 0
+end }
+function S.AskReachable() return ask.pad.can() end
+
+-- Called by Missing, Give, Offer when their icons change so the missing piece's Edit Mode sample stays current,
+-- and the gamepad's View walk with it.
 function S.AskChanged()
 	if ask.box then Example(ask) end
+	if ask.box and UI.PadPiece then UI.PadPiece(ask.box, ask.pad) end
 end
 
 -- From their own window when loose or unjoined, else from the depth bar under the buffs.
@@ -1741,8 +1751,8 @@ function S.Start()
 	Lay(ask)
 	Plan(L, Scale())
 	-- View walks the pad to the missing buffs' ask button and icons. The buff rows' icons are the game's, and the
-	-- game won't let its pad cursor rest on them in a frame of ours.
-	if UI.PadPiece then UI.PadPiece(rbox) end
+	-- game won't let its pad cursor rest on them in a frame of ours. With nothing missing it is left out.
+	if UI.PadPiece then UI.PadPiece(rbox, ask.pad) end
 	-- Each row's direction, wrap and fit are saved here, not with its position, so undoing a layout step restores them too.
 	if HUD.Undo then
 		HUD.Undo.Keeper({ id = "shybuffs-shelf", title = "Buffs",

@@ -228,8 +228,7 @@ function ns.Share(death)
 	local link = map and UI.PinLink(map, x, y)
 	if link then text = text .. " " .. link end
 	text = text .. " " .. UI.CHAT_TAG
-	local editBox = ChatFrameUtil.GetActiveWindow()
-	if editBox then editBox:Insert(text) else ChatFrameUtil.OpenChat(text) end
+	Shy.UI.ChatSay(text)
 end
 
 -- History

@@ -254,6 +254,28 @@ function T:PlatesHeight()
 	return height * self.db.size
 end
 
+-- Whether a pet's mood stands past its frame's right end, ringed: where the frame has the game's name band.
+-- The frame draws it by this and the pet's box keeps its room by this.
+function ns.MoodOut()
+	local L = ns.Layout
+	return L.GAME_ROWS[L.Of("pet").key] ~= nil
+end
+
+-- The room a hunter's pet mood takes past its frame's right end, in layout units. 0 where it leads the name.
+-- It goes by your class, never by the pet or the mood shown, so nothing moves as the pet comes and goes.
+function ns.MoodRoom()
+	if UnitClassBase("player") ~= "HUNTER" or not ns.MoodOut() then return 0 end
+	return ns.Layout.MoodReach()
+end
+
+-- The mood ring's room at a pet box's scale, in UIParent units, up to whole screen pixels.
+function ns.MoodSpan(scale)
+	local reach = ns.MoodRoom() * T.db.size * ns.Layout.Scale("pet") * scale
+	local per = Shy.UI.Per(UIParent)
+	if reach <= 0 or not per then return reach end
+	return math.ceil(reach * per - ns.Layout.MOOD_OUT.slack) / per
+end
+
 -- For ShyDock: widths of the small frames beside the plates, in UIParent units. Returns the left side (the wider of
 -- pet and focus) and the right (target's target). A side is 0 when its frame is off or placed by you.
 function T:Beside()
@@ -261,7 +283,8 @@ function T:Beside()
 		if not self.db.units[kind] then return 0 end
 		local box = Shy.HUD.Find("shyframes-" .. kind)
 		if box and Shy.HUD.IsPlaced(box) then return 0 end
-		return ns.Layout.Size(kind) * self.db.size * (box and box:GetScale() or 1)
+		local wide = ns.Layout.Size(kind) * self.db.size * (box and box:GetScale() or 1)
+		return kind == "pet" and wide + self:PetReach() or wide
 	end
 	return math.max(Width("pet"), Width("focus")), Width("targettarget")
 end
@@ -305,6 +328,8 @@ function T:Sizes()
 		local _, _, inset = self:IconStart(kind)
 		out[kind] = { w * k, (h + over) * k, inset * k, over * k }
 	end
+	-- Your pet's place holds its mood ring at its right end.
+	out.pet[1] = out.pet[1] + self:PetReach()
 	-- A healing grid cell. The console draws its screen with it.
 	local make = ns.Layout.LAYOUTS.grid
 	local box = Shy.HUD.Find("shyframes-party")
@@ -336,6 +361,13 @@ end
 -- of this (Dock:PartyRoom), so counting it would lift it twice.
 function T:Overhang()
 	return ns.Rise() * self.db.size
+end
+
+-- The mood ring's room inside your pet's box, past the frame's right end (ns.MoodSpan), in UIParent units.
+-- The box is that much wider than the frame, so whatever places or docks the box keeps clear of the ring.
+function T:PetReach()
+	local box = Shy.HUD.Find("shyframes-pet")
+	return ns.MoodSpan(box and box:GetScale() or 1)
 end
 
 -- For ShyBuffs. fn(key, kind, unit, button). Party pets are skipped.

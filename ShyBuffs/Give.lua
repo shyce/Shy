@@ -192,7 +192,7 @@ local function Icon(i)
 	M.Hot(icon)
 	-- With nobody in range there's no secure button on it, so we handle the right click ourselves.
 	icon:SetScript("OnMouseUp", function(self, button)
-		if button == "RightButton" and self.buff and self:IsMouseOver() and ns.Assign then ns.Assign.Open(self, self.buff) end
+		if button == "RightButton" and self.buff and UI.LetGo(self) and ns.Assign then ns.Assign.Open(self, self.buff) end
 	end)
 	tray.icons[i] = icon
 	return icon

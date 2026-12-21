@@ -2503,12 +2503,12 @@ local function Adopted(frame)
 	return frame and Shy.HUD.Adopted(frame) or nil
 end
 
--- The damage meter, while the console seats it or it stands as chat's pair (the gamepad's screen too).
+-- The damage meter, while we place it and it is switched on. Shown now or not: one set to show only in combat
+-- keeps the bar under it.
 local function Meter()
 	local meter = _G.DamageMeter
 	if not (meter and (Shy.Console.Active() or Shy.Console.MeterHomed())) then return nil end
-	local shown = meter:IsShown()
-	if issecretvalue(shown) or not shown then return nil end
+	if not Shy.HUD.Docks.MeterOn() then return nil end
 	return Adopted(meter)
 end
 

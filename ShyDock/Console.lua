@@ -24,7 +24,8 @@
 -- stand in the same corners:
 --   open   (Open Floor)  a shelf six across at either end of the bars, on the floor at the bars' own size, two rows
 --                        tall (C.SHELVES, laid by Flanks). No room is kept over the bars for your frames.
---   stack  (Bar Stack)   the side bars as rows in the one housing, over the bars (Stacked).
+--   stack  (Bar Stack)   the side bars as rows in the one housing, over the bars (Stacked). Laid by role (C.ROLE):
+--                        your frames at the block's two ends, never on it.
 --
 --    ________                    __________________________                    ________
 --   |  chat  |                  |  [][][][][][][][][][][]  |                  |  meter |
@@ -37,9 +38,9 @@
 -- on one side only.
 --
 -- A few layouts by role stand them away from the rows (role.side, C.STANDS): along the roofs of chat and the meter
--- (Porch), hung under your frame and your target's (Duel), two columns at the right (Throwback), a column at each
--- side (Wings), or past your frames at the bars' two ends (Zen). Where a screen has no room for that at every size
--- they are racks beside the rows there.
+-- (Porch), hung under your frame and your target's (Duel), two columns at the right (Throwback), a column on the
+-- floor a seam inside chat and inside the meter (Wings), or past your frames at the bars' two ends (Zen). Where a
+-- screen has no room for that at every size they are racks beside the rows there.
 --
 -- The ones by role (one table each in C.ROLE) lift the bars off the floor to just under your character's feet, the
 -- pet bar and the experience bar under them, the cooldown manager over them (health and power only when switched
@@ -234,7 +235,9 @@ end
 --             second chat window, chat's mirror (g.second: ShyChat stands the party and combat tabs there), and the
 --             meter stands on its roof at its width. What stands "over the meter" stands over the two.
 --   wing      chat's and the meter's width, as a share of the size's (1 when not said)
+--   column    chat and the meter are as wide as the minimap's column at every size: a size makes them taller only
 --   side      where the two side bars stand when that isn't beside the rows (C.STANDS)
+--   sideFoot  "floor": side bars at the screen's edges stand on the floor, not about the screen's middle
 --   threat    over = "meter" | "chat": standing on that roof at its width; over = "target": over your target's
 --             frames
 --   group     over = "chat" | "meter": on that roof at its width; corner = true: the top left's, under your frames
@@ -297,11 +300,13 @@ C.ROLE = {
 	fineline = { frames = "low", unitX = 260, chat = 130, wing = 0.85,
 		threat = { over = "target", w = 175, rows = 3 },
 		group = { x = -490, y = 60, w = 400, h = 300, low = true, party = "row", raid = "SeparateGroupsVertical" } },
-	-- Wings: the fight in the middle, chat with the meter on it and your group up the left edge, the map and the quests
-	-- down the right, a side bar upright inside each. The floor between them is the world's.
-	wings = { bars = -249, meter = "chat", unitX = "rack", unitY = -150, chat = 160, side = "edges",
-		threat = { over = "meter", w = 220, rows = 4 },
-		group = { over = "chat", h = 260, party = "row", raid = "SeparateGroupsHorizontal" } },
+	-- Wings: a column down each side of the screen, as wide as the minimap's. Chat with your group on it at the left; the
+	-- map, the quests and the meter at the right. A side bar stands upright on the floor inside each. Your bars under
+	-- your feet, you and your target at their two ends, the threat meter beside your target as the tracked bars are
+	-- beside you.
+	wings = { bars = -249, frames = "ends", chat = 190, column = true, side = "edges", sideFoot = "floor",
+		threat = { beside = "target", w = 180, rows = 4 },
+		group = { over = "chat", h = 260, party = "column", raid = "SeparateGroupsHorizontal" } },
 	-- Hearth: the map in the middle. On the floor between the bars' two blocks, you over yours, your target over the
 	-- other. Two rows of bars either side of the map, mirrored, and the third row a column at the screen's right edge.
 	hearth = { frames = "low", map = "mid", mapHead = "foot", unitX = 300, chat = 190, edge = "bar3", mapScale = 0.75,
@@ -331,7 +336,20 @@ C.ROLE = {
 	lifeline = { plays = "healer", frames = "low", unitX = 280, chat = 170,
 		threat = { over = "meter", w = 220, rows = 3 },
 		group = { over = "chat", h = 300, party = "row", raid = "SeparateGroupsHorizontal" } },
+	-- Bar Stack: your side bars as rows over your bars, one tall block on the floor. You and your target at its two
+	-- ends, level with its top, so nothing stands on the block but the cooldown manager.
+	-- (The tracked bars are as wide as the threat meter is said: your target's width, so they fit over it.)
+	stack = { frames = "ends", chat = 190,
+		threat = { over = "meter", w = 175, rows = 4 },
+		group = { over = "chat", h = 260, party = "column", raid = "SeparateGroupsHorizontal" } },
 }
+-- A classic layout with a table here is laid by role too.
+for _, style in ipairs(C.CLASSIC_ORDER) do
+	if C.ROLE[style] then
+		C.ROLES[style] = true
+		C.BOARD_ORDER[#C.BOARD_ORDER + 1] = style
+	end
+end
 -- The ways with the map low: the layout's own table, the map in the bottom right corner.
 for base, low in pairs(C.LOW) do
 	local way = {}
@@ -342,10 +360,111 @@ end
 -- The bars a layout is drawn for: its rows and its side bars as it is first shown and first worn, yours to change
 -- after. Only what isn't every bar is said here.
 C.WEARS = { horizon = { rows = 2, left = false, right = false }, horizonlow = { rows = 2, left = false, right = false },
-	twin = { rows = 2 }, fineline = { rows = 2 }, finelinelow = { rows = 2 } }
+	twin = { rows = 2 }, hearth = { rows = 2 }, fineline = { rows = 2 }, finelinelow = { rows = 2 } }
 function C.Wears(style)
 	local w = C.WEARS[style]
 	return { rows = w and w.rows or #C.ORDER, left = not (w and w.left == false), right = not (w and w.right == false) }
+end
+
+-- A layout's designs, oldest first. A redesign is a new entry at the end of its list and the old ones stay: a
+-- character keeps the design it is on until it picks the layout again (Layout.lua, L.Design).
+--   role    the design's table in C.ROLE; false: none, a classic layout laid the classic way
+--   wears   the design's entry in C.WEARS; false: every bar
+-- A list says a field in every entry or in none. A layout with no list has one design. A way wears its layout's.
+-- C.ROLE, C.ROLES, C.BOARD_ORDER and C.WEARS hold the designs worn (C.Wear): the newest until told otherwise.
+C.DESIGNS = {
+	-- Wings before: chat with the meter on it and your group up the left edge, a side bar upright about the middle.
+	wings = {
+		{ role = { bars = -249, meter = "chat", unitX = "rack", unitY = -150, chat = 160, side = "edges",
+			threat = { over = "meter", w = 220, rows = 4 },
+			group = { over = "chat", h = 260, party = "row", raid = "SeparateGroupsHorizontal" } } },
+		{ role = C.ROLE.wings },
+	},
+	-- Bar Stack before: a classic layout, your frames on the block.
+	stack = { { role = false }, { role = C.ROLE.stack } },
+	-- Hearth before: every row from the start.
+	hearth = { { wears = false }, { wears = C.WEARS.hearth } },
+}
+local design = { worn = {}, stamp = 0, told = {}, lows = {}, classic = {} }
+for _, style in ipairs(C.CLASSIC_ORDER) do design.classic[style] = true end
+for base, low in pairs(C.LOW) do design.lows[C.ROLE[base]] = C.ROLE[low] end
+-- A role table's way with the map low, made once.
+function design.Low(role)
+	local way = design.lows[role]
+	if not way then
+		way = {}
+		for key, value in pairs(role) do way[key] = value end
+		way.map = "low"
+		design.lows[role] = way
+	end
+	return way
+end
+-- How many designs a layout has.
+function C.Latest(style)
+	local list = C.DESIGNS[C.Base(style)]
+	return list and #list or 1
+end
+-- The design of a layout that is worn now.
+function C.Rev(style)
+	local base = C.Base(style)
+	return design.worn[base] or C.Latest(base)
+end
+-- A layout's tables at a design: its role table (nil: none) and its bars (nil: every bar). rev: nil for the one worn.
+-- The one way to another design's tables: everything else reads the ones worn.
+function C.Design(style, rev)
+	local base = C.Base(style)
+	local list = C.DESIGNS[base]
+	local entry = list and list[rev or C.Rev(base)] or nil
+	local role, wears = C.ROLE[base], C.WEARS[style]
+	if entry and entry.role ~= nil then role = entry.role or nil end
+	if entry and entry.wears ~= nil then wears = entry.wears or nil end
+	if role and style ~= base then role = design.Low(role) end
+	return role, wears
+end
+-- Puts a design's tables where the plan reads them. False for a design the layout doesn't have.
+function design.Put(base, rev)
+	local list = C.DESIGNS[base]
+	if not (list and list[rev]) then return false end
+	local role, wears = C.Design(base, rev)
+	local low = C.LOW[base]
+	C.ROLE[base], C.WEARS[base] = role, wears
+	if low then C.ROLE[low], C.WEARS[low] = role and design.Low(role) or nil, wears end
+	-- (A classic layout is laid by role only while its design has a table.)
+	if design.classic[base] and (role ~= nil) ~= (C.ROLES[base] == true) then
+		C.ROLES[base] = role ~= nil or nil
+		for i = #C.BOARD_ORDER, 1, -1 do
+			if C.BOARD_ORDER[i] == base then table.remove(C.BOARD_ORDER, i) end
+		end
+		if role then C.BOARD_ORDER[#C.BOARD_ORDER + 1] = base end
+	end
+	design.worn[base] = rev
+	C.kept.now, C.kept.g = nil, nil   -- (the plan kept was the other design's)
+	return true
+end
+-- Wears a design of a layout (rev: nil for its newest). True when that changed what is worn.
+function C.Wear(style, rev)
+	local base = C.Base(style)
+	rev = rev or C.Latest(base)
+	if rev == C.Rev(base) or not design.Put(base, rev) then return false end
+	design.stamp = design.stamp + 1
+	for _, fn in ipairs(design.told) do fn(base, rev) end
+	return true
+end
+-- Counts the designs worn since load: what is drawn or cached from a layout's tables is made again when it moves.
+function C.Designed() return design.stamp end
+-- fn(base, rev) runs as a design is worn.
+function C.OnDesign(fn) design.told[#design.told + 1] = fn end
+function design.Back(base, was, ok, ...)
+	design.Put(base, was)
+	if not ok then error((...), 0) end
+	return ...
+end
+-- Runs fn(...) with a design of a layout worn for that call alone: a picture or a check of another design.
+function C.As(style, rev, fn, ...)
+	local base = C.Base(style)
+	local was = C.Rev(base)
+	if rev == was or not design.Put(base, rev) then return fn(...) end
+	return design.Back(base, was, pcall(fn, ...))
 end
 -- Which of your bars were set by hand on `style`: the ones that stand otherwise than it is drawn with.
 --   C.SetByHand(style, rows, left, right) -> { rows =, left =, right = } (true for each set by hand)
@@ -840,6 +959,12 @@ function C.RackWidth()
 	return width
 end
 
+-- How wide a layout by role plans chat and the meter at a size: its share of the size's, or the minimap column's.
+function C.WingWide(role, size)
+	if role and role.column then return C.DECK end
+	return Round(size.wing * (role and role.wing or 1))
+end
+
 -- The side bars away from the rows (C.STANDS).
 local Stands = {}
 
@@ -876,7 +1001,7 @@ function Stands.Fit(want, role, size, core, shape)
 	local Fits
 	if kind == "roofs" then
 		local _, narrow = Upright(C.ROOF_LEAST, shape[1], shape[2])
-		local wing = min(max(Round(size.wing * (role.wing or 1)), math.ceil(narrow)), floor(half - C.CORNER - core - C.SEAM))
+		local wing = min(max(C.WingWide(role, size), math.ceil(narrow)), floor(half - C.CORNER - core - C.SEAM))
 		local least = LeastWing(want)
 		Fits = function(_, width) return width <= wing and width >= least end
 	elseif kind == "hung" then
@@ -894,11 +1019,13 @@ function Stands.Fit(want, role, size, core, shape)
 		local x, wide = Stands.Frames(want, core)
 		local inner = half - C.CORNER - C.DECK - C.SEAM
 		if kind == "edges" then
-			inner = half - C.CORNER - max(Round(size.wing * (role.wing or 1)), C.DECK, want.low and want.low.width or 0) - C.SEAM
+			inner = half - C.CORNER - max(C.WingWide(role, size), C.DECK, want.low and want.low.width or 0) - C.SEAM
 		end
+		-- (Your frames at the bars' ends reach further out than over the racks' line: clear of them too.)
+		local reach = max(x + wide, core + C.EndsReach(want, role))
 		Fits = function(block, width)
 			local across = kind == "right" and 2 * width + C.SEAM or width
-			local clear = kind == "edges" and x + wide + C.SEAM or core + C.SEAM
+			local clear = kind == "edges" and reach + C.SEAM or core + C.SEAM
 			return inner - across >= clear and C.RIM + block + C.LIP <= high - low
 		end
 	end
@@ -943,7 +1070,7 @@ local function Corners(want, g, size)
 	end
 	if room < least then room = Room(core + ends) end
 	-- (A layout's own share of the size's width: role.wing.)
-	local wing = min(Round(size.wing * (g.role and g.role.wing or 1)), room)
+	local wing = min(C.WingWide(g.role, size), room)
 	-- (A side bar along each roof: the window is as wide as the bar, whose buttons move in steps.)
 	if g.stand == "roofs" then wing = floor(select(5, C.Racks(g, limits))) end
 	-- The map away from the top right (want.low, the layout's map). "low": the bottom right corner is the map's, and
@@ -1157,6 +1284,8 @@ function Stands.Lay(want, g, size)
 		-- (A column: its middle at the screen's, moved only as its room asks.)
 		local low, high = Stands.Span(want, g.role, size, kind)
 		local foot = max(low, min((want.height or C.ROLE_BASE) / 2 - tall / 2, high - tall))
+		-- (On the floor: beside chat and the meter, the corners' feet.)
+		if g.role.sideFoot == "floor" then foot = low end
 		local outer = half - C.CORNER - C.DECK - C.SEAM
 		if kind == "edges" then
 			outer = half - C.CORNER - max(g.chat.art[3] - g.chat.art[1], C.DECK, g.low and g.low[3] - g.low[1] or 0) - C.SEAM

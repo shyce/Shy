@@ -279,8 +279,9 @@ function L.Scale(unitKind)
 end
 
 -- Your pet's mood past its frame's end, like the game's happiness icon. It's a ring `ring` across, drawn with the
--- core's dial, no taller than the pet's two bars (18 game units). It sits `gap` past the housing, centered on the bars.
-L.MOOD_OUT = { ring = 18, gap = 1 }
+-- core's dial, no taller than the pet's two bars (18 game units). It sits `gap` past the housing and a `line` more,
+-- centered on the bars. Its room is rounded up to whole pixels, less `slack` of a pixel for float error.
+L.MOOD_OUT = { ring = 18, gap = 1, line = 0.41, slack = 0.01 }
 L.MOOD_IN = 16    -- the mood leading its name instead (a little over the name's 15)
 L.GAME_NAME = 10   -- the game's name size on both (GameFontNormalSmall)
 -- Every frame of yours is shaped as the game's in every look and layout, so a change of look moves nothing. Its box
@@ -419,6 +420,12 @@ do
 	L.GAME_ROWS.target = rows
 end
 L.MainHeight("game")
+
+-- How far the ringed mood reaches past the pet frame's right end, in layout units.
+function L.MoodReach()
+	local out = L.MOOD_OUT
+	return out.gap * L.Of("pet").height / L.GAME_ROWS.small.art + out.ring + out.line
+end
 
 -- The game's art a kind wears (L.GAME_ART). It's mirrored when the portrait sits at the other end from ours, as for
 -- your target's target. Mirrored art measures from the other side and sets `flip`, so textures and masks draw turned.

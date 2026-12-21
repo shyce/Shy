@@ -656,7 +656,11 @@ function Sh.Shut(list)
 	return true
 end
 
+-- A whisper window the game just opened goes to its place out of the dock. Not in gamepad mode: there it stays in
+-- the dock. Undocked from our code, the game's dock removal runs as ours, and the next tab press on the pad has
+-- the game refuse its gamepad keys (SetPreferredGamepadInteractTarget).
 function Sh.Seat(frame)
+	if UI.PadOn() then return false end
 	if Sh.Return(frame, false) then return true end
 	return K.waiting[frame] == nil and Sh.Gather(frame)
 end

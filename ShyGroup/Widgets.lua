@@ -555,6 +555,7 @@ function W.Stepper(parent, get, change, opts)
 	local plus = W.Button(f, "+", 18, function() Step(1) end)
 	plus:SetHeight(18)
 	plus:SetPoint("RIGHT")
+	f.minus, f.plus = minus, plus
 	f.value = UI.Text(f, "", opts.say and UI.TYPE.label or UI.TYPE.title, true)
 	f.value:SetPoint("CENTER")
 	f:EnableMouse(true)

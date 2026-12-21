@@ -194,7 +194,10 @@ local FOLLOW = 0.25   -- seconds between looks at where its widget is (the minim
 local stays = {}
 
 local function Stay(widget, opts)
-	local cover = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+	-- (Named: a gamepad's A is bound to it by name while the pad is on its widget, UI.SecureOverOf.)
+	local name = "ShyGameClickStay" .. (#stays + 1)
+	local cover = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
+	UI.SecureCover(widget, cover, name)
 	cover:RegisterForClicks("AnyUp", "AnyDown")
 	-- (It acts as the mouse button is let go: a press that turns into a drag never opens the window.)
 	cover:SetAttribute("useOnKeyDown", false)
@@ -262,12 +265,14 @@ local function Stay(widget, opts)
 	local Look = Shy.Clocked("frame: a game button's cover", function() cover:Fit() end)
 	cover:SetScript("OnShow", function()
 		if not cover.ticker then cover.ticker = C_Timer.NewTicker(FOLLOW, Look) end
+		UI.SecureCoverMoved()
 	end)
 	cover:SetScript("OnHide", function()
 		if cover.ticker then
 			cover.ticker:Cancel()
 			cover.ticker = nil
 		end
+		UI.SecureCoverMoved()
 	end)
 	stays[#stays + 1] = cover
 	cover:Fit()

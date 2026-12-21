@@ -349,7 +349,7 @@ local STEPS = {
 	dress = Shy.Clocked("plates: one comes, dressed for its unit", function(plate, unit) plate:SetUnit(unit) end),
 	place = Shy.Clocked("plates: one comes, its room among the others", function(plate, nameplate)
 		Claim(nameplate, plate)
-		nameplate:SetStackingBoundsFrame(plate.berth)
+		nameplate:SetStackingBoundsFrame(plate:Stake())
 	end),
 	back = Shy.Clocked("plates: one goes, the game's pieces given back", StandUp),
 	away = Shy.Clocked("plates: one goes, put away", Release),
@@ -530,23 +530,22 @@ local function Sync()
 	end
 	if not T:IsOn() then P.Deafen() end   -- (no plate of ours left: no unit is listened to)
 	D.Walls()
-	Shy:Fire("SHY_NAMEPLATES")
+	-- (The names tweak steps aside for the plates and gives back what it held: not a change of yours.)
+	ns.Game.Quiet(function() Shy:Fire("SHY_NAMEPLATES") end)
 end
 
--- CVars. Friendly nameplates in instances are forbidden, so Blizzard draws them. To match `friendPlayers` ("name")
--- there, these two CVars are held while it is on and restored after: names alone, in class colors where
--- `classColors` has them. Nameplate CVars can't change in combat.
+-- CVars. Nameplate CVars can't change in combat. The game's settings that are plate settings too (friends as names,
+-- class colors, threat, debuffs...) are one setting with them: Game.lua. The rest are below.
 -- (Settings runs at every PLAYER_ENTERING_WORLD: going into an instance and coming out of one.)
 
-local CLASS_NAMES = "nameplateUseClassColorForFriendlyPlayerUnitNames"
-local FRIEND_NAMES = { "nameplateShowOnlyNameForFriendlyPlayerUnits", CLASS_NAMES }
 -- The game gives out 40 nameplates and no more, the nearest first; past them it writes a name over the unit itself
 -- (in our font: ShyPlates.lua). A friendly player's pet, totem or guardian has a nameplate only where the game is
 -- told to give its kind one: outdoors, while pets are ours to name (db.pets) this is on, so it is a small name with
 -- its owner under it; otherwise off, so the plates go to players, NPCs and enemies. It is on as well while you
 -- have a pet of your own out and it is to have its plate (db.ownPet): the game has one setting for every friend's
 -- minion, yours among them. In an instance a friend's nameplate is the game's own to draw, and the setting is as
--- it was.
+-- it was. Switched in the game's Options (Friendly Players > Minions), it's Friendly pets: on or off as you set it,
+-- your own pet's plate too while it's off (db.petAway).
 local PET_PLATES = "nameplateShowFriendlyPlayerMinions"
 -- The game gives minions plates only under friendly players' (its settings nest the one in the other): held on with
 -- it, so your pet has its plate. Friends are names on our plates (db.friendNames), so it adds names, not bars.
@@ -574,10 +573,10 @@ local REVEAL_ORDER = { "nameplateShowEnemies", "nameplateShowFriendlyNpcs", "nam
 local MIN_SCALE = "nameplateMinScale"
 -- Kinds the game draws "simplified": scaled well down, the name hidden unless targeted. A friend is a name already
 -- on our plates, so friendly players and NPCs are held off it while the plates are on (minions stay the game's).
+-- Until you change it in the game's Options yourself (db.simplePick): then it's yours, plates on or off.
 local SIMPLE = "nameplateSimplifiedTypes"
 local HELD = { [PET_PLATES] = true, [FRIEND_PLATES] = true, [STACK] = true, [MIN_SCALE] = true,
 	[SIMPLE] = true }
-for _, name in ipairs(FRIEND_NAMES) do HELD[name] = true end
 -- The game's fades held at none, its fade behind walls at a known share, while plates fade behind walls (L.WALL).
 for name in pairs(L.WALL.cvars) do HELD[name] = true end
 -- Friendly NPCs' plates, which the plates turned on (D.Reveal), go off with every nameplate (the game's key for all
@@ -667,9 +666,10 @@ local function AllOff(db)
 end
 
 -- Friends never simplified while the plates are on; the whole setting kept as it was, and put back once they are off.
+-- Once you change it in the game's Options it's yours (db.simplePick), and nothing is held.
 local function Unsimplified(db)
 	local kinds = Enum.NamePlateSimplifiedType
-	if db.on then
+	if db.on and not db.simplePick then
 		local now = GetCVar(SIMPLE)
 		if now == nil or not kinds then return end   -- (no such setting here)
 		if db.cvars[SIMPLE] == nil then db.cvars[SIMPLE] = now end
@@ -680,6 +680,9 @@ local function Unsimplified(db)
 	end
 end
 
+-- True while Settings writes: what the game tells of it then is not a change of yours.
+local holding = false
+
 local function Settings()
 	if ns.left then return end   -- (given back for good: Shy.Leave)
 	if InCombatLockdown() then
@@ -687,24 +690,9 @@ local function Settings()
 		return
 	end
 	settingsWaiting = false
+	holding = true
 	local db = T.db
-	local wanted = db.on and db.friendPlayers == "name"
-	-- ShyTweaks' classNames feature sets the same two CVars and saves their old values. While it holds
-	-- one, it owns the restore value, and ours (the older one) is handed over to it.
-	local tweaks = Shy.addons.Tweaks
-	local theirs = tweaks and tweaks.db and tweaks.db.options and tweaks.db.options.classNames
-	local held = theirs and theirs.restore
-	for _, name in ipairs(FRIEND_NAMES) do
-		if held and held[name] ~= nil then
-			if db.cvars[name] ~= nil then
-				held[name] = db.cvars[name]
-				db.cvars[name] = nil
-			end
-		else
-			Hold(db, name, wanted, (name == CLASS_NAMES and not db.classColors) and "0" or "1")
-		end
-	end
-	local minions = db.pets or (db.ownPet and UnitExists("pet"))
+	local minions = db.pets or (db.ownPet and UnitExists("pet") and not db.petAway)
 	Hold(db, PET_PLATES, db.on and not IsInInstance(), minions and "1" or "0")
 	-- (Held on only while a minion is to have its plate; else as you had it.)
 	-- Friendly players' plates turned off since they were held on (Shift + V, or the game's settings): yours to hide,
@@ -727,6 +715,25 @@ local function Settings()
 	for name in pairs(db.cvars) do
 		if not HELD[name] and not (db.on and REVEAL[name]) then Hold(db, name, false) end
 	end
+	holding = false
+	ns.Game.Sync(db)
+end
+
+-- Friendly Players > Minions switched in the game's Options: that's Friendly pets. Off, your own pet's plate gives
+-- way too until it's on again. What the plates put back once off is what you picked.
+local function Minions(db)
+	local on = GetCVar(PET_PLATES) == "1"
+	db.pets = on
+	db.petAway = (not on) or nil
+	if db.cvars[PET_PLATES] ~= nil then db.cvars[PET_PLATES] = on and "1" or "0" end
+	Settings()
+	if ns.RefreshOptions then ns.RefreshOptions() end
+end
+
+-- Simplify Nameplates changed in the game's Options: yours from now on.
+local function Simplified(db)
+	db.simplePick = true
+	db.cvars[SIMPLE] = nil
 end
 
 -- The game counts two stacked plates as side by side once they are a share of their width apart (the client's
@@ -993,8 +1000,17 @@ local HANDLERS = {
 	CVAR_UPDATE = function(name)
 		P.Styled(name)
 		if name == GUILD_LINE then return D.Guilds() end
+		-- A game setting that is a plate setting too, or one the plates read as it is (Game.lua).
+		if ns.Game.Heard(name) then return end
 		-- Minions drawn smaller by the game or not: their names take the size that goes with it (Plate:UpdateName).
-		if name == SIMPLE then return Each("UpdateName") end
+		if name == SIMPLE then
+			if not holding and T.db.on and not ns.left then Simplified(T.db) end
+			return Each("UpdateName")
+		end
+		if name == PET_PLATES then
+			if not holding and T.db.on and not IsInInstance() and not ns.left then Minions(T.db) end
+			return
+		end
 		-- Who stacks, changed in the game's Options while the plates had everyone stack: yours now.
 		if name == STACK then
 			local db = T.db
@@ -1262,14 +1278,16 @@ function T:Room(nameplate)
 end
 
 -- Going back to the game's UI (Shy.Leave): every nameplate setting held here as you had it, and left alone after.
+-- The ones shared with the game too, unless you changed them since (Game.Restore).
 if Shy.Leave then
 	Shy.Leave.Part({ id = "plates", order = 33, title = Shy.Leave.OPTIONS,
-		has = function() return T.db ~= nil and next(T.db.cvars) ~= nil end,
+		has = function() return T.db ~= nil and (next(T.db.cvars) ~= nil or next(T.db.gameWas) ~= nil) end,
 		back = function()
 			ns.left = true
 			for name, was in pairs(T.db.cvars) do
 				if GetCVar(name) ~= nil then SetCVar(name, was) end
 			end
 			wipe(T.db.cvars)
+			ns.Game.Restore(T.db)
 		end })
 end

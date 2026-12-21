@@ -75,7 +75,8 @@ end)
 
 -- loose: cockpit pieces the player took out (Pieces.lua) or dragged off in Edit Mode (Move.lua).
 -- meterHad: the damage meter was on before setup started: yours, left where you have it (Meter.lua). meterPlaced: you
--- picked ours for it (setup's Start page): placed as chat's pair all the same.
+-- picked ours for it (setup's Start page): placed as chat's pair all the same. meterAcross: it stands across from
+-- chat where chat is (false: a character from before that rule, until its meter is placed anew).
 -- shown: each cooldown row's own visibility before "in combat only" took it; seen: a row's size when last on screen (Layout.lua).
 -- preset: the game's own layout our cooldown manager was laid over (Layout.lua's UsePreset), while it is.
 -- style, size: the layout and its size. grow: bars come as the abilities need them;
@@ -278,6 +279,8 @@ end
 function T:PlaceMeter(on)
 	if not ns.char then return end
 	ns.char.meterPlaced = on and true or nil
+	-- (Placed anew: across from chat where chat stands.)
+	if on then ns.char.meterAcross = true end
 	if ns.Meter then ns.Meter.Apply() end
 end
 
@@ -342,6 +345,8 @@ function T:OnLoad()
 	-- (A layout folded into another: this character wears the one it went into.)
 	ns.char.style = ns.char.style and ns.Console.Known(ns.char.style)
 	ns.char.styled = ns.char.styled and ns.Console.Known(ns.char.styled)
+	-- (Each layout in the design this character is on, before anything is planned.)
+	if ns.Layout.Designs then ns.Layout.Designs.Load() end
 	-- (The bar frame is the theme's now: every look dresses the bars. Set up already, a theme was picked: once, on.)
 	self:Once("frameWithTheme", function(db)
 		if Shy.Setup and Shy.Setup.Done and Shy.Setup.Done() then db.housing = true end
@@ -550,8 +555,13 @@ local function SetUp(rest)
 			return
 		end
 	end
-	ns.Layout.Report(ns.Layout.SetUp(size, style))
-	if ns.RefreshOptions then ns.RefreshOptions() end
+	-- Live, as a pick in setup or Settings is: on the screen at once, no reload.
+	local L, trying = ns.Layout, ns.Layout.Previewing()
+	L.Report(L.Wear(size, style, {}, function()
+		if not trying then L.Keep(true) end
+		T:Apply()
+		if ns.RefreshOptions then ns.RefreshOptions() end
+	end))
 end
 T:Command("setup", "set your layout up again, or pick another layout or size (open grand)", SetUp)
 T:Command("reset", nil, SetUp)

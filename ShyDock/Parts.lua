@@ -22,6 +22,7 @@
 --   cells        a row of cells: how many, drawn from the rect's right end when `fromRight`
 --   color        a plate's fill: "health", "bad", "mana"
 --   piece        a "top" part's entry in Shy.Top's plan: its picture's builder, its scale, whether it comes and goes
+--   unit         "pet" on your pet's frame: its place holds a hunter's mood ring at its right end
 --
 -- Kinds: chat, meter, housing, button, rack, pull, tray, plate, small, party, raid, xp, deck, petbar, map, buffs, buff,
 -- debuffs, debuff, column, guide, objectives, menu, bags, cockpit, cast, tracked, bars, extra, top, stand, threat, farm.
@@ -1212,7 +1213,8 @@ function P.ClassicBars(g, now, c)
 		Add(p.focus)
 		Add(p.tot)
 	end
-	if not now.partyOurs then Add(P.ClassicParty(g, now, c)) end
+	local party = not now.partyOurs and P.ClassicParty(g, now, c) or nil
+	Add(party)
 	local stand = P.StandSize()
 	if stand then Add({ P.Stand(now, stand[1], stand[2], g, piece, c) }) end
 	if now.map then
@@ -1240,6 +1242,15 @@ function P.ClassicBars(g, now, c)
 		end
 	end
 	local tries = RoundPlate(c, w, over, Small)
+	-- Last, where your party's column stands over the left small frames: over them, a seam inside the column.
+	local small = party and party.shape == "column" and P.Small(g, now, "left")
+	if small and party[1] < small[3] and party[3] > small[3] - w then
+		local l, foot = party[3] + SEAM, small[4]
+		for _, r in ipairs({ threat or false, g.chat and g.chat.art or false }) do
+			if r and r[1] < l + w and r[3] > l then foot = max(foot, r[4]) end
+		end
+		tries[#tries + 1] = { l, foot + SEAM, "up" }
+	end
 	local function Tall(n) return BarsTall(c, n) end
 	return (Pick(now, w, Tall, max(1, c.barsUp), tries, clear, max(h.top, g.rack and g.rack.top or 0), SEAM))
 end
@@ -1320,9 +1331,17 @@ function P.StripHome(g, now, c, out, size, floorTop, vesselTop)
 	return rect, grow
 end
 
+-- Where the damage meter would stand in a classic layout with none: chat's mirror, never wider than a meter gets.
+function P.MeterRoom(g, now)
+	local chat = g.chat.art
+	local most = now.limits and now.limits.meterWidth and now.limits.meterWidth[2]
+	local w = min(chat[3] - chat[1], most or math.huge)
+	return { -chat[1] - w, chat[2], -chat[1], chat[4] }
+end
+
 -- The threat meter in a classic layout: a meter window standing on the damage meter at its width, its foot a seam
--- over the meter's top (where the stack over chat starts, its mirror), growing up as far as its rows go; with no
--- meter, over the housing's right end at its own width. Its rows are the piece's, fewer where the minimap column
+-- over the meter's top (where the stack over chat starts, its mirror), growing up as far as its rows go; with the
+-- meter off it keeps that place (P.MeterRoom). Its rows are the piece's, fewer where the minimap column
 -- over it would be left under OBJECTIVES_LEAST. Returns l, b, r, t, rows.
 P.OBJECTIVES_LEAST = 120   -- the least the objectives keep under the menu's tray (Arrange.lua's TRACKER_MIN)
 P.THREAT_LEAST = 2         -- the threat meter never shows fewer rows than this
@@ -1331,8 +1350,8 @@ P.THREAT_LEAST = 2         -- the threat meter never shows fewer rows than this
 function P.Threat(g, now, piece, stand)
 	stand = stand or P.StandSize()
 	local scale = piece.scale or 1
-	local r = g.meter and g.meter.art[3] or g.wings.right
-	local w = g.meter and (g.meter.art[3] - g.meter.art[1]) or piece.width * scale
+	local art = g.meter and g.meter.art or P.MeterRoom(g, now)
+	local r, w = art[3], art[3] - art[1]
 	local b = P.StackFloor(g, now)
 	local rows = piece.rows or P.THREAT_LEAST
 	if now.map and now.column then
@@ -1390,6 +1409,22 @@ function P.ColumnClear(g, now, piece, foot, l, r, c)
 	local tl, _, tr, tt = P.Threat(g, now, piece)
 	if tl < r and tr > l then return max(foot, tt + 2 * Console.SEAM) end
 	return foot
+end
+
+-- The top left column's top as an offset from the screen's top: the corner, or under what a layout by role stands
+-- there (your frames, the map, and your group while `grouped`).
+function P.CornerTop(g, now, c, grouped)
+	local SEAM = Console.SEAM
+	local corner = P.TOP_LEFT.y - (now.topStack or 0)
+	local role = g.role
+	local map = role and role.map == "west" and g.low or nil
+	if not (role and (role.frames == "corner" or role.group.corner or map)) then return corner end
+	local plan = P.Role(g, now, c)
+	local foot = now.height + corner + SEAM
+	if map then foot = min(foot, map[2] - (now.mapStack or 0)) end
+	if role.frames == "corner" then foot = min(plan.focus[2], plan.targettarget[2]) end
+	if role.group.corner and grouped then foot = min(foot, plan.group[2], plan.partyAt[2]) end
+	return foot - now.height - SEAM
 end
 
 function P.List(g, now, c, s)
@@ -1495,7 +1530,7 @@ function P.List(g, now, c, s)
 		Rect("plate", role.target, { color = "bad" })
 		Rect("small", role.targettarget, { color = "bad" })
 		Rect("small", role.focus, { color = "mana" })
-		Rect("small", role.pet, { color = "health", faint = true })
+		Rect("small", role.pet, { color = "health", faint = true, unit = "pet" })
 		local G = now.raiding and role.group or role.partyAt
 		Rect("party", G, { label = now.raiding and "Raid frames" or "Party", group = true })
 		local seats = P.Seats(now, false)
@@ -1534,7 +1569,7 @@ function P.List(g, now, c, s)
 		Add("plate", h.left, p.foot, 0, p.top, { color = "health" })
 		Add("plate", 0, p.foot, h.right, p.top, { color = "bad" })
 		Rect("small", p.focus, { color = "mana" })
-		Rect("small", p.pet, { color = "health" })
+		Rect("small", p.pet, { color = "health", unit = "pet" })
 		Rect("small", p.tot, { color = "bad" })
 	end
 	-- Your party in a classic layout (ShyFrames' own): a column at the left edge, or the healing grid's row in the
@@ -1622,7 +1657,10 @@ function P.List(g, now, c, s)
 	-- shows: Arrange.lua); it comes and goes.
 	if s.farm then
 		local k = s.farm.scale or 1
-		local l, t = -half + P.TOP_LEFT.x, H + P.TOP_LEFT.y
+		-- (Under your group's place by role, as the list draws the group; under a classic raid's rows.)
+		local t = H + P.CornerTop(g, now, c, true)
+		if now.raiding and now.raid and not role then t = min(t, H - CORNER - P.RAID_ROWS * now.raid.h - SEAM) end
+		local l = -half + P.TOP_LEFT.x
 		Add("farm", l, t - s.farm.height * k, l + s.farm.width * k, t, { label = "Farming", piece = s.farm, faint = true })
 	end
 

@@ -981,7 +981,7 @@ function UI.WindowFold(box)
 			if HUD.IsHeld(box) and HUD.OnLocked then HUD.OnLocked(box) end
 			return
 		end
-		if not self:IsMouseOver() then return end
+		if not UI.LetGo(self) then return end
 		PlaySound(F.open and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		UI.SetFolded(box, F.open)
 	end)

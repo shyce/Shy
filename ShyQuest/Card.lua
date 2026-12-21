@@ -4553,8 +4553,9 @@ local function LastRead(bar)
 	if not (seen and seen.on) then return nil end
 	return seen[1], seen[2], seen[3], seen[4]
 end
-local function BarEdges(bar)
-	local visible = bar:IsVisible()
+-- always: read it hidden too.
+local function BarEdges(bar, always)
+	local visible = always or bar:IsVisible()
 	if issecretvalue(visible) then return LastRead(bar) end
 	if not visible then
 		if read[bar] then read[bar].on = false end
@@ -4600,7 +4601,8 @@ function ns.QuestHome(wide, live)
 	for _, id in ipairs(OWN.bars) do
 		local bar = Shy.Bars.Get(id)
 		local left, bottom, barRight, barTop
-		if bar and bar.frame then left, bottom, barRight, barTop = BarEdges(bar.frame) end
+		-- By whether the bar is switched on, not whether it shows now: a vehicle hiding it never moves the card.
+		if bar and bar.frame and Shy.Bars.On(id) then left, bottom, barRight, barTop = BarEdges(bar.frame, true) end
 		if left and bottom < top and left - reach < right and barRight > right - wide then
 			besideLeft = math.min(besideLeft or left, left)
 			besideTop = math.max(besideTop or barTop, barTop)
@@ -4665,6 +4667,7 @@ function ns.SetupCard()
 	local sizing = false   -- a handle of its own is dragged: the grip has its size
 	local worn = false     -- the height it may reach, as it was last laid out for
 	local wornSized        -- whether that height was yours (Most) or its share of the screen
+	local capped           -- the most height a layout gives it, in UIParent units (nil: none)
 	local function Kept()
 		local hud = Shy.core and Shy.core.db and Shy.core.db.hud
 		return hud and hud[box.id]
@@ -4687,11 +4690,17 @@ function ns.SetupCard()
 		local screen = UIParent:GetHeight() * UIParent:GetEffectiveScale() / (scale > 0 and scale or 1)
 		return math.max(SIZE.room, math.floor(screen * SIZE.share + 0.5))
 	end
+	-- Returns a height cut to the room a layout gives it (box.room), in the box's own units.
+	local function Capped(tall)
+		if not capped then return tall end
+		local scale = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		return math.min(tall, math.max(SIZE.short, math.floor(capped / (scale > 0 and scale or 1) + 0.5)))
+	end
 	-- The size it should have, put on: laid out again only when it changed.
 	local function Wear()
 		if not card then return end
 		local wide, most = Wide(), Most()
-		local room, sized = most or Share(), most ~= nil
+		local room, sized = Capped(most or Share()), most ~= nil
 		local fit = math.abs(card:GetWidth() - wide) >= 0.5
 		if not fit and room == worn and sized == wornSized then return end
 		worn, wornSized = room, sized
@@ -4872,7 +4881,13 @@ function ns.SetupCard()
 	-- Once you size it, it is as tall as you made it, however little it holds.
 	card.sized = function() return Most() ~= nil end
 	card.room = function()
-		return Most() or Share()
+		return Capped(Most() or Share())
+	end
+	-- A layout says how tall it may be where it places it (UIParent units; nil: no limit of the layout's).
+	box.room = function(tall)
+		if capped == tall then return end
+		capped = tall
+		Wear()
 	end
 	-- In a fight the guide's buttons can't follow the body as it scrolls: while they are up then, it holds still.
 	card.held = function()

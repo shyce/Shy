@@ -1,4 +1,4 @@
--- Shy.UI's buttons and the controls made of keys: UI.KeyPress, UI.Button, UI.Checkbox, UI.Slider, UI.Press, UI.PadOwn, UI.PadMouse.
+-- Shy.UI's buttons and the controls made of keys: UI.KeyPress, UI.Button, UI.Checkbox, UI.Slider, UI.Press, UI.PadOwn, UI.PadMouse, UI.LetGo.
 -- (A part of Shy.UI: what it shares with the others comes and goes through ns.ui. UI.lua says what each holds.)
 
 local _, ns = ...
@@ -26,9 +26,13 @@ local ToneFill, WashVertex, keyed = P.ToneFill, P.WashVertex, P.keyed
 -- asks the control first (OnSmartNavClick, SmartNavigation's Click): ours click themselves there, inside the A
 -- press, which is yours. Not a secure button (its click from our code would be blocked): the game's press stands.
 -- (A button out of use takes no click: the game's Click does nothing on it.)
+-- A button that acts on its mouse scripts rather than a click (a header tool: OnMouseUp) gets them as the game's
+-- own press would run them: OnMouseDown, then OnMouseUp, with the left button.
 -- UI.PadOwn(control, press): the same for a control of your own making that isn't of the family's make (a list's
 -- row, a frame that acts on OnMouseUp). A on it is your own press, and runs press(control), or its click where none
 -- is given. A frame with no Click of its own needs a press.
+-- UI.LetGo(control): a press let go on control lands on it (its OnMouseUp acts): the mouse is still over it, or the
+-- gamepad pressed it where the pad stands (the mouse is anywhere then).
 local function KeyLookNow(self) P.KeyLook(self, true) end
 local owned = setmetatable({}, { __mode = "k" })
 local function PadPress(self)
@@ -38,7 +42,14 @@ local function PadPress(self)
 		press(self)
 	elseif self.Click and self:GetScript("OnClick") then
 		self:Click("LeftButton")
+	else
+		local down, up = self:GetScript("OnMouseDown"), self:GetScript("OnMouseUp")
+		if down then down(self, "LeftButton") end
+		if up then up(self, "LeftButton") end
 	end
+end
+function UI.LetGo(control)
+	return control:IsMouseOver() or (UI.PadOn() and UI.PadAt() == control)
 end
 local function NavClick(self) PadPress(self) end
 function UI.PadOwn(f, press)

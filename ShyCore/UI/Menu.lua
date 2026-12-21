@@ -1155,7 +1155,7 @@ local function MenuRows(m, items, opts)
 
 		-- The game's gamepad navigation (UI.PadShow) stops on rows you can pick: not on a heading, a rule or a row that
 		-- only says something, nor on a row whose segments are its stops, nor in a slider (left and right move it:
-		-- MENU.PadEdge). On a secure row A presses its secure button (MENU.PadSecures).
+		-- MENU.PadEdge). On a secure row A presses its secure button (UI.SecureOverOf).
 		UI.PadSkip(row, not (plain and not item.info) or segments > 0)
 		if row.widget then UI.PadSkip(row.widget, true, true) end
 		if row.on and not onY then onY = y end
@@ -1485,6 +1485,13 @@ end
 -- lets a dragged thing go on what the mouse is over only while the button it was dragged from still stands.
 -- It acts as the mouse button is let go. A widget that can be dragged tells its presses to UI.Pull: once one is a
 -- drag the button over it is spent, and neither its action nor opts.click follows.
+-- On a gamepad the navigation runs a widget's OnEnter as it stops there, so the button is laid as for the mouse. A on
+-- the widget then presses that button (the footer binds it: UI\Footer.lua), as a click would.
+--   UI.SecureOverOf(widget)         the secure button over widget now (a pool's, or one that stands), or nil. Its
+--                                   padClick is the binding that clicks it ("name:LeftButton")
+--   UI.SecureCover(widget, button, name)  a secure button named `name` that stands over widget by itself (a game
+--                                   click's), for UI.SecureOverOf. Its showing and hiding must call
+--                                   UI.SecureCoverMoved, which wakes the footer
 --
 -- The buttons are children of UIParent placed by coordinates, never parented or anchored to the widget:
 -- anything a protected frame is anchored to becomes protected, and our windows must stay free to move and
@@ -1525,10 +1532,18 @@ do
 		end
 	end
 
+	-- A secure button came onto a widget or went: on a gamepad, A is bound again to what it presses now. (Only then:
+	-- a menu lays its rows every frame.)
+	function UI.SecureCoverMoved()
+		if UI.PadFootSoon and UI.PadOn() then UI.PadFootSoon() end
+	end
+
 	local function Away(b)
+		local was = b:IsShown()
 		b:Hide()
 		b.widget, b.attrs, b.left, b.foot, b.out, b.spent = nil, nil, nil, nil, nil, nil
 		if b.at then b.at.x = nil end   -- (placed again when next laid)
+		if was then UI.SecureCoverMoved() end
 	end
 
 	-- One that no longer fits its widget with the mouse still down: it does nothing more, and stays for the drag.
@@ -1560,6 +1575,7 @@ do
 		local b = pool.buttons[index]
 		if b then return b end
 		b = CreateFrame("Button", pool.prefix .. index, UIParent, "SecureActionButtonTemplate")
+		b.padClick = pool.prefix .. index .. ":LeftButton"   -- (a gamepad's A bound to it: UI.SecureOverOf)
 		b:RegisterForClicks("AnyUp", "AnyDown")
 		-- It acts when the button is let go, never as it goes down (SecureActionButton_ShouldUseOnKeyDown): a press
 		-- on a widget that can be dragged is a click only once it ends without a drag (UI.Pull).
@@ -1624,6 +1640,7 @@ do
 			if attrs.pick then b:RegisterForDrag("LeftButton") else b:RegisterForDrag() end
 			b.attrs = attrs
 		end
+		local fresh = b.widget ~= widget or not b:IsShown()
 		b.widget, b.left, b.foot, b.out, b.spent = widget, left, foot, nil, nil
 		local scale = widget:GetEffectiveScale() / UIParent:GetEffectiveScale()
 		local strata = self.opts.strata or widget:GetFrameStrata()
@@ -1645,6 +1662,7 @@ do
 			b:SetSize(width * scale, height * scale)
 		end
 		b:Show()
+		if fresh then UI.SecureCoverMoved() end
 		return b
 	end
 
@@ -1684,6 +1702,22 @@ do
 		local pool = setmetatable({ prefix = prefix, opts = opts or {}, buttons = {}, used = 0 }, Over)
 		pools[#pools + 1] = pool
 		return pool
+	end
+
+	local covers = setmetatable({}, { __mode = "k" })   -- widget -> the button that stands over it
+	function UI.SecureCover(widget, button, name)
+		button.padClick = name .. ":LeftButton"
+		covers[widget] = button
+	end
+	function UI.SecureOverOf(widget)
+		if not widget then return nil end
+		local cover = covers[widget]
+		if cover and cover:IsShown() then return cover end
+		for _, pool in ipairs(pools) do
+			for _, b in ipairs(pool.buttons) do
+				if b.widget == widget and not b.spent and b:IsShown() then return b end
+			end
+		end
 	end
 
 	-- A press on a widget became a drag: the button over it does nothing more, wherever the mouse is let go.
@@ -1750,7 +1784,6 @@ local function PlaceSecureRows()
 	end
 	if any or MENU.secured then secureRows:Done() end
 	MENU.secured = any
-	if any and UI.PadOn() then MENU.PadSecures() end
 end
 
 -- The secure buttons currently shown.
@@ -1758,39 +1791,10 @@ function UI.MenuSecureRows()
 	return secureRows:Shown()
 end
 
--- In the game's gamepad navigation a secure row is a stop like any other, but A on it must press the secure button
--- over it (the row does nothing of its own). So while the navigation is on such a row, A is bound to that button: a
--- priority binding of ours, newer than the navigation's own, which the press reaches as the player's own key. It is
--- let go the moment the navigation leaves the row or the menu closes. (Not the button made the level's child, for
--- the navigation to find it: a menu with a protected child is protected, and so then is what it hangs from.) Out
--- of a fight only, as every secure row is.
-MENU.padOwner = CreateFrame("Frame")
-MENU.PAD_A = "PAD1"
-function MENU.PadSecures()
-	if InCombatLockdown() then return end
-	local at, target = UI.PadAt(), nil
-	if at and at.item and at.level and at.item.secure then
-		for _, b in ipairs(secureRows.buttons) do
-			if b:IsShown() and b.widget == at then
-				target = b:GetName()
-				break
-			end
-		end
-	end
-	if target == MENU.padBound then return end
-	MENU.padBound = target
-	ClearOverrideBindings(MENU.padOwner)
-	if target then SetOverrideBindingClick(MENU.padOwner, true, MENU.PAD_A, target, "LeftButton") end
-end
--- A back to the navigation's own.
-function MENU.PadFree()
-	if not MENU.padBound or InCombatLockdown() then return end
-	MENU.padBound = nil
-	ClearOverrideBindings(MENU.padOwner)
-end
-MENU.padFight = CreateFrame("Frame")
-MENU.padFight:RegisterEvent("PLAYER_REGEN_DISABLED")   -- (just before the fight's lockdown)
-MENU.padFight:SetScript("OnEvent", MENU.PadFree)
+-- In the game's gamepad navigation a secure row is a stop like any other. A on it presses the secure button over it
+-- (the row does nothing of its own): the footer binds A so while the pad is on the row (UI.SecureOverOf). (Not the
+-- button made the level's child, for the navigation to find it: a menu with a protected child is protected, and so
+-- then is what it hangs from.)
 
 -- The gamepad pushed past a level's last stop: the way its flyouts open, the row's opens and the pad goes into it;
 -- back, out of a flyout, to its row. On a slider row, left and right move the slider a step.
@@ -2260,7 +2264,6 @@ local function MenuBuild(parent)
 		UI.PadHideSoon(self)
 		if not self.parent then
 			secureRows:Clear()
-			MENU.PadFree()
 			-- (The gamepad back where the menu was asked from, the next frame: unless its pick opened a window.)
 			local back = self.opts and self.opts.padBack
 			if back and UI.PadOn() then

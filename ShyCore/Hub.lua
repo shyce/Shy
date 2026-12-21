@@ -25,6 +25,9 @@
 --                            and returns its last frame and a function that refreshes it; page.width is the
 --                            room's. Built when the room first shows, after every addon has loaded.
 --                            tab: in a room of tabs (the screen's), the tab it stands under; see Tabbed
+--   Shy.HubPad(room, build)  a room's page in gamepad mode, in place of its sections (a room with a `pad` page: the
+--                            screen's). build(page, top) -> its frame and a function that refreshes it, or nil for
+--                            nothing to pick
 --   Shy.HubHead(page, top, text)    a section's caption, under what stands above it; returns its frame. A room's
 --                            captions hang under its row on the rail while it is open, each a click from its section
 --   Shy.HubPlace(page, frame, top)  a section with no caption, under what stands above it
@@ -144,14 +147,23 @@ local ROOMS = {
 	{ key = "theme", label = "Theme", glyph = "star", ask = "Theme",
 		lead = "Pick a ready-made theme, or change the parts you want. You'll see it on your screen right away.",
 		says = "How everything looks.", words = "look color font style skin" },
-	{ key = "screen", label = "Screen", glyph = "window", ask = "Your screen",
-		lead = "Pick a layout. You'll see it on your screen right away, and one press takes you back.", tabbed = true,
+	-- (ask, lead: words, or a function asked as the page is made. Keys and mouse and the gamepad each have a screen of
+	-- their own, so with a gamepad about the page says which one it is, and that the other is kept.)
+	{ key = "screen", label = "Screen", glyph = "window", tabbed = true,
+		ask = function() return Shy.PadScreen and Shy.PadScreen.Known() and "Your keys and mouse screen" or "Your screen" end,
+		lead = function()
+			if Shy.PadScreen and Shy.PadScreen.Known() then
+				return "Pick a layout and see it at once. One press takes you back. Your gamepad screen is kept apart."
+			end
+			return "Pick a layout. You'll see it on your screen right away, and one press takes you back."
+		end,
 		says = "How big things are, and where they stand.", words = "console layout size scale move position bars",
-		-- (pad: the page it shows instead while the game is in gamepad mode, with nothing on it to pick. Its sub on the
-		-- rail is `sub` then.)
-		pad = { lead = "You're on a gamepad screen. The game lays it out for you.", sub = "Gamepad",
-			lines = { "Layouts and sizes are for keys and mouse, so there's nothing to pick here right now.",
-				"Come back once your gamepad is unplugged." } } },
+		-- (pad: the page it shows instead while the game is in gamepad mode: what Shy.HubPad gave for it, else `lines`
+		-- alone. Its sub on the rail is `sub` then.)
+		pad = { ask = "Your gamepad screen", sub = "Gamepad",
+			lead = "Pick where your frames stand. Yours takes you back. Your keys and mouse screen is kept apart.",
+			lines = { "Layouts and sizes are for keys and mouse. They're kept as you left them.",
+				"They come back once your gamepad is unplugged." } } },
 	{ key = "play", label = "Play", glyph = "book", ask = "How you play",
 		lead = "Pick how you take and hand in quests, and how much of the UI you see while you play.",
 		says = "Your build, your quests, and how much UI you see.", words = "talents build quests immersion" },
@@ -239,6 +251,14 @@ local Build = {}
 -- (A room with an idle page says so on the rail before its addon ever loads: its words are asked from the start.)
 for _, room in ipairs(ROOMS) do
 	if room.idle then briefs[room.key] = {} end
+end
+
+-- A room's page in gamepad mode (ROOMS' `pad`), built by whoever has something to pick there:
+-- build(page, top) -> frame, refresh. frame: `page.width` wide, as tall as what it holds. refresh(): read again
+-- as the room shows. Without one the room says in two lines why there is nothing to pick.
+local pads = {}
+function Shy.HubPad(room, build)
+	pads[room] = build
 end
 
 function Shy.HubSection(room, build, order, tab)
@@ -576,13 +596,15 @@ end
 --           window comes back where it stood after the reload. onYes returning false stops the reload.
 --   rest    nothing is asked: the bar says how the room stands. yes and no are there only where they are told.
 --   color   the words' color (the heading's);  yesOff: yes is dimmed, its place kept for the question to come
+--   lead    a frame of the room's own before the words, sized by the room (a small picture). Left out on a page
+--           under asking.LEAD wide
 --   Shy.Hub.Asking() -> the bar while it asks (its words, sub, yes, no), else nil (at rest too)
 -- A room whose bar always stands, so nothing over it moves as a question comes and goes:
 --   Shy.HubBar(room, fn)    fn() -> ask (one at rest while nothing is asked), or nil for no bar now. Read as the
 --                           room shows, before it is laid out
 --   Shy.HubBarAgain(room)   read again: what it says changed
 local asking = { TALL = 50, YES = 128, NO = 108, GAP = 8, SHADE = 14, LINES = 9, NUDGE = 0.22, WASH = 0.6, OVER = 30,
-	AIR = 28, TIGHT = { under = 600, YES = 92, NO = 84 }, told = {} }
+	AIR = 28, TIGHT = { under = 600, YES = 92, NO = 84 }, LEAD = 720, told = {} }
 -- (AIR: a button's room round its words. TIGHT: on a page under that wide, the buttons' least. told: room -> its fn.)
 
 local function Held()
@@ -682,10 +704,18 @@ local function AskBar()
 		self.yes:ClearAllPoints()
 		self.yes:SetPoint("RIGHT", -self.right, 0)
 		local first = self.no:IsShown() and self.no or self.yes:IsShown() and self.yes or nil
+		-- (The room's lead stands first, and the words start after it.)
+		local lead, left = self.lead, self.left
+		if lead then
+			lead:SetShown(win.pageW >= asking.LEAD)
+			lead:ClearAllPoints()
+			lead:SetPoint("LEFT", self, "LEFT", left, 0)
+			if lead:IsShown() then left = left + lead:GetWidth() + 2 * asking.GAP end
+		end
 		self.words:ClearAllPoints()
-		self.words:SetPoint("LEFT", self.left, asking.LINES)
+		self.words:SetPoint("LEFT", left, asking.LINES)
 		self.sub:ClearAllPoints()
-		self.sub:SetPoint("LEFT", self.left, -asking.LINES)
+		self.sub:SetPoint("LEFT", left, -asking.LINES)
 		if first then
 			self.words:SetPoint("RIGHT", first, "LEFT", -2 * asking.GAP, asking.LINES)
 			self.sub:SetPoint("RIGHT", first, "LEFT", -2 * asking.GAP, -asking.LINES)
@@ -722,6 +752,9 @@ function Shy.HubAsk(page, ask)
 	bar.no:SetUsable(not ask.noOff, ask.noOff or nil)
 	bar.yes:SetUsable(not ask.yesOff)
 	UI.Ink(bar.words, ask.color or C.head)
+	if bar.lead and bar.lead ~= ask.lead then bar.lead:Hide() end
+	bar.lead = ask.lead
+	if ask.lead then ask.lead:SetParent(bar) end
 	bar:Seat()
 	if not page.askHeld then
 		page.askHeld = true
@@ -1145,9 +1178,16 @@ local function IdlePage(page, top, room)
 	return f, Fit
 end
 
--- A room's page in gamepad mode (its `pad`): the room's glyph and why there's nothing to pick, no control on it.
--- Laid as the idle page is.
+-- A room's page in gamepad mode (its `pad`): what was given for it (Shy.HubPad), under the heading. Without that,
+-- or should it fail, the room's glyph and why there's nothing to pick, no control on it, laid as the idle page is.
 local function PadPage(page, top, room)
+	if pads[room.key] then
+		local ok, made, fresh = Built(("hub: %s, its gamepad page made"):format(room.key), pads[room.key], page, top)
+		if ok and made then
+			page.pad = made
+			return made, fresh or function() end
+		end
+	end
 	local f = CreateFrame("Frame", nil, page)
 	f:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -6)
 	f.mark = f:CreateTexture(nil, "ARTWORK")
@@ -1204,9 +1244,18 @@ local function OurPage(room, ahead, job)
 	page.origin = CreateFrame("Frame", nil, page)
 	page.origin:SetSize(win.pageW, 1)
 	if room.ask then
+		-- (Words, or a function asked now.)
+		local function Words(of)
+			if type(of) == "function" then return of() end
+			return of
+		end
 		page.lead = UI.Lead(page, win.pageW)
 		page.lead:SetPoint("TOPLEFT")
-		page.lead:Set(room.ask, idle and room.idle.lead or padded and room.pad.lead or room.lead)
+		-- (page.say: the heading read again as the room shows. Words given as a function may have changed.)
+		function page.say()
+			page.lead:Set(Words(padded and room.pad.ask or room.ask), Words(idle and room.idle.lead or padded and room.pad.lead or room.lead))
+		end
+		page.say()
 	end
 	Heading(page)
 	-- (Each part of a room on the clock as it is made, and as it reads its settings again at every showing.)
@@ -1502,6 +1551,7 @@ local function Show()
 	asking.Tell()
 	local room = Room()
 	Place(-(W.HEADER + W.TOP), room)
+	if page.say then page.say() end
 	Heading(page)
 	if rawget(page, "Fit") then
 		page:Fit(room - page.leadTall)

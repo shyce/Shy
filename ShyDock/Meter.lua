@@ -1,18 +1,15 @@
--- The damage meter on the game's own bars (no layout of ours in use), once we turned it on or you picked ours (setup's
--- Start page: ns.char.meterPlaced): chat's pair, at chat's size, where there is room for it. One you had on before setup
--- started is yours until then: left where you have it (ns.char.meterHad, looked at once as setup starts). On the
--- gamepad's screen with our cooldown manager it is ours all the same: our layout came along there, as the console
--- seats it with keys and mouse. Tried in turn, the first that stands on the screen clear of everything there (what
--- hangs from the meter itself, its info bar, moves with it and doesn't count):
---   the bottom right, as far in from the edge as chat stands from the left (where the game puts chat, once you moved it)
---   the same, slid left past what stands there (side bars), never past the middle nor onto the gamepad's bars
---   just above chat and its tabs
--- With none, it stays where the game puts it (the top left). One you placed stays yours: moved or changed in Edit
--- Mode it is Edit Mode's, and dragged or sized in layout mode it keeps your place or size (Shy.HUD's own). A layout
--- of ours seats it in the console instead.
---   M.Apply()    placed as it should be now (soon: M.Soon())
---   M.Homed()    standing at a place of ours now: ShySkin's meter box stays in use for it
--- Bus: "SHY_METER_HOMED" (homed) as it comes to a place of ours or leaves it (ShyPanel's bar docks under it).
+-- Places the game's damage meter while nothing else does: no layout of ours is active (Arrange.lua places it
+-- there) and no gamepad preset places it (Shy.PadScreen.Meters: the preset does, and this file stands down).
+-- One place: the bottom right, straight across from chat, at chat's size. Enabled or not.
+-- It is placed if we turned it on, you picked ours (ns.char.meterPlaced), or on the gamepad screen with our
+-- cooldown manager. A meter you had on before setup (ns.char.meterHad) or moved in Edit Mode is left alone.
+-- It never moves during combat.
+-- ShyThreat's meter sits on top of the damage meter at the same width. With the game's meter off it keeps that
+-- place, and the meter's stays empty.
+--   M.Apply()         place it now (M.Soon(): on the next frame)
+--   M.Homed()         true while it is at a place of ours: set here, or by a gamepad preset
+--   T:MeterCorner()   the place itself (left, bottom, right, top of its border), for a preset. Places nothing
+-- Bus: "SHY_METER_HOMED" (homed) when that changes.
 
 local ADDON, ns = ...
 local HUD = Shy.HUD
@@ -20,17 +17,28 @@ local HUD = Shy.HUD
 local M = {}
 ns.Meter = M
 
--- The game's pieces it keeps clear of (ours too: every piece of ours on the screen but windows).
-local GAME = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight", "MultiBarRight", "MultiBarLeft", "MultiBar5",
-	"MultiBar6", "MultiBar7", "StanceBar", "PetActionBar", "PossessActionBar", "MicroMenuContainer", "BagsBar",
-	"MainStatusTrackingBarContainer", "SecondaryStatusTrackingBarContainer", "ChatFrame1", "ChatFrame1Tab",
-	"PlayerFrame", "TargetFrame", "MinimapCluster" }
-local SLIDES = 8   -- the most things it slides past
+local THREAT = "shythreat"
 local homed = false
+local said = false   -- what SHY_METER_HOMED last told
+local owed = false   -- Apply was asked for in combat and runs when it ends
 
-function M.Homed() return homed end
+-- Whether a gamepad preset places the meters. It is their one owner then.
+local function Preset()
+	local P = Shy.PadScreen
+	return P ~= nil and P.Meters ~= nil and P.Meters() == true
+end
 
--- A frame's rect in UIParent units (left, bottom, right, top), or nil while it can't be read.
+function M.Homed() return homed or Preset() end
+
+-- Tells the family when Homed changed.
+local function Say()
+	local now = M.Homed()
+	if now == said then return end
+	said = now
+	Shy:Fire("SHY_METER_HOMED", now)
+end
+
+-- A frame's rect in UIParent units (left, bottom, right, top), or nil.
 local function Rect(frame)
 	if not (frame and frame.GetScaledRect) then return nil end
 	local l, b, r, t = Shy.UI.ScreenRect(frame, true)
@@ -38,90 +46,34 @@ local function Rect(frame)
 	return l, b, r, t
 end
 
--- Its edges as every piece lines up by: the border its look draws (Shy.HUD.Face), else the frame's own.
+-- The rect of the border its look draws (Shy.HUD.Face), else the frame's own.
 local function Edges(frame)
 	local box = frame and HUD.Adopted(frame)
 	return Rect(box and HUD.Face(box) or frame)
 end
 
-local function Visible(frame)
-	if not (frame and frame.IsVisible) then return false end
-	local up = frame:IsVisible()
-	if issecretvalue(up) or not up then return false end
-	-- (Put away, it only looks shown to the game: its place is free.)
-	return not ns.Layout.PutAway(frame)
-end
-
--- Whether a box hangs from the meter, docked to it or to what is docked to it: it moves with the meter.
-local HANGS = 8   -- the most hosts walked up
-local function Hangs(box, mbox)
-	for _ = 1, HANGS do
-		box = HUD.HostOf(box)
-		if not box then return false end
-		if box == mbox then return true end
-	end
-	return false
-end
-
--- Collect occupied screen rectangles into a reused pool to avoid per-call allocations.
-local taken = { list = {}, pool = {}, n = 0, meter = nil, mbox = nil }
-local function TakenAdd(l, b, r, t)
-	if not l then return end
-	local n = taken.n + 1
-	taken.n = n
-	local slot = taken.pool[n]
-	if not slot then
-		slot = {}
-		taken.pool[n] = slot
-	end
-	slot[1], slot[2], slot[3], slot[4] = l, b, r, t
-	taken.list[n] = slot
-end
-local function TakenFrame(frame)
-	if frame == taken.meter or not Visible(frame) then return end
-	TakenAdd(Edges(frame))
-end
-local function TakenBox(box)
-	if not box.foreign and not box.window and Visible(box) and not (taken.mbox and Hangs(box, taken.mbox)) then
-		TakenAdd(Rect(HUD.Face(box)))
-	end
-end
-local function Taken(meter)
-	taken.n, taken.meter, taken.mbox = 0, meter, HUD.Adopted(meter)
-	for _, name in ipairs(GAME) do TakenFrame(rawget(_G, name)) end
-	HUD.Each(TakenBox)
-	local pad = ns.Layout.PadBlock()
-	if pad then
-		local half = UIParent:GetWidth() / 2
-		TakenAdd(pad[1] + half, pad[2], pad[3] + half, pad[4])
-	end
-	for i = #taken.list, taken.n + 1, -1 do taken.list[i] = nil end
-	taken.meter, taken.mbox = nil, nil
-	return taken.list
-end
-
--- The first rect in `taken` that `l, b, r, t` comes within a seam of, or nil.
-local function Hit(rects, l, b, r, t)
-	local seam = ns.Console.SEAM
-	for i = 1, taken.n do
-		local o = rects[i]
-		if l < o[3] + seam and o[1] < r + seam and b < o[4] + seam and o[2] < t + seam then return o end
-	end
-end
-
--- Moved or changed in Edit Mode, in the layout in use: Edit Mode's to place.
-local METER_SYS, CHAT_SYS
+-- True when you moved or changed the meter in Edit Mode, in the active layout.
+local METER_SYS
 local function Yours()
 	if not METER_SYS then METER_SYS = { { Enum.EditModeSystem.DamageMeter } } end
 	return ns.Layout.AsShipped(METER_SYS) == false
 end
 
--- How far in from the screen's corner chat stands: where it is, or where the game puts it once you moved it.
-local function Inset(l, b)
+-- Whether chat (its border: l, b, r, t) stands in the screen's bottom left quarter.
+local function Cornered(l, b, r, t)
+	return (l + r) / 2 < UIParent:GetWidth() / 2 and (b + t) / 2 < UIParent:GetHeight() / 2
+end
+
+-- Whether chat stands where the game ships it: not placed by you, its Edit Mode entry untouched.
+local CHAT_SYS
+local function Untouched()
 	if not CHAT_SYS then CHAT_SYS = { { Enum.EditModeSystem.ChatFrame } } end
 	local chat = HUD.Adopted(ChatFrame1)
-	local moved = (chat ~= nil and ns.Placed(chat)) or ns.Layout.AsShipped(CHAT_SYS) == false
-	if not moved then return l, b end
+	return not ((chat ~= nil and ns.Placed(chat)) or ns.Layout.AsShipped(CHAT_SYS) == false)
+end
+
+-- Returns chat's frame offset as the game ships it, or l, b when that can't be read.
+local function Shipped(l, b)
 	local a = ns.Layout.ShippedAnchor(Enum.EditModeSystem.ChatFrame)
 	if a and a.point == "BOTTOMLEFT" and a.relativePoint == "BOTTOMLEFT" and type(a.offsetX) == "number" and type(a.offsetY) == "number" then
 		return a.offsetX, a.offsetY
@@ -129,131 +81,201 @@ local function Inset(l, b)
 	return l, b
 end
 
--- Where its border stands: left, bottom, right and top in UIParent units, or nil with no room anywhere. Chat's
--- border and the meter's are what line up (Edges), as they do when you drag one to the other.
-local function Place(meter)
+-- The rect for the meter's border (left, bottom, right, top): straight across from chat, at chat's size.
+-- Chat moved out of the bottom left: across from where the game ships chat. Nil while chat can't be read.
+-- anew: placed by a pick. Else a character from before this rule keeps its old place (across only from untouched chat).
+local function Place(anew)
 	local cl, cb, cr, ct = Edges(ChatFrame1)
 	local fl, fb = Rect(ChatFrame1)
 	if not (cl and fl) then return nil end
-	local w, h = cr - cl, ct - cb
-	local screen, tall = UIParent:GetWidth(), UIParent:GetHeight()
-	local taken = Taken(meter)
-	-- (Where the game puts chat goes by its frame: its border stands as far off that as it does now.)
-	local x, y = Inset(fl, fb)
-	x, y = x + cl - fl, y + cb - fb
-	-- The bottom right, slid left past what stands there.
-	local right = screen - x
-	for _ = 1, SLIDES do
-		local l = right - w
-		if l < screen / 2 or y < 0 or y + h > tall then break end
-		local o = Hit(taken, l, y, right, y + h)
-		if not o then return l, y, right, y + h end
-		right = o[1] - ns.Console.SEAM
+	local x, y = cl, cb
+	local across = Cornered(cl, cb, cr, ct)
+	if not anew and ns.char.meterAcross ~= true then across = Untouched() end
+	if not across then
+		x, y = Shipped(fl, fb)
+		x, y = x + cl - fl, y + cb - fb
 	end
-	-- Above chat and its tabs.
-	local top = ct
-	local _, _, _, tabTop = Rect(ChatFrame1Tab)
-	if tabTop and Visible(ChatFrame1Tab) then top = math.max(top, tabTop) end
-	local b = top + ns.Console.SEAM
-	if b + h <= tall and cl >= 0 and cl + w <= screen and not Hit(taken, cl, b, cl + w, b + h) then return cl, b, cl + w, b + h end
-	return nil
+	local right = UIParent:GetWidth() - x
+	return right - (cr - cl), y, right, y + ct - cb
 end
 
--- Where the meter's frame stands for its border to stand at Place: left, bottom, right and top, or nil.
+-- The rect for the meter's frame, then the rect for its border, or nil.
 local function Spot(meter)
-	local l, b, r, t = Place(meter)
+	local l, b, r, t = Place()
 	local ml, mb, mr, mt = Rect(meter)
 	local el, eb, er, et = Edges(meter)
 	if not (l and ml and el) then return nil end
-	return l - (el - ml), b - (eb - mb), r + (mr - er), t + (mt - et)
+	return l - (el - ml), b - (eb - mb), r + (mr - er), t + (mt - et), l, b, r, t
 end
 
--- Its place changed: our cooldown manager alone on the game's bars plans its tracked bars clear of it.
-local at = {}   -- where it was last placed: left, bottom, width, height
+-- Homes the threat meter between l and r with its bottom at y, as wide as that. No l: its own home and width back.
+local threat = { on = false }   -- on: homed here. width: its width before
+local function Threat(l, r, y)
+	local box = HUD.Find(THREAT)
+	if not box then return end
+	if not l then
+		if not threat.on then return end
+		local width = threat.width
+		threat.on, threat.width = false, nil
+		HUD.SetHome(box, box.madePoint)
+		if width then HUD.Fit(box, width, true) end
+		-- A layout of ours places it from here.
+		if ns.Layout.IsActive() and ns.Arrange and ns.Arrange.Soon then ns.Arrange.Soon("threat meter") end
+		return
+	end
+	threat.on = true
+	local x = r - UIParent:GetWidth()
+	local at = box.defaultPoint
+	local same = at and at[1] == "BOTTOMRIGHT" and at[2] == "BOTTOMRIGHT" and math.abs(at[3] - x) < 0.05 and math.abs(at[4] - y) < 0.05
+	if not same then HUD.SetHome(box, { "BOTTOMRIGHT", "BOTTOMRIGHT", x, y }) end
+	if not ns.Placed(box) then
+		threat.width = threat.width or box:GetWidth()
+		HUD.Fit(box, (r - l) / box:GetScale())
+	end
+end
+
+-- Puts the threat meter on top of the damage meter. With the game's meter off: on top of the meter's empty place.
+-- l, b, r, t: the meter's border as just placed. Without them, or on a meter you placed, where it really is.
+local function Stand(meter, l, b, r, t)
+	if C_CVar.GetCVarBool("damageMeterEnabled") ~= true then
+		if not l then l, b, r, t = Place() end
+		return Threat(l, r, t and t + ns.Console.SEAM)
+	end
+	local box = HUD.Adopted(meter)
+	if not l or (box and HUD.IsPlaced(box)) then l, b, r, t = Edges(meter) end
+	Threat(l, r, t and t + ns.Console.SEAM)
+end
+
+-- Tells our cooldown manager when the meter's place changed.
+local at = {}   -- last place: left, bottom, width, height
 local function Told(l, b, w, h)
 	if at[1] == l and at[2] == b and at[3] == w and at[4] == h then return end
 	at[1], at[2], at[3], at[4] = l, b, w, h
 	if ns.char.plate and not ns.Layout.IsActive() and ns.Move and ns.Move.Touch then ns.Move.Touch() end
 end
 
+-- Gives the meter back to the game.
 local function Away(box)
 	if not homed then return end
 	homed = false
 	HUD.SetHome(box, nil, nil, nil)
 	Told()
-	Shy:Fire("SHY_METER_HOMED", false)
 end
 
--- Whether it is ours to place: we turned it on, you picked ours, or our layout came along to the gamepad's screen.
+-- Whether the meter is ours to place.
 local function Ours()
 	if ns.char.meterHad == false or ns.char.meterPlaced == true then return true end
 	return ns.Layout.Pad() and ns.Layout.Plated()
 end
 
-function M.Apply()
+-- Returns the meter's place as chat's mirror: left, bottom, right, top of its border, or nil. Places nothing.
+function ns.T:MeterCorner()
+	return Place(true)
+end
+
+local function Apply()
 	local meter = rawget(_G, "DamageMeter")
 	local box = meter and HUD.Adopted(meter)
-	if not box then return end
-	if ns.Left() or ns.Layout.IsActive() or not Ours() or Yours() then return Away(box) end
-	local l, b, r, t = Spot(meter)
-	-- (The home is in UIParent's units; the size in the frame's own.)
+	if (homed or threat.on) and InCombatLockdown() then
+		owed = true
+		return
+	end
+	owed = false
+	if not box then
+		-- (No meter yet. A preset still takes the threat meter.)
+		if Preset() then Threat() end
+		return
+	end
+	-- A layout of ours, the game's UI you went back to, or a gamepad preset that places both meters: they are
+	-- let go of here.
+	if ns.Left() or ns.Layout.IsActive() or Preset() then
+		Away(box)
+		return Threat()
+	end
+	if not Ours() or Yours() then
+		Away(box)
+		return Stand(meter)
+	end
+	local l, b, r, t, bl, bb, br, bt = Spot(meter)
+	-- The home is in UIParent's units, the size in the frame's own.
 	local s = meter:GetEffectiveScale() / UIParent:GetEffectiveScale()
-	if not l or issecretvalue(s) or s <= 0 then return Away(box) end
+	if not l or issecretvalue(s) or s <= 0 then
+		Away(box)
+		return Stand(meter)
+	end
 	local w, h = (r - l) / s, (t - b) / s
 	local was, wasSize = box.given, box.givenSize
 	local same = homed and was and was[1] == "BOTTOMLEFT" and was[2] == "BOTTOMLEFT"
 		and math.abs(was[3] - l) < 0.05 and math.abs(was[4] - b) < 0.05
 		and wasSize and math.abs(wasSize[1] - w) < 0.05 and math.abs(wasSize[2] - h) < 0.05
 	if not same then
-		local came = not homed
 		homed = true
 		HUD.Sized(meter)
 		HUD.SetHome(box, { "BOTTOMLEFT", "BOTTOMLEFT", l, b }, nil, { w, h })
 		Told(l, b, r - l, t - b)
-		if came then Shy:Fire("SHY_METER_HOMED", true) end
 	end
+	Stand(meter, bl, bb, br, bt)
+end
+
+function M.Apply()
+	Apply()
+	Say()
+end
+
+-- True when Apply would do nothing.
+local function Idle()
+	if homed or threat.on or said ~= M.Homed() then return false end
+	return ns.Left() or ns.Layout.IsActive() or (not Ours() and Shy.addons.Threat == nil)
 end
 
 local soon = false
 local function Soon()
 	soon = false
-	if not homed and (ns.Left() or ns.Layout.IsActive() or not Ours()) then return end
+	if Idle() then return end
 	local A = ns.Arrange
 	if A and A.AfterDrop and A.AfterDrop(M.Apply) then return end
 	M.Apply()
 end
 function M.Soon()
 	if soon then return end
-	if not homed and (ns.Left() or ns.Layout.IsActive() or not Ours()) then return end
+	if Idle() then return end
 	soon = true
 	C_Timer.After(0, Soon)
 end
 
+-- Only chat and the meter itself decide its place.
 local function PieceChanged(box)
-	if box and box.window then return end
-	M.Soon()
+	local frame = box and box.foreign
+	if frame == ChatFrame1 or frame == rawget(_G, "DamageMeter") then M.Soon() end
 end
 
--- Chat or a piece moved or sized, another layout in use, the screen's size, the wings, gamepad mode turned, one of its
--- pieces shown or its layout's homes given: placed again. And once the screen has settled after you come in.
-M.SETTLE = 2   -- seconds
+M.SETTLE = 2   -- seconds after login before one more pass
 function M.Start()
+	-- (A new character's meter stands across from chat. One from before keeps its place until it is placed anew.)
+	if ns.char.meterAcross == nil then ns.char.meterAcross = ns.char.meterHad == nil and ns.char.meterPlaced == nil end
 	if ns.char.meterHad == nil and not Shy.Setup.Done() then
 		ns.char.meterHad = C_CVar.GetCVarBool("damageMeterEnabled") == true
 	end
 	Shy:On("SHY_HUD_MOVED", PieceChanged)
 	Shy:On("SHY_HUD_RESIZED", PieceChanged)
-	for _, event in ipairs({ "SHY_SCREEN", "SHY_WINGS", "SHY_PAD_SCREEN", "SHY_PAD_SHOWN", "SHY_PAD_HOMES" }) do
+	for _, event in ipairs({ "SHY_SCREEN", "SHY_WINGS", "SHY_PAD_SCREEN", "SHY_PAD_HOMES", "SHY_PAD_ARRANGED", "SHY_THREAT_PIECE" }) do
 		Shy:On(event, M.Soon)
 	end
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
+	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	Shy.Entered(events)
 	events:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_REGEN_ENABLED" then
+			if owed then M.Soon() end
+			return
+		end
 		M.Soon()
 		if event == "PLAYER_ENTERING_WORLD" then C_Timer.After(M.SETTLE, M.Soon) end
 	end)
+	-- (At once: a preset reads where the meters are right after it takes them.)
+	Shy:On("SHY_PAD_METERS", M.Apply)
 	EventRegistry:RegisterCallback("EditMode.Exit", M.Soon, M)
 	M.Apply()
 end

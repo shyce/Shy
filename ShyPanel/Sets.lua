@@ -63,6 +63,16 @@ local TAVERN = { {
 			"crates" } },
 	},
 } }
+-- (Wings' second design has slim columns: its chat bar leaves out your talents. `design`: it comes with that design.)
+local WINGS = { SPLIT[1], {
+	design = 2,
+	says = "Info bars sorted for slim columns",
+	bars = {
+		{ at = "meter", shows = { "stats", "pvp", "fps", "latency", "clock" } },
+		{ at = "chat", shows = { "friends", "guild", "whispers", "gold", "bags", "ammo", "shards", "durability", "auctions",
+			"crates" } },
+	},
+} }
 -- (Zen keeps the screen quiet: what asks something of you, and nothing else.)
 local QUIET = { {
 	says = "A quieter info bar",
@@ -97,7 +107,7 @@ S.SETS = {
 	-- Our layouts (a low way wears its layout's, S.SAME).
 	console = ROW, bookends = ROW, zen = QUIET, minimal = QUIET, horizon = TRIM, fineline = TRIM,
 	flanks = SPLIT, open = SPLIT, stack = SPLIT, center = SPLIT, healer = SPLIT, healerside = SPLIT, tank = SPLIT,
-	throwback = SPLIT, wings = SPLIT, hearth = SPLIT, twin = SPLIT, lifeline = SPLIT, tavern = TAVERN,
+	throwback = SPLIT, wings = WINGS, hearth = SPLIT, twin = SPLIT, lifeline = SPLIT, tavern = TAVERN,
 	porch = SPLIT, compass = SPLIT, duel = SPLIT, spine = SPLIT,
 }
 
@@ -124,10 +134,20 @@ function S.List(key, place)
 	key = S.SAME[key] or key
 	return S.SETS[key] or (place and S.SETS[place]) or nil
 end
--- The newest revision of a layout's set: 0 with none.
+-- The design the console has a layout on (ShyDock's revision of it): nil where it tells none.
+local function Design(key)
+	local console = Shy.Console
+	local now = console and console.Layout and console.Layout()
+	if type(now) ~= "table" or (S.SAME[now.style] or now.style) ~= key then return nil end
+	return now.design
+end
+-- The newest revision of a layout's set: 0 with none. A set made for a later design waits for that design.
 function S.Latest(key, place)
 	local list = S.List(key, place)
-	return list and #list or 0
+	local n = list and #list or 0
+	local design = n > 1 and Design(S.SAME[key] or key)
+	while design and n > 1 and (list[n].design or 0) > design do n = n - 1 end
+	return n
 end
 -- One revision of a layout's set. nil for revision 0.
 function S.Set(key, rev, place)
@@ -166,6 +186,9 @@ local vc = {}
 local function Rev(db, key)
 	local e = Layouts(db)[key]
 	local latest = S.Latest(key, S.place)
+	-- (A set that comes with a design is never offered apart from it.)
+	local set = S.Set(key, latest, S.place)
+	if set and set.design then return latest end
 	local seen = e and e.seen
 	if e == nil then seen = db.barsFrom end
 	if type(seen) ~= "number" or seen > latest or seen < 0 then return latest end
@@ -176,6 +199,27 @@ S.Rev = function(key) return Rev(T.db, key or S.key) end
 -- An old save not sorted yet: its keys are read where they are.
 local function Unsorted(db)
 	return not db.barsByLayout and type(db.plugins) == "table"
+end
+
+-- Whether an extra bar ("bar1" to "bar6") stands where you put it.
+local function Placed(bar)
+	local saved = Shy.HUD.Entry({ id = "shypanel." .. bar })
+	return saved ~= nil and (saved.x ~= nil or saved.dock ~= nil)
+end
+
+-- An old save's bars as a layout wears them. A plugin on an extra bar you never placed goes to a main bar.
+local function Worn(own)
+	local bars = own.bars
+	local loose = false
+	for _, bar in pairs(type(bars) == "table" and bars or {}) do
+		if type(bar) == "string" and bar:match("^bar%d$") and not Placed(bar) then loose = true end
+	end
+	if not loose then return own end
+	local view = Shy.CopyTable(own)
+	for id, bar in pairs(bars) do
+		if type(bar) == "string" and bar:match("^bar%d$") and not Placed(bar) then view.bars[id] = nil end
+	end
+	return view
 end
 
 local function Pick()
@@ -190,7 +234,7 @@ local function Pick()
 	if e and type(e.own) == "table" then
 		vc.view, vc.mode = e.own, "own"
 	elseif not e and type(every) == "table" and type(every.own) == "table" then
-		vc.view, vc.mode = every.own, "every"
+		vc.view, vc.mode = Worn(every.own), "every"
 	else
 		vc.view, vc.mode = S.Defaults(S.key, Rev(db, S.key), S.place), "set"
 	end
@@ -249,8 +293,7 @@ function S.Mine()
 	return own
 end
 
--- The layout in use back on its newest set. (Its entry stays, so an old save's bars of its own aren't worn here
--- again.)
+-- The layout in use back on its newest set. An old save's bars go too, so no other layout brings them back.
 function S.Reset()
 	local db = T.db
 	if Unsorted(db) then
@@ -259,7 +302,9 @@ function S.Reset()
 		end
 		db.second = nil
 	else
-		Layouts(db)[S.key] = { seen = S.Latest(S.key, S.place) }
+		local layouts = Layouts(db)
+		layouts[S.key] = { seen = S.Latest(S.key, S.place) }
+		layouts[EVERY] = nil
 	end
 	S.Fresh()
 end
@@ -268,8 +313,9 @@ end
 -- a layout seen for the first time on its set keeps the revision it is seen at.
 function S.Retarget(key, place)
 	key = S.SAME[key] or key or place
-	if key ~= S.key or place ~= S.place then
-		S.key, S.place = key, place
+	local design = Design(key)
+	if key ~= S.key or place ~= S.place or design ~= S.design then
+		S.key, S.place, S.design = key, place, design
 		S.Fresh()
 	end
 	if S.settled then S.Mark() end

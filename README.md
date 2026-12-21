@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 6.1.8" src="https://img.shields.io/badge/version-6.1.8-29b3ff"></a>
+  <a href="CHANGELOG.md"><img alt="version 6.1.9" src="https://img.shields.io/badge/version-6.1.9-29b3ff"></a>
   <img alt="released 21 Dec 2026" src="https://img.shields.io/badge/released-21_Dec_2026-4a5568">
-  <img alt="tests 71,823 passed" src="https://img.shields.io/badge/tests-71%2C823_passed-4ade80">
+  <img alt="tests 72,325 passed" src="https://img.shields.io/badge/tests-72%2C325_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,18 +94,15 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 6.1.8
-
-### Added
-- **ShyMaps:** The map works on a gamepad. The shoulders zoom, X steps out, and Y finds you
-- **ShyQuest:** The quest card's title bar, pointer and pick answer A on a gamepad. So do the guide's steps
-- **ShyQuest:** The quest finder works on a gamepad. A opens a row, X takes you there, and the shoulders reorder your route
-- **ShyWay:** You can answer a route someone sends you on a gamepad. View reaches it, and Y takes it
+## What's new in 6.1.9
 
 ### Fixed
-- **ShyGroup:** Find people wouldn't search with the gamepad on, even for a mouse click. It searches from a click or A now
-- **What's Missing:** Missing buffs don't show their interface icon if there are non missing or no people around you
-- **Whispers:** Whispering users was not being treated as secure on Gamepad
+- **Gamepad:** Gamepad whispers don't like when the game's whisper windows are undocked automatically. This work aims to make sure gamepad and mkb keep their layouts between states as well
+- **Layouts:** Layout placements was magic sometimes, finding a home based on space available. Now it's worked out ahead of time. Also enabled gamepad to click UI elements that only mouse could before
+- **Presets:** Presets for gamepad and normal layouts let you change tooltip spot if it's not on your cursor and fixes threat meter placement in all layouts
+- **Screens:** Screen names asdjusted and gamepad support added
+- **Stacked:** Stacking nameplates work now
+- **Threat Meter:** Threat meter was shifting around layouts when trying to find a good spot. This now lives in the layouts base design
 
 [Every release](CHANGELOG.md)
 

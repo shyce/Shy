@@ -11,6 +11,10 @@
 --
 -- A preset can't be written, by the game's rule. On one, the places stay kept with ours.
 --
+-- In gamepad mode the places stay kept with ours too, on any layout. A layout written from here there costs a
+-- reload (HUD.lua's Shy.HUD.SaveLayouts), and a place needs none: ours holds the piece where you put it, kept by
+-- layout like our own. A setting of theirs you change is still written, since only the game can lay that out.
+--
 -- Not every piece follows a written place: the game leaves some where they were. So a write is checked as it
 -- is made: a piece the game left where it was, or laid somewhere else, keeps its place with ours after all, and
 -- stays where you put it. A piece an addon of ours seats is never written: its place is that addon's.
@@ -28,9 +32,10 @@
 -- drawn or sized over the game's says nothing of either. What doesn't hold goes to the error bag, said plainly,
 -- and nothing is shown.
 --
---   Shy.HUD.Theirs.Waiting() -> { box, ... }   the game's pieces with a place of ours still to write
---   Shy.HUD.Theirs.Write() -> n, why, sets     writes them; n places written. why: "preset", "fight", or nil.
---                                              sets: how many settings went with them
+--   Shy.HUD.Theirs.Waiting() -> { box, ... }   the game's pieces with a place of ours still to write (none in
+--                                              gamepad mode: there a place is kept with ours)
+--   Shy.HUD.Theirs.Write() -> n, why, sets     writes them; n places written. why none: "preset", "fight",
+--                                              "gamepad", or nil. sets: how many settings went with them
 --   Shy.HUD.Theirs.Preset() -> bool            the active layout is one of the game's presets
 --   Shy.HUD.Theirs.Anchor(frame) -> anchor     where a frame stands now, as the game's layouts say it
 --   Shy.HUD.Theirs.Rows(box) -> { row, ... }   a game piece's settings, as its Edit Mode lists them now. A row:
@@ -101,6 +106,8 @@ end
 local ours = {}   -- [box] = { x, y }: its place as the game last refused it
 function T.Waiting()
 	local list = {}
+	-- (Gamepad mode: every place is kept with ours, so none waits to be written.)
+	if HUD.PadHolds() then return list end
 	HUD.Each(function(box)
 		local frame, saved = box.foreign, core.db.hud[box.id]
 		local refused = ours[box]
@@ -813,7 +820,7 @@ end
 local function Refresh(index, info)
 	local editor = HUD.Editor
 	if editor and editor.Hold then editor.Hold(true, info) end
-	Shy.HUD.SetActiveLayout(1)
+	Shy.HUD.SetActiveLayout(HUD.Through(index))
 	if editor and editor.Hold then editor.Hold(false) end
 	Shy.HUD.SetActiveLayout(index)
 	if Shy.Layouts then Shy.Layouts.Stale() end
@@ -860,7 +867,7 @@ end
 function T.Write()
 	local waiting = T.Waiting()
 	Stale()
-	if #waiting == 0 and T.Unsaved() == 0 then return 0 end
+	if #waiting == 0 and T.Unsaved() == 0 then return 0, HUD.PadHolds() and "gamepad" or nil end
 	if InCombatLockdown() then return 0, "fight" end
 	local info, layout, index = Active(true)
 	if not info then return 0 end

@@ -60,10 +60,19 @@ local function Target() D.Tell("UpdateTarget") end
 local function Colors() D.Tell("UpdateColor") end
 local function CastTime() D.Tell(ns.Cast.Paint) end
 
+-- A row that is one of the game's settings too (Game.lua): what it tells the plates, then the game told.
+local function Shared(apply)
+	return function()
+		apply()
+		D.Game()
+	end
+end
+
 local HEALTH = {
 	{ value = "hurt", text = "Percent when hurt" },
 	{ value = "percent", text = "Percent" },
 	{ value = "value", text = "Current health" },
+	{ value = "both", text = "Health and percent" },
 	{ value = "off", text = "None" },
 }
 
@@ -79,8 +88,11 @@ local function Sizes(rows, kind, whose, enabled)
 		enabled = enabled, apply = Relay, desc = "How wide " .. whose .. " health bar is." }
 	rows[#rows + 1] = { key = at .. "nameSize", label = "Name size", min = 9, max = 14, step = 1, settle = true,
 		enabled = enabled, apply = Relay, desc = "How big " .. whose .. " name is." }
-	rows[#rows + 1] = { key = at .. "health", label = "Health text", words = "percent number", enabled = enabled,
-		apply = Health, items = HEALTH, desc = "The number at the right end of " .. whose .. " health bar." }
+	-- (An enemy's is the game's Nameplate Information. Changed there, every kind's follows.)
+	rows[#rows + 1] = { key = at .. "health", label = "Health text", words = "percent number information", enabled = enabled,
+		apply = kind and Health or Shared(Health), items = HEALTH,
+		desc = "The number at the right end of " .. whose .. " health bar."
+			.. (kind and "" or " Same as the game's Nameplate Information.") }
 end
 
 local rows = {
@@ -101,6 +113,24 @@ local rows = {
 		desc = "Nameplates get this look, with casts, your debuffs and threat. Turn it off to get the game's back." },
 
 	{ section = "The plate" },
+	-- The game's own Size: every kind's size is on top of it (Game.Size). Read and written as it is, like Stacking.
+	{ id = "gameSize", label = "Overall size", words = "scale bigger smaller large huge small medium", enabled = On,
+		default = function() return tonumber(C_CVar.GetCVarDefault("nameplateSize")) or Enum.NamePlateSize.Medium end,
+		shown = function() return D.Number("nameplateSize") ~= nil end,
+		get = function() return D.Number("nameplateSize") end,
+		set = function(v) D.SetNumber("nameplateSize", v) end,
+		apply = function()
+			ns.Game.Forget()
+			D.Relay()
+		end,
+		items = {
+			{ value = 1, text = "Small" },
+			{ value = 2, text = "Medium" },
+			{ value = 3, text = "Large" },
+			{ value = 4, text = "Extra large" },
+			{ value = 5, text = "Huge" },
+		},
+		desc = "Every nameplate, on top of each kind's own size. Same as the game's nameplate Size." },
 	-- Each part Forever's or ours. Until you pick, it follows your theme ("look": Forever's with a Native one) and
 	-- shows what that gives; the row's way back returns to it. A Native theme is Forever's own, drawn to take a color:
 	-- the border is Forever's or none, and the bar has nothing to pick.
@@ -218,7 +248,7 @@ Add({ key = "friendPlayers", label = "Shown as", words = "party group raid heale
 		{ value = "bar", text = "Health bar" },
 		{ value = "name", text = "Name only" },
 	},
-	desc = "Health bars show how everyone near you is doing. Name only keeps busy towns calm." })
+	desc = "Health bars show how everyone near you is doing. Name only is the game's Only Show Names." })
 Sizes(rows, "player", "a friendly player's")
 Add({ id = "guild", label = "Guild names", words = "guild names under players", default = true, enabled = On,
 	apply = D.Guilds,
@@ -242,8 +272,11 @@ Add({ key = "titles", label = "NPC titles", sub = true, words = "innkeeper fligh
 	desc = "A line under the name says what an NPC does, or whose pet it is." })
 Sizes(rows, "npc", "a friendly NPC's")
 Add({ key = "pets", label = "Friendly pets", words = "minions totems guardians", enabled = On,
-	apply = function() D.Game() end,
-	desc = "Pets and totems on your side get a small nameplate, out of the game's 40. With this off, the game names them its own way." })
+	apply = function()
+		T.db.petAway = nil   -- (your own pet's plate, put away with the game's Minions, comes back with a pick here)
+		D.Game()
+	end,
+	desc = "Pets and totems on your side get a small nameplate, out of the game's 40. Same as the game's Minions." })
 
 Add({ section = "Your pet" })
 Add({ id = "petShown", label = "Shown as", words = "pet minion demon mind control health bar threat aggro", default = "bar",
@@ -284,9 +317,9 @@ Add({ key = "casts", label = "Cast bar", words = "casting", enabled = On,
 Add({ key = "stops", label = "Your interrupt", sub = true, words = "kick pummel counterspell silence stun stop", apply = Casts,
 	shown = function() return Shy.Stops.Has(UnitClassBase("player")) end, enabled = With(Casting, CASTS_OFF),
 	desc = "The bar lights up when you can stop the cast. It dims and counts down while yours is on cooldown." })
-Add({ key = "castTarget", label = "Cast target", sub = true, words = "aimed at who", apply = Casts,
+Add({ key = "castTarget", label = "Cast target", sub = true, words = "aimed at who spell target", apply = Shared(Casts),
 	enabled = With(Casting, CASTS_OFF),
-	desc = "Who the cast is aimed at, past the bar's end. It's in gold when that's you." })
+	desc = "Who the cast is aimed at, past the bar's end, in gold when that's you. Same as the game's Spell Target." })
 Add({ key = "castTime", label = "Cast time left", sub = true, apply = CastTime, enabled = With(Casting, CASTS_OFF),
 	desc = "Seconds left, at the right end of the cast bar." })
 
@@ -300,8 +333,8 @@ Add({ key = "doom", label = "DoT marks", needs = "Dots", words = "dots damage ov
 	desc = "Your DoT damage still to come shows on nameplates here, with a check once it's enough for the kill." })
 
 Add({ section = "Debuffs" })
-Add({ key = "auras", label = "Your debuffs", words = "dots auras icons", enabled = On, apply = Relay,
-	desc = "Your debuffs and your pet's, the one ending soonest first, with time left and stacks." })
+Add({ key = "auras", label = "Your debuffs", words = "dots auras icons personal", enabled = On, apply = Shared(Relay),
+	desc = "Your debuffs and your pet's, the one ending soonest first. Same as the game's Personal Debuffs." })
 Add({ key = "auraMost", label = "Most of yours", sub = true, min = 1, max = 8, step = 1, apply = Relay,
 	enabled = With(function() return T.db.auras end, "Your debuffs are off."),
 	desc = "How many debuffs one plate shows before the rest are left out." })
@@ -311,33 +344,38 @@ Add({ id = "always", label = "Always show", button = "Pick", words = "sunder arm
 Add({ id = "never", label = "Never show", button = "Pick", words = "hide blacklist", enabled = On,
 	says = Picked("never"), run = function() ns.Picker.Open("never") end,
 	desc = "Debuffs you'd rather not see on a plate, yours included." })
-Add({ key = "control", label = "Crowd control", words = "cc polymorph sheep sap trap stun", enabled = On, apply = Relay,
-	desc = "Polymorph, Sap, traps and the like from anyone, bigger and first in the row." })
+Add({ key = "control", label = "Crowd control", words = "cc polymorph sheep sap trap stun shared big debuff", enabled = On,
+	apply = Shared(Relay),
+	desc = "Polymorph, Sap, traps and the like from anyone, bigger and left of the bar. Same as the game's Shared CC." })
 Add({ key = "controlMost", label = "Most crowd control", sub = true, min = 1, max = 3, step = 1, apply = Relay,
 	enabled = With(function() return T.db.control end, "Crowd control is off."),
 	desc = "How many crowd control effects one plate shows." })
-Add({ key = "steal", label = "Buffs you can remove", words = "dispel purge spellsteal", enabled = On, apply = Relay,
-	desc = "Enemy buffs you can dispel or steal, in a gold frame." })
+Add({ key = "steal", label = "Buffs you can remove", words = "dispel purge spellsteal mob buffs", enabled = On,
+	apply = Shared(Relay),
+	desc = "Enemy buffs you can dispel or steal, in a gold frame. Same as the game's Mob Buffs." })
 Add({ key = "stealMost", label = "Most buffs", sub = true, min = 1, max = 4, step = 1, apply = Relay,
 	enabled = With(function() return T.db.steal end, "Buffs you can remove are off."),
 	desc = "How many of those buffs one plate shows." })
-Add({ key = "auraSize", label = "Icon size", min = 0.8, max = 1.4, step = 0.05, format = Percent, settle = true, apply = Relay,
+Add({ key = "auraSize", label = "Icon size", min = L.AURA_SCALE.min, max = L.AURA_SCALE.max, step = L.AURA_SCALE.step,
+	format = Percent, settle = true, apply = Shared(Relay), words = "scale buff debuff",
 	enabled = With(function() return T.db.auras or T.db.control or T.db.steal end, "All three kinds of icon are off."),
-	desc = "How big the icons over the name are." })
+	desc = "How big the icons over the name are. Same as the game's Buff/Debuff Scale." })
 Add({ key = "auraText", label = "Number size", sub = true, min = 8, max = 14, step = 1, settle = true, apply = Relay,
 	words = "font text time timer stacks count", enabled = With(function() return T.db.auras or T.db.control or T.db.steal end, "All three kinds of icon are off."),
 	desc = "How big the time left and the stacks on those icons are, at most: they never spill past the icon. Test plates shows them." })
+Add({ note = "These go for every enemy. Changed in the game's options for NPCs or for players, they change for both." })
 Add({ note = "Changes you make in a fight kick in after it. You can pick debuffs, but the game won't let anyone pick an enemy's buffs." })
 
 Add({ section = "Threat" })
-Add({ key = "threat", label = "Threat colors", default = true, words = "aggro tank", enabled = On, apply = Colors,
+Add({ key = "threat", label = "Threat colors", default = true, words = "aggro tank display health bar color", enabled = On,
+	apply = Shared(Colors),
 	get = function() return T.db.threat ~= "off" end,
 	set = function(v) T.db.threat = v and "auto" or "off" end,
-	desc = "In a group, health bars go green, orange, then red as you lose your hold. Solo, a neutral mob turns red once it attacks you." })
+	desc = "In a group, bars go green, orange, then red as you lose your hold. Same as the game's Aggro Display, Health Bar Color." })
 Add({ note = "Blue means another tank has that mob." })
-Add({ key = "threatWarn", label = "Threat warning", words = "aggro pull lose", apply = Colors,
+Add({ key = "threatWarn", label = "Threat warning", words = "aggro pull lose progressive", apply = Shared(Colors),
 	enabled = With(function() return T.db.threat ~= "off" end, "Threat colors are off."),
-	desc = "In a group, the bar pulses with light just before you pull a mob. A tank sees it just before losing one." })
+	desc = "In a group, the bar pulses just before you pull a mob, or lose one as a tank. Same as the game's Progressive." })
 Add({ key = "threatText", label = "Threat number", needs = "Threat", words = "aggro percent lead", enabled = On,
 	apply = function() ns.Threat.Apply() end,
 	desc = "How close you are to pulling your target, as a percent on its health bar. A tank sees the lead instead." })
@@ -346,11 +384,11 @@ Add({ section = "Names" })
 Add({ key = "level", label = "Level", enabled = On, apply = Names,
 	desc = "The level before the name of players and anything you can attack. Elites and rares always show theirs in a seal." })
 Add({ key = "classColors", label = "Class colors", enabled = On,
-	apply = function()
-		D.Game()
-		D.Tell("UpdateName", "UpdateColor")
-	end,
-	desc = "Players' names and friends' health bars in class color. An enemy player's bar is red, or yellow while they can't fight you." })
+	apply = Shared(function() D.Tell("UpdateName", "UpdateColor") end),
+	desc = "Players' names and friends' health bars in class color. Same as the game's Nameplate Class Color for friends." })
+Add({ key = "enemyColors", label = "Enemy class colors", words = "pvp horde alliance red", enabled = On,
+	apply = Shared(function() D.Tell("UpdateName", "UpdateColor") end),
+	desc = "Enemy players' bars in class color too, not red. Same as the game's Nameplate Class Color for enemies." })
 
 Add({ section = "Your target" })
 Add({ key = "combo", label = "Combo points", words = "pips", enabled = On,
@@ -376,6 +414,7 @@ Add({ label = "Test plates", button = "Show / hide", words = "sample preview exa
 	desc = "Sample plates in the middle of your screen, one for each thing a plate tells you." })
 
 Add({ note = "The game decides who gets a nameplate. You'll find that under Game in this window." })
+Add({ note = "The game's own nameplate options work on these plates too. A row that says so is the same setting in both places." })
 
 T:Settings(rows)
 

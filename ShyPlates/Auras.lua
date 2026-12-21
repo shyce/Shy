@@ -1,5 +1,5 @@
--- The aura row above the name: crowd control from anyone, your debuffs, the debuffs you always want to see
--- whoever cast them, stealable buffs.
+-- The aura row above the name: your debuffs, the debuffs you always want to see whoever cast them, stealable buffs.
+-- Crowd control from anyone stands apart, larger, left of the bar (plate.auraSide), as the game's own plates have it.
 -- Auras can be secret, so the game's aura container (Blizzard_AuraContainer) filters, sorts and lays them out.
 -- The container can't be reconfigured in combat or while auras are secret: changes wait (Auras.waiting).
 --
@@ -132,10 +132,10 @@ local function MakeInit(scale, rim)
 end
 
 -- A group, the setting that switches it, the one that says how many it shows at most, its filter, where it stands in
--- the row whenever it was added, and how large its icons are.
+-- the row whenever it was added, how large its icons are, and whether it stands beside the bar (side).
 local GROUPS = {
 	{ key = "control", on = "control", most = "controlMost", told = "controlTold", filter = "HARMFUL|CROWD_CONTROL", index = 1,
-		big = true },
+		big = true, side = true },
 	{ key = "mine", on = "auras", most = "auraMost", told = "mineTold", filter = "HARMFUL|PLAYER|!CROWD_CONTROL", index = 2 },
 	-- (On while your Always show list holds anything.)
 	{ key = "always", most = "auraMost", told = "alwaysTold", filter = "HARMFUL|!CROWD_CONTROL", index = 3 },
@@ -245,32 +245,69 @@ local function Restricted()
 end
 Auras.Restricted = Restricted
 
--- Creates the row's empty container. It stays hidden in plate.auraMaking until every group is added.
+-- An empty container of the game's, hidden and off until the plate's row is whole.
+local function Container(plate)
+	local c = CreateFrame("AuraContainer", nil, plate.root, "CustomAuraContainerTemplate")
+	Shy.Scriptless(c)
+	containers[c] = plate
+	c:SetEnabled(false)
+	c:Hide()
+	return c
+end
+
+-- Crowd control's spot: left of the bar, clear of the seal's dragon and the target's corners, on the bar's middle.
+-- Told again when that reach changes (a unit with another rank) or the icons' size does. A sample's pictures too.
+function Auras.Side(plate)
+	local side, have, sample = plate.auraSide, plate.auraSetting, plate.auraSampleSide
+	if not side and not sample then return end
+	local x = -(plate:Reach() + L.AURA_GAP) / ns.T.db.auraSize   -- (in the row's own scale)
+	if sample and sample.x ~= x then
+		sample.x = x
+		sample:ClearAllPoints()
+		sample:SetPoint("RIGHT", plate.root, "LEFT", x, 0)
+	end
+	if not side or have.side == x then return end
+	if InCombatLockdown() and side:IsProtected() then
+		Auras.waiting, Auras.pending[plate] = true, true
+		return
+	end
+	have.side = x
+	side:ClearAllPoints()
+	side:SetPoint("RIGHT", plate.root, "LEFT", x, 0)
+end
+
+-- Creates the row's empty containers: the row over the name, and crowd control's beside the bar. They stay hidden
+-- (the row in plate.auraMaking) until every group is added.
 -- plate.auraSetting records what each group was last set to; `made` marks the groups already added.
 local function Begin(plate)
 	if lists.serial == 0 then Auras.Lists() end
 	plate.auraPieces = {}
 	plate.auraSetting = { lists = lists.serial, made = {}, text = ns.T.db.auraText }
-	local c = CreateFrame("AuraContainer", nil, plate.root, "CustomAuraContainerTemplate")
-	Shy.Scriptless(c)
-	containers[c] = plate
-	c:SetPoint("BOTTOM", plate.name, "TOP", 0, L.AURA_RISE)
+	local c = Container(plate)
+	local rise = ns.Game.Rise()
+	c:SetPoint("BOTTOM", plate.name, "TOP", 0, rise)
+	plate.auraSetting.rise = rise
 	-- The container sizes to its contents, so a single BOTTOM anchor centers the row.
 	c:SetFlowLayoutAnchorPoint("BOTTOMLEFT")
 	c:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection.Right, AnchorUtil.FlowDirection.Up)
-	c:SetEnabled(false)
-	c:Hide()
+	-- Crowd control grows leftward from its RIGHT anchor.
+	local side = Container(plate)
+	side:SetFlowLayoutAnchorPoint("BOTTOMRIGHT")
+	side:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection.Left, AnchorUtil.FlowDirection.Up)
+	plate.auraSide = side
+	Auras.Side(plate)
 	plate.auraMaking = c
 	return c
 end
 
--- Adds one group with the current settings and spell lists.
+-- Adds one group with the current settings and spell lists, to the row or beside the bar.
 local function Add(plate, c, group)
 	local db, key = ns.T.db, group.key
 	local most = db[group.most]
 	local opts = GROUP_OPTS[key]
 	opts.maxFrameCount = most
 	opts.candidateFilters = Filters(key)
+	if group.side then c = plate.auraSide end
 	c:AddAuraGroup(key, group.filter, opts)
 	-- New groups start enabled.
 	local have = plate.auraSetting
@@ -322,7 +359,8 @@ local function Make(plate)
 	-- Drop the half-built row. The next try after the fight starts a fresh one.
 	local c = plate.auraMaking or plate.auras
 	if c then c:Hide() end
-	plate.auras, plate.auraMaking, plate.auraPieces, plate.auraSetting = nil, nil, nil, nil
+	if plate.auraSide then plate.auraSide:Hide() end
+	plate.auras, plate.auraMaking, plate.auraSide, plate.auraPieces, plate.auraSetting = nil, nil, nil, nil, nil
 	if not Auras.said then geterrorhandler()(whole) end
 	Auras.said, Auras.refused, Auras.waiting = true, true, true
 	return false
@@ -425,7 +463,11 @@ end
 -- what changed is told.
 function Auras.Arrange(plate)
 	local c, db = plate.auras, ns.T.db
-	if plate.auraSample then plate.auraSample:SetScale(db.auraSize) end
+	if plate.auraSample then
+		plate.auraSample:SetScale(db.auraSize)
+		plate.auraSampleSide:SetScale(db.auraSize)
+		Auras.Side(plate)
+	end
 	if not c then
 		-- (A row the fight refused waits for its end: Auras.CatchUp.)
 		if queued[plate] and Auras.refused then Auras.waiting = true end
@@ -439,20 +481,21 @@ function Auras.Arrange(plate)
 		return
 	end
 	Auras.pending[plate] = nil
-	local have = plate.auraSetting
+	local have, side = plate.auraSetting, plate.auraSide
 	local made = have.made
 	for _, group in ipairs(GROUPS) do
 		local key = group.key
 		local on = On(group, db)
+		local into = group.side and side or c
 		if on and not made[key] then Add(plate, c, group) end
 		if made[key] then
 			if have[key] ~= on then
-				c:SetAuraGroupEnabled(key, on)
+				into:SetAuraGroupEnabled(key, on)
 				have[key] = on
 			end
 			local most = db[group.most]
 			if have[group.told] ~= most then
-				c:SetAuraGroupMaxFrameCount(key, most)
+				into:SetAuraGroupMaxFrameCount(key, most)
 				have[group.told] = most
 			end
 		end
@@ -461,12 +504,21 @@ function Auras.Arrange(plate)
 		have.lists = lists.serial
 		for i = 1, #FILTER_KEYS do
 			local key = FILTER_KEYS[i]
-			if made[key] then c:SetAuraGroupCandidateFilters(key, Filters(key)) end
+			if made[key] then (key == "control" and side or c):SetAuraGroupCandidateFilters(key, Filters(key)) end
 		end
 	end
 	if have.scale ~= db.auraSize then
 		c:SetScale(db.auraSize)
+		side:SetScale(db.auraSize)
 		have.scale = db.auraSize
+	end
+	Auras.Side(plate)
+	-- The room under the row: ours and the game's Debuff Padding.
+	local rise = ns.Game.Rise()
+	if have.rise ~= rise then
+		c:ClearAllPoints()
+		c:SetPoint("BOTTOM", plate.name, "TOP", 0, rise)
+		have.rise = rise
 	end
 	-- The number size: every button made so far takes its kit's new font (the game's ones to come take it as made).
 	-- (Crowd control's are told by their rim: no more on each button.)
@@ -476,19 +528,39 @@ function Auras.Arrange(plate)
 	end
 end
 
--- A sample's row (Test.lua): pictures of our own where the game's row stands, since the game draws only real auras.
+-- A sample's row (Test.lua): pictures of our own where the game's rows stand, since the game draws only real auras.
+-- The row over the name holds yours and buffs to remove; crowd control stands beside the bar.
+local SAMPLE_TOP = { mine = "auras", steal = "steal" }
+local SAMPLE_SIDE = { control = "control" }
+local SampleCells
 local function Sample(plate)
-	local db, wanted = ns.T.db, plate.sample.auras
-	local row = plate.auraSample
+	local wanted = plate.mode == "full" and plate.sample.auras or {}
+	local row, side = plate.auraSample, plate.auraSampleSide
 	if not row then
 		row = CreateFrame("Frame", nil, plate.root)
-		row:SetPoint("BOTTOM", plate.name, "TOP", 0, L.AURA_RISE)
 		row.cells = {}
 		plate.auraSample = row
+		side = CreateFrame("Frame", nil, plate.root)
+		side.cells = {}
+		plate.auraSampleSide = side
 	end
+	local rise = ns.Game.Rise()
+	if row.rise ~= rise then
+		row:ClearAllPoints()
+		row:SetPoint("BOTTOM", plate.name, "TOP", 0, rise)
+		row.rise = rise
+	end
+	Auras.Side(plate)
+	SampleCells(row, wanted, SAMPLE_TOP)
+	SampleCells(side, wanted, SAMPLE_SIDE)
+end
+
+-- One sample row's cells: the auras of the kinds `kinds` takes (kind -> the setting that shows it), left to right.
+function SampleCells(row, wanted, kinds)
+	local db = ns.T.db
 	local x, tall, n = 0, 0, 0
-	for _, aura in ipairs(plate.mode == "full" and wanted or {}) do
-		local on = (aura.kind == "control" and db.control) or (aura.kind == "mine" and db.auras) or (aura.kind == "steal" and db.steal)
+	for _, aura in ipairs(wanted) do
+		local on = kinds[aura.kind] and db[kinds[aura.kind]]
 		if on then
 			n = n + 1
 			local scale = aura.kind == "control" and L.CONTROL or 1
@@ -530,7 +602,10 @@ function Auras.Attach(plate)
 		Sample(plate)
 		return
 	end
-	if plate.auraSample then plate.auraSample:Hide() end
+	if plate.auraSample then
+		plate.auraSample:Hide()
+		plate.auraSampleSide:Hide()
+	end
 	local db = ns.T.db
 	local wanted = unit ~= nil and plate.mode == "full" and (db.auras or db.control or db.steal or lists.any) and not plate:IsFriend()
 	if not wanted then
@@ -548,11 +623,13 @@ function Auras.Attach(plate)
 	end
 	if plate.auraUnit ~= unit then
 		c:SetUnit(unit)
+		plate.auraSide:SetUnit(unit)
 		plate.auraUnit = unit
 	end
 	if not plate.aurasOn then
 		plate.aurasOn = true
 		Auras.On(c)
+		Auras.On(plate.auraSide)
 	end
 end
 
@@ -572,6 +649,7 @@ function Auras.Detach(plate)
 	if not c or not plate.aurasOn then return end
 	plate.aurasOn = false
 	Auras.Off(c)
+	Auras.Off(plate.auraSide)
 end
 
 -- Repaints borders on a theme change. A button the game keeps shut while auras are secret is painted once they are

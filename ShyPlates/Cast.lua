@@ -8,6 +8,7 @@
 --   it can't be stopped      grey, a shield on the icon
 -- A class that stops no casts, or with the setting off, has the plain bar.
 -- Who it is aimed at stands past the bar's end: in gold when it is you.
+-- The game's Cast Bar Information says what the row shows (Game.Cast): the spell's name, its icon, the gold.
 
 local ADDON, ns = ...
 local L = ns.Layout
@@ -178,9 +179,26 @@ local function NoAim(bar)
 	bar.aimMe:Hide()
 end
 
+-- The icon shown or left out (the game's Spell Icon): without it the bar starts where the icon would.
+local function Icon(plate)
+	local bar, icon = plate.cast, plate.castIcon
+	local shown = ns.Game.Cast("icon")
+	if bar.iconShown == shown then return end
+	bar.iconShown = shown
+	icon:SetShown(shown)
+	bar:ClearAllPoints()
+	if shown then
+		bar:SetPoint("TOPLEFT", icon, "TOPRIGHT", L.INSET, 0)
+	else
+		bar:SetPoint("TOPLEFT", bar.row, "TOPLEFT", L.INSET, -2)
+	end
+	bar:SetPoint("BOTTOMRIGHT", bar.row, "BOTTOMRIGHT", -L.INSET, 2)
+end
+
 function Cast.Arrange(plate)
 	local bar = plate.cast
 	if not bar then return end
+	Icon(plate)
 	local font = ns.Plate.Font(L.TEXT - 1)
 	bar.time:SetFontObject(font)
 	bar.spell:SetFontObject(font)
@@ -347,7 +365,9 @@ local function Aim(plate, unit)
 	if Secret(shown) or not shown then return NoAim(bar) end
 	local who = UnitSpellTargetName(unit)
 	if not Secret(who) and (who == nil or who == "") then return NoAim(bar) end
-	local me = PlayerIsSpellTarget(unit)
+	-- (The game's Flash When Targeted By Enemy off: no gold for you.)
+	local me = false
+	if ns.Game.Cast("you") then me = PlayerIsSpellTarget(unit) end
 	Aims(bar)
 	bar.aim:SetText(who)
 	bar.aimMe:SetText(who)
@@ -370,8 +390,10 @@ local function Sample(plate)
 	bar:SetScript("OnUpdate", nil)
 	bar:SetMinMaxValues(0, 1)
 	bar:SetValue(cast.at or 0.6)
+	Icon(plate)
 	bar.spell:SetText(cast.name)
 	bar.spell:SetTextColor(1, 1, 1)
+	bar.spell:SetShown(ns.Game.Cast("name"))
 	plate.castIcon.art:SetTexture(cast.icon)
 	Dress(plate, cast.locked == true, false)
 	Show(plate, true)
@@ -381,9 +403,10 @@ local function Sample(plate)
 	local aimed = ns.T.db.castTarget and cast.aim ~= nil
 	if not aimed then NoAim(bar) end
 	if aimed then
+		local me = cast.me == true and ns.Game.Cast("you")
 		Aims(bar)
-		bar.aim:SetShown(not cast.me)
-		bar.aimMe:SetShown(cast.me == true)
+		bar.aim:SetShown(not me)
+		bar.aimMe:SetShown(me)
 		bar.aim:SetText(cast.aim)
 		bar.aimMe:SetText(cast.aim)
 		bar.aim:SetAlpha(1)
@@ -418,6 +441,7 @@ function Cast.Read(plate)
 	Made(plate)
 	local bar = plate.cast
 	plate.castHold = nil
+	Icon(plate)
 	local timed = not Secret(duration)
 	if timed then
 		bar:SetScript("OnUpdate", nil)
@@ -430,6 +454,7 @@ function Cast.Read(plate)
 	end
 	bar.spell:SetText(text)
 	bar.spell:SetTextColor(1, 1, 1)
+	bar.spell:SetShown(ns.Game.Cast("name"))
 	plate.castIcon.art:SetTexture(texture)
 	Dress(plate, locked, channel)
 	Aim(plate, unit)
@@ -451,6 +476,7 @@ function Cast.Interrupted(plate, by)
 	plate.castIcon.shield:SetAlpha(0)
 	Plain(bar)
 	NoAim(bar)
+	bar.spell:Show()   -- ("Interrupted" shows whether the spell's name does or not)
 	local who = nil
 	if not Secret(by) and by ~= nil then who = UnitNameFromGUID(by) end
 	if Secret(who) then

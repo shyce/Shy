@@ -1,5 +1,15 @@
 # Changelog
 
+## 6.1.9 (21 Dec 2026)
+
+### Fixed
+- **Gamepad:** Gamepad whispers don't like when the game's whisper windows are undocked automatically. This work aims to make sure gamepad and mkb keep their layouts between states as well
+- **Layouts:** Layout placements was magic sometimes, finding a home based on space available. Now it's worked out ahead of time. Also enabled gamepad to click UI elements that only mouse could before
+- **Presets:** Presets for gamepad and normal layouts let you change tooltip spot if it's not on your cursor and fixes threat meter placement in all layouts
+- **Screens:** Screen names asdjusted and gamepad support added
+- **Stacked:** Stacking nameplates work now
+- **Threat Meter:** Threat meter was shifting around layouts when trying to find a good spot. This now lives in the layouts base design
+
 ## 6.1.8 (21 Dec 2026)
 
 ### Added

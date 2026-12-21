@@ -2566,8 +2566,8 @@ function Plate:ArrangeName()
 	local name, segs = self.texts.name, self.healthSegs
 	local lift = self.layout.lift or 0
 	local lead = self.lead or self.role
-	-- In the game's art your pet's mood sits past the frame's right end, as the game's does.
-	local outside = self.rects ~= nil and self.rects.band ~= nil and self.moodHit ~= nil and lead == self.lead
+	-- Your pet's mood sits past the frame's right end, as the game's does, in the room its box keeps (ns.MoodOut).
+	local outside = self.rects ~= nil and self.moodHit ~= nil and lead == self.lead and ns.MoodOut()
 	if lead then
 		Hung(lead, outside and "out" or "in")
 		if outside then
@@ -2576,7 +2576,7 @@ function Plate:ArrangeName()
 			local bars = (rows.health[1] + rows.power[1] + rows.power[2]) / 2   -- the middle of its two bars
 			ns.Mood.Seat(lead, true)
 			-- The ring's outer edge sits `gap` past the housing. Its centre is half the ring and a line further.
-			Pin(lead, "CENTER", self.owner, "RIGHT", L.MOOD_OUT.gap * k + lead.ring / 2 + 0.41, (rows.art / 2 - bars) * k)
+			Pin(lead, "CENTER", self.owner, "RIGHT", L.MOOD_OUT.gap * k + lead.ring / 2 + L.MOOD_OUT.line, (rows.art / 2 - bars) * k)
 		else
 			if self.moodHit and lead == self.lead then ns.Mood.Seat(lead, false) end
 			Pin(lead, "LEFT", self.bars.health, "LEFT", L.TEXT_INSET + (self.clearL or 0), lift)

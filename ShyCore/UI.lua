@@ -69,7 +69,7 @@
 --   UI\Panels.lua       UI.Panel, its accent, wash and glass, UI.SetLook, UI.LookCard
 --   UI\Text.lua         UI.Text and the fonts, money, names and ranks, hovers, headers and leads, UI.Letters/Cut
 --   UI\Keys.lua         the button faces of every look ("Buttons"), and how they light, press and fade
---   UI\Buttons.lua      UI.KeyPress, UI.Button, UI.Checkbox, UI.Slider, UI.Press, UI.PadOwn, UI.PadMouse
+--   UI\Buttons.lua      UI.KeyPress, UI.Button, UI.Checkbox, UI.Slider, UI.Press, UI.PadOwn, UI.PadMouse, UI.LetGo
 --   UI\Gamepad.lua      the game's gamepad navigation on frames of ours (UI.Pad*), and the windows' (PAD.Window)
 --   UI\PadScroll.lua    the gamepad in what scrolls: Up and Down through a whole list, moved just enough (UI.PadArea)
 --   UI\Footer.lua       the gamepad footer: X, Y and the shoulders on our frames (UI.PadAction, UI.PadTabs), the

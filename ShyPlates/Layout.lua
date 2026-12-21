@@ -28,7 +28,8 @@ L.AURA_W, L.AURA_H = 24, 24      -- square, matching ShyBuffs on your frames
 L.AURA_FACE = 2      -- an aura's edge (EDGE) ends this far in: its time and count stand inside
 L.AURA_TIME = 11     -- the time's size at most, matching ShyBuffs; smaller where the widest wouldn't fit inside
 L.AURA_GAP = 2
-L.AURA_RISE = 4      -- from the top of the name to the foot of that row
+L.AURA_RISE = 4      -- from the top of the name to the foot of that row (the game's Debuff Padding adds to it: Game.Rise)
+L.AURA_SCALE = { min = 0.7, max = 1.4, step = 0.05 }   -- the icons' size: the game's Buff/Debuff Scale, as its slider goes
 L.CONTROL = 1.3      -- crowd control is this much larger
 L.TITLE = 9          -- what an NPC does, under its name
 L.TITLE_GAP = 1

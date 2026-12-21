@@ -696,6 +696,8 @@ end)
 
 function T:OnLoad()
 	db = self.db
+	-- (Tooltips at your cursor: the game's fixed place for them is no piece of your screen.)
+	Shy.HUD.StandIn("game.GameTooltipDefaultContainer", function() return db.enabled == true and not Shy.Asleep(T) end)
 	-- Pings and markers start off, yours to find: a profile that kept them on from before they did is turned off
 	-- once (stripFound); after that, on or off is yours.
 	if not db.stripFound then

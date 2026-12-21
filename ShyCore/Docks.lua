@@ -38,6 +38,8 @@
 --   Shy.HUD.Docks.PLAN               the docks, in the order they are written
 --   Shy.HUD.Docks.Piece(part)        the piece that stands for a part now, or nil
 --   Shy.HUD.Docks.Kind(box)          "attached" | "flyout": the plan's kind for the dock it stands in now, or nil
+--   Shy.HUD.Docks.Racked(part, fn)   while fn() is true the part keeps its plan kind docked on any side of its host
+--                                    (a side bar in a rack: a housing and a drawer of its own over the bars too)
 --   Shy.HUD.Docks.Due() -> n         how many docks and places the layout you're on would take
 --   Shy.HUD.Docks.Apply(keep) -> n   writes them; keep: what it changed is kept to be put back (Undo)
 --   Shy.HUD.Docks.Undo() -> ok       the layout as it was before the update
@@ -80,8 +82,15 @@ local PARTS = {
 	info2 = { "shypanel.left" },
 }
 local BARS = { bar1 = true, bar2 = true, bar3 = true, bar4 = true, bar5 = true, bar6 = true, bar7 = true, bar8 = true }
--- Parts the game shows and hides by itself: docked whether they show now or not (the pet bar comes with your pet).
-local COMES = { pet = true }
+-- Whether the game's damage meter is switched on: enabled and not set to Hidden. Shown now or not.
+function D.MeterOn()
+	local meter = rawget(_G, "DamageMeter")
+	if not meter or C_CVar.GetCVarBool("damageMeterEnabled") ~= true then return false end
+	return meter.visibility ~= Enum.DamageMeterVisibility.Hidden
+end
+-- Parts the game shows and hides by itself: docked whether they show now or not (the pet bar comes with your pet,
+-- the meter may show only in combat).
+local COMES = { pet = function() return true end, meter = D.MeterOn }
 
 -- made: the piece's own dock (its `dock`), only checked. console: written by the console alone (D.Console), never by
 -- the update. level: the edge it lines up with along its host ("RIGHT": flush with the host's right edge).
@@ -142,7 +151,8 @@ function D.Piece(part)
 		local name = id:match("^game%.(.+)$")
 		local frame = name and rawget(_G, name)
 		local box = HUD.Find(id) or (type(frame) == "table" and HUD.Adopted(frame)) or nil
-		if Up(box, COMES[part]) then return box end
+		local comes = COMES[part]
+		if Up(box, comes ~= nil and comes()) then return box end
 	end
 	return nil
 end
@@ -163,13 +173,22 @@ local function Is(part, box)
 end
 D.Is = Is
 
+-- Parts that keep the plan's kind on any side of their host while their owner says so: part -> fn() -> bool.
+local racked = {}
+function D.Racked(part, fn) racked[part] = fn end
+
 -- The plan's entry for the dock a piece stands in now, nil where the plan has no such dock.
+-- On the plan's side only: a side bar stood as a row over the main bar is no flyout. One in a rack is, on any side.
 local function Entry(box)
 	local housings = Shy.Housings
 	local host = box and (housings and housings.HostOf or HUD.HostOf)(box)
 	if not host then return nil end
+	local side = box.dockedOn
 	for _, entry in ipairs(D.PLAN) do
-		if Is(entry.part, box) and Is(entry.host, host) then return entry end
+		if Is(entry.part, box) and Is(entry.host, host) then
+			local stays = racked[entry.part]
+			if side == nil or side == entry.side or (stays ~= nil and stays() == true) then return entry end
+		end
 	end
 	return nil
 end

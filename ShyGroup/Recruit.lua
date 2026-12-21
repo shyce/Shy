@@ -255,6 +255,70 @@ local function CreateStart(page)
 		list:Fit(PageW(), room.h - LIST_Y - 8)
 	end
 
+	UI.PadAction(start, "BACK", {
+		text = function() return find:IsVisible() and "Search" or nil end,
+		run = function() if find:IsVisible() then ns.Window.Focus(find) end end,
+	})
+	local function InSet(t, at)
+		for i, v in ipairs(t) do if v == at then return i end end
+	end
+	function start:First()
+		if custom:IsVisible() then return nameBox end
+		return list:First() or roles.buttons[1]
+	end
+	function start:Edge(dir, at)
+		local box = ns.Window.Box()
+		if list:RowIndex(at) then
+			if dir == "UP" or dir == "DOWN" then
+				if list:PadEdge(dir, at, box) then return true end
+				if dir == "UP" then return ns.Window.Focus(kinds.buttons[kinds.selected or 1] or kinds.buttons[1]) or true end
+				return ns.Window.Focus((refresh:IsVisible() and refresh) or (theirs:IsVisible() and theirs)) or true
+			end
+			return true
+		end
+		local ri = InSet(roles.buttons, at)
+		if ri then
+			if dir == "LEFT" or dir == "RIGHT" then
+				local nxt = roles.buttons[dir == "RIGHT" and (ri + 1) or (ri - 1)]
+				if nxt and nxt:IsVisible() then return ns.Window.Focus(nxt) end
+				return true
+			end
+			if dir == "DOWN" then return ns.Window.Focus(kinds.buttons[kinds.selected or 1] or kinds.buttons[1]) or true end
+			return true
+		end
+		local row2 = {}
+		for _, b in ipairs(kinds.buttons) do if b:IsVisible() then row2[#row2 + 1] = b end end
+		if find:IsVisible() then row2[#row2 + 1] = find end
+		local ki = InSet(row2, at)
+		if ki then
+			if dir == "LEFT" or dir == "RIGHT" then
+				local nxt = row2[dir == "RIGHT" and (ki + 1) or (ki - 1)]
+				if nxt then return ns.Window.Focus(nxt) end
+				return true
+			end
+			if dir == "UP" then return ns.Window.Focus(roles.buttons[1]) or true end
+			if dir == "DOWN" then return ns.Window.Focus(custom:IsVisible() and nameBox or list:First()) or true end
+			return true
+		end
+		if at == nameBox or at == go then
+			if dir == "LEFT" and at == go then return ns.Window.Focus(nameBox) end
+			if dir == "RIGHT" and at == nameBox then return ns.Window.Focus(go) end
+			if dir == "UP" then return ns.Window.Focus(kinds.buttons[kinds.selected or 1] or kinds.buttons[1]) or true end
+			if dir == "DOWN" then return ns.Window.Focus((refresh:IsVisible() and refresh) or (theirs:IsVisible() and theirs)) or true end
+			return true
+		end
+		if at == theirs or at == refresh then
+			if dir == "LEFT" and at == refresh and theirs:IsVisible() then return ns.Window.Focus(theirs) end
+			if dir == "RIGHT" and at == theirs and refresh:IsVisible() then return ns.Window.Focus(refresh) end
+			if dir == "UP" then
+				local last = list.rows[#list.items]
+				return ns.Window.Focus(custom:IsVisible() and go or (last and last:IsVisible() and last) or kinds.buttons[1]) or true
+			end
+			return true
+		end
+		return false
+	end
+
 	function start:Refresh()
 		roles:Refresh()
 		local kind = ViewKind()
@@ -1307,8 +1371,7 @@ local function CreateRight(main)
 	Rc.strip = classes
 	local find = W.Button(right, "Find people", 120, function() Search.Find(roleFilter ~= "groups" and roleFilter or nil) end, true)
 	find:SetHeight(24)
-	-- On the gamepad: the pad starts on it, and Y presses it from anywhere on the run.
-	UI.PadFirst(main, find)
+	-- On the gamepad: Y presses it from anywhere on the run.
 	W.PadKey(main, "Y", "Find", find)
 	-- (On the classes' row, at its right: the role filters have the first row to themselves at the least width.)
 	find:SetPoint("TOPRIGHT", 0, -ROWS.FIND)
@@ -1451,6 +1514,7 @@ local function CreateRight(main)
 			clear:SetPoint("TOP", empty, "BOTTOM", 0, -12)
 		end
 	end
+	block.filter, block.classes, block.find, block.list, block.clear, block.tell = filter, classes, find, list, clear, tell
 	return block
 end
 
@@ -1473,10 +1537,152 @@ local function CreateMain(page)
 	-- (The foot before the list: the status line keeps clear of the foot's buttons.)
 	local band, foot, listing = CreateBand(main), CreateFoot(main), CreateListing(left)
 	local post = CreatePost(left)
-	local blocks = { band, foot, listing, post, CreateAnswers(left, post), CreateRight(main) }
+	local right = CreateRight(main)
+	local blocks = { band, foot, listing, post, CreateAnswers(left, post), right }
 	function main:Refresh()
 		local run = Run.Get()
 		for _, block in ipairs(blocks) do block:Refresh(run) end
+	end
+
+	local padMem = {}
+	local function PadIn(f, parent)
+		while f do
+			if f == parent then return true end
+			f = f:GetParent()
+		end
+		return false
+	end
+	local function Collect(frame, out)
+		for _, kid in ipairs({ frame:GetChildren() }) do
+			if kid:IsVisible() then
+				if kid:IsObjectType("Button") or kid:IsObjectType("EditBox") then
+					local w, h = kid:GetSize()
+					if w > 4 and h > 4 then out[#out + 1] = kid end
+				end
+				Collect(kid, out)
+			end
+		end
+	end
+	local function LeftStops()
+		local out = {}
+		Collect(left, out)
+		table.sort(out, function(a, b)
+			local ta, tb = a:GetTop() or 0, b:GetTop() or 0
+			if math.abs(ta - tb) > 6 then return ta > tb end
+			return (a:GetLeft() or 0) < (b:GetLeft() or 0)
+		end)
+		return out
+	end
+	local function RightTarget()
+		if padMem.right and padMem.right:IsVisible() then return padMem.right end
+		return right.list:First() or (right.clear:IsVisible() and right.clear) or right.find
+	end
+	local function LeftTarget()
+		if padMem.left and padMem.left:IsVisible() then return padMem.left end
+		return LeftStops()[1]
+	end
+	function main:First()
+		return right.list:First() or right.find
+	end
+	function main:Edge(dir, at)
+		local box = ns.Window.Box()
+		local idx = right.list:RowIndex(at)
+		if idx then
+			local row = right.list.rows[idx]
+			if dir == "RIGHT" and at == row and row.action and row.action:IsVisible() then
+				return ns.Window.Focus(row.action)
+			end
+			if dir == "LEFT" and at ~= row and row then
+				return ns.Window.Focus(row)
+			end
+			if dir == "UP" or dir == "DOWN" then
+				if right.list:PadEdge(dir, at, box) then return true end
+				if dir == "UP" then
+					padMem.right = at
+					local up = (right.tell:IsVisible() and right.tell)
+						or (right.classes:IsVisible() and right.classes.buttons[1])
+						or right.filter.buttons[1]
+					return ns.Window.Focus(up) or true
+				end
+				if dir == "DOWN" then
+					padMem.right = at
+					local stops = {}
+					Collect(main, stops)
+					for _, s in ipairs(stops) do
+						if s:GetParent() == main and s:IsVisible() and (s:GetBottom() or 999) < (right.list:GetBottom() or 0) then
+							return ns.Window.Focus(s)
+						end
+					end
+				end
+				return true
+			end
+			if dir == "LEFT" then
+				padMem.right = at
+				return ns.Window.Focus(LeftTarget() or RightTarget()) or true
+			end
+			return true
+		end
+		if PadIn(at, left) then
+			padMem.left = at
+			local stops = LeftStops()
+			for i, s in ipairs(stops) do
+				if s == at then
+					if dir == "UP" or dir == "DOWN" then
+						local nxt = stops[dir == "DOWN" and (i + 1) or (i - 1)]
+						if nxt then return ns.Window.Focus(nxt) end
+						return true
+					end
+					if dir == "RIGHT" then return ns.Window.Focus(RightTarget()) or true end
+					return true
+				end
+			end
+			return true
+		end
+		if PadIn(at, right.filter) then
+			local btns = right.filter.buttons
+			for i, b in ipairs(btns) do
+				if b == at then
+					if dir == "LEFT" or dir == "RIGHT" then
+						local nxt = btns[dir == "RIGHT" and (i + 1) or (i - 1)]
+						if nxt and nxt:IsVisible() then return ns.Window.Focus(nxt) end
+						if dir == "LEFT" then return ns.Window.Focus(LeftTarget()) or true end
+						return true
+					end
+					if dir == "DOWN" then
+						return ns.Window.Focus((right.classes:IsVisible() and right.classes.buttons[1]) or right.find or right.list:First()) or true
+					end
+					return true
+				end
+			end
+			return true
+		end
+		if PadIn(at, right.classes) or at == right.find then
+			local row = {}
+			if right.classes:IsVisible() then
+				for _, b in ipairs(right.classes.buttons) do if b:IsVisible() then row[#row + 1] = b end end
+			end
+			if right.find:IsVisible() then row[#row + 1] = right.find end
+			for i, b in ipairs(row) do
+				if b == at then
+					if dir == "LEFT" or dir == "RIGHT" then
+						local nxt = row[dir == "RIGHT" and (i + 1) or (i - 1)]
+						if nxt then return ns.Window.Focus(nxt) end
+						if dir == "LEFT" then return ns.Window.Focus(LeftTarget()) or true end
+						return true
+					end
+					if dir == "UP" then return ns.Window.Focus(right.filter.buttons[1]) or true end
+					if dir == "DOWN" then return ns.Window.Focus(right.list:First() or (right.clear:IsVisible() and right.clear)) or true end
+					return true
+				end
+			end
+			return true
+		end
+		if at == right.clear then
+			if dir == "LEFT" then return ns.Window.Focus(LeftTarget()) or true end
+			if dir == "UP" then return ns.Window.Focus(right.find) or true end
+			return true
+		end
+		return false
 	end
 	return main
 end
@@ -1490,6 +1696,13 @@ function Rc.Create(page)
 		room.w, room.h = w, h
 		start:Fit()
 		if self:IsShown() then self:Refresh() end
+	end
+	function page:First()
+		return Run.Get() and main:First() or start:First()
+	end
+	function page:Edge(dir, at)
+		if Run.Get() then return main:Edge(dir, at) end
+		return start:Edge(dir, at)
 	end
 	function page:Refresh()
 		local run = Run.Get()

@@ -157,6 +157,10 @@ function Rp.Create(page)
 			else
 				selected = self.item.name
 				ns.Changed()
+				if UI.PadOn() and Rp.FirstReply then
+					local to = Rp.FirstReply()
+					if to then ns.Window.Step(to, self) end
+				end
 			end
 		end)
 		row:HookScript("OnEnter", function(self)
@@ -438,6 +442,10 @@ function Rp.Create(page)
 		return nil
 	end
 
+	local deckCols = { {}, {} }
+	local function FirstDeckRow()
+		return deckCols[1][1] or deckCols[2][1]
+	end
 	local function LayDeck(p)
 		local left, right = Columns(p, RepliesFor(p))
 		local wide = math.floor((room.w - DECK.GAP) / 2)
@@ -449,6 +457,8 @@ function Rp.Create(page)
 				if not suggested and entry.reply and entry.reply.first then suggested = entry end
 			end
 		end
+		wipe(deckCols[1])
+		wipe(deckCols[2])
 		local used, tall = 0, 0
 		-- Each column top down: a row as tall as its words, wrapped in the column's width.
 		for side, column in ipairs({ left, right }) do
@@ -458,6 +468,8 @@ function Rp.Create(page)
 				local row = Row(used)
 				local head = entry.lead or entry.caption
 				row.lead, row.reply, row.caption, row.off = entry.lead, entry.reply, entry.caption, Off(p, entry)
+				if UI.PadSkip then UI.PadSkip(row, entry.caption ~= nil) end
+				if entry.caption == nil then deckCols[side][#deckCols[side] + 1] = row end
 				if entry.gap then y = y + DECK.GROUP end
 				row.x, row.y = (side - 1) * (wide + DECK.GAP), y
 				local height = DECK.ROW
@@ -512,6 +524,104 @@ function Rp.Create(page)
 	send:SetHeight(24)
 	send:SetPoint("BOTTOMRIGHT", 0, 12)
 	input:SetPoint("RIGHT", send, "LEFT", -8, 0)
+	Rp.FirstReply = function() return FirstDeckRow() or (input:IsVisible() and input) or nil end
+
+	local padMem = {}
+	local function ListTarget()
+		if padMem.list and padMem.list:IsVisible() then return padMem.list end
+		return list:First()
+	end
+	local function HeadRow()
+		local out = {}
+		for _, b in ipairs(seats.buttons) do
+			if b:IsVisible() then out[#out + 1] = b end
+		end
+		if more:IsVisible() then out[#out + 1] = more end
+		return out
+	end
+	function page:First()
+		return list:First() or (clearAll:IsVisible() and clearAll) or nil
+	end
+	function page:Edge(dir, at)
+		local box = ns.Window.Box()
+		if list:RowIndex(at) then
+			if dir == "UP" or dir == "DOWN" then
+				if list:PadEdge(dir, at, box) then return true end
+				if dir == "DOWN" and clearAll:IsVisible() then
+					padMem.list = at
+					return ns.Window.Focus(clearAll)
+				end
+				return true
+			end
+			padMem.list = at
+			if dir == "RIGHT" then
+				return ns.Window.Focus(padMem.pane and padMem.pane:IsVisible() and padMem.pane or Rp.FirstReply() or HeadRow()[1]) or true
+			end
+			return true
+		end
+		if at == clearAll then
+			if dir == "UP" then return ns.Window.Focus(ListTarget()) or true end
+			if dir == "RIGHT" then return ns.Window.Focus(input:IsVisible() and input or FirstDeckRow()) or true end
+			return true
+		end
+		local hdr = HeadRow()
+		for i, b in ipairs(hdr) do
+			if b == at then
+				padMem.pane = at
+				if dir == "LEFT" or dir == "RIGHT" then
+					local nxt = hdr[dir == "RIGHT" and (i + 1) or (i - 1)]
+					if nxt then return ns.Window.Focus(nxt) end
+					if dir == "LEFT" then return ns.Window.Focus(ListTarget()) or true end
+					return true
+				end
+				if dir == "DOWN" then return ns.Window.Focus(FirstDeckRow() or input) or true end
+				return true
+			end
+		end
+		for side = 1, 2 do
+			local col = deckCols[side]
+			for i, r in ipairs(col) do
+				if r == at then
+					padMem.pane = at
+					if dir == "UP" or dir == "DOWN" then
+						local nxt = col[dir == "DOWN" and (i + 1) or (i - 1)]
+						if nxt then return ns.Window.Focus(nxt) end
+						if dir == "UP" then return ns.Window.Focus(hdr[1]) or true end
+						return ns.Window.Focus(side == 2 and send:IsVisible() and send or input) or true
+					end
+					if dir == "LEFT" then
+						if side == 2 then
+							local other = deckCols[1][math.min(i, #deckCols[1])]
+							if other then return ns.Window.Focus(other) end
+						end
+						return ns.Window.Focus(ListTarget()) or true
+					end
+					if dir == "RIGHT" and side == 1 then
+						local other = deckCols[2][math.min(i, #deckCols[2])]
+						if other then return ns.Window.Focus(other) end
+					end
+					return true
+				end
+			end
+		end
+		if at == input or at == send then
+			padMem.pane = at
+			if dir == "LEFT" then
+				if at == send and input:IsVisible() then return ns.Window.Focus(input) end
+				return ns.Window.Focus(ListTarget()) or true
+			end
+			if dir == "RIGHT" then
+				if at == input and send:IsVisible() then return ns.Window.Focus(send) end
+				return true
+			end
+			if dir == "UP" then
+				local col = (at == send and #deckCols[2] > 0) and deckCols[2] or (#deckCols[1] > 0 and deckCols[1] or deckCols[2])
+				return ns.Window.Focus(col[#col] or hdr[1]) or true
+			end
+			return true
+		end
+		return false
+	end
 
 	page:SetScript("OnHide", function() People.viewing = nil end)
 

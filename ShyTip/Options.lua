@@ -19,6 +19,12 @@ local function Px(v) return v .. " px" end
 -- Read as the next tooltip shows: nothing on screen to change now.
 local function Soon() end
 
+-- Brings the tooltip's fixed place up in Edit Mode, or takes it away, as tooltips leave or take your cursor.
+local function Fixed()
+	local box = Shy.HUD.Adopted(GameTooltipDefaultContainer)
+	if box then Shy.HUD.Update(box) end
+end
+
 local CORNER = {
 	TOPLEFT = "Top left", TOP = "Top", TOPRIGHT = "Top right",
 	LEFT = "Left", CENTER = "Middle", RIGHT = "Right",
@@ -63,8 +69,8 @@ local told = {
 		desc = "The same for your target, to see a mob's colors." },
 
 	{ section = "At your cursor" },
-	{ key = "enabled", label = "Tooltips at your cursor", words = "anchor mouse corner", apply = Soon,
-		desc = "Tooltips for units and things in the world show at your cursor, not in the screen corner." },
+	{ key = "enabled", label = "Tooltips at your cursor", words = "anchor mouse corner", apply = Fixed,
+		desc = "Tooltips for units and things in the world show at your cursor, not in their fixed spot (yours to move in Edit Mode)." },
 	{ key = "follow", label = "Follow your cursor", sub = true, enabled = Anchoring, apply = Soon,
 		desc = "The tooltip moves with your cursor." },
 	{ key = "point", label = "Corner on your cursor", sub = true, enabled = Anchoring, items = corners, words = "anchor", apply = Soon,

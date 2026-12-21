@@ -595,6 +595,74 @@ function L.Style()
 	return Console.Fits(style, UIParent:GetWidth(), UIParent:GetHeight()) and style or Console.STYLE
 end
 
+-- The design of each layout this character is on (Console.DESIGNS): ns.char.designs, by layout (a way keeps its
+-- layout's). A layout it has worn keeps its design through every login, whatever is redesigned since. One it never
+-- wore starts on the newest, kept as it is first set up. A save from before designs were kept: every layout it has
+-- worn is on the first. Only a pick that asks for a design changes one (L.SetUp's opts.design).
+local Designs = {}
+L.Designs = Designs
+-- A design this layout has, or nil.
+function Designs.Valid(base, rev)
+	return type(rev) == "number" and rev >= 1 and rev <= Console.Latest(base) and rev or nil
+end
+-- The layouts a record says this character has worn: the one set up (the console where none is named), the one
+-- last written, and each it left places in (L.KeepPlaces).
+function Designs.Used(char)
+	local used = {}
+	local function Add(style)
+		style = type(style) == "string" and Console.Known(style) or nil
+		if Console.STYLES[style] then used[Console.Base(style)] = true end
+	end
+	local away = type(char.away) == "table" and char.away or {}
+	local set = char.built ~= nil or next(char.placed or {}) ~= nil or away.built ~= nil or next(away.placed or {}) ~= nil
+	Add(char.style or (set and Console.STYLE))
+	Add(char.styled)
+	for key in pairs(type(char.kept) == "table" and char.kept or {}) do
+		Add(type(key) == "string" and key:match("^console:(.+)$"))
+	end
+	return used
+end
+-- The design this character is on for a layout: the newest for one new to it.
+function Designs.Of(style)
+	local base = Console.Base(style)
+	local kept = ns.char and type(ns.char.designs) == "table" and ns.char.designs[base]
+	return Designs.Valid(base, kept) or Console.Latest(base)
+end
+-- Whether this character has worn the layout, in any design.
+function Designs.Worn(style)
+	local kept = ns.char and type(ns.char.designs) == "table" and ns.char.designs[Console.Base(style)]
+	return kept ~= nil
+end
+-- Wears every layout's design as this character has it.
+function Designs.Wear()
+	for base in pairs(Console.DESIGNS) do Console.Wear(base, Designs.Of(base)) end
+end
+-- As the character's record is read: an old save sorted, then its designs worn.
+function Designs.Load()
+	local char = ns.char
+	if type(char.designs) ~= "table" then char.designs = {} end
+	for base in pairs(Designs.Used(char)) do
+		if char.designs[base] == nil then char.designs[base] = 1 end
+	end
+	Designs.Wear()
+end
+-- The layout being set up takes a design and wears it. rev: nil for the one this character is on.
+function Designs.Take(style, rev)
+	local base = Console.Base(style)
+	if type(ns.char.designs) ~= "table" then ns.char.designs = {} end
+	rev = Designs.Valid(base, rev) or Designs.Of(base)
+	local had = ns.char.designs[base]
+	ns.char.designs[base] = rev
+	-- (Places kept in another design of it were that design's: this one starts from its own.)
+	if had ~= nil and had ~= rev and type(ns.char.kept) == "table" then
+		for key in pairs(ns.char.kept) do
+			local style = type(key) == "string" and key:match("^console:(.+)$")
+			if style and Console.Base(style) == base then ns.char.kept[key] = nil end
+		end
+	end
+	return Console.Wear(base, rev)
+end
+
 -- The plan's inputs: which bars are on, what is under the console, each wing's
 -- art overhang, and measurements of what is on screen.
 -- The top of the game's bottom bars as they stand (the main bar and the two over it), in screen units: what our
@@ -648,7 +716,6 @@ function Game.PadBlock(spare)
 	out[1], out[2], out[3], out[4] = l - half, 0, r - half, t
 	return out
 end
-L.PadBlock = Game.PadBlock   -- (for what keeps clear of them: Meter.lua)
 -- How far under the gamepad bars' frame its hanging parts reach: the class buttons under its lower bar and their
 -- shoulder prompts. Read shown or not, so what hangs under the bars stands the same for every class. 0 while unread.
 Game.PAD_HANGS = { "LeftClassAction", "RightClassAction", "LeftInputPrompt", "RightInputPrompt" }
@@ -710,7 +777,6 @@ function Game.PutAway(frame)
 	end
 	return false
 end
-L.PutAway = Game.PutAway   -- (for the damage meter's place: Meter.lua)
 function Game.AddRect(out, pool, n, frame)
 	if not frame or Game.PutAway(frame) then return n end
 	local slot
@@ -828,6 +894,7 @@ local function Now(coming, spare)
 	now.screen = UIParent:GetWidth()
 	now.size = L.Size()
 	now.style = L.Style()
+	now.design = Console.Rev(now.style)   -- (read by nothing: a plan kept for another design isn't this one's)
 	now.under, now.second = 0, 0
 	now.plates = L.Plates()
 	now.gryphons = ns.Gryphons()   -- (room kept beside the bars for them: Console.GRYPHON)
@@ -2789,10 +2856,11 @@ local function Presets() return Enum.EditModePresetLayoutsMeta.NumValues end
 -- as it turns off). Ours there is a layout of its own, L.PAD_NAME, with our cooldown manager over the gamepad's
 -- layout (the plate alone: L.PlateUp), and a record of its own: what the character's record says of a layout
 -- (L.SIDED) is kept for each mode and swapped as the mode changes (L.Side), so the console with keys and mouse and
--- the plate on the gamepad never write over each other.
+-- the plate on the gamepad never write over each other. `elsewhere` is kept the same way: you picked another layout
+-- than ours in that mode yourself (Pad.lua), so ours isn't put back on there until you pick it again.
 L.PAD_NAME = L.NAME .. " Gamepad"
 L.SIDED = { "plate", "placed", "written", "starter", "previous", "preset", "built", "loose", "barsAt", "drop", "settle",
-	"shape", "skipped", "undo", "updated", "roleFrames" }
+	"shape", "skipped", "undo", "updated", "roleFrames", "elsewhere" }
 function L.Pad()
 	local style = C_InputInterfaceStyle and C_InputInterfaceStyle.GetCurrentStyle
 	return style ~= nil and style() == Enum.InputDeviceInterfaceType.Gamepad
@@ -3716,7 +3784,7 @@ Shy:On("SHY_LOGIN", function() C_Timer.After(L.WAIT.tell, Tell) end)
 -- written and applied at once (Activate), with no reload. Edit Mode applying a layout for an addon leaves
 -- what it writes tainted until the next reload, so the setup window's Finish reloads, and closing it puts
 -- back what stood before the first pick (Unpreview) and asks for one (Owed). The room keeps what it put on
--- (Keep) and asks once its window closes.
+-- (Keep) with no reload. It asks for one only if the game blocks something of the family's after the pick.
 local before   -- what stood before the first live pick: the layouts, the bars' switches, chat's text sizes, ns.char
 local owed     -- a layout was applied live since the last reload
 local wearing  -- a live pick waiting for the bars it switched on (L.Wear)
@@ -3773,7 +3841,7 @@ local function Activate(index, call)
 		local editor = Shy.HUD.Editor
 		local hold = editor and editor.Hold
 		if hold then hold(true) end
-		Shy.HUD.SetActiveLayout(index == 1 and 2 or 1)
+		Shy.HUD.SetActiveLayout(Shy.HUD.Through(index))
 		if hold then hold(false) end
 		Shy.HUD.SetActiveLayout(index)
 	end
@@ -3865,6 +3933,7 @@ function L.Unpreview(places)
 	wipe(ns.char)
 	for k, v in pairs(was.char) do ns.char[k] = v end
 	for key, v in pairs(outlive) do ns.char[key] = v end
+	Designs.Wear()   -- (each layout in the design it had before the pick)
 	for k, v in pairs(was.db) do T.db[k] = v end
 	-- (ShyBars and its bars as they stood: settings, rules and homes.)
 	if ns.Bars then ns.Bars.Back(was.bars) end
@@ -3895,7 +3964,8 @@ end
 -- setup leaves the meter, cooldown manager and personal resource display alone), bags and drawer
 -- (true or false: the bag bar under the menu, the menu in a drawer, as the settings will be after the
 -- reload when they aren't yet: a setup that changes profile), live (true: applied now, no reload asked;
--- what stood before is kept for Unpreview), keep (true: the menu's drawer stays as the player left it).
+-- what stood before is kept for Unpreview), keep (true: the menu's drawer stays as the player left it), design (the
+-- layout's design to take, Console.DESIGNS: nil keeps the one this character is on).
 function L.SetUp(size, style, opts)
 	opts = opts or {}
 	if InCombatLockdown() then return false, "combat" end
@@ -3949,6 +4019,8 @@ function L.SetUp(size, style, opts)
 
 	if Console.SIZES[size] then ns.char.size = size end
 	if Console.STYLES[style] then ns.char.style = style end
+	-- (Its design: the one asked for, else the one this character is on. Worn before anything is planned.)
+	Designs.Take(Console.STYLES[ns.char.style] and ns.char.style or Console.STYLE, opts.design)
 	if opts.grow ~= nil then ns.char.grow = opts.grow and true or false end
 	local coming = "console:" .. L.Style()
 	-- Only save `leaving` into ns.char.kept when leaving your real starting layout (not intermediate previewed layouts).
@@ -4225,7 +4297,7 @@ function L.Wear(size, style, opts, done)
 	local function Go()
 		if wearing ~= token or InCombatLockdown() then return end
 		wearing = nil
-		L.SetUp(size, style, { grow = opts.grow, step = opts.step, pieces = false, live = true, fit = opts.fit })
+		L.SetUp(size, style, { grow = opts.grow, step = opts.step, pieces = false, live = true, fit = opts.fit, design = opts.design })
 		if done then done() end
 	end
 	local set = {}
@@ -4337,6 +4409,46 @@ function L.OnPreset(preset)
 	if info == nil then return false end
 	if info.activeLayout == preset + 1 then return true end
 	return ns.char ~= nil and ns.char.preset == preset and L.Plated()
+end
+
+-- The game's own layout `preset` as it ships, read for a picture of it (Preview.lua). Nothing is written.
+--   L.Shipped(preset) -> layout, or nil while the game's layouts can't be read
+--   L.ShippedAt(layout, frame) -> anchorInfo, entry   where it anchors one of the game's frames; nil: it has no place
+--   L.ShippedSize(entry) -> wide, tall                 a bar by its icons, rows and size, chat by its size settings;
+--                                                      nil: the layout doesn't say (the frame's own size stands)
+function L.Shipped(preset)
+	for _, layout in ipairs(Kept.ShippedPresets() or Kept.NONE) do
+		if layout.layoutIndex == preset then return layout end
+	end
+	return nil
+end
+function L.ShippedAt(layout, frame)
+	local system = frame.system
+	if system == nil or issecretvalue(system) then return nil end
+	local entry = Find(layout, system, frame.systemIndex)
+	if not (entry and entry.anchorInfo) then return nil end
+	return entry.anchorInfo, entry
+end
+function L.ShippedSize(entry)
+	if entry.system == Enum.EditModeSystem.ChatFrame then
+		local S = Enum.EditModeChatFrameSetting
+		local wide = (Value(entry, S.WidthHundreds) or 0) * 100 + (Value(entry, S.WidthTensAndOnes) or 0)
+		local tall = (Value(entry, S.HeightHundreds) or 0) * 100 + (Value(entry, S.HeightTensAndOnes) or 0)
+		if wide > 0 and tall > 0 then return wide, tall end
+		return nil
+	end
+	if entry.system ~= Enum.EditModeSystem.ActionBar then return nil end
+	local A = Enum.EditModeActionBarSetting
+	local icons, rows, size = Value(entry, A.NumIcons), Value(entry, A.NumRows), Value(entry, A.IconSize)
+	if not (icons and rows and size) then return nil end
+	local slider = Slider(Enum.EditModeSystem.ActionBar, A.IconSize)
+	local k = (slider.ConvertValue and slider:ConvertValue(size, true) or size) / 100
+	local gap = Value(entry, A.IconPadding) or Console.SPACING
+	local across = math.ceil(icons / rows)
+	local long = (across * Console.BUTTON + (across - 1) * gap) * k
+	local short = (rows * Console.BUTTON + (rows - 1) * gap) * k
+	if Value(entry, A.Orientation) == Enum.ActionBarOrientation.Vertical then return short, long end
+	return long, short
 end
 
 -- Out of the game's lists for good (Shy.Leave): the layout you had before is in use again and ours is deleted.
@@ -4565,7 +4677,7 @@ local WHY = {
 	none = "couldn't read your current layout. Open and close Edit Mode once, then try again.",
 	elsewhere = "you aren't on one of our layouts, so there is nothing to go back from.",
 	undone = "there's no layout update to put back.",
-	gamepad = "our layouts are for keys and mouse. Turn off Gamepad UI in the game's options to set it up.",
+	gamepad = "our layouts are for keys and mouse. On a gamepad, pick where your frames stand in /shy screen.",
 	keys = "that is for Gamepad UI. Turn it on in the game's options first.",
 }
 
@@ -4740,9 +4852,11 @@ function T:ConsoleActive()
 end
 
 -- The layout picked, for a setup carried to another character: nil while the console's layout isn't the one in use.
+-- design: which of the layout's designs this character is on (Console.DESIGNS), 1 the first. Bus SHY_CONSOLE as it changes.
 function T:Layout()
 	if not L.IsActive() then return nil end
-	return { style = L.Style(), size = L.Size(), grow = L.Grows() }
+	local style = L.Style()
+	return { style = style, size = L.Size(), grow = L.Grows(), design = Console.Rev(style) }
 end
 
 -- Where ShyPanel's info bars go in the layout in use (Console.Panel): "split" or "under"; nil while the console isn't

@@ -873,12 +873,11 @@ S.GAME = {
 		desc = "Nameplates show all the time, not only once a fight starts. (Options > Nameplates)",
 		want = { nameplateShowAll = "1" } },
 	{ key = "plateAggro", group = "Nameplates", title = "Threat colors on nameplates", on = true, round = 9,
-		-- ShyPlates colors the bars by threat itself while it draws the plates.
-		owner = function()
+		-- While ShyPlates draws the plates, its Threat colors and this game setting are one: this row switches it there.
+		via = function()
 			local plates = Shy.addons.Plates
-			return plates ~= nil and plates.IsOn ~= nil and plates:IsOn() == true
+			if plates ~= nil and plates.IsOn ~= nil and plates:IsOn() == true then return "Plates", "threat", true, false end
 		end,
-		holder = "Your restyled nameplates already color by threat.",
 		desc = "An enemy's health bar changes color when you lose threat as a tank, or pull threat as anyone else. (Options > Nameplates > Aggro Display > Health Bar Color)",
 		flags = { nameplateThreatDisplay = Enum.NamePlateThreatDisplay.HealthBarColor } },
 	{ key = "stackPlates", group = "Nameplates", title = "Stack nameplates", on = true, round = 2,

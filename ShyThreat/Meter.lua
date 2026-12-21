@@ -14,8 +14,7 @@
 -- them too, or keeps it to group fights. Layout mode always shows it, a made-up fight in it, to place and size. Up
 -- out of a fight it rests quietly: the last fight's table, said so, or with none yet a line saying all is quiet.
 --
--- Where it stands is ShyDock's to plan (Arrange.lua): in a classic layout a meter window standing on the damage
--- meter at its width, the mirror of the stack over chat; in a layout by role by your target, as the role has it.
+-- ShyDock places it: Arrange.lua in a layout of ours, Meter.lua (on top of the damage meter) otherwise.
 -- It is planned at T.db.rows rows, fewer where its slot has room for fewer (Shy.Console.MeterRows).
 --
 -- A bar is how close that player is to pulling the mob (the holder's is full); its color is the class's, as the damage
@@ -798,11 +797,12 @@ function M.Start()
 	Measure()
 	box = HUD.Create({
 		id = "shythreat",
-		group = "trackers",
+		group = "screen",   -- always shown in Edit Mode
+		comes = true,   -- shows and hides with fights: what is docked to it stays put
 		title = "Threat meter",
 		width = WIDTH,
 		height = Height(T.db.rows),
-		-- Alone (no console): standing at the bottom right, over where the damage meter usually is.
+		-- Its home without ShyDock.
 		point = { "BOTTOMRIGHT", "BOTTOMRIGHT", -24, 260 },
 		shown = Shown,
 		-- (Arranging the screen: a made-up fight to place it by.)

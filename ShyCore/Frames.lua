@@ -1,5 +1,6 @@
 -- The game's own frames in layout mode: everything Edit Mode places (bars, chat, bags, micro menu,
--- minimap, loot, alerts and the rest), a few it gives no handle (F.OTHERS) and the beta's issue reporter. Each is adopted into Shy.HUD
+-- minimap, loot, alerts and the rest), a few it gives no handle (F.OTHERS, the alerts, the loot rolls, the gamepad's
+-- legend) and the beta's issue reporter. Each is adopted into Shy.HUD
 -- unless an addon has taken it; an addon that takes one later wins. Edit Mode frames move and resize
 -- with their Base methods, so no Edit Mode code runs from here; one the player moves in Edit Mode
 -- goes back to Edit Mode.
@@ -43,7 +44,8 @@ F.GROUP = {
 	EncounterBar = "special", ExtraAbilities = "special", VehicleLeaveButton = "special", TotemActionBar = "special",
 	TalkingHeadFrame = "alerts", EncounterEvents = "alerts", RaidWarning = "alerts", LossOfControl = "alerts",
 	LootFrame = "loot",
-	HudTooltip = "trackers", DurabilityFrame = "trackers", TimerBars = "trackers", VehicleSeatIndicator = "trackers",
+	-- (Where tooltips stand when they aren't at your cursor: always up to move.)
+	HudTooltip = "screen", DurabilityFrame = "trackers", TimerBars = "trackers", VehicleSeatIndicator = "trackers",
 	ArchaeologyBar = "trackers", PersonalResourceDisplay = "trackers", GroupFinder = "trackers",
 }
 
@@ -183,8 +185,14 @@ end
 -- bars are. A piece of ours stands for the column, up only while you arrange. Placed, or given a home by an addon of
 -- ours (HUD.SetHome), each roll stands in its slot from the piece's foot up, a seam apart, at the piece's scale; the
 -- game still decides which slot a roll takes. Never placed or homed, the game lays its rolls as it ships.
-local ROLLS = { id = "game.GroupLootContainer", title = "Loot rolls", frames = 4, foot = 200 }
+-- The rolls stack up from the piece's foot, or down from its top (ROLLS.Down). While you arrange, a card marks the
+-- first roll's slot.
+local ROLLS = { id = "game.GroupLootContainer", title = "Loot rolls", frames = 4, foot = 200,
+	FIRST = "First roll", UP = "More stack above it", DOWN = "More stack under it", pad = 10 }
 F.ROLLS = ROLLS
+
+-- Whether rolls stack down from the piece's top.
+function ROLLS.Down() return Shy.core.db.rollsDown == true end
 
 local function Readable(v) return type(v) == "number" and not issecretvalue(v) end
 
@@ -204,10 +212,34 @@ function F.Rolls()
 	local stack = rawget(_G, "BottomManagedFrameContainer")
 	local foot = stack and stack:GetBottom()
 	local made = { "BOTTOM", "BOTTOM", 0, Readable(foot) and foot or ROLLS.foot }
+	local card
+	-- The first roll's slot, marked while you arrange.
+	local function Sample(on)
+		if not on then
+			if card then card:Hide() end
+			return
+		end
+		local UI = Shy.UI
+		if not card then
+			card = CreateFrame("Frame", nil, ROLLS.box)
+			card:SetSize(wide, pitch - HUD.SEAM)
+			UI.Panel(card, { hud = true, line = false, brackets = false })
+			card.name = UI.Text(card, ROLLS.FIRST, UI.TYPE.body, true)
+			card.name:SetPoint("BOTTOMLEFT", card, "LEFT", ROLLS.pad, 1)
+			card.says = UI.Text(card, "", UI.TYPE.small, false, UI.colors.dim)
+			card.says:SetPoint("TOPLEFT", card, "LEFT", ROLLS.pad, -1)
+		end
+		local down = ROLLS.Down()
+		card:ClearAllPoints()
+		card:SetPoint(down and "TOP" or "BOTTOM", ROLLS.box, down and "TOP" or "BOTTOM")
+		card.says:SetText(down and ROLLS.DOWN or ROLLS.UP)
+		card:Show()
+	end
 	local box = HUD.Create({
 		id = ROLLS.id, title = ROLLS.title, width = wide, height = ROLLS.frames * pitch - HUD.SEAM,
 		point = made, group = "loot",
 		shown = function() return false end,
+		sample = Sample,
 	})
 	ROLLS.box = box
 	box:EnableMouse(false)
@@ -219,16 +251,25 @@ function F.Rolls()
 	local function Lay()
 		if busy or not held or InputUtil.IsGamepadUIEnabled() then return end
 		busy = true
-		local scale = box:GetScale()
+		local scale, down = box:GetScale(), ROLLS.Down()
 		for i = 1, column.maxIndex or 0 do
 			local frame = column.rollFrames[i]
 			if frame then
 				frame:SetScale(scale)
 				frame:ClearAllPoints()
-				frame:SetPoint("BOTTOM", box, "BOTTOM", 0, (i - 1) * pitch)
+				if down then
+					frame:SetPoint("TOP", box, "TOP", 0, -(i - 1) * pitch)
+				else
+					frame:SetPoint("BOTTOM", box, "BOTTOM", 0, (i - 1) * pitch)
+				end
 			end
 		end
 		busy = false
+	end
+	-- The direction changed: the rolls up now and the card are laid again.
+	function ROLLS.Turned()
+		Lay()
+		if HUD.Sampling(box) then Sample(true) end
 	end
 	local function Follow()
 		local seated = Seated()
@@ -253,6 +294,159 @@ function F.Rolls()
 	return box
 end
 
+Shy.core:Settings({
+	{ id = "rolls.grow", label = "Loot rolls stack", piece = ROLLS.id, words = "loot roll need greed direction grow up down",
+		items = { { value = "up", text = "Upward" }, { value = "down", text = "Downward" } },
+		get = function() return ROLLS.Down() and "down" or "up" end,
+		set = function(value) Shy.core.db.rollsDown = value == "down" or nil end,
+		default = "up",
+		apply = function() if ROLLS.Turned then ROLLS.Turned() end end,
+		desc = "Which way more loot rolls stack from the first one. Move the stack in Edit Mode." },
+})
+
+-- The gamepad's legend (the buttons listed in the screen's top left corner) hangs from a point of its own, ten by
+-- ten: each of its lists is drawn right and down from there. A piece of ours stands for the list it shows as you
+-- play, up while you arrange in gamepad mode with the legend switched on in the game's options. Placed or sized,
+-- the game's point follows the piece at the piece's scale; never changed, or reset, the point is where the game
+-- had it and nothing of the game's is touched.
+-- A held button brings a wider and taller list. Once the piece is placed, every list hangs from the piece's corner
+-- nearest the screen's own (LEGEND.Corner), so a larger one grows into the screen wherever the piece stands: the
+-- game's point is moved as the list changes (after the legend's ShowGroup).
+--   w, h: the resting list's size, where it can't be read. list: that list's name among the legend's.
+local LEGEND = { id = "game.GamepadPersistentInputLegend", title = "Gamepad legend", w = 320, h = 130,
+	cvar = "GamepadShowPersistentInputLegend", list = "GAMEPLAY" }
+F.LEGEND = LEGEND
+
+-- The side and end of the piece its lists hang from: "LEFT" or "RIGHT", "TOP" or "BOTTOM". The half of the screen
+-- the piece's middle is in, each way. Never changed, the top left, as the game ships.
+-- Where the piece stands: left, bottom, right and top in UIParent units. By its kept place, else as it is read.
+function LEGEND.Rect(box)
+	local saved = HUD.Entry(box)
+	if saved and saved.x and saved.y then
+		local s = box:GetScale()
+		return saved.x * s, saved.y * s, (saved.x + box:GetWidth()) * s, (saved.y + box:GetHeight()) * s
+	end
+	return Shy.UI.ScreenRect(box, true)
+end
+
+function LEGEND.Corner(box)
+	if not HUD.IsChanged(box) then return "LEFT", "TOP" end
+	local l, b, r, t = LEGEND.Rect(box)
+	if not l then return "LEFT", "TOP" end
+	return (l + r) / 2 > UIParent:GetWidth() / 2 and "RIGHT" or "LEFT", (b + t) / 2 < UIParent:GetHeight() / 2 and "BOTTOM" or "TOP"
+end
+
+-- The list up now: its ground's width and height, in the legend's own units. None up: the resting list's.
+function LEGEND.Up(legend)
+	local lists = legend.groups
+	if type(lists) == "table" then
+		for _, list in pairs(lists) do
+			local ground = type(list) == "table" and list[1]
+			local up = false
+			if ground then up = ground:IsShown() end
+			if not issecretvalue(up) and up then
+				local w, h = ground:GetSize()
+				if Readable(w) and Readable(h) and w > 0 and h > 0 then return w, h end
+			end
+		end
+	end
+	return LEGEND.restW or LEGEND.w, LEGEND.restH or LEGEND.h
+end
+
+-- The legend's frame while it is in use: gamepad mode, and switched on in the game's options. Else nil.
+function F.LegendUp()
+	local legend = rawget(_G, "GamepadPersistentInputLegend")
+	if not (legend and Shy.UI.PadOn() and C_CVar.GetCVarBool(LEGEND.cvar)) then return nil end
+	return legend
+end
+
+-- How far the legend reaches at its most: a held button's list is wider and taller than the resting one, and
+-- grows from the corner its lists hang from. Left, bottom, right and top in UIParent units, nil while it isn't in
+-- use.
+function F.LegendReach()
+	local legend = F.LegendUp()
+	if not legend then return nil end
+	local k = legend:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	local wide, tall = LEGEND.w, LEGEND.h
+	for _, part in ipairs({ legend:GetChildren() }) do
+		local w, h = part:GetSize()
+		if Readable(w) and Readable(h) then wide, tall = math.max(wide, w), math.max(tall, h) end
+	end
+	wide, tall = wide * k, tall * k
+	local box = LEGEND.box
+	local l, b, r, t
+	if box then l, b, r, t = LEGEND.Rect(box) end
+	if l then
+		local across, up = LEGEND.Corner(box)
+		if across == "RIGHT" then l = r - wide else r = l + wide end
+		if up == "BOTTOM" then t = b + tall else b = t - tall end
+		return l, b, r, t
+	end
+	-- (No piece stands for it: from the game's point, right and down.)
+	local left, top = legend:GetLeft(), legend:GetTop()
+	if not (Readable(left) and Readable(top)) then return nil end
+	return left * k, top * k - tall, left * k + wide, top * k
+end
+
+function F.Legend()
+	local legend = rawget(_G, "GamepadPersistentInputLegend")
+	if LEGEND.box or not legend then return LEGEND.box end
+	local point, to, toPoint, x, y = legend:GetPoint(1)
+	local scale = legend:GetScale()
+	if point ~= "TOPLEFT" or toPoint ~= "TOPLEFT" or (to ~= nil and to ~= UIParent) or not (Readable(x) and Readable(y) and Readable(scale)) then return end
+	-- (The resting list's ground is the first frame of its list.)
+	local lists = legend.groups
+	local resting = type(lists) == "table" and type(lists[LEGEND.list]) == "table" and lists[LEGEND.list][1]
+	local wide, tall = LEGEND.w, LEGEND.h
+	if resting then
+		local w, h = resting:GetSize()
+		if Readable(w) and Readable(h) and w > 0 and h > 0 then wide, tall = w, h end
+	end
+	local box = HUD.Create({
+		id = LEGEND.id, title = LEGEND.title, width = wide, height = tall,
+		point = { "TOPLEFT", "TOPLEFT", x, y }, group = "screen",
+		shown = function() return false end,
+		-- (No piece of the screen with keys and mouse, or with the legend switched off.)
+		away = function() return F.LegendUp() == nil end,
+	})
+	LEGEND.box, LEGEND.restW, LEGEND.restH = box, wide, tall
+	box:EnableMouse(false)
+	-- held: the game's point is on the piece. corner, dx, dy: where on it, as last set.
+	local held, corner, dx, dy = false, nil, nil, nil
+	local function Follow()
+		if not HUD.IsChanged(box) then
+			-- (Given back: the game's own scale and point.)
+			if held then
+				held, corner = false, nil
+				legend:SetScale(scale)
+				legend:ClearAllPoints()
+				legend:SetPoint(point, UIParent, toPoint, x, y)
+			end
+			return
+		end
+		held = true
+		local to = box:GetScale()
+		if legend:GetScale() ~= to then legend:SetScale(to) end
+		-- The list up now hangs from the piece's corner nearest the screen's: its far sides are where they grow.
+		local across, up = LEGEND.Corner(box)
+		local w, h = LEGEND.Up(legend)
+		local nx, ny = across == "RIGHT" and -w or 0, up == "BOTTOM" and h or 0
+		local on = up .. across
+		if corner == on and dx == nx and dy == ny then return end
+		corner, dx, dy = on, nx, ny
+		legend:ClearAllPoints()
+		legend:SetPoint("TOPLEFT", box, on, nx, ny)
+	end
+	hooksecurefunc(box, "SetPoint", Follow)
+	hooksecurefunc(box, "SetScale", Follow)
+	-- (Another list is up: a held button's, or the resting one again.)
+	if type(legend.ShowGroup) == "function" then hooksecurefunc(legend, "ShowGroup", Follow) end
+	Follow()
+	-- (The mode turned, or the legend switched: its outline comes or goes while you arrange.)
+	Shy:On("SHY_PAD_SCREEN", function() HUD.Update(box) end)
+	return box
+end
+
 local function Adopt(frame, id, title, editMode, scale, ghost, group)
 	if HUD.Adopted(frame) then return end
 	local system = frame.system ~= nil and NameOf(Enum.EditModeSystem, frame.system)
@@ -274,6 +468,7 @@ function F.AdoptAll()
 	end
 	F.Alerts()
 	F.Rolls()
+	F.Legend()
 	local reporter = PTR_IssueReporter   -- only on a client with the beta's reporting tool
 	if reporter then Adopt(reporter, "game.PTR_IssueReporter", "Issue reporter", false, true, nil, "screen") end
 end

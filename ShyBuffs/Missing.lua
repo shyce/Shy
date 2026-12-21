@@ -202,8 +202,7 @@ local function Icon(tray, i)
 	M.Hot(icon)
 	-- With no secure button on it, a click opens who to ask (yours), or buff assignments (right click).
 	icon:SetScript("OnMouseUp", function(self, button)
-		-- (A gamepad's press leaves the mouse where it was.)
-		if not (self.buff and (self:IsMouseOver() or Shy.UI.PadOn())) then return end
+		if not (self.buff and UI.LetGo(self)) then return end
 		if button == "RightButton" then
 			if B.Yours(self.buff) and ns.Assign then ns.Assign.Open(self, self.buff, self.unit) end
 		elseif self.unit == "player" and not self.attrs and not self.leaving then
@@ -433,7 +432,7 @@ local function AskButton(tray)
 	Shy.Hover.Attach(b, function(self) return self.find and FIND.title or "Ask for buffs" end,
 		function(self) return self.find and FIND.text or ns.Ask.ButtonTip() end)
 	b:SetScript("OnMouseUp", function(self, button)
-		if button ~= "LeftButton" or not (self:IsMouseOver() or Shy.UI.PadOn()) then return end
+		if button ~= "LeftButton" or not UI.LetGo(self) then return end
 		Shy.Hover.Close()
 		if self.find then
 			B.ShowPlates()

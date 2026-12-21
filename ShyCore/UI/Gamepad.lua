@@ -586,6 +586,7 @@ end
 PAD.watch = CreateFrame("Frame")
 PAD.watch:RegisterEvent("PLAYER_REGEN_ENABLED")
 PAD.watch:RegisterEvent("PLAYER_ENTERING_WORLD")
+PAD.watch:RegisterEvent("PLAYER_LOGIN")
 PAD.watch:SetScript("OnEvent", function(self, event)
 	if event == "PLAYER_REGEN_DISABLED" then
 		-- (A fight coming: View the game's again, before the lockdown.)
@@ -599,11 +600,16 @@ PAD.watch:SetScript("OnEvent", function(self, event)
 		wipe(PAD.viewMarks.on)
 		return
 	end
+	if event == "PLAYER_LOGIN" then
+		PAD.CHAT.Start()   -- (before the other addons' own login work, so what they write shows with its stack)
+		return
+	end
 	if event == "PLAYER_ENTERING_WORLD" then
 		self:UnregisterEvent(event)
 		C_Timer.After(2, function()
 			PAD.settled = true
 			PAD.ViewCheck()   -- (the windows already up: reached by View, the pad left with you)
+			PAD.CHAT.Start()
 		end)
 		return
 	end
@@ -720,6 +726,120 @@ function UI.PadAudit()
 	Say("presses on our menu rows:", tostring(PAD.pressed or 0))
 	if PAD.FootAudit then Say(PAD.FootAudit()) end
 	return table.concat(out, "\n")
+end
+
+-- For finding faults: fields of the chat's own tables that an addon's code wrote. The game's tab click reads
+-- them. Reading one makes the click run as that addon, and the game then refuses its gamepad keys
+-- (SetPreferredGamepadInteractTarget). In gamepad mode the tables are read after each of the game's chat
+-- functions in `after` and `util`. A field newly an addon's is kept with the function it showed after, the time
+-- and the stack: ShyCoreDB.padChat, this session's in `now`, the session before in `last`. Only read: nothing is
+-- written to a table of the game's.
+PAD.CHAT = {
+	KEPT = 10,    -- sightings a session; no more are looked for after
+	STACK = 14,   -- lines of the stack kept
+	seen = {},
+	globals = { "LAST_ACTIVE_CHAT_EDIT_BOX", "ACTIVE_CHAT_EDIT_BOX", "SELECTED_CHAT_FRAME", "SELECTED_DOCK_FRAME", "DEFAULT_CHAT_FRAME",
+		"GENERAL_CHAT_DOCK", "CURRENT_CHAT_FRAME_ID", "CHAT_FRAMES", "ChatFrameUtil", "ChatFrame3", "FCF_Tab_OnClick", "FCF_SelectDockFrame",
+		"FCFDock_SelectWindow", "FCFDock_GetSelectedWindow", "FCF_GetChatFrameByID", "IsVoiceTranscription", "FCF_FadeInChatFrame" },
+	after = { "FCF_Tab_OnClick", "FCF_SelectDockFrame", "FCFDock_SelectWindow", "FCF_DockFrame", "FCF_UnDockFrame", "FCFDock_AddChatFrame",
+		"FCFDock_RemoveChatFrame", "FCF_OpenTemporaryWindow", "FCF_OpenNewWindow", "FCF_Close", "FCF_SetLocked", "FCF_PopInWindow" },
+	util = { "SetLastActiveWindow", "ActivateChat", "DeactivateChat", "OpenChat" },
+	-- Fields that may hold nothing now. A nil written by an addon counts too.
+	dock = { "selected", "primary", "isDirty", "leftTab", "overflowButton", "DOCKED_CHAT_FRAMES", "HIDDEN_CHAT_FRAMES" },
+	frame = { "isDocked", "dock", "isLocked", "isTemporary", "inUse", "editBox", "footer", "chatType", "chatTarget", "clickAnywhereButton",
+		"isGamepadMenuOpen", "isUninteractable", "isStaticDocked", "minimized", "hasBeenFaded", "oldAlpha", "tellTimer" },
+	box = { "disableActivate", "isGM", "chatFrame", "header", "headerSuffix", "focusLeft", "focusRight", "focusMid", "setText",
+		"ignoreTextChange", "autoCompleteParams", "addSpaceToAutoComplete", "addHighlightedText", "text", "language", "languageID" },
+	tab = { "alerting", "selectedColorTable", "noMouseAlpha", "hasBeenFaded", "oldAlpha", "textWidth", "sizePadding" },
+}
+function PAD.CHAT.Name(frame)
+	if type(frame) ~= "table" then return tostring(frame) end
+	return frame.GetName and frame:GetName() or tostring(frame)
+end
+-- One field. Not the game's own, and not seen before: noted.
+function PAD.CHAT.Check(t, key, owner)
+	local C = PAD.CHAT
+	-- (Under pcall: a key the game won't take is passed over.)
+	local ok, secure, by = pcall(issecurevariable, t, key)
+	if not ok or secure then return end
+	local id = owner .. "." .. tostring(key)
+	if C.seen[id] then return end
+	C.seen[id] = true
+	C.found = C.found or {}
+	C.found[#C.found + 1] = id .. " (" .. tostring(by) .. ")"
+end
+-- Every field a table holds, and the named ones it may not hold now.
+function PAD.CHAT.All(t, owner, named)
+	if type(t) ~= "table" then return end
+	local Check = PAD.CHAT.Check
+	for key in pairs(t) do
+		if type(key) == "string" or type(key) == "number" then Check(t, key, owner) end
+	end
+	for _, key in ipairs(named or PAD.NONE) do Check(t, key, owner) end
+end
+function PAD.CHAT.Frame(frame)
+	local C = PAD.CHAT
+	local name = C.Name(frame)
+	C.All(frame, name, C.frame)
+	C.All(frame.editBox, name .. "EditBox", C.box)
+	C.All(_G[name .. "Tab"], name .. "Tab", C.tab)
+	C.All(frame.footer, name .. ".footer")
+	C.All(frame.clickAnywhereButton, name .. ".clickAnywhereButton")
+end
+-- Reads it all. `where`: the game function this follows, or "login". A sighting is kept as one text.
+function PAD.CHAT.Look(where)
+	local C = PAD.CHAT
+	local kept = C.on and ShyCoreDB.padChat.now
+	if not kept or #kept >= C.KEPT then return end
+	C.found = nil
+	for _, name in ipairs(C.globals) do
+		local secure, by = issecurevariable(name)
+		if not secure and not C.seen[name] then
+			C.seen[name] = true
+			C.found = C.found or {}
+			C.found[#C.found + 1] = name .. " (" .. tostring(by) .. ")"
+		end
+	end
+	local dock, manager = GENERAL_CHAT_DOCK, GamepadMode.FrameControlsManager
+	C.All(ChatFrameUtil, "ChatFrameUtil")
+	C.All(dock, "GENERAL_CHAT_DOCK", C.dock)
+	C.All(dock.DOCKED_CHAT_FRAMES, "DOCKED_CHAT_FRAMES")
+	C.All(manager, "FrameControlsManager")
+	ChatFrameUtil.ForEachChatFrame(C.Frame)
+	local found = C.found
+	if not found then return end
+	C.found = nil
+	-- (The same field on several windows: one line, the windows' numbers after it.)
+	local lines, at = { date("%m/%d %H:%M:%S") .. " after " .. where }, {}
+	for _, hit in ipairs(found) do
+		local n = hit:match("^ChatFrame(%d+)")
+		local what = n and (hit:gsub("^ChatFrame%d+", "ChatFrame#", 1)) or hit
+		if not at[what] then
+			lines[#lines + 1] = what
+			at[what] = #lines
+		end
+		if n then lines[at[what]] = lines[at[what]] .. (lines[at[what]] == what and ": " or " ") .. n end
+	end
+	lines[#lines + 1] = "dock on " .. C.Name(dock.selected) .. ", pad on " .. C.Name(rawget(manager, "focusedFrame"))
+		.. ", typing in " .. C.Name(ACTIVE_CHAT_EDIT_BOX) .. ", last " .. C.Name(LAST_ACTIVE_CHAT_EDIT_BOX)
+	if where ~= "login" then lines[#lines + 1] = debugstack(2, C.STACK, 0) end
+	kept[#kept + 1] = table.concat(lines, "\n")
+end
+-- At the login, in gamepad mode: what is there already, then a look after each chat function. Once.
+function PAD.CHAT.Start()
+	local C = PAD.CHAT
+	if C.on or not UI.PadOn() or type(ShyCoreDB) ~= "table" then return end
+	C.on = true
+	local kept = type(ShyCoreDB.padChat) == "table" and ShyCoreDB.padChat or {}
+	ShyCoreDB.padChat = kept
+	kept.last, kept.now = kept.now, {}
+	C.Look("login")
+	for _, name in ipairs(C.after) do
+		hooksecurefunc(name, function() C.Look(name) end)
+	end
+	for _, name in ipairs(C.util) do
+		hooksecurefunc(ChatFrameUtil, name, function() C.Look("ChatFrameUtil." .. name) end)
+	end
 end
 
 -- Gamepad for a window. In the game's gamepad mode it is handed to the game's own navigation as it opens (UI.PadShow):

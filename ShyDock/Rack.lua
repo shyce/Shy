@@ -756,7 +756,21 @@ local function Light()
 	return f
 end
 
+-- Whether the layout stands this side's bar in a rack, not as a row of the housing.
+function R.Racked(side)
+	local g = ns.Layout.IsActive() and (R.plan or ns.Layout.Plan()) or nil
+	local rack = g and g.rack
+	return rack ~= nil and rack.kind ~= "row" and rack.slots ~= nil and rack.slots[side] ~= nil
+end
+
 function R.Start()
+	-- (A side bar in a rack keeps its own housing and drawer on any side of the bars it docks to.)
+	local docks = Shy.HUD.Docks
+	if docks and docks.Racked then
+		for _, def in ipairs(RACKS) do
+			docks.Racked(SIDE_BARS[def.side > 0 and 1 or 2], function() return R.Racked(def.side) end)
+		end
+	end
 	for _, def in ipairs(RACKS) do
 		local rack = CreateFrame("Frame", "ShyDockRack" .. def.key:gsub("^%l", string.upper), UIParent)
 		-- LOW, like the housing: under the bar's buttons (MEDIUM).

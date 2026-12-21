@@ -567,8 +567,75 @@ end
 -- next stands right below, as folded heads do everywhere). ASIDE: the carets while a search sets folding aside.
 UI.GALLERY = { SEARCH = 26, SEARCH_MOST = 240, SEARCH_LEAST = 150, UNDER = 12, GAP = 12, CAPTION = 30, CAPTION_UNDER = 2,
 	STRIP = 18, CLEAR = 64, CLEAR_H = 20, NONE = 28, TAB_GAP = 4, SEARCH_FEWEST = 90, SEARCH_PAD = 12,
-	FOLD_GAP = 0, ASIDE = 0.35 }
+	FOLD_GAP = 0, ASIDE = 0.35,
+	-- A card: EDGE round its picture, WORDS under it (NAME_AT: its name from the picture, LINE: from the name to the
+	-- line under it, IN: its words from its sides), its badge BADGE_IN from the picture's corner, BADGE levels up.
+	-- GLOW: the glow round a picked card, how far out and how strong. SHAPE: a picture of the screen, height by width.
+	EDGE = 1, WORDS = 44, NAME_AT = 8, LINE = 3, IN = 10, BADGE = 50, BADGE_IN = 6, GLOW = 3, GLOW_A = 0.6, SHAPE = 9 / 16,
+	-- A picture of the screen in blocks: `field` round its `ground`, plain pieces in `ink`. strong: how strong each
+	-- kind of block is drawn (bars in the accent, you in health's green, your target in red, your group in mana's blue,
+	-- the rest in `ink`).
+	PICTURE = { field = { 0.03, 0.035, 0.045, 1 }, ground = { 0.105, 0.12, 0.155 }, ink = { 0.62, 0.67, 0.76 },
+		strong = { bars = 0.95, you = 0.9, target = 0.9, group = 0.8, focus = 0.5, meter = 0.4, window = 0.22 } } }
 local GALLERY = UI.GALLERY
+
+-- A gallery's card, the theme's cards' make (UI.LookCard): its picture edge to edge under its hairline, a glow round
+-- it when picked, its name and one line under, and a badge on the picture's top right corner. Every page of cards
+-- to pick from is made of these, so they look and answer alike.
+--   local card = UI.GalleryCard(parent)       the button. Give it card.picture (a frame of the card's), then:
+--   UI.GalleryCardWords(card)                 its hairline over the picture, card.name, card.short, card.used (the badge)
+--   UI.GalleryCardSize(card, wide, tall, extra, sized)   `wide` across with a picture `tall` (extra: more room under
+--                                             it, for words on two lines; sized: the picture sizes itself)
+--   UI.GalleryCardLit(card, lit, hot)         picked or not; hot: the mouse on it
+--   UI.GalleryCardUsed(card, words, color)    its badge saying `words` (nil: none)
+function UI.GalleryCard(parent)
+	local Skin = Shy.Skin
+	local card = CreateFrame("Button", nil, parent)
+	UI.Skin(card)
+	card.glow = card:CreateTexture(nil, "BORDER", nil, -1)
+	card.glow:SetTexture(Skin.GLOW)
+	card.glow:SetTextureSliceMargins(Skin.GLOW_SLICE, Skin.GLOW_SLICE, Skin.GLOW_SLICE, Skin.GLOW_SLICE)
+	card.glow:SetPoint("TOPLEFT", -GALLERY.GLOW, GALLERY.GLOW)
+	card.glow:SetPoint("BOTTOMRIGHT", GALLERY.GLOW, -GALLERY.GLOW)
+	UI.Tint(card.glow, C.hot, GALLERY.GLOW_A)
+	card.glow:Hide()
+	return card
+end
+function UI.GalleryCardWords(card)
+	card.picture:SetPoint("TOP", 0, -GALLERY.EDGE)
+	-- (The card's hairline over its picture, which runs to it.)
+	local rim = CreateFrame("Frame", nil, card)
+	rim:SetAllPoints()
+	rim:SetFrameLevel(card:GetFrameLevel() + GALLERY.BADGE - 1)
+	for _, edge in ipairs(card.shyEdges or {}) do edge:SetParent(rim) end
+	card.name = UI.Text(card, "", UI.TYPE.card, true)
+	card.name:SetJustifyH("LEFT")
+	card.name:SetWordWrap(false)
+	card.short = UI.Text(card, "", UI.TYPE.note, false, C.dim)
+	card.short:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -GALLERY.LINE)
+	card.short:SetJustifyH("LEFT")
+	card.short:SetWordWrap(false)
+	card.used = UI.Badge(card)
+	card.used:SetPoint("TOPRIGHT", card.picture, "TOPRIGHT", -GALLERY.BADGE_IN, -GALLERY.BADGE_IN)
+	card.used:SetFrameLevel(card:GetFrameLevel() + GALLERY.BADGE)
+	card.used:Hide()
+end
+function UI.GalleryCardSize(card, wide, tall, extra, sized)
+	card:SetSize(wide, GALLERY.EDGE + tall + GALLERY.WORDS + (extra or 0))
+	if not sized then card.picture:SetSize(wide - 2 * GALLERY.EDGE, tall) end
+	card.name:SetPoint("TOPLEFT", GALLERY.IN, -(GALLERY.EDGE + tall + GALLERY.NAME_AT))
+	card.short:SetWidth(wide - 2 * GALLERY.IN)
+end
+function UI.GalleryCardLit(card, lit, hot)
+	UI.SetBorder(card, (lit or hot) and C.hot or C.border)
+	UI.SetFill(card, lit and C.row or C.bg)
+	UI.Ink(card.name, lit and C.head or C.text)
+	card.glow:SetShown(lit)
+end
+function UI.GalleryCardUsed(card, words, color)
+	card.used:SetShown(words ~= nil)
+	if words then card.used:Set({ text = words, color = color or C.good }) end
+end
 
 local function NextRow(out, count, folded)
 	count = count + 1

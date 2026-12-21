@@ -292,7 +292,8 @@ local function GameHomes()
 		local l, _, r, t = Saw("pet", LayoutRect(layout, "pet"))
 		if l and r > l then right, top = r - petIn * k, t - petTop * k end
 	end
-	Put(homes.pet, "TOPRIGHT", "BOTTOM", right - half, top)
+	-- (Its box ends its mood ring's room past there, so the frame stands where the game's does.)
+	Put(homes.pet, "TOPRIGHT", "BOTTOM", right - half + ns.MoodSpan(fit), top)
 	Put(homes.focus, "TOPLEFT", "BOTTOM", ends.player[1] - half, ends.player[2] - 2 * P.SEAM - pet * size)
 	-- Your target's target mirrors your pet under your target.
 	Put(homes.targettarget, "TOPLEFT", "BOTTOM", ends.target[1] - half, ends.target[2] - drop)
@@ -540,7 +541,7 @@ end
 
 -- Every box on whole screen pixels. Its home moves to the nearest pixel corner by its current size (Fit sizes it to
 -- whole pixels at its scale). So frames, art and borders fall on pixels in every layout. A frame hung by its end from
--- your frame or your target's (within a pixel) keeps that end on theirs.
+-- your frame or your target's (within a pixel) keeps that end on theirs. Your pet may hang by its box's end or its frame's.
 local ORDER = { "player", "target", "party", "pet", "targettarget", "focus" }
 local ends = {}   -- for each end of the boxes placed so far: where it was, then where it is now
 local wholed, moved = {}, {}   -- Whole's answer, and a table per kind it moves
@@ -558,9 +559,12 @@ local function Whole(homes)
 			local left = W * Share(at[2], "LEFT", "RIGHT") + at[3] - w * Share(at[1], "LEFT", "RIGHT")
 			local bottom = H * Share(at[2], "BOTTOM", "TOP") + at[4] - h * Share(at[1], "BOTTOM", "TOP")
 			local dx, dy = UI.Px(left, per) - left, UI.Px(bottom, per) - bottom
+			-- (Your pet's frame ends its mood ring's room short of its box's end.)
+			local frame = kind == "pet" and left + w - ns.MoodSpan(s) or nil
 			for i = 1, n, 2 do
 				if math.abs(ends[i] - left) < 1 / per then dx = ends[i + 1] - left break end
 				if math.abs(ends[i] - left - w) < 1 / per then dx = ends[i + 1] - left - w break end
+				if frame and math.abs(ends[i] - frame) < 1 / per then dx = ends[i + 1] - frame break end
 			end
 			ends[n + 1], ends[n + 2], ends[n + 3], ends[n + 4] = left, left + dx, left + w, left + w + dx
 			n = n + 4
@@ -659,10 +663,12 @@ local function Fit(def, all)
 	-- Sized on whole pixels at the box's scale. A lone frame fills its box, so Whole puts it on pixels too.
 	local s, per = box:GetScale(), UI.Per(UIParent)
 	local w, h = Boxed(width, height, size * small, s, per)
+	-- Your pet's box holds its mood ring's room past the frame's right end. The frame keeps its own width.
+	local wide = def.kind == "pet" and w + ns.MoodSpan(s) / s or w
 	local told = all and true or false
-	if told or box.fitW ~= w or box.fitH ~= h or math.abs(box:GetWidth() - w) > SLACK or math.abs(box:GetHeight() - h) > SLACK then
-		box.fitW, box.fitH = w, h
-		box:SetSize(w, h)
+	if told or box.fitW ~= wide or box.fitH ~= h or math.abs(box:GetWidth() - wide) > SLACK or math.abs(box:GetHeight() - h) > SLACK then
+		box.fitW, box.fitH = wide, h
+		box:SetSize(wide, h)
 		told = true
 	end
 	box.fitScale = s

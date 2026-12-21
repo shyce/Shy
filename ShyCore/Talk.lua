@@ -871,7 +871,7 @@ local function OwnKey(owner)
 	k:SetScript("OnEnter", function() Over(owner, true) end)
 	k:SetScript("OnLeave", function() Over(owner, false) end)
 	k:SetScript("OnMouseUp", function(self, button)
-		if button == "LeftButton" and self:IsMouseOver() then owner:Click() end
+		if button == "LeftButton" and UI.LetGo(self) then owner:Click() end
 	end)
 	return k
 end
@@ -3572,7 +3572,7 @@ local function BuildSpeech(box)
 	ui.hint:Look("lit")
 	ui.hint:EnableMouse(true)
 	ui.hint:SetScript("OnMouseUp", function(self, button)
-		if button == "LeftButton" and self:IsMouseOver() then Advance(true) end
+		if button == "LeftButton" and UI.LetGo(self) then Advance(true) end
 	end)
 	ui.hintText = Shadowed(reader:CreateFontString(nil, "OVERLAY"))
 	ui.hintText:SetFontObject(UI.TextFont(UI.TYPE.body))
@@ -3587,7 +3587,7 @@ local function BuildSpeech(box)
 	ui.skip:SetPoint("LEFT", ui.hintText, "RIGHT", 18, 0)
 	ui.skip:Look("idle")
 	ui.skip:SetScript("OnMouseUp", function(self, button)
-		if button == "LeftButton" and self:IsMouseOver() then Skip() end
+		if button == "LeftButton" and UI.LetGo(self) then Skip() end
 	end)
 	ui.skipText = Shadowed(reader:CreateFontString(nil, "OVERLAY"))
 	ui.skipText:SetFontObject(UI.TextFont(UI.TYPE.body))
@@ -3606,7 +3606,7 @@ local function BuildSpeech(box)
 	ui.voice:SetPoint("RIGHT", foot, "RIGHT", 0, 0)
 	ui.voice:Look("idle")
 	ui.voice:SetScript("OnMouseUp", function(self, button)
-		if not self:IsMouseOver() then return end
+		if not UI.LetGo(self) then return end
 		if button == "LeftButton" then Shy.Voice.Toggle(s.pageAt, s.kind)
 		elseif button == "RightButton" then W.VoiceMenu(self) end
 	end)
@@ -3618,7 +3618,7 @@ local function BuildSpeech(box)
 	ui.voiceSkip:SetPoint("RIGHT", ui.voice, "LEFT", -8, 0)
 	ui.voiceSkip:Look("idle")
 	ui.voiceSkip:SetScript("OnMouseUp", function(self, button)
-		if button == "LeftButton" and self:IsMouseOver() then Shy.Voice.Skip(s.pageAt) end
+		if button == "LeftButton" and UI.LetGo(self) then Shy.Voice.Skip(s.pageAt) end
 	end)
 	ui.voiceSkip:Hide()
 	-- Replay: restarts the current line from its beginning.
@@ -3627,7 +3627,7 @@ local function BuildSpeech(box)
 	ui.voiceReplay:EnableMouse(true)
 	ui.voiceReplay:Look("idle")
 	ui.voiceReplay:SetScript("OnMouseUp", function(self, button)
-		if button == "LeftButton" and self:IsMouseOver() then Shy.Voice.Replay(s.kind, s.pageAt) end
+		if button == "LeftButton" and UI.LetGo(self) then Shy.Voice.Replay(s.kind, s.pageAt) end
 	end)
 	UI.Help(ui.voiceReplay, "Replay voice", "Plays this page's line again from the start.")
 	ui.voiceReplay:Hide()
@@ -3637,7 +3637,7 @@ local function BuildSpeech(box)
 	ui.voiceStopAll:EnableMouse(true)
 	ui.voiceStopAll:Look("idle")
 	ui.voiceStopAll:SetScript("OnMouseUp", function(self, button)
-		if button == "LeftButton" and self:IsMouseOver() then Shy.Voice.StopAll() end
+		if button == "LeftButton" and UI.LetGo(self) then Shy.Voice.StopAll() end
 	end)
 	UI.Help(ui.voiceStopAll, "Stop all", function() return W.QueueTip() end)
 	ui.voiceStopAll:Hide()
@@ -3647,7 +3647,7 @@ local function BuildSpeech(box)
 	ui.voiceReport:EnableMouse(true)
 	ui.voiceReport:Look("idle")
 	ui.voiceReport:SetScript("OnMouseUp", function(self, button)
-		if not self:IsMouseOver() then return end
+		if not UI.LetGo(self) then return end
 		if button == "LeftButton" then Shy.Voice.Report(s.pageAt, s.kind)
 		elseif button == "RightButton" and Shy.Voice.HasLogMenu() then Shy.Voice.ShowLogMenu(self) end
 	end)
@@ -3659,7 +3659,7 @@ local function BuildSpeech(box)
 	ui.voiceOn:EnableMouse(true)
 	ui.voiceOn:Look("idle")
 	ui.voiceOn:SetScript("OnMouseUp", function(self, button)
-		if not self:IsMouseOver() then return end
+		if not UI.LetGo(self) then return end
 		if button == "LeftButton" then
 			Shy.Voice.SetPartsOn(not Shy.Voice.PartsOn())
 			if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
@@ -3675,7 +3675,7 @@ local function BuildSpeech(box)
 	ui.voiceMode:EnableMouse(true)
 	ui.voiceMode:Look("idle")
 	ui.voiceMode:SetScript("OnMouseUp", function(self, button)
-		if not self:IsMouseOver() then return end
+		if not UI.LetGo(self) then return end
 		if button == "LeftButton" then
 			Shy.Voice.SetJoined(not Shy.Voice.Joined())
 			if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
@@ -3698,7 +3698,7 @@ local function BuildSpeech(box)
 	ui.contribute:SetPoint("RIGHT", foot, "RIGHT", 0, 0)
 	ui.contribute:Look("idle")
 	ui.contribute:SetScript("OnMouseUp", function(self, button)
-		if button == "LeftButton" and self:IsMouseOver() then Shy.Voice.Contribute() end
+		if button == "LeftButton" and UI.LetGo(self) then Shy.Voice.Contribute() end
 	end)
 	UI.Help(ui.contribute, "Contribute", "Sends this page's text so it can be voiced.")
 	ui.contribute:Hide()

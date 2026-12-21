@@ -23,6 +23,8 @@
 --       width = 260, height = 90,
 --       point = { "TOP", "TOP", 0, -140 },           -- default: box point, screen point, x, y
 --       shown = function() return db.box end,
+--       comes = true,                                -- optional: it shows and hides during play. What is docked
+--                                                    -- to it keeps its place while it is hidden
 --       away = function() return docked end,         -- optional: while true, another piece shows this box's
 --                                                    -- content, so it is out of layout mode too
 --       toggle = { label = "Stats", tip = "...",     -- optional: an on/off switch other addons can offer
@@ -324,6 +326,7 @@
 --
 -- For an addon that arranges the whole screen:
 --   Shy.HUD.Each(fn)   Shy.HUD.Find(id)   Shy.HUD.IsPlaced(box)   Shy.HUD.IsChanged(box)   Shy.HUD.SetHome(box, point, scale)
+--   Shy.HUD.InLayout(box, comes)        -- part of the layout, visible or not: what placement code asks
 --   Shy.HUD.HomeShift(box, game)        -- dx, dy from where the box stands to its home, in UIParent units (0, 0 at home);
 --                                       -- game: to the game's own anchors, whoever seated it (nil: can't be told)
 --   Shy.HUD.SetHome(box, point, scale, { w, h })   -- an adopted game frame (HUD.Sized) at that size too, in its own
@@ -430,9 +433,10 @@ local GRID = 16
 --   windowIn    this near the side (past the seam) it takes the seat, where the hand has it along the side
 --   windowOut   in the seat, it is kept till pulled this far off (and STAY): more to leave than to take
 --   align       along the side, within this of the host's near edge, middle or far edge it is made level with it
+--   near        a near twin: the smaller is at least this share of the larger, both ways (your frame and your target's)
 local FEEL = { snap = 5, seam = 4, seat = 12, rejoin = 36, stay = 2, push = 8, keep = 16,
 	slow = 90, fast = 900, smooth = 0.4, snapSlow = 1, rejoinSlow = 6, hold = 12, windowIn = 12, windowOut = 16, align = 10,
-	rail = 2.5, breakSlow = 6, breakFast = 22, border = 0.6, twinPull = 0.5 }
+	rail = 2.5, breakSlow = 6, breakFast = 22, border = 0.6, twinPull = 0.5, near = 0.75 }
 HUD.FEEL = FEEL
 local SNAP = FEEL.snap
 local SEAM = FEEL.seam
@@ -1223,6 +1227,14 @@ function seq.Stands(box)
 	local shown = box:IsShown()
 	return not issecretvalue(shown) and shown == true
 end
+-- Whether a docked piece takes room: while it shows. A piece made with `comes` (it shows and hides during play,
+-- like the threat meter) also does while hidden, so what is docked beside it doesn't move.
+function seq.Holds(other)
+	if seq.First(other) then return seq.Stands(other) end
+	local shown = other:IsVisible()
+	if not issecretvalue(shown) and shown == true then return true end
+	return other.comes == true and HUD.InLayout(other)
+end
 -- Whether a piece takes `stack` pieces (info bars) over or under it. A bar docks only where a stack of bars makes
 -- sense: the screen's edges, a `host` (the map's column), another bar, a piece made with `bars = true`, and the
 -- game's map, chat and damage meter. Not a unit frame, a cast bar or the buffs. (A bar still docks to the piece it
@@ -1451,6 +1463,7 @@ Hand.refusals = setmetatable({}, { __mode = "k" })
 function Hand.Edge(e, host, box)
 	e.box, e.grows, e.block, e.ll = host, false, false, false
 	e.dock, e.line, e.mate, e.shown, e.cover, e.why, e.padded, e.like = false, false, false, false, false, false, false, false
+	e.near = false
 	e.hl, e.hb, e.hw, e.hh = Rect(host)
 	e.dock = e.hl ~= nil
 	e.sb, e.st = Hand.past.BOTTOM[host] or 0, Hand.past.TOP[host] or 0
@@ -1703,6 +1716,10 @@ end
 function Hand.Like(w, h, ow, oh)
 	return math.min(w, ow) >= math.max(w, ow) / 2 and math.min(h, oh) >= math.max(h, oh) / 2
 end
+-- Near twins: two pieces almost the same size both ways. One dragged beside the other lands on one level.
+function Hand.Near(w, h, ow, oh)
+	return math.min(w, ow) >= math.max(w, ow) * FEEL.near and math.min(h, oh) >= math.max(h, oh) * FEEL.near
+end
 
 -- One place along a host's side for a piece at `at`, `size` long: kept if it is in reach and nearer than the last one
 -- kept (Hand.lvTo, lvD). `pull`: what its distance is multiplied by. `most`: the screen's length that way. A place
@@ -1717,15 +1734,24 @@ end
 -- or with a twin's foot or top (over or under a host: as far out as the twin is on the other side), whichever is
 -- nearest within a seat's reach (REJOIN, as across). Out of reach of all it stands where it is. at, size: the piece's,
 -- along the side; from, span: the host's; `upright`: the side runs up the screen. Returns the place and the twin's line.
-local function AlongSide(at, size, from, span, upright, reach)
+local function AlongSide(at, size, from, span, upright, reach, twin)
 	local most = upright and Hand.sh or Hand.sw
 	reach = reach or REJOIN
 	-- (Held past the screen's edge, it is looked at from where it could stand.)
 	at = Hand.Inside(at, size, most)
 	Hand.lvTo, Hand.lvD, Hand.lvG = at, reach, nil
-	Hand.Level(at, from, size, most, 1, nil, reach)
-	Hand.Level(at, from + span - size, size, most, 1, nil, reach)
-	Hand.Level(at, from + (span - size) / 2, size, most, 1, nil, reach)
+	if twin then
+		-- Beside a near twin it lands on one level wherever the hand is, so it never hops between levels.
+		-- Feet level in the screen's lower half, tops level in the upper.
+		local foot, top = from, from + span - size
+		local to = from + span / 2 < most / 2 and foot or top
+		if to < 0 or to + size > most then to = to == foot and top or foot end
+		Hand.lvTo, Hand.lvD = to, 0
+	else
+		Hand.Level(at, from, size, most, 1, nil, reach)
+		Hand.Level(at, from + span - size, size, most, 1, nil, reach)
+		Hand.Level(at, from + (span - size) / 2, size, most, 1, nil, reach)
+	end
 	if not upright then Hand.Level(at, most / 2 - size / 2, size, most, 1, most / 2, reach) end
 	-- When docking beside a housed piece (e.g. Bar 5 beside the Main Bar housing), also align this piece's
 	-- outer border flush with the host housing's outer border top/bottom (or left/right).
@@ -1836,7 +1862,7 @@ end
 local function Between(box, side)
 	local tall = 0
 	for _, other in ipairs(boxes) do
-		if other.dockedBy == box and Visible(other) and DockSide(other) == side then
+		if other.dockedBy == box and seq.Holds(other) and DockSide(other) == side then
 			local h = other:GetHeight()
 			if not issecretvalue(h) then tall = tall + h * Scaled(other) + SEAM end
 		end
@@ -1881,6 +1907,8 @@ local function DockSeat(box, side, width, height, exact)
 		and n < DEPTH and host ~= dragging do
 		local shown = host:IsShown()
 		if issecretvalue(shown) or shown then break end
+		-- (A `comes` piece keeps its place while hidden: nothing drops into it.)
+		if host.comes == true and HUD.InLayout(host) then break end
 		host, n = Host(host), n + 1
 	end
 	local hl, hb, hw, hh = Rect(HostFace(host, box))
@@ -1923,7 +1951,7 @@ local function DockSeat(box, side, width, height, exact)
 		-- (A `stack` piece hidden only by its rule keeps its room: seq.Stands. The piece in hand has left its seat, but
 		-- for the seat it is tried in, where it takes the room its outline shows.)
 		if other ~= box and (other ~= dragging or seq.tried == other) and other.dockedOn and RawHost(other) == host
-			and (Visible(other) or seq.stood[other] == host) and seq.Ahead(other, box) and not HangsFrom(other, box) then
+			and (seq.Holds(other) or seq.stood[other] == host) and seq.Ahead(other, box) and not HangsFrom(other, box) then
 			local l, b, w, h = Rect(other)
 			if other == dragging then l, b, w, h = Hand.tl, Hand.tb, Hand.tw, Hand.th end
 			if l then
@@ -2773,6 +2801,7 @@ function Hand.Lines(e, box)
 		e.ll, e.lb, e.lw, e.lh = e.l, e.b, e.w, e.h
 	end
 	e.like = e.ll and Hand.lw ~= nil and Hand.Like(Hand.lw, Hand.lh, e.lw, e.lh) or false
+	e.near = e.like and Hand.Near(Hand.lw, Hand.lh, e.lw, e.lh)
 end
 
 -- The other pieces as `box` sees them: Hand.others.
@@ -2855,6 +2884,7 @@ function Hand.Others(box)
 					end
 					e.box = other
 					e.dock, e.line, e.mate, e.shown, e.cover, e.padded, e.like = false, false, false, false, false, false, false
+					e.near = false
 					e.sb, e.st = 0, 0
 					e.block = block ~= nil and block.group == true
 					e.grows, e.ll = e.block and block.region or false, false
@@ -3340,7 +3370,7 @@ local function Snap(box, left, bottom, width, height)
 							if Hand.hFrom then spanLo, spanHi = math.min(spanLo, Hand.hFrom), math.max(spanHi, Hand.hFrom + Hand.hSpan) end
 							if math.min(at + size, spanHi) - math.max(at, spanLo) >= math.min(size, spanHi - spanLo) / 2 then
 								-- Level with the host's near edge, middle or far edge, within as far along as across.
-								at, line = AlongSide(at, size, lo, span, upright, math.max(FEEL.align, Hand.rejoinR))
+								at, line = AlongSide(at, size, lo, span, upright, math.max(FEEL.align, Hand.rejoinR), upright and e.near)
 								Hand.hFrom, Hand.hSpan = nil, nil
 								local far = at + size / 2 > lo + span / 2
 								off = far and (at + size) - (lo + span) or at - lo
@@ -4221,9 +4251,9 @@ end
 -- stand over the piece's outline, the size of the words beside the name, how tall its button is; band and corner:
 -- how far a side handle takes the mouse either side of the border and how big a corner handle's square is, where
 -- the handles don't say (HUD.GripReach); clear: what the tab keeps past those). TWICE: the seconds two clicks may be
--- apart to be one double click.
-local Focus = { STRATA = "HIGH", GROUND = 400, BOX = 402, TOP = 9999, MARGIN = 6, TWICE = 0.35,
-	n = 0, raised = {}, asides = 0, aside = {}, turn = 0,
+-- apart to be one double click. TOUCH: two outlines that overlap by no more than this only touch.
+local Focus = { STRATA = "HIGH", GROUND = 400, BOX = 402, TOP = 9999, MARGIN = 6, TWICE = 0.35, TOUCH = 6,
+	n = 0, raised = {}, asides = 0, aside = {}, turn = 0, nest = { due = false, list = {} },
 	TAB = { tall = 26, pad = 9, gap = 10, rise = 20, over = 60, more = 11, button = 22, band = 6, corner = 20, clear = 2 },
 	ORDER = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG", "TOOLTIP" } }
 
@@ -4958,7 +4988,7 @@ function Hand.SettleDrop()
 	if tried and not tried.retired then Follow(tried) end
 end
 
-local function StopDrag()
+function Hand.End()
 	carry.ui = nil
 	if driver.marked and not driver.unmarking then
 		driver.unmarking = true
@@ -4974,6 +5004,8 @@ local function StopDrag()
 		return
 	end
 	if not dragging then
+		-- (Nothing in hand: nothing follows the mouse either, whatever was left running.)
+		driver:SetScript("OnUpdate", nil)
 		driver:UnregisterEvent("GLOBAL_MOUSE_UP")
 		return
 	end
@@ -5032,7 +5064,44 @@ local function StopDrag()
 	if Edge.due then Edge.Sweep() end
 	Hand.Fresh()
 end
+
+-- A carry ends here, whatever goes wrong on the way. An error while the piece settles is told, and the piece is
+-- let go all the same: nothing is left in hand, and nothing follows the mouse.
+function Hand.Told(err) geterrorhandler()(err) end
+local function StopDrag()
+	local box = dragging
+	if xpcall(Hand.End, Hand.Told) then return end
+	if dragging == box then dragging = nil end
+	keeps, pending = false, nil
+	driver.riders, driver.rodeX, driver.rodeY, driver.pinned = nil, nil, nil, false
+	driver:SetScript("OnUpdate", nil)
+	driver:UnregisterEvent("GLOBAL_MOUSE_UP")
+	if box and not box.foreign and not Busy(box) then box:StopMovingOrSizing() end
+	if box then box.lifted, box.landAt = nil, nil end
+end
 StopDrag = Shy.Clocked("hud: a piece let go", StopDrag)
+
+-- A carry lasts while the left button is held. Its mouse-up can be lost (let go outside the game's window, behind
+-- a loading screen), and the game's own word that a button went up with it. So whatever follows the mouse looks at
+-- the button itself each frame: up, the carry ends. True when it ended.
+function Hand.LetGo()
+	if IsMouseButtonDown("LeftButton") then return false end
+	StopDrag()
+	return true
+end
+
+-- A fight begins with a guarded piece in hand, or with one riding along: once the fight locks it, it could not be
+-- let go of and would follow the mouse until a reload. It is let go now, where it is. (Asked of the pieces
+-- themselves: the lockdown begins only after the event that says the fight began.)
+function Hand.Fight()
+	local box = dragging
+	if not box then return end
+	local guarded = box.secure or (box.foreign or box):IsProtected()
+	for _, rider in ipairs(driver.riders or {}) do
+		guarded = guarded or rider.secure or (rider.foreign or rider):IsProtected()
+	end
+	if guarded then StopDrag() end
+end
 
 local Guides = Shy.Clocked("hud: guides for a box in hand", function(self, elapsed)
 	local box = dragging
@@ -5040,6 +5109,7 @@ local Guides = Shy.Clocked("hud: guides for a box in hand", function(self, elaps
 		self:SetScript("OnUpdate", nil)
 		return
 	end
+	if Hand.LetGo() then return end
 	local x, y = GetCursorPosition()
 	local shift = HUD.Free()
 	Hand.Pace(x, y, elapsed, shift)
@@ -5160,6 +5230,8 @@ local function StartDrag(box, cx, cy)
 	driver.rodeX, driver.rodeY = Rect(box)
 	HUD.Hush()
 	Shy:Fire("SHY_HUD_MOVING", box)
+	-- (Whoever heard that let go of it: nothing more is done for a carry that is over.)
+	if dragging ~= box then return end
 	Look(box)
 	Plate.Dirty()
 	-- What it leads hangs from it where it stands, so the engine moves them as one. (Before it moves: hung after,
@@ -5202,7 +5274,13 @@ local function StartDrag(box, cx, cy)
 		box.dragOffset = off
 		off[1], off[2] = cx / ui - left, cy / ui - bottom
 		driver.cx, driver.cy, driver.shift, driver.atL, driver.atB = nil, nil, nil, nil, nil
-		driver:SetScript("OnUpdate", function(_, elapsed)
+		driver:SetScript("OnUpdate", function(self, elapsed)
+			-- (No longer the piece in hand: this stops following.)
+			if dragging ~= box then
+				self:SetScript("OnUpdate", nil)
+				return
+			end
+			if Hand.LetGo() then return end
 			local x, y = GetCursorPosition()
 			local free = HUD.Free()
 			Hand.Pace(x, y, elapsed, free)
@@ -5677,6 +5755,7 @@ end
 function Own.Step()
 	local box = Own.box
 	if not box then return end
+	if Hand.LetGo() then return end
 	local dx, dy, px, py = Own.At()
 	box.carryFn(box, dx, dy, false, px, py)
 end
@@ -6057,7 +6136,14 @@ local function Mover(box)
 		-- (A layer of its own, whatever its piece's: a picked piece is raised under it. Focus.)
 		Focus.Stand(m, "HIGH", 100)
 	end
-	m.least, m.moved = m:GetFrameLevel(), false
+	-- (ownStrata, ownBase: where it stands over its own piece alone, before Focus.Nest. 0: not stood yet. at: its
+	-- left, bottom, width, height and area as Focus.Nest last read them; atState 0: to be read, 1: read, 2: couldn't
+	-- be read. strata: the one Focus.Settle stood it in, false till then. Its seat in Nest's list is made now too:
+	-- a look makes nothing.)
+	m.least, m.moved, m.ownStrata, m.ownBase, m.strata = m:GetFrameLevel(), false, 0, 0, false
+	m.atL, m.atB, m.atW, m.atH, m.atArea, m.atState = 0, 0, 0, 0, 0, 0
+	local nest = Focus.nest.list
+	nest[#nest + 1] = false
 	m:Hide()
 	m:HookScript("OnShow", function() Focus.Seen(box) end)
 	m:HookScript("OnHide", function() Focus.Seen(box) end)
@@ -6292,10 +6378,105 @@ function Focus.Top(skip, grips, game, s, l, ...)
 	return s, l
 end
 
+-- Returns the strata and level an outline needs to stand over every bigger outline it overlaps.
+-- So the smaller of two pieces is the one under the mouse, even while the bigger one is lit (RAISE).
+function Focus.Nested(box, strata, base)
+	local m, ui = box.mover, carry.ui or UIParent:GetEffectiveScale()
+	if not Focus.Read(m, ui) then return strata, base end
+	for _, other in ipairs(boxes) do
+		local o = other.mover
+		if other ~= box and o and o.baseLevel and o:IsShown() and Focus.Read(o, ui) then
+			strata, base = Focus.Clear(m, o, strata, base)
+		end
+	end
+	return strata, base
+end
+
+-- An outline's place in UIParent units into its at fields (Rect's, in one ask). ui: the screen's scale. False when
+-- it can't be read.
+function Focus.Read(m, ui)
+	local l, b, w, h = m:GetRect()
+	m.atState = 2
+	if l == nil or b == nil or w == nil or h == nil then return false end
+	if issecretvalue(l) or issecretvalue(b) or issecretvalue(w) or issecretvalue(h) then return false end
+	local s = m:GetEffectiveScale() / ui
+	m.atL, m.atB, m.atW, m.atH, m.atArea, m.atState = l * s, b * s, w * s, h * s, w * h * s * s, 1
+	return true
+end
+
+-- Outline m's strata and base, raised over outline o if o is bigger and they overlap by more than a touch. Both
+-- read (Focus.Read).
+function Focus.Clear(m, o, strata, base)
+	local least, l, b = Focus.TOUCH, m.atL, m.atB
+	local ol, ob = o.atL, o.atB
+	if m.atArea < o.atArea and math.min(l + m.atW, ol + o.atW) - math.max(l, ol) > least
+		and math.min(b + m.atH, ob + o.atH) - math.max(b, ob) > least then
+		local os, over = STRATA[o:GetFrameStrata()] or 0, o.baseLevel + RAISE + 1
+		if os > strata then return os, over end
+		if os == strata and over > base then return strata, over end
+	end
+	return strata, base
+end
+
+-- Every shown outline over the bigger outlines it overlaps, from its own place (Focus.Over). Biggest first, so each
+-- one it must clear is already stood. fresh: every outline's place read again; else only those stood since the
+-- last read (Focus.Over: their pieces said they changed), the others' kept. (Its list has a seat for every outline,
+-- made with it; the seats past those shown hold false.)
+function Focus.Bigger(x, y)
+	if not x then return false end
+	if not y then return true end
+	return x.mover.atArea > y.mover.atArea
+end
+function Focus.Nest(fresh)
+	local N = Focus.nest
+	if not N.due or InCombatLockdown() then return end
+	N.due = false
+	local list, ui, n = N.list, carry.ui or UIParent:GetEffectiveScale(), 0
+	local picked = Focus.n > 0 and Focus.box or nil
+	for _, box in ipairs(boxes) do
+		local m = box.mover
+		if m and m.ownStrata ~= 0 and m:IsShown() then
+			if fresh or m.atState == 0 then Focus.Read(m, ui) end
+			if m.atState == 1 then
+				n = n + 1
+				list[n] = box
+			elseif box ~= picked then
+				-- (Its place can't be read: over its own piece, nested in nothing.)
+				Focus.Settle(box, m.ownStrata, m.ownBase)
+			end
+		end
+	end
+	for i = n + 1, #list do list[i] = false end
+	table.sort(list, Focus.Bigger)
+	for i = 1, n do
+		local box = list[i]
+		-- (The picked piece keeps where it stands: Focus.Over.)
+		if box ~= picked then
+			local m = box.mover
+			local strata, base = m.ownStrata, m.ownBase
+			for j = 1, i - 1 do strata, base = Focus.Clear(m, list[j].mover, strata, base) end
+			Focus.Settle(box, strata, base)
+		end
+	end
+end
+
+-- The outline at this strata (its index in ORDER) and base level. True where it was stood anew.
+function Focus.Settle(box, strata, base)
+	local m = box.mover
+	local name = Focus.ORDER[strata]
+	if m.strata == name and m.baseLevel == base then return false end
+	m.strata, m.baseLevel, m.level, m.top = name, base, nil, nil
+	Focus.Stand(m, name, nil)
+	Look(box)
+	Plate.Restand(box)
+	return true
+end
+
 -- A piece's outline over everything the piece draws: its box, its window and all that hangs from them, whatever
 -- strata and level those have in play. The fade, the line and the press are the outline's, so no cell or button of
--- the piece shows over its fade or takes the mouse from it. True where the outline was stood anew.
-function Focus.Over(box)
+-- the piece shows over its fade or takes the mouse from it. True where the outline was stood anew. later: part of a
+-- pass over many outlines, whose Focus.Nest stands it once they are all placed.
+function Focus.Over(box, later)
 	local m = box.mover
 	if not m or InCombatLockdown() then return false end
 	local g = HUD.Grip and HUD.Grip(box)
@@ -6316,13 +6497,12 @@ function Focus.Over(box)
 	end
 	local strata, base = STRATA.HIGH, m.least
 	if s > strata then strata, base = s, l + 1 elseif s == strata and l >= base then base = l + 1 end
-	local name = Focus.ORDER[strata]
-	if m.strata == name and m.baseLevel == base then return false end
-	m.strata, m.baseLevel, m.level, m.top = name, base, nil, nil
-	Focus.Stand(m, name, nil)
-	Look(box)
-	Plate.Restand(box)
-	return true
+	m.ownStrata, m.ownBase = strata, base
+	if later then
+		Focus.nest.due, m.atState = true, 0
+		return false
+	end
+	return Focus.Settle(box, Focus.Nested(box, strata, base))
 end
 
 -- The frame's ground: the look's window face, a little of the world showing through.
@@ -6622,7 +6802,7 @@ function Show.Mover(box)
 		Look(box)
 	end
 	if on and not was then
-		Focus.Over(box)
+		Focus.Over(box, true)   -- (its caller nests the outlines: Focus.Nest)
 		watch.dueSet[box] = nil   -- (stood over its piece just now)
 	end
 	if was ~= on then
@@ -6638,6 +6818,7 @@ local function ShowMovers()
 	for _, box in ipairs(boxes) do
 		if Show.Mover(box) then changed = true end
 	end
+	Focus.Nest(true)
 	if changed then Plate.Dirty() end
 end
 
@@ -6681,10 +6862,11 @@ watch.looker = Shy.Driver(CreateFrame("Frame"), "hud: pieces looked at", functio
 			set[box] = nil
 			local moved, stayed = Show.Mover(box)
 			if moved then changed = true end
-			if stayed then Focus.Over(box) end
+			if stayed then Focus.Over(box, true) end
 		end
 		if debugprofilestop() - from >= watch.TURN then break end
 	end
+	Focus.Nest()   -- (only the places of those looked at read again)
 	if i > watch.tail then watch.head, watch.tail = 1, 0 else watch.head = i end
 	if changed then Plate.Dirty() end
 	return watch.tail > 0
@@ -6715,9 +6897,11 @@ watch.Slow = Shy.Clocked("hud: pieces looked at slowly", function()
 	for _ = 1, n do
 		Focus.turn = Focus.turn % n + 1
 		local box = boxes[Focus.turn]
-		if box.mover and box.mover:IsShown() then Focus.Over(box) end
+		if box.mover and box.mover:IsShown() then Focus.Over(box, true) end
 		if debugprofilestop() - from >= watch.TURN then break end
 	end
+	-- (Every place read again: something may have moved with no word said.)
+	Focus.Nest(true)
 	Plate.Moved()
 end)
 
@@ -6901,6 +7085,7 @@ end
 function HUD.Create(def)
 	local box = CreateFrame("Frame", def.name, UIParent)
 	box.id, box.title, box.defaultPoint, box.shownFn = def.id, def.title, def.point, def.shown
+	box.comes = def.comes == true or nil
 	if def.sample then HUD.Sample(box, def.sample, true) end
 	if def.follow then
 		box.followFn = def.follow
@@ -8294,6 +8479,14 @@ function HUD.PutPlaces(kept)
 	Shy:Fire("SHY_HUD_PLACES")
 end
 
+-- One piece's entry put back as HUD.Places gave it (nil: it had none), and the piece placed again.
+function HUD.PutPlace(box, saved)
+	if not (box and box.id) or box.window then return end
+	core.db.hud[box.id] = type(saved) == "table" and Shy.CopyTable(saved) or nil
+	box.dockedOn, box.dockedBy, box.dockedLevel = nil, nil, nil
+	HUD.Apply(box)
+end
+
 function HUD.Forget(box, size)
 	local saved = Saved(box)
 	if not saved then return end
@@ -8787,6 +8980,19 @@ function HUD.Asked(box)
 	return Show.Asked(box)
 end
 
+-- Whether a piece is part of the layout, visible right now or not. Placement code asks this, not IsVisible.
+-- comes: also count a hidden game frame (one the game shows by itself, like the pet bar).
+function HUD.InLayout(box, comes)
+	if not box or box.window or box.retired or not Active(box) then return false end
+	if box.switch ~= nil and box.switch.get() ~= true then return false end
+	if box.awayFn ~= nil and box.awayFn() == true then return false end
+	local frame = box.foreign
+	if Shy.PadScreen and Shy.PadScreen.Gone(frame or box) then return false end
+	if not frame then return true end
+	if type(frame.IsRolesetFiltered) == "function" and frame:IsRolesetFiltered() == true then return false end
+	return comes == true or Visible(frame)
+end
+
 function HUD.Samples()
 	local keys = {}
 	for _, entry in ipairs(Samples.list) do
@@ -8813,7 +9019,7 @@ Show.LABEL = { target = "Target and focus", cast = "Cast bars", buffs = "Buffs a
 	pet = "Pet", boss = "Boss and arena", special = "Special bars", alerts = "Alerts and warnings", loot = "Loot",
 	trackers = "Trackers", everything = "Everything" }
 Show.ALWAYS = "screen"
-Show.START = { target = true, cast = true, party = true, raid = true }
+Show.START = { target = true, cast = true, party = true, raid = true, loot = true }
 
 function Show.Kept()
 	return core.db.hudUp or Show.START
@@ -10048,8 +10254,9 @@ HUD.Act = {
 	-- Each outline stood over its piece again now (it is done in turns while you arrange).
 	Over = function()
 		for _, box in ipairs(boxes) do
-			if box.mover and box.mover:IsShown() then Focus.Over(box) end
+			if box.mover and box.mover:IsShown() then Focus.Over(box, true) end
 		end
+		Focus.Nest(true)
 	end,
 	-- The scale a piece starts at: a game frame's at its home, ours as its addon gave it.
 	Base = function(box) return box.foreign and (box.homeScale or 1) or box.givenScale or 1 end,
@@ -10275,12 +10482,28 @@ end
 -- map or a chat line takes the pad or gives it back, the bars read them, and the game refuses their own interact
 -- target as ours ("ShyCore is not allowed to call SetPreferredGamepadInteractTarget()"), until a reload. So in
 -- gamepad mode each write asks for one. (Out of gamepad mode the bars aren't up. Going to gamepad mode reloads.)
+-- So nothing writes a layout in gamepad mode that can do its job without: a piece you place there keeps its place
+-- with ours (Theirs.lua), and the gamepad's own arrangements move only our pieces (PadScreen.lua).
 --   Shy.HUD.SaveLayouts(info)       C_EditMode.SaveLayouts, from our code
 --   Shy.HUD.SetActiveLayout(index)  C_EditMode.SetActiveLayout, from our code
-HUD.PAD_RELOAD = "Your layout changed the gamepad's bars. A reload keeps them working."
-local function LaidByUs()
+--   Shy.HUD.Through(index)          the layout to go through on the way back to `index` (below)
+--   Shy.HUD.PadHolds()              in gamepad mode: the game's pieces keep their places with ours, unwritten
+HUD.PAD_RELOAD = "That changed the game's own layout. On a gamepad, a reload keeps your buttons working."
+function HUD.PadHolds()
 	local UI = Shy.UI
-	if UI and UI.PadOn and UI.PadOn() and Shy.Reload then Shy.Reload(HUD.PAD_RELOAD, nil, "hud: pad layouts") end
+	return UI ~= nil and UI.PadOn ~= nil and UI.PadOn() == true
+end
+local function LaidByUs()
+	if HUD.PadHolds() and Shy.Reload then Shy.Reload(HUD.PAD_RELOAD, nil, "hud: pad layouts") end
+end
+-- The game lays nothing out for a layout it is on already. Sent to another and straight back, it reads its layouts
+-- again. The one gone through is one the game offers for the way you play now: its gamepad layout in gamepad mode,
+-- its Modern or Classic with keys and mouse. (The game's own list never lets you onto a layout made for the other
+-- way to play. On the gamepad's own layout there is no other of the game's to go through: Modern, as before.)
+function HUD.Through(index)
+	local pad = Enum.EditModePresetLayouts and Enum.EditModePresetLayouts.Gamepad
+	if pad ~= nil and HUD.PadHolds() and index ~= pad + 1 then return pad + 1 end
+	return index == 1 and 2 or 1
 end
 function HUD.SaveLayouts(info)
 	C_EditMode.SaveLayouts(info)
@@ -10546,6 +10769,7 @@ events:SetScript("OnEvent", function(_, event)
 		Edge.Later()
 		Edge.Fit()
 	elseif event == "PLAYER_REGEN_DISABLED" then
+		Hand.Fight()
 		if unlocked then Unlock(false) end
 		if HUD.key then HUD.key:Hide() end
 		-- (The keys brought up for a carry go before the fight locks them.)

@@ -19,7 +19,8 @@ local PAD = P.PAD
 -- A on a button of ours (UI.KeyPress, UI.Press) is a key of ours too, wherever the button stands (a window of ours,
 -- or one of ours inside the game's: the trainer's lessons in ClassTrainerFrame): the navigation's own press is one
 -- of its making, which the game won't take for yours (a lesson bought, a search), and a game window's own footer
--- may hold A for its own rows. Bound to a button that clicks the one the pad is on, A is your press.
+-- may hold A for its own rows. Bound to a button that clicks the one the pad is on, A is your press. A control with a
+-- secure button lying over it (UI.SecureOverOf: a spell cast, a game window opened) has A bound to that button.
 --   UI.PadAction(frame, key, action)   on `frame` (a window, a row, anything a control stands in), `key` ("X",
 --                                      "Y", "LB", "RB", "BACK": View) does action.run(at, frame), `at` the control
 --                                      the pad is on.
@@ -612,9 +613,15 @@ function FOOT.Proxy(key)
 end
 
 -- A button of ours the A key clicks: one of the family's make (UI.KeyPress, UI.Press, UI.PadOwn, which mark it), not a menu's
--- row (a menu binds A on its secure rows itself: MENU.PadSecures).
+-- row (the navigation's own press reaches a row's click; a secure row's is FOOT.Cover).
 function FOOT.Ours(at)
 	return rawget(at, "OnSmartNavClick") == P.NavClick and rawget(at, "item") == nil
+end
+-- A control with a secure button over it (UI.SecureOver, a game click's cover, a menu's secure row): the mouse's click
+-- is that button's, so A presses it too. Its binding, or nil.
+function FOOT.Cover(at)
+	local cover = at and UI.SecureOverOf and UI.SecureOverOf(at)
+	return cover and cover.padClick or nil
 end
 -- What A is bound to: a plain button that clicks the one the pad is on, inside your press.
 function FOOT.ProxyA()
@@ -762,6 +769,7 @@ function FOOT.Refresh()
 		end
 	end
 	local ours = focused and FOOT.Ours(at) or false
+	local cover = focused and FOOT.Cover(at) or nil
 	local step = focused and FOOT.steps[at] or nil
 	local press = focused and FOOT.presses[at] or nil
 	local now, from = FOOT.now, FOOT.from
@@ -818,15 +826,15 @@ function FOOT.Refresh()
 		end
 	end
 	FOOT.closer = closer
-	if not (window or ours or step or acted or closer or host or press) then return FOOT.Off() end
+	if not (window or ours or cover or step or acted or closer or host or press) then return FOOT.Off() end
 	FOOT.at, FOOT.window, FOOT.pressAt = at, window, press and at or nil
-	if ours then FOOT.ProxyA() end
+	if ours and not cover then FOOT.ProxyA() end
 	if step or closer then
 		FOOT.ArmB(step, closer)
 	elseif FOOT.pressesClose then
 		FOOT.ArmB(nil, nil)
 	end
-	FOOT.want.A = (press and CmdStr(press)) or (ours and FOOT.CLICK_A) or nil
+	FOOT.want.A = (press and CmdStr(press)) or cover or (ours and FOOT.CLICK_A) or nil
 	FOOT.want.B = (step or closer) and FOOT.CLICK_B or nil
 	FOOT.strip = nil
 	if window and now.LB == nil and now.RB == nil then

@@ -343,6 +343,14 @@ P.PARTS = {
 	painted = Shy.Clocked("plates: a plate built, painted", function(self) self:Paint() end),
 }
 
+-- A frame the game can stack by. The game measures it by what is drawn on it: an empty frame stacks as nothing.
+function P.Staked(frame)
+	local fill = frame:CreateTexture()
+	fill:SetAllPoints()
+	fill:SetColorTexture(0, 0, 0, 0)
+	return frame
+end
+
 function P.Create(parent, reader)
 	local self = setmetatable({
 		parent = parent, read = reader or U, mode = "full", casting = false, shines = {},
@@ -477,7 +485,7 @@ function P.Create(parent, reader)
 
 	-- The nameplate's click area, and the room it keeps among other nameplates (Driver.lua).
 	self.bounds = CreateFrame("Frame", nil, root)
-	self.berth = CreateFrame("Frame", nil, root)
+	self.berth = P.Staked(CreateFrame("Frame", nil, root))
 	Pace()
 
 	local parts = P.PARTS
@@ -957,7 +965,7 @@ end
 function Plate:Fit()
 	self.kind = self:Kind()
 	local look = self:Look()
-	if look.width == self.width and look.nameSize == self.nameSize and look.scale == self.scaled then return end
+	if look.width == self.width and look.nameSize == self.nameSize and self:Scale() == self.scaled then return end
 	if InCombatLockdown() and self.root:IsProtected() then
 		P.fitting = true
 		return
@@ -965,9 +973,9 @@ function Plate:Fit()
 	self:Arrange()
 end
 
--- The whole plate's size.
+-- The whole plate's size: the kind's, times the game's own Size setting (Game.Size).
 function Plate:Scale()
-	return self:Look().scale
+	return self:Look().scale * ns.Game.Size()
 end
 
 -- The interface's scale times the plate's (it doesn't take its nameplate's: Create).
@@ -980,7 +988,7 @@ function Plate:Arrange()
 	local look = self:Look()
 	local root, health = self.root, self.health
 	local width = look.width
-	self.width, self.nameSize, self.scaled = width, look.nameSize, look.scale
+	self.width, self.nameSize, self.scaled = width, look.nameSize, self:Scale()
 	self:Size()
 	root:SetSize(width, L.HEALTH)
 	-- The bar by two corners, each the edge's whole pixels in from the plate's (laid to whole pixels: Create), so
@@ -1096,17 +1104,25 @@ function Plate:Berth()
 	end
 	local top, foot = self:NameGap() + self.nameSize + pad.air, pad.foot
 	if self.title:IsShown() then top = top + L.TITLE + L.TITLE_GAP end   -- (a friend's guild under the name)
+	local side = 0
 	if db.room == "all" then
-		if (db.auras or db.control or db.steal) and not (self.unit ~= nil and self:IsFriend()) then
-			top = top + L.AURA_RISE + L.AURA_H * (db.control and L.CONTROL or 1) * db.auraSize
-		end
+		-- (Asked once: whether a unit is a friend takes several calls to the game.)
+		local foe = (db.auras or db.steal or db.control) and not (self.unit ~= nil and self:IsFriend())
+		if foe and (db.auras or db.steal) then top = top + ns.Game.Rise() + L.AURA_H * db.auraSize end
 		if db.casts then foot = L.CAST + L.KEEL.foot - 1 + pad.air end
+		-- Crowd control left of the bar, on its middle: its width, and its height over and under the bar.
+		if foe and db.control then
+			local wide, high = self:Side()
+			side = self:Reach() + L.AURA_GAP + wide
+			local over = (high - L.HEALTH) / 2 + pad.air
+			top, foot = math.max(top, over), math.max(foot, over)
+		end
 	end
 	local grow = (top + L.HEALTH + foot) * (tall - 1) / 2
 	top, foot = top + grow, foot + grow
 	local right = self.reach or 0
-	local more = (self.width + 2 * pad.side + right) * (pad.wide - 1) / 2
-	local left = pad.side + more
+	local more = (self.width + 2 * pad.side + right + side) * (pad.wide - 1) / 2
+	local left = pad.side + side + more
 	right = right + pad.side + more
 	if kept.full and kept[1] == left and kept[2] == right and kept[3] == top and kept[4] == foot then return end
 	kept.full, kept[1], kept[2], kept[3], kept[4] = true, left, right, top, foot
@@ -1462,7 +1478,7 @@ end
 -- would cover it), then the bar, its edge and what stands over the edge. Set again whenever the plate is moved
 -- (over the world and back): a change of level may leave two at one, and either may draw first.
 local LEVELS = { shell = 1, health = 2, keel = 2, executeLayer = 4, rim = 4, gameLine = 4, over = 5, marks = 5, tag = 5,
-	auras = 5, seal = 6 }
+	auras = 5, auraSide = 5, seal = 6 }
 function Plate:Levels()
 	local base = self.house:GetFrameLevel()
 	for key, up in pairs(LEVELS) do
@@ -2478,15 +2494,16 @@ function Plate:UpdateName()
 
 	-- White above a health bar; without a bar the name takes the color the bar would have had. A player's name is
 	-- in their class color, friend or foe: an enemy's bar is red or yellow (U.Color), so the bar says which side, the
-	-- name who. An enemy player with no bar is named in that red or yellow: the name says the side then.
+	-- name who. An enemy player with no bar is named in that red or yellow: the name says the side then. (Unless
+	-- enemies' bars take their class color too, db.enemyColors: the name does as well.)
 	local r, g, b = C.name[1], C.name[2], C.name[3]
 	local stance = R.Stance(unit)
 	if R.Tapped(unit) then
 		r, g, b = C.tapped[1], C.tapped[2], C.tapped[3]
-	elseif R.IsPlayer(unit) and not full and stance ~= "friendly" then
+	elseif R.IsPlayer(unit) and not full and stance ~= "friendly" and not db.enemyColors then
 		local c = C[stance]
 		r, g, b = c[1], c[2], c[3]
-	elseif R.IsPlayer(unit) and db.classColors then
+	elseif R.IsPlayer(unit) and (db.classColors or (db.enemyColors and stance ~= "friendly")) then
 		local cr, cg, cb = R.ClassColor(unit)
 		if Secret(cr) or cr then r, g, b = cr, cg, cb end
 	elseif not full then
@@ -2619,6 +2636,9 @@ function Plate:UpdateSeal(rank)
 		local art = UI.RankDragon(rank, L.SEAL)
 		self.sealReach = rank and (art and art.span / 2 or L.SEAL / 2) or nil
 		seal.said = nil
+		-- (Crowd control stands past the dragon, and the plate's room takes it.)
+		ns.Auras.Side(self)
+		if self.berthAt then self:Berth() end
 	end
 	if not rank then return end
 	-- (The level again only when it is another: the name is told again at every change of the unit's stance.)
@@ -2732,8 +2752,12 @@ function Plate:WriteHealth(text)
 		text.shyShown = shown
 		text:SetShown(shown)
 	end
-	if mode == "value" then
-		text:SetText(R.HealthValue(unit))
+	if mode == "value" or mode == "both" then
+		if mode == "both" then
+			text:SetFormattedText("%s · %.0f%%", R.HealthValue(unit), R.HealthThrough(unit))
+		else
+			text:SetText(R.HealthValue(unit))
+		end
 		if text.shyAlpha ~= 1 then
 			text.shyAlpha = 1
 			text:SetAlpha(1)
@@ -2871,11 +2895,16 @@ function Plate:Room()
 		right = right + L.TagWidth(self.tagInfo.count, per) + L.Px(L.CELL_GAP, per)
 	end
 	if self.marked then right = right + L.MARK_GAP + L.MARK end
-	local top
+	-- (A seal's dragon reaches past the housing's left end; crowd control stands past that.)
+	local left, top = self:Reach(), nil
 	if full then
 		top = self:NameGap() + self.nameSize + 2
 		if self.title:IsShown() then top = top + L.TITLE + L.TITLE_GAP end
-		if db.auras or db.control or db.steal then top = top + L.AURA_RISE + L.AURA_H * L.CONTROL * db.auraSize end
+		if db.auras or db.steal then top = top + ns.Game.Rise() + L.AURA_H * db.auraSize end
+		if db.control and not (self.unit ~= nil and self:IsFriend()) then
+			local wide, high = self:Side()
+			left, top = left + L.AURA_GAP + wide, math.max(top, (high - L.HEALTH) / 2)
+		end
 	else
 		top = L.NAME_LIFT - L.LIFT + self.nameSize + 2 - L.HEALTH
 		-- (The line under a name raises it: over a plaque's ring by the ring's foot as well. ArrangeMode.)
@@ -2886,10 +2915,21 @@ function Plate:Room()
 		if self.plaqued then top = top + math.ceil(L.PLAQUE.rise / 2) end
 		if self.marked then top = top + L.MARK + 2 end
 	end
-	-- (A seal's dragon reaches past the housing's left end.)
-	local left = out
-	if self.sealReach then left = math.max(left, -L.SEAL_AT + self.sealReach) end
 	return full, left * s, right * s, top * s, self.width * s / 2, L.LIFT * s, L.HEALTH * s
+end
+
+-- How far the plate's own pieces reach past the housing's left end: the target's corners, a seal's dragon.
+function Plate:Reach()
+	local left = L.CORNER.gap + L.CORNER.t
+	if self.sealReach then left = math.max(left, -L.SEAL_AT + self.sealReach) end
+	return left
+end
+
+-- Crowd control's room left of the bar (Auras.Side), at its most: width and height.
+function Plate:Side()
+	local db = ns.T.db
+	local n, size = db.controlMost or 1, db.auraSize
+	return (L.AURA_W * L.CONTROL * n + L.AURA_GAP * (n - 1)) * size, L.AURA_H * L.CONTROL * size
 end
 
 -- Target
@@ -3059,6 +3099,11 @@ function Plate:Layer()
 		tether = tether or Tether(self)
 		tether:SetParent(nameplate)
 		tether:Show()
+		-- Its berth left with it: the game stacks it by a stand-in on the tether, over the same spot.
+		if not self.pin then
+			self.pin = P.Staked(CreateFrame("Frame", nil, tether))
+			self.pin:SetAllPoints(self.berth)
+		end
 	else
 		if tether then tether:Hide() end
 		root:SetParent(nameplate)
@@ -3067,6 +3112,12 @@ function Plate:Layer()
 		self:Levels()
 		self:Size()
 	end
+	nameplate:SetStackingBoundsFrame(self:Stake())
+end
+
+-- The frame the game stacks this plate by: its berth, or the stand-in while it is lifted off its nameplate.
+function Plate:Stake()
+	return self.lifted and self.pin or self.berth
 end
 
 -- The plate's alpha: dimmed beside a target, faded or gone behind a wall unless it is your target, and quieted while

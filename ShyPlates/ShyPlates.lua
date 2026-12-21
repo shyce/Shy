@@ -25,11 +25,11 @@ local T = Shy:NewAddon(ADDON, {
 	recommend = function() return { { round = 2, key = "stack", value = "all" } } end,
 	-- What a code of your setup carries. `mine` stays yours.
 	share = { settings = "always auraMost auraSize auraText auras bar border calm castTarget castTime casts classColors combo control controlMost "
-		.. "dim doom execute font friendNames friendPlayers health level nameSize never npc on ownPet pet pets player room scale stack stackTall "
-		.. "steal stealMost stops target threat threatText threatWarn titles wallFoes walls width",
+		.. "dim doom enemyColors execute font friendNames friendPlayers health level nameSize never npc on ownPet pet pets player room scale stack "
+		.. "stackTall steal stealMost stops target threat threatText threatWarn titles wallFoes walls width",
 		mine = "revealed" },
 	-- (The game's settings are the account's: what they were before is too, whatever profile is in use.)
-	keep = { cvars = true, stackGame = true },
+	keep = { cvars = true, stackGame = true, seen = true, gameWas = true, simplePick = true },
 	defaults = {
 		on = true,
 		-- An enemy's plate (anything you can fight). Each other kind has its own, in a table: player (a friendly
@@ -51,9 +51,11 @@ local T = Shy:NewAddon(ADDON, {
 		npc = { scale = 1, width = 124, nameSize = 11, health = "hurt" },
 		pet = { scale = 0.9, width = 124, nameSize = 11, health = "hurt" },
 		level = true,           -- the level before the name of a player and of anything you can attack
-		health = "hurt",        -- the number on the bar: "off" | "hurt" (percent once it is hurt) | "percent" | "value"
+		health = "hurt",        -- the number on the bar: "off" | "hurt" (percent once it is hurt) | "percent" | "value" |
+		                        -- "both" (the value, then the percent)
 		execute = true,         -- a line at the health your finisher needs
-		classColors = true,     -- players in their class color
+		classColors = true,     -- players' names and friends' bars in their class color
+		enemyColors = false,    -- enemy players' bars in their class color too (else red, or yellow while they can't fight you)
 		threat = "auto",        -- "auto" (threat colors, read as the family reads you: Shy.ThreatRole) | "off"
 		target = "lift",        -- what marks your target's plate, the same in every look: "lift" (its own colors
 		                        -- richer and lighter) | "line" | "corners" (in your color) | "none"
@@ -87,6 +89,11 @@ local T = Shy:NewAddon(ADDON, {
 		ownPet = true,          -- your own pet (any: a tamed beast, a demon, a mind you took over) gets a full plate, its
 		                        -- bar colored by how well it holds what it fights
 		cvars = {},             -- game settings as they were before ShyPlates changed them
+		-- The game's settings that are plate settings too (Game.lua), the account's: each as the plates last read it,
+		-- and as it was before the plates first wrote it.
+		seen = {},
+		gameWas = {},
+		simplePick = false,     -- you changed the game's Simplify Nameplates yourself: friends are no longer held off it
 		revealed = 0,           -- which pass of making the game's nameplates show this profile has had (REVEALED)
 	},
 })

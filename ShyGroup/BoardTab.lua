@@ -650,4 +650,115 @@ function Bt.Create(page)
 			or next(b.classes) or b.levels.on
 		clear:SetShown(#rows == 0 and filtering ~= nil and filtering ~= false)
 	end
+
+	-- Gamepad: First, Edge routing across the 3 filter rows + list + foot, and BACK to focus Search.
+	UI.PadAction(page, "BACK", {
+		text = function() return find:IsVisible() and "Search" or nil end,
+		run = function() if find:IsVisible() then ns.Window.Focus(find) end end,
+	})
+	local function Row1()
+		local out = {}
+		for _, b in ipairs(kinds.buttons) do if b:IsVisible() then out[#out + 1] = b end end
+		for _, b in ipairs(roles.buttons) do if b:IsVisible() then out[#out + 1] = b end end
+		if find:IsVisible() then out[#out + 1] = find end
+		return out
+	end
+	local function Row2()
+		local out = {}
+		for _, b in ipairs({ category, which, sort, qualities }) do
+			if b:IsVisible() then out[#out + 1] = b end
+		end
+		return out
+	end
+	local function Row3()
+		local out = {}
+		for _, b in ipairs(anyLevel.buttons) do if b:IsVisible() then out[#out + 1] = b end end
+		if lowStep.minus:IsVisible() then
+			out[#out + 1] = lowStep.minus
+			out[#out + 1] = lowStep.plus
+			out[#out + 1] = highStep.minus
+			out[#out + 1] = highStep.plus
+		end
+		if classes:IsVisible() then
+			for _, b in ipairs(classes.buttons) do if b:IsVisible() then out[#out + 1] = b end end
+		end
+		return out
+	end
+	local function InSet(listOf, at)
+		for i, b in ipairs(listOf) do if b == at then return i end end
+	end
+	function page:First()
+		return list:First() or (clear:IsVisible() and clear) or kinds.buttons[1]
+	end
+	function page:Edge(dir, at)
+		local box = ns.Window.Box()
+		local idx = list:RowIndex(at)
+		if idx then
+			local row = list.rows[idx]
+			if dir == "RIGHT" and at == row then
+				local btn = (row.action and row.action:IsVisible() and row.action)
+					or (row.invite and row.invite:IsVisible() and row.invite)
+				if btn then return ns.Window.Focus(btn) end
+				return true
+			end
+			if dir == "LEFT" and row and (at == row.action or at == row.invite) then
+				if at == row.invite and row.action and row.action:IsVisible() then return ns.Window.Focus(row.action) end
+				return ns.Window.Focus(row)
+			end
+			if dir == "RIGHT" and row and at == row.action and row.invite and row.invite:IsVisible() then
+				return ns.Window.Focus(row.invite)
+			end
+			if dir == "UP" or dir == "DOWN" then
+				if list:PadEdge(dir, at, box) then return true end
+				if dir == "UP" then return ns.Window.Focus(Row3()[1] or Row2()[1] or Row1()[1]) or true end
+				if dir == "DOWN" and refresh:IsVisible() then return ns.Window.Focus(refresh) end
+				return true
+			end
+			return true
+		end
+		if at == clear then
+			if dir == "UP" then return ns.Window.Focus(Row3()[1] or Row2()[1]) or true end
+			if dir == "DOWN" and refresh:IsVisible() then return ns.Window.Focus(refresh) end
+			return true
+		end
+		if at == refresh then
+			if dir == "UP" then
+				local r = list.rows[#list.items]
+				return ns.Window.Focus((r and r:IsVisible() and r) or (clear:IsVisible() and clear) or Row3()[1]) or true
+			end
+			return true
+		end
+		local r1, r2, r3 = Row1(), Row2(), Row3()
+		local i1, i2, i3 = InSet(r1, at), InSet(r2, at), InSet(r3, at)
+		if i1 then
+			if dir == "LEFT" or dir == "RIGHT" then
+				local nxt = r1[dir == "RIGHT" and (i1 + 1) or (i1 - 1)]
+				if nxt then return ns.Window.Focus(nxt) end
+				return true
+			end
+			if dir == "DOWN" then return ns.Window.Focus(r2[1] or r3[1] or list:First()) or true end
+			return true
+		end
+		if i2 then
+			if dir == "LEFT" or dir == "RIGHT" then
+				local nxt = r2[dir == "RIGHT" and (i2 + 1) or (i2 - 1)]
+				if nxt then return ns.Window.Focus(nxt) end
+				return true
+			end
+			if dir == "UP" then return ns.Window.Focus(r1[1]) or true end
+			if dir == "DOWN" then return ns.Window.Focus(r3[1] or list:First() or (clear:IsVisible() and clear)) or true end
+			return true
+		end
+		if i3 then
+			if dir == "LEFT" or dir == "RIGHT" then
+				local nxt = r3[dir == "RIGHT" and (i3 + 1) or (i3 - 1)]
+				if nxt then return ns.Window.Focus(nxt) end
+				return true
+			end
+			if dir == "UP" then return ns.Window.Focus(r2[1] or r1[1]) or true end
+			if dir == "DOWN" then return ns.Window.Focus(list:First() or (clear:IsVisible() and clear)) or true end
+			return true
+		end
+		return false
+	end
 end

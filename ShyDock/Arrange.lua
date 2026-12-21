@@ -43,19 +43,9 @@ local ThreatPiece = ns.Parts.ThreatPiece
 local function ColumnTop(g, now)
 	-- A layout with your frames or your group in the corner (Console.ROLE): under your frames there, and under
 	-- your group while you are in one.
-	local role = g and now and g.role
 	local corner = TOP_LEFT.y - (now and now.topStack or 0)
-	-- (The map in the corner, the layout's map = "west": under it and what is docked to its foot.)
-	local map = role and role.map == "west" and g.low or nil
-	if role and (role.frames == "corner" or role.group.corner or map) then
-		local plan = ns.Parts.Role(g, now, ns.Layout.Fighting(now))
-		local foot = now.height + corner + GAP
-		if map then foot = math.min(foot, map[2] - (now.mapStack or 0)) end
-		if role.frames == "corner" then foot = math.min(plan.focus[2], plan.targettarget[2]) end
-		if role.group.corner and IsInGroup() then foot = math.min(foot, plan.group[2], plan.partyAt[2]) end
-		return foot - now.height - GAP
-	end
-	if not (now and now.raiding and not (g and g.role)) then return corner end
+	if g and now and g.role then return ns.Parts.CornerTop(g, now, ns.Layout.Fighting(now), IsInGroup()) end
+	if not (now and now.raiding) then return corner end
 	local frame = IsInRaid() and _G.CompactRaidFrameContainer or _G.PartyFrame
 	-- (ShyFrames' own raid stands in the game's place.)
 	local frames = Shy.addons.Frames
@@ -1578,6 +1568,8 @@ function A.UnitHomes(plan)
 		local r = plan[key]
 		homes[key] = { "BOTTOM", "BOTTOM", (r[1] + r[3]) / 2, r[2] }
 	end
+	-- Your pet stands at its place's left end: a hunter's mood ring has the right end.
+	homes.pet = { "BOTTOMLEFT", "BOTTOM", plan.pet[1], plan.pet[2] }
 	-- The healer's party is a row along its place's foot (under your character, nearest the bars), centred there;
 	-- elsewhere a column hung from its place's top by the side nearest the middle, where your frames are, so
 	-- cells the player made narrower or wider keep their gap to them.

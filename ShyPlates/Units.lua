@@ -477,8 +477,10 @@ function U.Color(unit, db, reader)
 		local Pick = C_CurveUtil.EvaluateColorValueFromBoolean
 		return Pick(tanking, yes[1], no[1]), Pick(tanking, yes[2], no[2]), Pick(tanking, yes[3], no[3])
 	end
-	-- (A friend's bar in their class color; an enemy player's is red, their class in their name: red is always a foe.)
-	if db.classColors and stance == "friendly" and reader.IsPlayer(unit) then
+	-- (A friend's bar in their class color; an enemy player's is red, their class in their name: red is always a foe.
+	-- Unless enemies' bars are in class color too: the game's Nameplate Class Color, Enemy Players.)
+	local colored = (stance == "friendly" and db.classColors) or (stance ~= "friendly" and db.enemyColors)
+	if colored and reader.IsPlayer(unit) then
 		local r, g, b = reader.ClassColor(unit)
 		if Secret(r) or r then return r, g, b end
 	end

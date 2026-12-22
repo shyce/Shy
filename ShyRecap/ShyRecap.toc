@@ -2,14 +2,15 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffRecap|r
 ## Notes: Who killed you and how, still there after you release |cff888888/shy recap|r
 ## Author: Shyce Cream
-## Version: 6.1.9
-## X-Date: 2026-12-21
+## Version: 6.1.10
+## X-Date: 2026-12-22
 ## IconTexture: Interface\AddOns\ShyRecap\Media\ShyRecapMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
 ## X-Shy-Load: setup
 ## X-Shy-Feature: Death recap
 ## X-Shy-Group: fight
+## X-Shy-Default: 1
 ## Group: ShyCore
 ## SavedVariables: ShyRecapDB
 ## SavedVariablesPerCharacter: ShyRecapCharDB

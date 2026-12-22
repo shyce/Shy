@@ -46,6 +46,7 @@ local function Write(number)
 			plate.threatSaid = say
 			if say then plate:ThreatWords():SetFormattedText("%d%%", say) end
 			if plate.threatText then plate.threatText:SetShown(say ~= nil) end
+			plate:NameEnd()   -- (a name in the bar stops short of the number)
 		end
 	end
 end

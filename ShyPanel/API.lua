@@ -8,7 +8,9 @@ function T:Under()
 end
 
 function T:Line(parent)
-	return ns.Bars.Create(parent)
+	local line = ns.Bars.Create(parent)
+	if ns.Row then ns.Row.Over(line) end
+	return line
 end
 
 function T:Room()

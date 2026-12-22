@@ -1,20 +1,19 @@
 -- Builds a death record at PLAYER_DEAD from C_DeathRecap and the damage log in Blows.lua.
 --
--- C_DeathRecap.GetRecapEvents (first event is the killing blow) gives the ledger's rows:
--- `currentHP` is the health before the blow and `amount` includes `overkill`. Log entries
--- from before the oldest event become one sum (`prior`). A log entry matches an event when
--- the amounts agree (with or without overkill) and the times are within SLACK. The log
--- supplies the rows only when the client returns no events. Event counts are not assumed.
+-- C_DeathRecap.GetRecapEvents gives the ledger's rows, the killing blow first. `currentHP` is the health
+-- before the blow and `amount` includes `overkill`. Log entries older than the oldest event become one sum
+-- (`prior`). A log entry matches an event when the amounts agree (with or without overkill) and the times
+-- are within SLACK. The log gives the rows only when the client returns no events. Event counts are not assumed.
 --
--- Events can be missing at PLAYER_DEAD or still be the previous death's (same newest
--- timestamp): the record is then built from the log and rebuilt on a retry (RETRY).
--- Any field can be secret: each is checked with issecretvalue first, and only readable
--- values are used or saved. The raw answer is saved in ShyRecapCharDB.raw for "/shy recap raw".
+-- At PLAYER_DEAD the events can be missing, or still be the previous death's (same newest timestamp).
+-- Then the record is built from the log and rebuilt on a retry (RETRY).
+-- Any field can be secret. Each is checked with issecretvalue first, and only readable values are used or saved.
+-- The raw answer is saved in ShyRecapCharDB.raw for "/shy recap raw".
 --
 -- A record (saved, plain values only):
 --   at            time()
 --   zone, sub     zone and subzone
---   map, x, y     where on which map, as shares of it (none inside a dungeon)
+--   map, x, y     the map, and the spot as shares of it (none inside a dungeon)
 --   max           max health
 --   away          flagged AFK
 --   who           attackers, the killer first when `killed`: { name, guid, player (true,
@@ -24,7 +23,7 @@
 --   blows         oldest first, killing blow last: { t (seconds before death), spell, id, icon,
 --                 amount, school (mask), crit, by (index into who), before (health), over (overkill), env }
 --   prior         damage before those blows: { n (blows), amount (total), t (first blow) }
---   seen          its ledger has been opened
+--   seen          its ledger was opened
 --   stamp         the client's timestamp for the killing blow
 
 local ADDON, ns = ...
@@ -43,10 +42,10 @@ local WORLD_ICON = {
 }
 local WORLD_OTHER = "ability_creature_cursed_05"
 
-local ROWS = 12             -- most blows in a record: the newest
+local ROWS = 12             -- most blows in a record (the newest)
 local SLACK = 1             -- seconds an event and a log entry may differ (under a creature's 2 s swing)
 local RETRY = { 0.3, 1, 3 } -- seconds after PLAYER_DEAD to ask the client again
-local KEPT_BACK = "(kept back)"
+local KEPT_BACK = "(secret)"
 
 -- issecretvalue must come first: comparing a secret to nil is an error.
 local function Read(value)
@@ -63,8 +62,6 @@ local function Text(value)
 	value = Read(value)
 	if type(value) == "string" and value ~= "" then return value end
 end
-
--- Reading C_DeathRecap
 
 -- An event's readable values, and the names of its secret fields.
 local function Plain(event)
@@ -163,7 +160,6 @@ local function Rows(game)
 	end
 	if not timed then return rows, newest end
 	for _, row in ipairs(rows) do row.t = math.max(0, newest - row.stamp) end
-	-- Sort by timestamp; the killing blow stays last.
 	local kill = table.remove(rows)
 	for i = 2, #rows do
 		local row, j = rows[i], i - 1
@@ -176,8 +172,6 @@ local function Rows(game)
 	rows[#rows + 1] = kill
 	return rows, newest
 end
-
--- Merging events and the log
 
 -- Whether an event row and a log entry are the same blow. A row with a secret amount or
 -- time can't be checked and matches the next entry in line.
@@ -235,9 +229,8 @@ local function Merge(rows, own)
 	return out, nil
 end
 
--- Client quirk: the recap appends a bogus surname to a creature's sourceName, a different
--- one on each event ("Kobold Miner Bubble", "Kobold Miner Cauthon"). The name is the
--- leading words all of them share.
+-- Client quirk: the recap adds a bogus surname to a creature's sourceName, a different one on each event
+-- ("Kobold Miner Bubble", "Kobold Miner Cauthon"). The name is the leading words they all share.
 local function Shared(names)
 	if not names then return nil end
 	local words
@@ -356,14 +349,13 @@ local function Health(rows, max)
 	return max
 end
 
--- moment: { at, zone, sub, away, max } at death; own: Blows.Recent() at death;
+-- moment: { at, zone, sub, away, max } at death. own: Blows.Recent() at death.
 -- game, max: the client's events and max health, or nil.
 function D.Record(moment, own, game, max)
 	local rows, stamp = {}, nil
 	if game then rows, stamp = Rows(game) end
 	local prior
 	rows, prior = Merge(rows, own)
-	-- Past ROWS, the oldest rows are folded into `prior`.
 	while #rows > ROWS do
 		local blow = table.remove(rows, 1)
 		prior = prior or { n = 0, amount = 0 }
@@ -386,13 +378,11 @@ function D.Record(moment, own, game, max)
 	return death
 end
 
--- PLAYER_DEAD
-
 local moment, own   -- the current death's state, and the log of its fight
-local telling = 0   -- counter identifying the death still being retried
+local telling = 0   -- counts deaths, so a retry knows if a newer death replaced it
 
--- Builds the record: on the first try with whatever the client returns, on later tries
--- only if it now has the events. Returns true when it had them.
+-- Builds the record. The first try uses whatever the client returns. Later tries build only once it has the
+-- events. Returns true when it had them.
 local function Tell(try)
 	-- If C_DeathRecap errors, report it and still build the record from the log.
 	local ok, game, max, note = pcall(Game)
@@ -426,7 +416,7 @@ local function Tell(try)
 	return game ~= nil
 end
 
--- Where the player stands: map, x, y as shares of it; nothing where the game gives no place.
+-- Where the player stands: map, x, y as shares of it. Nil where the game gives no place.
 local function Spot()
 	local map = Number(C_Map.GetBestMapForUnit("player"))
 	local at = map and C_Map.GetPlayerMapPosition(map, "player")
@@ -467,8 +457,6 @@ function D.Start()
 	events:SetScript("OnEvent", Died)
 end
 
--- "/shy recap raw"
-
 local function Pairs(values)
 	local keys, parts = {}, {}
 	for key in pairs(values) do keys[#keys + 1] = key end
@@ -483,7 +471,7 @@ function D.RawText()
 	local lines = {}
 	local function Say(text, ...) lines[#lines + 1] = select("#", ...) > 0 and text:format(...) or text end
 	Say("Death at %s on %s, %s.", ns.Clock(raw.at), date("%Y-%m-%d", raw.at), ns.Ago(raw.at))
-	Say("Asked %d time(s); the note below is from %.2f s after PLAYER_DEAD.", raw.try or 0, raw.after or 0)
+	Say("Asked %d time(s). This note is from %.2f s after PLAYER_DEAD.", raw.try or 0, raw.after or 0)
 	Say("C_DeathRecap.HasRecapEvents: %s%s", tostring(raw.has), raw.stale and "  (the events were still the previous death's)" or "")
 	Say("C_DeathRecap.GetRecapMaxHealth: %s", tostring(raw.max))
 	Say("")
@@ -491,7 +479,7 @@ function D.RawText()
 	for i, values in ipairs(raw.events) do
 		Say("  %d  %s", i, Pairs(values))
 		local hidden = raw.hidden[i]
-		if hidden and #hidden > 0 then Say("     kept back: %s", table.concat(hidden, ", ")) end
+		if hidden and #hidden > 0 then Say("     secret: %s", table.concat(hidden, ", ")) end
 	end
 	Say("")
 	Say("ShyRecap's own log of the fight (UNIT_COMBAT on you): %d blow(s), oldest first.", #raw.own)
@@ -515,8 +503,6 @@ function D.RawText()
 	return table.concat(lines, "\n")
 end
 
--- A sample death for layout mode and "/shy recap test"
-
 -- { t, spell ID, fallback name, amount, school, attacker, crit }. Names and icons come from the client.
 local SAMPLE = {
 	{ 4.1, 8676, "Ambush", 79, 1, 1, true },
@@ -526,7 +512,7 @@ local SAMPLE = {
 	{ 0, 2098, "Eviscerate", 38, 1, 1 },
 }
 
--- A view (see ns.View) of a made-up death, `ago` seconds back.
+-- A view (see ns.View) of a made-up death, `ago` seconds back, for layout mode and "/shy recap test".
 function D.Sample(ago)
 	local at = time() - (ago or 720)
 	local zugg = { name = "Zugg Skullsplitter", player = true, class = "ROGUE", classText = LOCALIZED_CLASS_NAMES_MALE.ROGUE,

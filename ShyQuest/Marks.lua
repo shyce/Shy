@@ -523,6 +523,13 @@ function ns.SetEmblem(texture, name)
 	end
 end
 
+-- ... and laid inside a ring `ring` units across, on region `at`'s middle (Shy.Art.Seat).
+function ns.SeatEmblem(texture, name, ring, at)
+	if emblemOf[texture] == ns.EmblemFile(name) then return end
+	ns.SetEmblem(texture, name)
+	Shy.Art.Seat(texture, emblemOf[texture], ring, at)
+end
+
 -- The same as a hover's picture (Shy.Hover's art).
 local emblemArts = {}
 function ns.EmblemArt(name)

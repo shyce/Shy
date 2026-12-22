@@ -1,11 +1,11 @@
--- Events into numbers, and Blizzard's floating combat text switched off while ours draws.
--- UNIT_COMBAT (unit, what, how, amount, school) is each hit a unit takes, with no source:
--- "WOUND" with an amount is damage, without one a miss or absorb; "HEAL"; else a word
--- (CombatFeedbackText). It fires per unit token: "nameplateN" is used, "target" only until
--- a nameplate token has been seen. Heals on the player get the caster's name from
--- COMBAT_TEXT_UPDATE, matched by amount within WINDOW.
--- Any payload may be secret: a secret amount is still written, a secret kind or name is skipped.
--- A blow well over your usual one is written larger, learned from the amounts that can be read.
+-- Turns events into numbers, and turns Blizzard's floating combat text off while ours draws.
+-- UNIT_COMBAT (unit, what, how, amount, school) reports each hit a unit takes, with no source.
+-- "WOUND" with an amount is damage, and without one a miss or absorb. "HEAL" is a heal.
+-- Anything else is a word (CombatFeedbackText).
+-- It fires once per unit token. "nameplateN" is used, and "target" only until a nameplate token is seen.
+-- Heals on you get the caster's name from COMBAT_TEXT_UPDATE, matched by amount within WINDOW.
+-- Any payload may be secret. A secret amount is still drawn. A secret kind or name is skipped.
+-- A hit well over your usual is drawn larger. The usual is learned from readable amounts.
 
 local ADDON, ns = ...
 local T, Stage, Where = ns.T, ns.Stage, ns.Where
@@ -17,21 +17,15 @@ ns.Feed = F
 
 local PHYSICAL = Enum.Damageclass.MaskPhysical
 local WINDOW = 0.15   -- seconds between a heal and its caster's name
--- The game's own text that ours stands in for, each setting taken to 0 while ours is written and put
--- back after: { its name, the setting of ours it goes with (nil: the numbers on nameplates), whether it
--- is off wherever ours are on (else only while ours are written on nameplates) }. Its numbers for your
--- and your pet's damage, and for healing (off in a group too: a heal on a nameplate is always ours to
--- write, since the game says nothing of one on somebody at full health); the size of all its text over a unit, which is what is left there
--- once those are off: the experience a kill gave; its scrolling lines for reputation and honor.
--- The fourth: what the game ships it as. The game keeps its settings for the whole install and ours are
--- kept by account, so a remembered "0" can be our own doing (another account's, or one left with nothing kept)
--- and is never put back for a setting the game ships on: its numbers would stay off for good.
--- The fifth: what it is held at where only your own are written and you have a pet out. Its blows can't
--- be told from the others' there (measured: with ten others in melee, about half of what would be taken for
--- its swings would be someone else's), so the game's own numbers say them, which are exact: both held
--- on, and the game's text over a unit left its size ("back") so they can be seen.
--- The sixth: what is off for it (nil: "0"). The game's text over a unit is never gone at size 0, only small,
--- so it is made too large to be seen instead.
+-- The game's CVars ours replace, set while ours draw and restored after. Fields:
+-- 1. The CVar. 2. Our setting it follows (nil: nameplate numbers).
+-- 3. true if it's off whenever ours are on, else only while ours draw on nameplates. Healing is true because
+--    the game shows no heal on a full-health target, so we always draw nameplate heals.
+-- 4. The shipped value. CVars are per install and ours per account, so a saved "0" may be ours.
+--    It's never restored for a CVar that ships on, or the game's numbers would stay off for good.
+-- 5. The value with only your hits drawn and a pet out. Pet hits can't be told apart there (about half the
+--    guesses were wrong with ten others in melee). So the game's exact numbers show them, and "back" keeps world text.
+-- 6. The off value, default "0". World text only shrinks at 0, so it's made too big to see.
 local ENGINE = {
 	{ "floatingCombatTextCombatDamage_v2", nil, false, "1" }, { "floatingCombatTextCombatHealing_v2", "plates", true, "1" },
 	{ "floatingCombatTextPetMeleeDamage_v2", nil, false, "1", "1" }, { "floatingCombatTextPetSpellDamage_v2", nil, false, "0", "1" },
@@ -40,7 +34,7 @@ local ENGINE = {
 	{ "floatingCombatTextHonorGains_v2", "gainHonor", true, "0" },
 }
 local WORLD, HUGE = "WorldTextScale_v2", 1000
--- COMBAT_TEXT_UPDATE kinds that are a heal on the player (CombatTextConstants.lua).
+-- COMBAT_TEXT_UPDATE kinds that are a heal on you (CombatTextConstants.lua).
 local HEALS = {
 	HEAL = true, HEAL_CRIT = true, PERIODIC_HEAL = true, PERIODIC_HEAL_CRIT = true,
 	HEAL_ABSORB = true, HEAL_CRIT_ABSORB = true, PERIODIC_HEAL_ABSORB = true,
@@ -48,31 +42,28 @@ local HEALS = {
 local STOPPED = { ABSORB = true, BLOCK = true, RESIST = true }
 local NEAR = { "target", "focus", "mouseover" }
 local inParty = { party1 = true, party2 = true, party3 = true, party4 = true }
--- A number's size beside others of its kind: the amount over the usual plain one of its sort lately (`learn`:
--- how fast that follows, never by more than `step` times at one blow, so one freak blow changes little), a
--- critical strike over `crit` times it, flattened by `curve` and held to `most`. It only ever adds: what
--- is usual sits over most of the blows it is learned from (one heavy blow outweighs several plain ones,
--- and on a nameplate everyone's count), so a number made smaller for being under it made nearly all small.
+-- Size against the usual plain amount of that sort lately. `learn` is how fast the usual follows, and one hit
+-- moves it at most `step` times, so a freak hit changes little. A crit compares to `crit` times the usual.
+-- The ratio is flattened by `curve` and capped at `most`. It only ever grows. The usual sits above most hits,
+-- since one heavy hit outweighs several plain ones and nameplates count everyone's. Shrinking would shrink nearly all.
 local WEIGH = { learn = 0.15, step = 1.25, crit = 1.8, curve = 0.35, most = 1.30, critMost = 1.20 }
 local usual = {}           -- what was hit and how ("deal", "mend", "hurt", "healed") -> the usual plain amount lately
-F.PLAY = {}                -- the same for the sample fight, so it teaches the real one nothing
+F.PLAY = {}                -- the same for the sample fight, so it doesn't skew real fights
 
-local drawing = false      -- we are drawing on nameplates
-local ownsXP = false       -- the game's text over a unit is off: experience gained is ours to write
+local drawing = false      -- drawing on nameplates
+local ownsXP = false       -- the game's world text is off, so we draw XP
 local platesSpeak = false  -- UNIT_COMBAT has fired for a nameplate token: "target" is ignored
 local heard = {}           -- nameplate -> { time, what, viaTarget } of the last hit drawn
 local waiting, names = {}, {}   -- heals awaiting a name; names awaiting a heal
 local classes = {}         -- player name -> class
-local unknown = {}         -- player name -> when no unit of theirs was found (looked for again after MISS)
+local unknown = {}         -- player name -> when no unit of theirs was found. Retried after MISS
 local MISS = 5             -- seconds
--- Whether a unit token is a nameplate's, kept per token: UNIT_COMBAT names several for every hit.
+-- Cached per token, because UNIT_COMBAT names several tokens for every hit.
 local plateToken = setmetatable({}, { __index = function(t, unit)
 	local is = unit:sub(1, 9) == "nameplate"
 	t[unit] = is
 	return is
 end })
-
--- Hits into numbers
 
 local function Short(n)
 	n = math.floor(n + 0.5)
@@ -81,7 +72,7 @@ local function Short(n)
 	return tostring(n)
 end
 
--- Returns kind (a key of Stage.KIND), word, isHeal; nil for events not shown.
+-- Returns kind (a key of Stage.KIND), word and isHeal. Returns nil for events not shown.
 local function Read(what, how, amount)
 	if what == "HEAL" then
 		if not Secret(amount) and amount == 0 then return nil end
@@ -100,8 +91,7 @@ local function Read(what, how, amount)
 	if word then return "word", word end
 end
 
--- How large a blow's number stands: 1 as its kind is, more for one over the usual, never less.
--- An amount the game keeps back is not weighed. Only plain hits teach what is usual.
+-- Returns the size factor, 1 or more. Secret amounts aren't weighed. Only plain hits teach the usual.
 local function Weigh(book, sort, kind, amount)
 	if not T.db.weigh or kind == "glance" or Secret(amount) then return 1 end
 	local base = book[sort]
@@ -116,7 +106,7 @@ local function Weigh(book, sort, kind, amount)
 	return math.max(1, math.min(WEIGH.most, (amount / base) ^ WEIGH.curve))
 end
 
--- Heals are one color; damage takes its school's, and physical damage on the player is red.
+-- Heals use one color. Damage uses its school's, and physical damage on you is red.
 local function Tint(onYou, heal, school)
 	if heal then
 		local c = UI.colors.good
@@ -127,7 +117,7 @@ local function Tint(onYou, heal, school)
 	return Theme.School(known and school or PHYSICAL)
 end
 
--- Draws one hit into a pair of lanes. `book`: what is usual there (default: the fights' own).
+-- Draws one hit into a pair of lanes. `book` holds the usual amounts (default: real fights).
 -- Returns the entry and whether it was a heal.
 function F.Tell(pair, onYou, what, how, amount, school, book)
 	local kind, word, heal = Read(what, how, amount)
@@ -146,9 +136,7 @@ function F.Tell(pair, onYou, what, how, amount, school, book)
 	return Stage.Add(lane, kind, grow, r, g, b, "%s", sign .. Short(amount)), heal
 end
 
--- Healer names
-
--- Characters on this client have a first name and a surname; an event may carry either form.
+-- Characters on this client have a first name and a surname. An event may carry either form.
 local function Is(unit, name)
 	local first, last = UnitNameUnmodified(unit)
 	if first == nil or Secret(first) or Secret(last) then return false end
@@ -164,11 +152,11 @@ local function Look(unit, name)
 	return class
 end
 
--- The class behind a name, searched among current unit tokens and cached.
+-- Searched among current unit tokens, then cached.
 local function Class(name)
 	local class = classes[name]
 	if class then return class end
-	-- Someone no unit was found for a moment ago (an unseen healer heals again and again): not looked for again yet.
+	-- An unseen healer heals again and again, so a recent miss isn't searched again yet.
 	local missed = unknown[name]
 	if missed and GetTime() - missed < MISS then return nil end
 	if IsInRaid() then
@@ -189,7 +177,7 @@ local function Class(name)
 end
 
 local function Label(entry, name)
-	-- A secret name can't be compared with the player's own, so it is skipped.
+	-- A secret name can't be compared with yours, so it's skipped.
 	if Secret(name) or type(name) ~= "string" or name == "" or Is("player", name) then return end
 	local class = Class(name)
 	local color = class and Shy.ClassColor(class)
@@ -216,7 +204,7 @@ local function Take(list, amount, now)
 	end
 end
 
--- The heal and its caster's name arrive in either order.
+-- The heal and its caster's name can arrive in either order.
 local function Healed(entry, amount)
 	local now = GetTime()
 	local said = Take(names, amount, now)
@@ -237,36 +225,30 @@ local function Named(name, amount)
 	end
 end
 
--- Events
-
 local function OnYou(what, how, amount, school)
 	local entry, heal = F.Tell(Where.You(), true, what, how, amount, school)
 	if entry and heal and T.db.healer then Healed(entry, amount) end
 end
 
-local plated, platedAt   -- (set where the tellings of one heal are settled, below)
+local plated, platedAt   -- set in Written and Settle, below
 
--- Whose blow. The game tells what a unit takes and never from whom, so where only your own are
--- wanted (a raid as it comes, a party if chosen), a blow or a heal is taken for yours when it lands as you act: with your swing (`melee`
--- seconds after it, two blows: one may be an extra attack), your shot (`shot`: it has to fly), or a spell
--- you cast (`cast` on your target, for its flight; on anyone for `wide` seconds, up to `most`: a spell
--- that strikes many, or a heal on someone you only clicked). A channelled spell is a blow on your target
--- every `channel` seconds. Your damage over time follows no act of that instant: ShyDots knows the
--- rhythm of each of your spells on each mob, and a blow in its school on its beat is taken for its tick,
--- one a `beat`. What your blow sets off in the same instant (a weapon's proc, an extra attack) is told
--- with it. It is a guess: someone else's blow in such a moment is taken for yours, and what comes later
--- of nothing you did then (a proc's own damage over time) is left out. Your pet's blows are not guessed
--- at: the game's own numbers say them in such a raid (ENGINE, above).
+-- Whose hit. The game never says. When only yours are wanted, a hit or heal counts as yours when it lands right
+-- after you act. Your swing allows `melee` seconds and two hits, since one may be an extra attack. Your shot allows
+-- `shot` seconds of flight. A spell allows `cast` seconds on your target, and `wide` seconds on anyone for up to `most`
+-- hits, for area spells and clicked heals. A channel counts one hit on your target every `channel` seconds.
+-- DoT ticks follow no act. ShyDots knows each spell's rhythm on each mob, so a hit in its school on the beat counts,
+-- one per `beat`. It's a guess. Someone else's hit in that instant counts as yours, and a proc's later DoT is missed.
+-- Pet hits aren't guessed. The game's numbers show them (ENGINE, above).
 local MINE = { melee = 0.12, shot = 1.2, cast = 1.6, wide = 0.3, most = 6, late = 0.06, channel = 0.5, beat = 0.6, acts = 6, held = 4 }
-local ticked = {}          -- nameplate -> when a blow on it was last taken for a tick of yours
-local onlyMine = false     -- only your own are written on nameplates (as chosen for a party or a raid)
-local acts, actAt = {}, 0  -- what you did lately, a ring: { till, left, wideTill, wideLeft, usedAt }
+local ticked = {}          -- nameplate -> when a hit on it last counted as your tick
+local onlyMine = false     -- only your hits are drawn on nameplates
+local acts, actAt = {}, 0  -- a ring of recent acts: { till, left, wideTill, wideLeft, usedAt }
 local channelling, channelAt = false, 0
--- Blows on your target told a moment before the act they may be of (the game may tell the blow first).
+-- Hits on your target reported just before the act they may belong to. The game may report the hit first.
 local late = { n = 0, plate = {}, what = {}, how = {}, amount = {}, school = {}, at = {} }
 
--- Whether what has just landed, on your target or on another, comes of something you did. One act
--- answers for everything told in the instant it is first used (a blow is told under several names).
+-- Whether what just landed, on your target or anyone, came from something you did. One act covers everything
+-- reported in the instant it's first used, since one hit is reported under several tokens.
 local function Mine(onTarget, now)
 	for i = 1, MINE.acts do
 		local a = acts[i]
@@ -291,8 +273,8 @@ local function Mine(onTarget, now)
 	return false
 end
 
--- Whether a blow on a nameplate's unit is a tick of your damage over time there: ShyDots says it is on
--- the beat of one of your spells in that school, and no other blow has been taken for that beat.
+-- Whether a hit on a nameplate is your DoT's tick. ShyDots says it's on the beat of one of your spells
+-- in that school, and no other hit has claimed that beat.
 local function Tick(nameplate, unit, what, school, now)
 	if what ~= "WOUND" then return false end
 	local last = ticked[nameplate]
@@ -304,9 +286,9 @@ local function Tick(nameplate, unit, what, school, now)
 	return true
 end
 
-local Written   -- (a blow written by its nameplate: below)
+local Written   -- defined below
 
--- You did something: blows may come of it. Those told a moment before it are written now.
+-- You acted, so hits may follow. Hits held from just before it are drawn now.
 local function Act(till, left, wideTill, wideLeft)
 	if not onlyMine then return end
 	actAt = actAt % MINE.acts + 1
@@ -340,7 +322,7 @@ local function OnPlate(unit, what, how, amount, school)
 		last = {}
 		heard[nameplate] = last
 	elseif not viaTarget and last.viaTarget and last.time == now and last.what == what then
-		-- Already drawn as "target". Only once: a second hit in the same frame is a new hit.
+		-- Already drawn as "target". Only once, because a second hit in the same frame is a new hit.
 		platesSpeak, last.viaTarget = true, false
 		return
 	end
@@ -349,7 +331,7 @@ local function OnPlate(unit, what, how, amount, school)
 	if onlyMine then
 		local onTarget = nameplate == C_NamePlate.GetNamePlateForUnit("target")
 		if not Mine(onTarget, now) and not Tick(nameplate, unit, what, school, now) then
-			-- Not yours as far as can be told yet: a blow on your target is kept a moment, for an act told after it.
+			-- Not yours yet as far as we can tell. A hit on your target waits a moment for an act reported after it.
 			if onTarget and what ~= "HEAL" then
 				local i = late.n % MINE.held + 1
 				late.n = math.max(late.n, i)
@@ -368,13 +350,13 @@ function Written(nameplate, what, how, amount, school)
 		if platedAt ~= now then plated, platedAt = 0, now end
 		plated = plated + 1
 	else
-		Where.Hit(pair)   -- a blow: what is gained a moment after comes of this unit
+		Where.Hit(pair)   -- gains that follow come from this unit
 	end
 	F.Tell(pair, false, what, how, amount, school)
 end
 
--- A heal on a friend with no nameplate to write it by (none up, or one addons may not touch): on their
--- unit frame, or with no frame of ours in sight by your character with their name.
+-- A heal on a friend with no usable nameplate. It goes on their unit frame,
+-- or by your character with their name when no frame of ours is visible.
 local function OnFrame(unit, what, how, amount, school)
 	local pair = Where.Frame(unit)
 	if pair then
@@ -383,7 +365,7 @@ local function OnFrame(unit, what, how, amount, school)
 	end
 	local kind = Read(what, how, amount)
 	if not kind then return end
-	local name = UnitName(unit)   -- (written unread, if it is kept back)
+	local name = UnitName(unit)   -- drawn unread if secret
 	if not Secret(name) and name == nil then name = "" end
 	local c, lane = UI.colors.good, Where.You().gain
 	local grow = Weigh(usual, "mend", kind, amount)
@@ -394,15 +376,14 @@ local function OnFrame(unit, what, how, amount, school)
 	end
 end
 
--- One heal is told under every name its unit goes by: as one of your party, as your target, as a
--- nameplate. The game won't say which nameplate is whose of your party (it refuses the asking), and in a
--- fight not even whether your target is one of them, so the tellings of one instant are held to its end
--- and settled together: a heal a nameplate wrote is written nowhere else; else one of your party's is
--- written on their frame, and your target's only where none of your party's was told (it is one of them
--- otherwise) and it isn't you.
+-- One heal is reported under every token its unit has: party, target and nameplate.
+-- The game won't say which nameplate is which party member, and in combat not even whether your target is one.
+-- So one instant's reports are held to its end and settled together. A heal a nameplate drew shows nowhere else.
+-- Otherwise a party member's goes on their frame. Your target's shows only if no party member's was reported,
+-- since it's one of them otherwise, and only if it isn't you.
 local held = { n = 0, unit = {}, how = {}, amount = {}, school = {} }
-plated = 0                        -- heals written by nameplates, in the instant `platedAt`
-local youAt                       -- the instant a heal on you was last told
+plated = 0                        -- heals drawn by nameplates in the instant `platedAt`
+local youAt                       -- the instant a heal on you was last reported
 
 local function Settle()
 	local n, stamp = held.n, held.at
@@ -414,7 +395,7 @@ local function Settle()
 		if held.unit[i] == "target" then target = i else parties = parties + 1 end
 	end
 	if parties > 0 then
-		-- (With as many written by nameplates as were told of your party, those were these.)
+		-- As many drawn by nameplates as party reports means those were these.
 		if byPlates < parties then
 			for i = 1, n do
 				if held.unit[i] ~= "target" then OnFrame(held.unit[i], "HEAL", held.how[i], held.amount[i], held.school[i]) end
@@ -447,7 +428,7 @@ local function Combat(unit, what, how, amount, school)
 		if T.db.you then OnYou(what, how, amount, school) end
 		return
 	end
-	-- Blows on nameplates are ours only while the game's own numbers are off there; a heal always is.
+	-- Nameplate hits are ours only while the game's numbers are off there. Heals always are.
 	if drawing or (heal and T.db.plates) then OnPlate(unit, what, how, amount, school) end
 	if heal and T.db.friends and (inParty[unit] or unit == "target") and (not onlyMine or Mine(unit == "target", GetTime())) then
 		Friend(unit, how, amount, school)
@@ -461,27 +442,27 @@ local function CombatText(kind)
 	Named(name, amount)
 end
 
--- Blizzard's numbers are off while ours draw on nameplates; saved values are restored otherwise.
+-- Blizzard's numbers are off while ours draw on nameplates. Saved values are restored otherwise.
 local function Engine()
 	local db = T.db
-	-- In a party and in a raid each as chosen: everyone's ("all"), only what is taken for your own
-	-- ("mine"), or the game's own numbers ("game"). Alone, a blow on a nameplate is yours or your pet's.
+	-- Party and raid each have a choice: everyone's ("all"), only yours ("mine"), or the game's ("game").
+	-- Solo, a hit on a nameplate is yours or your pet's.
 	local mode = "all"
 	if IsInGroup() then mode = IsInRaid() and db.raid or db.party end
 	drawing = db.on and db.plates and mode ~= "game"
 	onlyMine = drawing and mode == "mine"
-	-- (With no pet out, nothing is left for the game's numbers to say there.)
+	-- With no pet out, the game's numbers have nothing left to show there.
 	local pet = onlyMine and UnitExists("pet")
 	for _, setting in ipairs(ENGINE) do
 		local name, key, anywhere, ships, inRaid = setting[1], setting[2], setting[3], setting[4], setting[5]
 		local off = setting[6] or "0"
-		-- What it is held at while ours are written: off, or in such a raid what that asks; nil: as it was.
+		-- The value while ours draw. It's off, or field 5's pet value. nil means restore it.
 		local held = (key == nil or db[key]) and ((anywhere and db.on) or drawing) and off or nil
 		if pet and inRaid then held = inRaid ~= "back" and inRaid or nil end
-		if ns.left then held = nil end   -- (given back for good: Shy.Leave)
+		if ns.left then held = nil end   -- given back for good by Shy.Leave
 		local is = GetCVar(name)
 		if is == nil then
-			-- (A setting this game doesn't have.)
+			-- This client doesn't have this CVar.
 		elseif held then
 			if db.cvars[name] == nil then db.cvars[name] = is end
 			if is ~= held then SetCVar(name, held) end
@@ -491,11 +472,11 @@ local function Engine()
 			if is ~= back then SetCVar(name, back) end
 			db.cvars[name] = nil
 		elseif not db.mended and (is == "0" or is == off) and ships ~= is then
-			SetCVar(name, ships)   -- left off with nothing remembered: put right, once
+			SetCVar(name, ships)   -- left off with nothing saved. Fixed once
 		end
 	end
 	db.mended = true
-	-- Read back: only with the game's own gone is the experience written by us, so it is never said twice.
+	-- Read back. We draw XP only once the game's world text is gone, so it never shows twice.
 	ownsXP = drawing and db.gainXP == true and (tonumber(GetCVar(WORLD)) or 0) >= HUGE
 end
 
@@ -521,10 +502,10 @@ local HANDLERS = {
 		Engine()
 		Listen()
 	end,
-	-- Nameplates are pooled: a new unit must not inherit the last one's lanes.
+	-- Nameplates are pooled, so a new unit mustn't inherit the last one's lanes.
 	NAME_PLATE_UNIT_ADDED = Gone,
 	NAME_PLATE_UNIT_REMOVED = Gone,
-	-- What you do, for telling your own blows in a raid (Mine).
+	-- Your acts, for telling your own hits apart (Mine).
 	PLAYER_SWING = function(_, kind)
 		local now = GetTime()
 		if kind == Enum.PlayerSwingType.Ranged then Act(now + MINE.shot, 1, 0, 0) else Act(now + MINE.melee, 2, 0, 0) end
@@ -535,7 +516,7 @@ local HANDLERS = {
 	end,
 	UNIT_SPELLCAST_CHANNEL_START = function() channelling, channelAt = true, 0 end,
 	UNIT_SPELLCAST_CHANNEL_STOP = function() channelling = false end,
-	UNIT_PET = Engine,   -- a pet called or sent away: whose numbers say its blows
+	UNIT_PET = Engine,   -- a pet came or went, which changes who shows its hits
 }
 local MY = { UNIT_SPELLCAST_SUCCEEDED = true, UNIT_SPELLCAST_CHANNEL_START = true, UNIT_SPELLCAST_CHANNEL_STOP = true, UNIT_PET = true }
 
@@ -545,8 +526,7 @@ function F.Start()
 		if MY[event] then events:RegisterUnitEvent(event, "player") else events:RegisterEvent(event) end
 	end
 	events:SetScript("OnEvent", function(_, event, ...) HANDLERS[event](...) end)
-	-- The numbers' frames and fonts are made out of a fight: on nameplates at the size set, beside you
-	-- at the size times the box's scale.
+	-- Frames and fonts are built out of combat. Nameplates use the size setting. Your box uses size times its scale.
 	local function Warm()
 		if T:IsOn() then Stage.Warm(T.db.size, T.db.size * Where.box:GetScale()) end
 	end
@@ -564,17 +544,16 @@ function F.Drawing()
 	return drawing
 end
 
--- Whether only what is taken for your own is written on nameplates.
 function F.OnlyMine()
 	return onlyMine
 end
 
--- Whether the experience a kill gives is ours to write (the game's own text over the unit is off).
+-- Whether we draw kill XP because the game's world text is off.
 function F.OwnsXP()
 	return ownsXP
 end
 
--- Sample fight: seconds in, on the player or not, then the UNIT_COMBAT payload.
+-- Seconds in, on you or not, then the UNIT_COMBAT payload.
 F.SAMPLE = {
 	{ 0.00, false, "WOUND", "", 45, 1 },
 	{ 0.35, false, "WOUND", "", 18, 8 },
@@ -610,8 +589,7 @@ function F.Sample(pair, line)
 	end
 end
 
--- The sample fight, where the numbers are switched on: on your target's nameplate and on you. Coin is
--- written by you either way, as it is in play.
+-- Plays a sample fight on your target's nameplate and on you. Coin shows by you either way, as in play.
 function F.Test()
 	local db = T.db
 	if not db.on then
@@ -639,7 +617,7 @@ function F.Test()
 	end
 end
 
--- Going back to the game's UI (Shy.Leave): the game's own numbers as you had them, and left alone after.
+-- Going back to the game's UI (Shy.Leave) restores the game's numbers as you had them, then leaves them alone.
 if Shy.Leave then
 	Shy.Leave.Part({ id = "hits", order = 34, title = Shy.Leave.OPTIONS,
 		has = function() return T.db ~= nil and next(T.db.cvars) ~= nil end,

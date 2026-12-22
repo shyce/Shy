@@ -489,7 +489,7 @@ local function PaintGround(strength)
 	-- Blizzard's tracker background (Edit Mode "Opacity") is replaced.
 	kit:HideRegions(ObjectiveTrackerFrame.NineSlice)
 	if strength <= 0 then return end
-	kit:Plate(Under(), { key = "ground", panel = true, brackets = 10, title = STRIP, hud = true })
+	kit:Plate(Under(), { key = "ground", panel = true, brackets = 10, title = STRIP, hud = true, is = "tracker" })
 end
 
 -- How dense the theme's ground is (UI.GroundAlpha).

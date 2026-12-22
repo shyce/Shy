@@ -332,6 +332,47 @@ local function CreateTile(i)
 	return tile
 end
 
+-- A tile as the look dresses a tracker's item button: its frame round the whole picture, as much larger than the
+-- tile as it is drawn. With no dress, our slot.
+local function DressTile(tile)
+	local D = ns.CardHeading and ns.CardHeading.Dress()
+	local item = D and D.item or nil
+	if tile.dressed == item then return end
+	tile.dressed = item
+	local icon = tile.icon
+	icon:ClearAllPoints()
+	if not item then
+		icon:SetPoint("TOPLEFT", 1, -1)
+		icon:SetPoint("BOTTOMRIGHT", -1, 1)
+		icon:SetTexCoord(unpack(UI.ICON_TRIM))
+		tile.slot:Show()
+		if tile.frame then
+			tile.frame:Hide()
+			tile.lit:Hide()
+		end
+		return
+	end
+	icon:SetAllPoints()
+	icon:SetTexCoord(0, 1, 0, 1)
+	tile.slot:Hide()
+	if not tile.frame then
+		tile.frame = tile:CreateTexture(nil, "OVERLAY")
+		tile.frame:SetPoint("CENTER")
+		tile.lit = tile:CreateTexture(nil, "HIGHLIGHT")
+		tile.lit:SetAllPoints()
+		tile.lit:SetBlendMode("ADD")
+	end
+	UI.DressArt(tile.frame, D, item.frame)
+	local size = TILE * item.frameSize / item.size
+	tile.frame:SetSize(size, size)
+	tile.frame:Show()
+	tile.lit:SetTexture(item.light)
+	tile.lit:Show()
+end
+Shy:On("SHY_THEME", function()
+	for _, tile in ipairs(tiles) do DressTile(tile) end
+end)
+
 -- A chip's right click, once its macro has looked for the creature and marked it: found (it is your target
 -- now), it is pinged. The game's own ping goes out on the minimap where you stand, which everyone in your
 -- group sees; their copies of ShyWay ring, name it at the top and stand it on their map, and the rest get
@@ -710,8 +751,16 @@ local function Create()
 	box = CreateFrame("Frame", "ShyQuestStepButtons", window)
 	box:SetSize(ns.CardWidth(), 1)
 	box:Hide()
-	for i = 1, TILES do tiles[i] = CreateTile(i) end
+	for i = 1, TILES do
+		tiles[i] = CreateTile(i)
+		DressTile(tiles[i])
+	end
 	for i = 1, LINES do lines[i] = CreateLine(i) end
+	-- (Its words wear what a look dresses the card's in.)
+	if ns.CardHeading and UI.DressPiece then
+		UI.DressPiece(box, ns.CardHeading.PART)
+		UI.DressSweep(box, ns.CardHeading.PART)
+	end
 end
 
 Shy:On("SHY_LOGIN", function()

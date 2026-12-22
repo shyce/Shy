@@ -1,24 +1,24 @@
--- The pieces every page of the window is drawn with, so another addon's rooms look and cost the same as these.
--- Each sets a region only when what it shows changed (ns.Text and the rest).
+-- The pieces every page of the window is built from, so other addons' rooms look and cost the same as ours.
+-- Each sets a region only when its value changed (ns.Text and the rest).
 --
---   Page.Lead(parent) -> lead          the page's first line: big words in the display face, quieter ones after
---                                      them on the same baseline. lead:Set(big, quiet); lead.tall
+--   Page.Lead(parent) -> lead          the page's first line: big display text, quieter text after it on the
+--                                      same baseline. lead:Set(big, quiet); lead.tall
 --   Page.Facts(parent) -> facts        one line of numbers and their words, a dot between.
 --                                      facts:Set(value, words, value, words, ...) (values in text color)
---   Page.Section(parent, title, open)  a heading in the display face, the accent's hairline under it, a sum at
---                                      its right (s.em). open: a click on the heading opens it (a chevron says so)
---   Page.Row(list, i, opts) -> row     a list's row, made once: a light at its left, a name, a figure at its
---                                      right and, at two lines, a line under the name. opts.two, opts.click(row),
---                                      opts.top (the first row's top under the list's, Page.L.HEAD unless told)
+--   Page.Section(parent, title, open)  a display-face heading, an accent hairline under it, a sum at its
+--                                      right (s.em). open: clicking the heading opens it (a chevron shows it)
+--   Page.Row(list, i, opts) -> row     a list row, made once: a light at its left, a name, a figure at its
+--                                      right, and a second line under the name at two lines. opts.two,
+--                                      opts.click(row), opts.top (first row's top, Page.L.HEAD by default)
 --   Page.Light(row, color, alpha)      a row's light
---   Page.Pick(row, on)                 a row picked: the accent washing in from its left, a bar of it there
+--   Page.Pick(row, on)                 marks a row picked: an accent wash from its left and a bar there
 --   Page.Edge(row)                     the hairline under a row
---   Page.LegRow(list, i)               a leg of a way: how, where to, how long
---   Page.Split(parent, left)           a list and the page of what it picks, side by side: split.left, split.right;
+--   Page.LegRow(list, i)               a leg of a route: how, where to, how long
+--   Page.Split(parent, left)           a list beside the page of what it picks: split.left, split.right;
 --                                      split:Lay(w, h)
 --   Page.Tabs(parent, labels, get, set)   tabs over a page (UI.Segmented)
---   Page.Button(parent, text, onClick, primary)   a button as wide as its words; b:Say(text) words it again
---   Page.Words(...)                    plain words in the text face (UI.Text)
+--   Page.Button(parent, text, onClick, primary)   a button as wide as its text; b:Say(text) changes the text
+--   Page.Words(...)                    plain text in the text face (UI.Text)
 
 local _, ns = ...
 local UI, C, Theme = Shy.UI, Shy.UI.colors, Shy.Theme
@@ -26,8 +26,8 @@ local format, floor, max = string.format, math.floor, math.max
 local Page = {}
 ns.Page = Page
 
--- LEAD: the lead line's height; FACTS: the facts line's; HEAD: a section's heading and rule; ROW2, ROW1: a row of
--- two lines and of one; LIGHT: a row's light; GAP: between two columns; SPLIT: a list's width beside its page.
+-- LEAD and FACTS: line heights. HEAD: a section's heading and rule. ROW2, ROW1: two-line and one-line rows.
+-- LIGHT: a row's light. GAP: between columns. SPLIT: a list's width beside its page.
 Page.L = { LEAD = 34, FACTS = 22, HEAD = 28, ROW2 = 32, ROW1 = 20, LIGHT = 3, GAP = 16, SPLIT = 420, WASH = 0.18 }
 local L = Page.L
 
@@ -49,7 +49,6 @@ function Page.Lead(parent)
 	return f
 end
 
--- The numbers in the text's color, their words dim, a dot between two.
 local facts = {}
 local function SetFacts(self, ...)
 	local n = select("#", ...)
@@ -185,7 +184,7 @@ function Page.Row(list, i, opts)
 	return row
 end
 
--- A list's rows written: `write(row, item, i)` for each item that fits, the rest hidden. Returns how many show.
+-- Calls `write(row, item, i)` for each item that fits and hides the rest. Returns how many show.
 function Page.Fill(list, items, room, opts, write)
 	local n = math.min(#items, room)
 	for i = 1, max(#list.rows, n) do
@@ -244,8 +243,8 @@ function Page.Split(parent, left)
 	return s
 end
 
--- A button as wide as its words (UI.Button), the view's one accent when `primary`. b:Say(text) words it again and
--- fits it to them; it fits again when the font changes.
+-- A button as wide as its text (UI.Button), the view's one accent when `primary`. b:Say(text) changes the text
+-- and refits. It also refits when the font changes.
 local BUTTON = { AIR = 28, TALL = 24 }
 local function Fit(b)
 	local wide = math.ceil(b.text:GetUnboundedStringWidth() or 0) + BUTTON.AIR
@@ -272,10 +271,10 @@ function Page.Button(parent, text, onClick, primary)
 end
 
 function Page.Tabs(parent, labels, get, set)
-	return UI.Segmented(parent, labels, get, set, { width = UI.SegmentedNeeds and UI.SegmentedNeeds(labels) or 240 })
+	return UI.Segmented(parent, labels, get, set, { width = UI.SegmentedNeeds and UI.SegmentedNeeds(labels) or 240, pages = true })
 end
 
--- Seconds as people say them: "14 s", "2.4 min", "1 h 5 min".
+-- Seconds in plain words: "14 s", "2.4 min", "1 h 5 min".
 function Page.Time(s)
 	if not s then return "-" end
 	if s < 90 then return format("%.0f s", s) end
@@ -283,7 +282,7 @@ function Page.Time(s)
 	return format("%d h %d min", floor(s / 3600), floor(s % 3600 / 60))
 end
 
--- A time ago as people say it: "just now", "40 s ago", "2 min ago".
+-- Time since, in plain words: "just now", "40 s ago", "2 min ago".
 function Page.Ago(s)
 	if not s or s < 5 then return "just now" end
 	if s < 90 then return format("%.0f s ago", s) end

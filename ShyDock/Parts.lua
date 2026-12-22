@@ -1027,6 +1027,14 @@ function P.Role(g, now, c, piece, strip)
 	return out
 end
 
+-- The cooldown manager's foot at rest. A cast or a swing opens a row under it: what stands beside it stays put.
+function P.PlateFoot(c) return c.restFoot or c.rects.box[2] end
+-- Its plate with that row open, as { l, b, r, t }: the room to keep clear, the same in a fight and out of one.
+local function PlateRoom(c)
+	local box = c.rects.box
+	return { box[1], min(box[2], c.low or box[2]), box[3], box[4] }
+end
+
 -- What a layout by role keeps its pieces clear of: the bars and their racks, the cooldown manager, the group's place
 -- and your party's (at their full size), the threat meter, chat, the meter, every unit frame and what is in `more`.
 local function RoleClear(g, c, out, more)
@@ -1034,7 +1042,7 @@ local function RoleClear(g, c, out, more)
 	local clear = { { h.left, h.bottom, h.right, h.top } }
 	for _, r in ipairs({ out.player or false, out.pet or false, out.focus or false, out.target or false,
 		out.targettarget or false, out.group or false, out.partyAt ~= out.group and out.partyAt or false,
-		c and c.rects and c.rects.box or false, out.threat or false, g.chat and g.chat.art or false,
+		c and c.rects and c.rects.box and PlateRoom(c) or false, out.threat or false, g.chat and g.chat.art or false,
 		g.meter and g.meter.art or false, g.low or false, g.rack and g.rack.rects and g.rack.rects[-1] or false,
 		g.rack and g.rack.rects and g.rack.rects[1] or false, g.second and g.second.art or false,
 		c and c.bare and c.rects.stances or false }) do
@@ -1155,14 +1163,14 @@ function P.BarsHome(g, now, c, out, floorTop, vesselTop)
 end
 
 -- The tracked bars' tries round the cooldown manager's plate, on their side (c.barsSide) and then the other: a seam
--- off it, on its foot; over it, flush with its outer end, a seam over its extra ability's slot. Each grows up.
+-- off it, on its foot at rest; over it, flush with its outer end, a seam over its extra ability's slot. Each grows up.
 local function RoundPlate(c, w, over, first)
 	local SEAM, box = Console.SEAM, c.rects.box
 	local tries = {}
 	for _, side in ipairs({ c.barsSide == "right" and "right" or "left", c.barsSide == "right" and "left" or "right" }) do
 		local right = side == "right"
 		if first then first(tries, right) end
-		tries[#tries + 1] = { right and box[3] + SEAM or box[1] - SEAM - w, box[2], "up" }
+		tries[#tries + 1] = { right and box[3] + SEAM or box[1] - SEAM - w, P.PlateFoot(c), "up" }
 		tries[#tries + 1] = { right and box[3] - w or box[1], over, "up" }
 	end
 	return tries
@@ -1174,11 +1182,12 @@ end
 local function OverPlate(c, now)
 	local L, box, SEAM = ns.Layout, c.rects.box, Console.SEAM
 	local extra = L.Over(c, nil, L.TopFloor(now)).button
-	local around = TopRects(now, { box, extra })
+	local around = TopRects(now, { PlateRoom(c), extra })
 	local strip = P.StripSize()
 	if strip then
 		local l = c.barsSide == "right" and box[1] - SEAM - strip[1] or box[3] + SEAM
-		around[#around + 1] = { l, box[2], l + strip[1], box[2] + strip[2] }
+		local foot = P.PlateFoot(c)
+		around[#around + 1] = { l, foot, l + strip[1], foot + strip[2] }
 	end
 	return around, max(box[4], c.above or box[4], extra[4]) + SEAM
 end
@@ -1237,7 +1246,7 @@ function P.ClassicBars(g, now, c)
 		-- (Beside the plate, a seam over them where they reach under that place: a narrow screen.)
 		local box = c.rects.box
 		local bl = right and box[3] + SEAM or box[1] - SEAM - w
-		if small[1] < bl + w + SEAM and small[3] > bl - SEAM and small[4] + SEAM > box[2] then
+		if small[1] < bl + w + SEAM and small[3] > bl - SEAM and small[4] + SEAM > P.PlateFoot(c) then
 			tries[#tries + 1] = { bl, small[4] + SEAM, "up" }
 		end
 	end

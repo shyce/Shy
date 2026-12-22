@@ -1,32 +1,26 @@
 -- The recap line and the ledger (the blow-by-blow panel), built from a death record.
--- ns.CreateLine(parent) and ns.CreateLedger(parent) return a frame with :Set(view) (see
--- ns.View) and :Tick(). The on-screen box (Line.lua) and the options preview share them.
+-- ns.CreateLine(parent) and ns.CreateLedger(parent) return a frame with :Set(view) (see ns.View) and :Tick().
+-- The on-screen box (Line.lua) and the options preview share them.
 -- Record text is saved plain values, never secret, so measuring it is safe.
 
 local ADDON, ns = ...
 local UI, Theme, Skin = Shy.UI, Shy.Theme, Shy.Skin
 local C = UI.colors
 
--- The line: `left` and `right` are where its words begin and end; `close` is how far in the x stands.
--- The line is a row of the column's tray (Shy.Top.Make.Cell), in the drawer under the head with the rest: the
--- killing sign on its tab, who killed you, how long ago, and the x.
+-- `left` and `right` are where the line's words begin and end. `close` is how far in the x sits.
 local CELL = Shy.Top.Make.CELL
--- Its words wear a cell's two fonts: the name's, and the quiet one a cell keeps at its right for the rest. Lift()
--- takes the quiet words from the name's middle to their own, so all stand on one baseline. The cell seats its words
--- again as the font changes, so these are read as a line is laid, never kept.
+-- The words use a cell's two fonts: the name's, and the quieter one on its right. Lift() moves the quiet words to
+-- the name's baseline. The cell reseats its words when the font changes, so these are read at layout, never cached.
 local LINE = { w = 360, h = CELL.ROW, left = CELL.TAB + CELL.PAD, right = 30, close = 4 }
 local function Lift() return CELL.RIGHT_Y - CELL.NAME_Y end
 local LEDGER = { w = 460, top = 56, step = 23, row = 22, foot = 30, pad = 14, bar = 70, inner = 418, prior = 20 }
 ns.LINE, ns.LEDGER = LINE, LEDGER
 
 local WHITE = { 1, 1, 1 }
-local TIMES = "\195\151"       -- multiplication sign: an x present in every font used here
+local TIMES = "\195\151"       -- multiplication sign: an x every font used here has
 local DOT = " \194\183 "
 
--- Helpers
-
--- Another font for words made below: SetFontObject also sets alignment and shadow, so ours go back after it (the
--- text effect is worn again the frame after).
+-- SetFontObject also resets alignment and shadow, so ours are set again. The text effect comes back a frame later.
 local function Face(fs, font, justify)
 	fs:SetFontObject(font)
 	fs:SetJustifyH(justify or "LEFT")
@@ -84,8 +78,6 @@ local function SchoolColor(blow, kill)
 	return C.text[1], C.text[2], C.text[3]
 end
 
--- A row's tooltip
-
 local function Tip(row)
 	local blow, death = row.blow, row.death
 	local rows = {}
@@ -116,9 +108,7 @@ local function Tip(row)
 	UI.Tip(row, blow.spell or "A blow", nameless, { side = "RIGHT", width = 262, sections = { { rows = rows } } })
 end
 
--- The line
-
--- The width the line's words want (its tray is laid at the widest the column's rows want: Shy.Top.Want).
+-- The tray is laid out at the widest the column's rows want (Shy.Top.Want).
 local function LineNeed(line)
 	local need = LINE.left + math.ceil(line.name:GetUnboundedStringWidth()) + 10
 		+ math.ceil(line.ago:GetUnboundedStringWidth()) + LINE.right
@@ -160,8 +150,6 @@ local function LineTick(line)
 	LineFit(line)
 end
 
--- The row is lit while its ledger is closed: the killing blow's red weave across it, its light along the top full and
--- the sign in the red. Open, it goes quiet: no weave, the light faint, the sign dim. Closed again, it's lit again.
 local LIGHT_FRESH = { sign = "kill", color = Theme.Harm, fill = Theme.Harm }
 local LIGHT_OPEN = { sign = "kill", color = Theme.Harm }
 
@@ -170,7 +158,7 @@ local function LineLight(line)
 	local cell = line.cell
 	cell:Set(fresh and LIGHT_FRESH or LIGHT_OPEN)
 	cell:Share(1)
-	-- (The cell's own words stand aside: the line lays its own.)
+	-- The line lays out its own words, so the cell's are hidden.
 	cell.name:Hide()
 	cell.right:Hide()
 	line.light:SetAlpha(1)
@@ -178,7 +166,6 @@ local function LineLight(line)
 	UI.Tint(line.sign, fresh and Theme.Harm or C.dim)
 end
 
--- Seats a line's words on the cell's baselines; again on every change of font.
 local lines = setmetatable({}, { __mode = "k" })
 local function LineSeat(line)
 	line.name:SetPoint("LEFT", line, "LEFT", LINE.left, CELL.NAME_Y)
@@ -196,11 +183,10 @@ function ns.CreateLine(parent)
 	local Make = Shy.Top.Make
 	local line = CreateFrame("Frame", nil, parent)
 	line:SetSize(LINE.w, LINE.h)
-	line.tall = LINE.h   -- (a row of a tray: Shy.Top.Make.Still stands it)
+	line.tall = LINE.h   -- read by Shy.Top.Make.Still as a tray row's height
 	local cell = Make.Cell(line)
 	cell:SetAllPoints()
 	line.cell = cell
-	-- The cell's meter is the fresh death's weave, its flare the light along its top, its tab's sign the killing one.
 	line.glow, line.light, line.sign = cell.bar, cell.flare, cell.glyph
 	function line:Rule(on) cell:Rule(on) end
 	local over = cell.over
@@ -219,8 +205,6 @@ function ns.CreateLine(parent)
 	return line
 end
 
--- The ledger's rows
-
 local function Row(ledger, i)
 	local row = CreateFrame("Frame", nil, ledger)
 	local y = -(LEDGER.top + (i - 1) * LEDGER.step)
@@ -232,7 +216,6 @@ local function Row(ledger, i)
 	row.hover:SetAllPoints()
 	UI.Paint(row.hover, C.row, 0.9)
 	row.hover:Hide()
-	-- Killing blow: a red gradient and a red bar at the left end.
 	row.wash = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 	row.wash:SetAllPoints()
 	row.wash:SetColorTexture(1, 1, 1, 1)
@@ -247,7 +230,6 @@ local function Row(ledger, i)
 	row.time = Text(row, UI.NameFont(UI.TYPE.small), C.dim, "RIGHT")
 	row.time:SetPoint("RIGHT", row, "LEFT", 42, 0)
 
-	-- Spell icon; an empty well when there is none.
 	row.well = row:CreateTexture(nil, "BORDER")
 	row.well:SetSize(Shy.Slot.SIZES.tiny, Shy.Slot.SIZES.tiny)
 	row.well:SetPoint("LEFT", 48, 0)
@@ -255,7 +237,6 @@ local function Row(ledger, i)
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetAllPoints(row.well)
 	row.icon:SetTexCoord(unpack(UI.ICON_TRIM))
-	-- Shy.Slot frame round the icon: a small slot, its frame outside the tiny icon.
 	local out = (Shy.Slot.SIZES.small - Shy.Slot.SIZES.tiny) / 2
 	row.slot = Shy.Slot.New(row, { to = row.well, x = -out, y = -out, icon = row.icon, well = false, hover = false, size = Shy.Slot.SIZES.small })
 
@@ -267,7 +248,6 @@ local function Row(ledger, i)
 	row.amount = Text(row, UI.NameFont(UI.TYPE.label), C.text, "RIGHT")
 	row.amount:SetPoint("RIGHT", -(LEDGER.bar + 16), 0)
 
-	-- Health bar: health left in the accent color, health the blow removed in red.
 	local bar = CreateFrame("Frame", nil, row)
 	bar:SetSize(LEDGER.bar, 8)
 	bar:SetPoint("RIGHT", -6, 0)
@@ -329,12 +309,10 @@ local function RowSet(row, death, blow, kill, biggest)
 	row.crit:ClearAllPoints()
 	row.crit:SetPoint("LEFT", a and row.by or row.spell, "RIGHT", 5, 0)
 
-	-- The hardest blow is larger; the killing blow is red.
 	Face(row.amount, UI.NameFont(biggest and UI.TYPE.card or UI.TYPE.label), "RIGHT")
 	row.amount:SetText(blow.amount and Amount(blow.amount) or "")
 	UI.Ink(row.amount, SchoolColor(blow, kill))
 
-	-- Spell and attacker share the width the amount leaves.
 	local room = LEDGER.w - 16 - 74 - (LEDGER.bar + 16) - 10 - math.ceil(row.amount:GetUnboundedStringWidth())
 	if blow.crit then room = room - 5 - math.ceil(row.crit:GetUnboundedStringWidth()) end
 	room = room - Fit(row.spell, a and room - 46 or room)
@@ -396,9 +374,6 @@ local function PriorSet(line, prior)
 	line.amount:SetText(Amount(prior.amount))
 end
 
--- The ledger
-
--- Header: killer at the left, time and place at the right.
 local function Head(f, view)
 	local death = view.death
 	local killer = ns.Killer(death)
@@ -422,7 +397,6 @@ local function Head(f, view)
 	if death.away then where = where .. DOT .. UI.Wrap(C.alert, "you were AFK") end
 	f.where:SetText(where)
 
-	-- The names share the width the time leaves.
 	local room = LEDGER.inner - 12 - math.ceil(f.ago:GetUnboundedStringWidth())
 	if second then
 		local joint = math.ceil(f.joint:GetUnboundedStringWidth())
@@ -433,7 +407,6 @@ local function Head(f, view)
 		Fit(f.name, room)
 	end
 
-	-- Second row: level, race and class, guild, and the repeat-kill chip.
 	local line = killer and ns.Describe(killer) or ""
 	local guild = killer and killer.guild
 	f.sub:SetText(line)
@@ -469,7 +442,6 @@ local function Foot(f, view)
 			lost = 0
 			for _, blow in ipairs(blows) do lost = lost + (blow.amount or 0) end
 		end
-		-- Include the damage summed in `prior`.
 		if prior then lost, span = lost + prior.amount, prior.t or span end
 	end
 	local timed = span ~= nil and span > 0
@@ -482,7 +454,7 @@ local function Foot(f, view)
 	local earlier = view.earlier
 	f.first:SetShown(#earlier == 0)
 	f.kicker:SetShown(#earlier > 0)
-	-- The newer death always shows, truncated if needed; the older only if it fits whole.
+	-- The newer death always shows, cut short if needed. The older shows only if it fits whole.
 	local room = LEDGER.w - 2 * LEDGER.pad - used - 16 - math.ceil(f.kicker:GetUnboundedStringWidth()) - 6
 	local x = -LEDGER.pad
 	local shown = 0
@@ -534,7 +506,6 @@ local function LedgerSet(f, view)
 	for i, blow in ipairs(blows) do
 		if blow.amount and blow.amount > most then biggest, most = i, blow.amount end
 	end
-	-- The rows shift down when the `prior` summary line shows.
 	local prior = n > 0 and death.prior or nil
 	local down = prior and LEDGER.prior or 0
 	if prior and not f.prior then f.prior = Prior(f) end
@@ -558,7 +529,7 @@ local function LedgerSet(f, view)
 
 	Foot(f, view)
 	f.bodyH = LEDGER.top + down + math.max(n, 1) * LEDGER.step + LEDGER.foot
-	UI.BodyFit(f, LEDGER.w, f.bodyH)   -- (and the look's clearance: UI.Body)
+	UI.BodyFit(f, LEDGER.w, f.bodyH)   -- also clears the look's edge (UI.Body)
 end
 
 -- Repaints theme-driven colors and look clearance without rebuilding the view or rows.
@@ -598,10 +569,8 @@ function ns.CreateLedger(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetWidth(LEDGER.w)
 	f:SetHeight(LEDGER.top + LEDGER.step + LEDGER.foot)
-	-- The killer's name and the time stand in the window header; who they were, under it.
 	local head = UI.Head(f, { size = "window", close = function() if f.onClose then f.onClose() end end })
-	-- Everything under the header stands on its body: clear of the look's work round the edge, the ledger that much
-	-- bigger (UI.Body).
+	-- UI.Body keeps the contents clear of the look's edge work, and the ledger grows by that much.
 	local body = UI.Body(f)
 	UI.BodyFit(f, LEDGER.w, LEDGER.top + LEDGER.step + LEDGER.foot)
 	f:EnableMouse(true)

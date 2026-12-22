@@ -87,6 +87,9 @@ local function Font(kind, size, exact, cap)
 	return UI.NameFont(numSize, P.NumberFlags())
 end
 
+-- The face a name wears in its band, at an exact size (Portrait.lua's level words).
+function P.BandFont(size) return Font("band", size, true) end
+
 local function NewText(parent, def, cap)
 	local fs = UI.Words(parent, Font(def.font, def.size, nil, cap), nil, { world = true, justify = "CENTER" })
 	fs:SetNonSpaceWrap(false)
@@ -212,6 +215,7 @@ local function Hue(bar, r, g, b)
 	if bar.shyR == r and bar.shyG == g and bar.shyB == b then return end
 	bar.shyR, bar.shyG, bar.shyB = r, g, b
 	bar:SetStatusBarColor(r, g, b)
+	if bar.owned then bar.own:SetVertexColor(r, g, b) end
 end
 
 local powerFills = {}
@@ -394,7 +398,7 @@ function P.Create(owner, kind, defer)
 			self.texts[id]:SetJustifyH("LEFT")
 		end
 	end
-	self.wants = {}   -- the marks this layout has a place for
+	self.wants, self.wantsFor = {}, layout.marks   -- the marks this layout has a place for
 	for _, mark in ipairs(layout.marks) do self.wants[mark.id] = true end
 	if #layout.marks > 0 then self:BuildMarks() end
 	if layout.signals then self:BuildSignals() end
@@ -656,10 +660,14 @@ end
 
 -- How a part is worn (T.db.border, T.db.fill): "game", "theme" or "none". "game" only where the game has art.
 -- Returns what is worn and the game frame's art name, or nil.
+function P.Worn(kind, part)
+	local name = L.GAME_FRAMES[kind]
+	-- Only frames shaped like the game's get the choice: a kind with art, in a layout with the art's rows.
+	if not (name and L.GAME_ROWS[L.Of(kind).key]) then return "theme", nil end
+	return UI.StylePart("frames", part, ns.T.db[part]), name   -- on "look": the unit frame style's say, then the look's
+end
 function Plate:Worn(part)
-	local name = L.GAME_FRAMES[self.kind]
-	if not name then return "theme", nil end   -- only frames shaped like the game's get the choice
-	return UI.LookPart(ns.T.db[part]), name
+	return P.Worn(self.kind, part)
 end
 
 -- Returns the game frame's art (L.GameArt, mirrored where ours is), our units per game unit, and its rows. It uses
@@ -749,6 +757,12 @@ function Plate:Arrange()
 		wipe(self.memory)   -- texts were truncated to the old room
 		if self.role then self.role:Hide() end   -- seated and shown again by UpdateRole
 	end
+	-- A unit frame style may give a layout other marks.
+	if layout.marks ~= self.wantsFor then
+		self.wantsFor = layout.marks
+		wipe(self.wants)
+		for _, mark in ipairs(layout.marks) do self.wants[mark.id] = true end
+	end
 	-- Plate:Flow reads these: text sizes and how many letters the name has room for.
 	self.nameSize, self.healthSize, self.nameLimit = layout.texts.name.size, layout.texts.health.size, layout.nameLimit
 	-- A party cell's width follows the plates under it. A lone frame uses its box's width (Place's Fit).
@@ -795,6 +809,7 @@ function Plate:Arrange()
 		self.artBand = band
 		band.x, band.w, band.y, band.h, band.v = (n.x - art.at[1]) * k, n.w * k, (n.y - art.at[2]) * k, n.h * k, nil
 		band.font, band.inset = L.GAME_NAME * k, art.plaque and L.BAND_INSET * k or 0
+		band.justify = n.justify
 		rects.band = band
 	end
 	self:LayBars()
@@ -849,8 +864,9 @@ function Plate:Lettered(id, rect)
 	local room = rect[4] - (show and show[2] + show[4] or 0)
 	local lead, trail, under, tall = Ink.Of(file, want, flags, scale)
 	local size, fits = Ink.Fit(want, tall, flags, room, per)
-	-- Too low for an outline at any size. Drop the outline so nothing sits on the border.
-	if not fits then flags = "" end
+	-- Too low for the outline at any size: a thin one stays, since pale figures don't read on a bright bar. It reaches a
+	-- pixel into the dark line around the bar.
+	if not fits and flags ~= "" then flags = "OUTLINE" end
 	if size ~= want or not fits then lead, trail, under, tall = Ink.Of(file, size, flags, scale) end
 	local health = id == "health"
 	local kept = health and "healthFont" or "powerFont"
@@ -1143,10 +1159,11 @@ function Plate:DressGame(border, game)
 				self.gameArt, self.gameHolder = t, holder
 			end
 			P.Turn(t, art.flip)
-			t:SetAtlas(atlas)
+			L.SetAtlas(t, atlas, art.flip)
 			t:SetSize(width * k, height * k)
 			-- Greyed and tinted your color, as every look wears Forever's art (UI.ForeverMetal).
-			local metal = UI.ForeverMetal and UI.ForeverMetal()
+			-- Art a unit frame style says is `plain` keeps its own colors.
+			local metal = not art.plain and UI.ForeverMetal and UI.ForeverMetal() or nil
 			t:SetDesaturated(metal ~= nil)
 			if metal then t:SetVertexColor(metal[1], metal[2], metal[3]) else t:SetVertexColor(1, 1, 1) end
 			-- Snapped as the game snaps its art. Round art (yours, your target's) is unsnapped, as its file sets it.
@@ -1162,13 +1179,28 @@ function Plate:DressGame(border, game)
 	end
 	if self.gameArt then self.gameArt:SetShown(framed) end
 	local def = framed and self:GameScale()
-	if def and def.level and UnitFrameUtil and UnitFrameUtil.UpdateUnitPvPIndicator then
+	if def and (def.level or def.pvp) and UnitFrameUtil and UnitFrameUtil.UpdateUnitPvPIndicator then
 		if not self.gamePvp then self.gamePvp = self.gameHolder:CreateTexture(nil, "OVERLAY", nil, 2) end
 		self.gamePvpAt = def
 	elseif self.gamePvp then
 		self.gamePvpAt = nil
 		self.gamePvp:Hide()
 	end
+	-- The sign over someone who is offline, where the art's frame has it (`gone`: file, left, top, size).
+	local gone = def and def.gone
+	if gone then
+		local _, k = self:GameScale()
+		if not self.gameGone then
+			self.gameGone = self.overlay:CreateTexture(nil, "OVERLAY", nil, 3)
+			self.gameGone:Hide()
+		end
+		local t = self.gameGone
+		t:SetTexture(gone[1])
+		t:SetSize(gone[4] * k, gone[4] * k)
+		t:ClearAllPoints()
+		self:At(t, "TOPLEFT", (gone[2] - def.at[1]) * k, -(gone[3] - def.at[2]) * k)
+	end
+	self.gameGoneOn = gone and true or false
 	local bandW, bandH
 	if def and def.band then bandW, bandH = L.AtlasSize(L.GAME_BAND.atlas) end
 	if bandW then
@@ -1176,7 +1208,7 @@ function Plate:DressGame(border, game)
 		if not self.gameBand then self.gameBand = self.gameHolder:CreateTexture(nil, "BACKGROUND") end
 		local band = self.gameBand
 		P.Turn(band, def.flip)
-		band:SetAtlas(L.GAME_BAND.atlas)
+		L.SetAtlas(band, L.GAME_BAND.atlas, def.flip)
 		band:SetSize(bandW * k, bandH * k)
 		band:ClearAllPoints()
 		local top = -(L.GAME_BAND.top - def.at[2]) * k
@@ -1188,6 +1220,23 @@ function Plate:DressGame(border, game)
 		band:Show()
 	elseif self.gameBand then
 		self.gameBand:Hide()
+	end
+	-- Art over the portrait's foot, where the style's frame has it.
+	local corner = def and def.corner
+	local cornerW, cornerH
+	if corner then cornerW, cornerH = L.AtlasSize(corner[1]) end
+	if cornerW then
+		local _, k = self:GameScale()
+		if not self.gameCorner then self.gameCorner = self.gameHolder:CreateTexture(nil, "OVERLAY", nil, 1) end
+		local t = self.gameCorner
+		P.Turn(t, def.flip)
+		L.SetAtlas(t, corner[1], def.flip)
+		t:SetSize(cornerW * k, cornerH * k)
+		t:ClearAllPoints()
+		self:At(t, corner.right and "TOPRIGHT" or "TOPLEFT", (corner[2] - def.at[1]) * k, -(corner[3] - def.at[2]) * k)
+		t:Show()
+	elseif self.gameCorner then
+		self.gameCorner:Hide()
 	end
 	-- Each bar is clipped to its window by the game's own mask. Unmasked, its rect covers the art's lines.
 	local art, k = nil, 1
@@ -1223,14 +1272,16 @@ function Plate:MaskBar(bar, at, k, flip)
 		mask:ClearAllPoints()
 		if flip and window then
 			-- Mirrored rectangle window: use our own rectangle. The game's file there cut the health bar short in game.
+			Shy.Load.Unmask(mask)
 			mask:SetTexture(SOLID, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 			mask:SetTexCoord(0, 1, 0, 1)
 			mask:SetSize((window[2] - window[1]) * k, (window[4] - window[3]) * k)
 			mask:SetPoint("TOPLEFT", bar, "TOPLEFT", (at[2] - def[2] - window[2]) * k, (def[3] - window[3]) * k)
 		else
 			-- As the game makes masks: CLAMPTOBLACKADDITIVE with the file, then the atlas.
-			mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-			mask:SetAtlas(def[1])
+			-- A style's own file goes on in L.SetAtlas, once it is loaded.
+			if not L.OwnArt(def[1]) then mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE") end
+			L.SetAtlas(mask, def[1], false, "CLAMPTOBLACKADDITIVE")
 			mask:SetSize(w * k, (def.h or height) * k)
 			mask:SetPoint("TOPLEFT", bar, "TOPLEFT", (flip and at[2] - def[2] - w or def[2]) * k, def[3] * k)
 		end
@@ -1242,6 +1293,7 @@ function Plate:MaskBar(bar, at, k, flip)
 		end
 	elseif mask and bar.masked then
 		bar.masked = false
+		Shy.Load.Unmask(mask)
 		bar.fill:RemoveMaskTexture(mask)
 		bar.trough:RemoveMaskTexture(mask)
 		for _, t in ipairs(bar.over or {}) do t:RemoveMaskTexture(mask) end
@@ -1259,12 +1311,81 @@ function P.Over(bar, ...)
 	end
 end
 
+-- A fill from a unit frame style's own art. A status bar takes no rect of a file, so the bar's own fill is unseen and
+-- only carries the value. A frame clipped to that fill holds the art, laid over the whole bar. The value never
+-- reaches Lua, so a secret one fills it too.
+function Plate:FillOwn(bar, atlas, flip)
+	local own = bar.own
+	if not own then
+		local clip = CreateFrame("Frame", nil, bar)
+		clip:SetFrameLevel(bar:GetFrameLevel())
+		clip:SetClipsChildren(true)
+		own = clip:CreateTexture(nil, "ARTWORK")
+		own:SetAllPoints(bar)
+		own.clip = clip
+		bar.own = own
+		P.Over(bar, own)   -- cut by the bar's mask, as its fill is
+	end
+	bar:SetStatusBarTexture(SOLID)
+	bar.fill = bar:GetStatusBarTexture()
+	bar.fill:SetHorizTile(false)
+	bar.fill:SetAlpha(0)
+	own.clip:ClearAllPoints()
+	own.clip:SetAllPoints(bar.fill)
+	L.SetAtlas(own, atlas, flip)
+	own:SetVertexColor(1, 1, 1)
+	own.clip:Show()
+	bar.owned = true
+end
+
+-- The bar's own fill is seen again.
+function P.Disown(bar)
+	if not bar.owned then return end
+	bar.owned = false
+	bar.own.clip:Hide()
+	bar:GetStatusBarTexture():SetAlpha(1)
+end
+
+-- A style's own fill goes on once its file is loaded. Until then the bar wears the game's fill of that name
+-- (`bar.late`), and is filled again when the file is in.
 function Plate:FillWith(bar, atlas)
 	if bar.atlas == atlas then return end
-	bar.atlas, bar.shyR = atlas, nil
+	local own = Theme.StyleArt("frames", atlas)
+	if own then
+		local refill = self.refill
+		if not refill then
+			refill = function() self:Refill() end
+			self.refill = refill
+		end
+		if Shy.Load.Art(own[1], nil, refill) then
+			bar.atlas, bar.late, bar.shyR = atlas, nil, nil
+			local art = self.gameDef
+			return self:FillOwn(bar, atlas, art and art.flip)
+		end
+		if bar.late == atlas then return end
+		bar.late = atlas
+	else
+		bar.atlas, bar.late = atlas, nil
+	end
+	bar.shyR = nil
+	P.Disown(bar)
 	bar:SetStatusBarTexture(atlas)
 	bar.fill = bar:GetStatusBarTexture()
 	bar.fill:SetHorizTile(false)
+end
+
+-- A fill's file came in. The bars that waited for it are filled again.
+function Plate:Refill()
+	local waited = false
+	for _, id in ipairs(BAR_IDS) do
+		local bar = self.bars[id]
+		if bar and bar.late then
+			bar.late, waited = nil, true
+		end
+	end
+	if not waited then return end
+	self.gameFill = nil
+	self:DressFill()
 end
 
 function Plate:DressFill()
@@ -1275,7 +1396,8 @@ function Plate:DressFill()
 	for _, id in ipairs(BAR_IDS) do
 		local bar = self.bars[id]
 		if bar then
-			bar.atlas, bar.shyR = nil, nil
+			bar.atlas, bar.late, bar.shyR = nil, nil, nil
+			P.Disown(bar)
 			-- The game's bars have no track. The art's window shows behind what's missing.
 			bar.trough:SetShown(not want)
 			if want then
@@ -1333,11 +1455,20 @@ function Plate:ArrangeMarks()
 		if at then x, y = spot(self, degrees, true) end
 		if x then at[1], at[2], at.ring = x, y, true end
 	end
+	-- The frame's art may keep a mark in a place of its own (`marks` in L.GAME_ART: left, top, width, height).
+	local art, k
+	if self.useOrigin then art, k = self:GameScale() end
+	local kept = art and art.marks or NO_RING
 	-- Each anchors to its nearest corner, so it keeps its place as the frame is sized.
 	local width, height = self.width, self.layout.height
 	for _, def in ipairs(self.layout.marks) do
 		local at, mark = spots[def.id], m[def.id]
-		if at and mark then
+		local own = kept[def.id]
+		if at and mark and own then
+			mark:ClearAllPoints()
+			self:At(mark, "TOPLEFT", (own[1] - art.at[1]) * k, -(own[2] - art.at[2]) * k)
+			mark:SetSize(own[3] * k, own[4] * k)
+		elseif at and mark then
 			local corner = at.ring and CORNER.ring or CORNER[def.location]
 			mark:ClearAllPoints()
 			mark:SetPoint("CENTER", owner, corner[1], at[1] - corner[2] * width, corner[3] * height - at[2])
@@ -1657,22 +1788,59 @@ function Plate:UpdatePvP()
 		if t then t:Hide() end
 		return
 	end
-	local elements = self.gamePvpElements
-	if not elements or elements.pvpIcon ~= t then
-		elements = { pvpIcon = t }
-		self.gamePvpElements = elements
-	end
-	UnitFrameUtil.UpdateUnitPvPIndicator(elements, self.unit)
-	local G = L.GAME_PVP
 	local _, k = self:GameScale()
-	-- Sized from the atlas the game picked. A secret atlas keeps the size the call gave it.
-	local atlas = t:GetAtlas()
-	local width, height
-	if atlas and not issecretvalue(atlas) then width, height = L.AtlasSize(atlas) end
-	if width then t:SetSize(width * G.scale * k, height * G.scale * k) end
-	local x = def.level == "left" and G.side.left * G.scale or def.frame[1] - G.side.right * G.scale
+	local unit, own = self.unit, def.pvp
+	-- The art's own badges (`pvp`: `ffa`, `Horde` and `Alliance` by atlas, its `scale`, and its `point` at x, y).
+	-- They are picked here, which takes plain answers. With secret ones the game picks, from its own.
+	local picked = false
+	if own then
+		local ffa, faction, flagged = UnitIsPVPFreeForAll(unit), UnitFactionGroup(unit), UnitIsPVP(unit)
+		if not Secret(ffa, faction, flagged) then
+			picked = true
+			local atlas = (ffa and own.ffa) or (flagged and faction and own[faction]) or nil
+			local width, height
+			if atlas then width, height = L.AtlasSize(atlas) end
+			if width then
+				L.SetAtlas(t, atlas)
+				t:SetSize(width * own.scale * k, height * own.scale * k)
+			end
+			t:SetShown(width ~= nil)
+		end
+	end
+	local scale = own and own.scale or L.GAME_PVP.scale
+	if not picked then
+		local elements = self.gamePvpElements
+		if not elements or elements.pvpIcon ~= t then
+			elements = { pvpIcon = t }
+			self.gamePvpElements = elements
+		end
+		UnitFrameUtil.UpdateUnitPvPIndicator(elements, unit)
+		-- Sized from the atlas the game picked. A secret atlas keeps the size the call gave it.
+		local atlas = t:GetAtlas()
+		local width, height
+		if atlas and not issecretvalue(atlas) then width, height = L.AtlasSize(atlas) end
+		if width then t:SetSize(width * scale * k, height * scale * k) end
+	end
 	t:ClearAllPoints()
+	if own then
+		self:At(t, own.point, (own.x - def.at[1]) * k, -(own.y - def.at[2]) * k)
+		return
+	end
+	local G = L.GAME_PVP
+	local x = def.level == "left" and G.side.left * G.scale or def.frame[1] - G.side.right * G.scale
 	self:At(t, "TOP", (x - def.at[1]) * k, -(G.top * G.scale - def.at[2]) * k)
+end
+
+-- The offline sign on a frame whose art has one, and its picture greyed, as the game's party frame does.
+function Plate:UpdateGone()
+	local t = self.gameGone
+	if not t then return end
+	local unit = self.unit
+	local gone = self.gameGoneOn and self.gameFramed and unit ~= nil and UnitExists(unit) and Units.Offline(unit) or false
+	if t.on == gone then return end
+	t.on = gone
+	t:SetShown(gone)
+	if self.gamePic then self.gamePic:SetDesaturated(gone) end
 end
 
 -- Hover state per bar (health, power, druid, or "frame" when hoverScope == "frame").
@@ -1941,6 +2109,7 @@ function Plate:HurtOnly()
 		self.gameDead.on = false
 		self.gameDead:Hide()
 	end
+	self:UpdateGone()
 end
 
 -- Edge color: the rank's (gold elite or boss, silver rare), or ember with a moving light when they have aggro.
@@ -1951,7 +2120,9 @@ function Plate:UpdateEdge()
 		local hunted = self:Hunted()
 		if hunted then color = EMBER end
 		-- A raid's tank has aggro all fight. The edge still shows it, but the light is kept for those who shouldn't.
-		self:Alarm((hunted and not (self.layout.cell and self.tank)) and true or false)
+		-- Art with a light of its own for aggro shows it there (Glow.lua).
+		local lit = self.gameFramed and self.gameDef.flash ~= nil
+		self:Alarm((hunted and not lit and not (self.layout.cell and self.tank)) and true or false)
 	end
 	-- Palette tables change in place with the theme, so the same table needs no update.
 	if color == self.edgeColor then return end
@@ -2294,6 +2465,14 @@ end
 function Plate:UpdateBrackets()
 	local brackets = self.brackets
 	if not brackets then return end
+	-- The game's art has no brackets round it.
+	if self.gameFramed then
+		if self.bracketLit ~= false then
+			self.bracketLit = false
+			for _, bracket in ipairs(brackets) do bracket:SetAlpha(0) end
+		end
+		return
+	end
 	local mine = UnitIsUnit(self.unit, "target")
 	-- A plain answer already shown is skipped. A secret one is always applied.
 	if Secret(mine) then
@@ -2311,6 +2490,26 @@ local function Mark(region, on)
 	if region.on == on then return end
 	region.on = on
 	region:SetShown(on)
+end
+
+-- The crown as the frame's art draws it (`marks.leader` in L.GAME_ART: its `atlas`, and `guide` for the one who
+-- leads a group the finder made), or ours.
+function Plate:Crown()
+	local t = self.marks.leader
+	if not t then return end
+	local def = self.gameFramed and self.gameDef.marks and self.gameDef.marks.leader
+	local atlas = def and def.atlas or false
+	if def and def.guide and HasLFGRestrictions() then atlas = def.guide end
+	if atlas and not L.OwnArt(atlas) then atlas = false end
+	if t.shyCrown == atlas then return end
+	t.shyCrown = atlas
+	if atlas then
+		L.SetAtlas(t, atlas)
+	else
+		t.shyOwnArt = nil
+		t:SetTexture(LEADER_ICON)
+		t:SetTexCoord(0.1, 0.84, 0.14, 0.88)
+	end
 end
 
 function Plate:UpdateMarks()
@@ -2334,6 +2533,7 @@ function Plate:UpdateMarks()
 
 	-- Leader and master looter go on your frame and your party's. A party cell shows the leader through the role icon.
 	if m.leader then
+		self:Crown()
 		local leads = self.wants.leader and seat ~= nil and IsInGroup() and UnitIsGroupLeader(unit)
 		if Secret(leads) then
 			m.leader:Show()
@@ -2471,6 +2671,9 @@ local ALARM = { cross = 2.2, width = 60, glow = 10, tall = 2, color = { 1, 0.89,
 local BRACKET = { off = 2 }
 local GLYPH = 10                     -- role icon size
 local GOLD = UI.colors.alert
+local WHITE = { 1, 1, 1 }
+-- A test member: its power kind's name, and the threat a hunted one shows.
+local SAMPLE = { power = { [0] = "MANA", "RAGE", "FOCUS", "ENERGY" }, threat = 3 }
 local ROLE_ART = { TANK = "roleicon-tiny-tank", HEALER = "roleicon-tiny-healer", DAMAGER = "roleicon-tiny-dps" }
 local DUTY_ART = { MAINTANK = "RaidFrame-Icon-MainTank", MAINASSIST = "RaidFrame-Icon-MainAssist" }
 local ASSIST_ICON = "Interface\\GroupFrame\\UI-Group-AssistantIcon"
@@ -2556,9 +2759,22 @@ end
 
 function Plate:BuildRole()
 	local glyph = self.overlay:CreateTexture(nil, "OVERLAY")
-	glyph:SetSize(GLYPH, GLYPH)
+	Sized(glyph, GLYPH, GLYPH)
 	glyph:Hide()
 	self.role = glyph
+end
+
+-- Where the frame's art keeps the role icon (`role` in L.GAME_ART: left, top, size), or nil: it leads the name.
+-- There the icon wears its own colors and the crown is a mark of its own. A change sets the icon again.
+function Plate:RoleSpot()
+	local art, k
+	if self.useOrigin then art, k = self:GameScale() end
+	local spot = art and art.role or nil
+	if self.roleSpot ~= spot then
+		self.roleSpot = spot
+		if self.role then self.role.art, self.role.r = nil, nil end
+	end
+	return spot, art, k
 end
 
 -- The name starts after its lead (role icon or pet mood, Mood.lua) when that shows.
@@ -2568,7 +2784,16 @@ function Plate:ArrangeName()
 	local lead = self.lead or self.role
 	-- Your pet's mood sits past the frame's right end, as the game's does, in the room its box keeps (ns.MoodOut).
 	local outside = self.rects ~= nil and self.moodHit ~= nil and lead == self.lead and ns.MoodOut()
-	if lead then
+	local spot, art, k
+	if self.role then spot, art, k = self:RoleSpot() end
+	if self.role and lead == self.role then
+		local side = spot and spot[3] * k or GLYPH
+		Sized(lead, side, side)
+	end
+	if lead == self.role and spot then
+		Hung(lead, "art")
+		self:PinAt(lead, "TOPLEFT", (spot[1] - art.at[1]) * k, -(spot[2] - art.at[2]) * k)
+	elseif lead then
 		Hung(lead, outside and "out" or "in")
 		if outside then
 			local rows = L.GAME_ROWS.small
@@ -2602,11 +2827,14 @@ function Plate:ArrangeName()
 		local from = self.useOrigin and self.originY or 0
 		local y = under - Ink.Snap(band.y + band.h / 2, from, tall, per)
 		local inset, across = band.inset or L.TEXT_INSET, (trail - inkLead) / 2
+		local justify = band.justify or "CENTER"
+		-- Set to a side, the letters start at the band's edge: no shift for the room a string keeps round them.
+		if justify ~= "CENTER" then across = 0 end
 		self:At(name, "LEFT", band.x + inset + across, y)
 		self:At(name, "RIGHT", band.x + band.w - inset + across, y)
-		if name.shyJustify ~= "CENTER" then
-			name.shyJustify = "CENTER"
-			name:SetJustifyH("CENTER")
+		if name.shyJustify ~= justify then
+			name.shyJustify = justify
+			name:SetJustifyH(justify)
 			name:SetJustifyV("MIDDLE")
 		end
 		return
@@ -2654,13 +2882,16 @@ function Plate:UpdateRole()
 			if Secret(assists) then assists = false end
 		end
 	end
+	-- In the art's own place the icon keeps its colors, and the crown is a mark (Plate:UpdateMarks).
+	local plain = self.roleSpot ~= nil
+	if plain then leads, assists = false, false end
 	-- Skips an icon and tint already set, since the raid roster updates every cell often.
 	if art then
-		local ink = leads and GOLD or Texts.INK
+		local ink = (plain and WHITE) or (leads and GOLD) or Texts.INK
 		if glyph.art ~= art then
 			glyph.art = art
-			glyph:SetAtlas(art)
-			glyph:SetDesaturated(true)
+			L.SetAtlas(glyph, art)
+			glyph:SetDesaturated(not plain)
 		end
 		if glyph.r ~= ink[1] or glyph.g ~= ink[2] or glyph.b ~= ink[3] then
 			glyph.r, glyph.g, glyph.b = ink[1], ink[2], ink[3]
@@ -2725,18 +2956,24 @@ function Plate:Sample(s)
 	end
 	if bars.power and self.rects.power then
 		Tell(bars.power, s.power or 0, s.powerMax or 1)
-		Hue(bars.power, Theme.Power(s.powerType or 0))
+		if self.gameFill then
+			self:FillWith(bars.power, PowerFill(L.Atlas(self.gameFill), SAMPLE.power[s.powerType or 0] or "MANA"))
+			Hue(bars.power, 1, 1, 1)
+		else
+			Hue(bars.power, Theme.Power(s.powerType or 0))
+		end
 	end
 	self.shieldAt, self.shieldOf = nil, nil   -- the next unit sets its shield again
 	self:TellShield(s.shield or 0, s.max)
 	if self.role then
 		local only = self.layout.roles
 		local art = s.role and (not only or only[s.role]) and ROLE_ART[s.role] or nil
-		local leads = s.leads and (art or not only or cell) and true or false
+		local plain = self.roleSpot ~= nil
+		local leads = not plain and s.leads and (art or not only or cell) and true or false
 		if art then
-			self.role:SetAtlas(art)
-			self.role:SetDesaturated(true)
-			local ink = leads and GOLD or Texts.INK
+			L.SetAtlas(self.role, art)
+			self.role:SetDesaturated(not plain)
+			local ink = (plain and WHITE) or (leads and GOLD) or Texts.INK
 			self.role:SetVertexColor(ink[1], ink[2], ink[3])
 		elseif leads then
 			self.role:SetTexture(LEADER_ICON)
@@ -2788,12 +3025,22 @@ function Plate:Sample(s)
 		m.raidTarget.on = true
 		m.raidTarget:Show()
 	end
-	if cell and m.raidTarget then
+	-- In art with a crown of its own, the sample who leads wears it.
+	local crowned = self.roleSpot ~= nil and s.leads and m.leader and self.wants.leader
+	if crowned then
+		self:Crown()
+		m.leader:SetAlpha(1)
+		m.leader:Show()
+	end
+	if (cell or crowned) and m.raidTarget then
 		self.markBits = nil
 		self:ArrangeMarks()
 	end
 	local hunted = s.threat == true
-	if self.alarm then self:Alarm(hunted and not self.tank) end
+	-- Art with a light of its own for aggro shows it there.
+	local lit = self.gameFramed and self.gameDef.flash ~= nil
+	if lit and ns.Glow then ns.Glow.Sample(self, hunted and SAMPLE.threat or 0) end
+	if self.alarm then self:Alarm(hunted and not self.tank and not lit) end
 	local edge = hunted and EMBER or Skin.colors.metal
 	if self.edgeColor ~= edge then
 		self.edgeColor = edge
@@ -2848,6 +3095,101 @@ end
 
 local SLIVER = { UNIT_HEALTH = true, UNIT_MAXHEALTH = true, UNIT_PET = true, GROUP_ROSTER_UPDATE = true }
 
+-- The pet's frame where the party wears game art that has one (L.PetFrame), else nil: a bar at the cell's end.
+function P.PetFrame()
+	if P.Worn("party", "border") ~= "game" then return nil end
+	return L.PetFrame()
+end
+-- The room that frame takes under every party cell while party pets are on, in layout units.
+function P.PetFoot()
+	if not ns.T.db.units.partypet or P.Worn("party", "border") ~= "game" then return 0 end
+	return L.PetFoot()
+end
+
+-- The bar's fill: the art's own once its file is loaded, a plain color until then and with no art.
+function Sliver:Fill()
+	local bar, def = self.bar, self.dressed
+	local atlas = def and def.health.fill
+	local own = atlas and Theme.StyleArt("frames", atlas)
+	if own then
+		local refill = self.refill
+		if not refill then
+			refill = function() self:Fill() end
+			self.refill = refill
+		end
+		if Shy.Load.Art(own[1], nil, refill) then return Plate.FillOwn(self, bar, atlas, false) end
+	end
+	P.Disown(bar)
+	if atlas and not own then
+		bar:SetStatusBarTexture(atlas)
+		bar:SetStatusBarColor(1, 1, 1)
+	else
+		bar:SetStatusBarTexture(SOLID)
+		bar:SetStatusBarColor(Units.Tone(PET[1], PET[2], PET[3]))
+	end
+end
+
+-- The pet's picture in the art's ring.
+function Sliver:Picture()
+	local pic, unit = self.pic, self.unit
+	if pic and self.dressed and unit and UnitExists(unit) then SetPortraitTexture(pic, unit, true) end
+end
+
+-- Draws the pet as the art has it (`def`, at `k` of ours a game unit), or as a bar at the cell's end.
+function Sliver:Dress(def, k)
+	local owner, bar = self.owner, self.bar
+	self.dressed, self.dressedK = def, k
+	bar:ClearAllPoints()
+	if not def then
+		bar:SetAllPoints()
+		bar:SetOrientation("VERTICAL")
+		bar.trough:Show()
+		if self.holder then self.holder:Hide() end
+		return self:Fill()
+	end
+	local holder = self.holder
+	if not holder then
+		holder = CreateFrame("Frame", nil, owner)
+		holder:SetAllPoints()
+		holder:SetFrameLevel(owner:GetFrameLevel())
+		self.holder = holder
+		self.art = holder:CreateTexture(nil, "ARTWORK")
+		local pic = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
+		pic.back = holder:CreateTexture(nil, "BACKGROUND", nil, 0)
+		pic.back:SetColorTexture(0, 0, 0, 1)
+		pic.back:SetAllPoints(pic)
+		pic.mask = holder:CreateMaskTexture()
+		pic:AddMaskTexture(pic.mask)
+		pic.back:AddMaskTexture(pic.mask)
+		self.pic = pic
+	end
+	holder:Show()
+	local a, p, h = def.art, def.portrait, def.health
+	local art = self.art
+	local width, height = L.AtlasSize(a[1])
+	art:SetShown(width ~= nil)
+	if width then
+		L.SetAtlas(art, a[1])
+		art:SetSize(width * a[4] * k, height * a[4] * k)
+		art:ClearAllPoints()
+		art:SetPoint("TOPLEFT", owner, "TOPLEFT", a[2] * k, -a[3] * k)
+	end
+	local pic = self.pic
+	pic:ClearAllPoints()
+	pic:SetPoint("TOPLEFT", owner, "TOPLEFT", p[1] * k, -p[2] * k)
+	pic:SetSize(p[3] * k, p[3] * k)
+	local _, _, file = L.AtlasSize(p[4])
+	if file and not L.OwnArt(p[4]) then pic.mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE") end
+	L.SetAtlas(pic.mask, p[4], false, "CLAMPTOBLACKADDITIVE")
+	pic.mask:SetAllPoints(pic)
+	bar:SetPoint("TOPLEFT", owner, "TOPLEFT", h[1] * k, -h[2] * k)
+	bar:SetSize(h[3] * k, h[4] * k)
+	bar:SetOrientation("HORIZONTAL")
+	bar.trough:Hide()
+	self:Fill()
+	self:Picture()
+end
+
 function Sliver:SetUnit(unit)
 	self:Sleep()
 	self.unit = unit
@@ -2864,6 +3206,7 @@ function Sliver:Wake()
 	self.awake = true
 	self.events:RegisterUnitEvent("UNIT_HEALTH", unit)
 	self.events:RegisterUnitEvent("UNIT_MAXHEALTH", unit)
+	self.events:RegisterUnitEvent("UNIT_PORTRAIT_UPDATE", unit)
 end
 
 function Sliver:Sleep()
@@ -2873,9 +3216,11 @@ function Sliver:Sleep()
 end
 
 function Sliver:Shown()
+	self:Picture()
 end
 
 function Sliver:OnEvent(event)
+	if event == "UNIT_PORTRAIT_UPDATE" then return self:Picture() end
 	if SLIVER[event] then self:Update() end
 end
 
@@ -2886,9 +3231,12 @@ function Sliver:Update()
 end
 
 function Sliver:Arrange()
+	local _, _, _, _, def, k = P.PetFrame()
+	if def ~= self.dressed or k ~= self.dressedK then self:Dress(def, k) end
 end
 
 function Sliver:ArrangeSeen()
+	self:Arrange()
 	return true
 end
 

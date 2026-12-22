@@ -1,11 +1,11 @@
--- A ring of numbers of a fixed size, made once: the last n samples of something, oldest to newest.
+-- A fixed-size ring of numbers, made once: the last n samples, oldest to newest.
 --   ns.Ring.New(n) -> ring
---   ring:Push(v)         the newest, over the oldest once full
---   ring:Get(i)          1 is the oldest kept, ring.count the newest; nil past them
+--   ring:Push(v)         adds the newest, over the oldest once full
+--   ring:Get(i)          1 is the oldest kept, ring.count the newest; nil outside them
 --   ring:Last()          the newest, or nil
---   ring:Max()           the largest kept (0 when empty), looked for again only once the largest has left
+--   ring:Max()           the largest kept (0 when empty), searched again only after the largest drops out
 --   ring:Clear()
---   ring.serial          goes up with every push and clear: what was drawn from it stands until it does
+--   ring.serial          goes up on every push and clear, so a drawing from it is valid until it changes
 
 local _, ns = ...
 local Ring = {}
@@ -41,7 +41,7 @@ function Ring:Last()
 	return self[self.at]
 end
 
--- (Until it is full a ring fills its slots in order: the first `count` are the ones kept.)
+-- Until full, the ring fills slots in order, so the first `count` slots are the kept ones.
 function Ring:Max()
 	if self.stale then
 		local most = 0

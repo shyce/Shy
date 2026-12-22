@@ -1,13 +1,11 @@
--- The seal in place, and its color on ShyDock's swing bar.
--- The color is the game's to show. In a fight an addon can't read auras at all (even a slot walk is
--- refused), so the bar wears an aura container, the frames the game draws secret auras with: one group per
--- kind of seal admitting only that kind's spell IDs, its one frame a hatch in the kind's color laid over
--- the fill (Swing.lua's Overlay). The game shows the frame whose seal is up and hides it when the seal
--- goes, so a cancelled seal loses its color on the spot, in a fight too. Which seal is up is also followed
--- for Twist.lua and the report: from the auras where the game lets them be read
--- (C_Secrets.ShouldSpellAuraBeSecret, seal by seal) and from your casts and their 30 seconds while it keeps
--- them secret (Judgement doesn't spend a seal on this client; Seals.lua: every seal, by kind). ShyPaladin's
--- one module of the swing bar (ShyDock's T:AddSwingModule) lives here; Twist.lua's light rides it.
+-- The seal in place, and its color on ShyDock's swing bar. This is ShyPaladin's swing bar module, and Twist.lua's
+-- light rides it.
+-- In combat an addon can't read auras at all, so the game shows the color. The bar holds an aura container with one
+-- group per kind of seal. Each group's one frame is a hatch in that seal's color over the fill. The game hides it
+-- when the seal goes, so a cancelled seal loses its color at once, even in combat.
+-- Which seal is up is also tracked for Twist.lua and the report. It's read from the auras where
+-- C_Secrets.ShouldSpellAuraBeSecret allows, and from your casts while they're secret.
+-- Judgement doesn't spend a seal on this client.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -16,28 +14,28 @@ local Skin = Shy.Skin
 local S = {}
 ns.Seal = S
 
-local SEAL_TIME = 30          -- a seal's duration (every rank's, in the client's tables)
+local SEAL_TIME = 30          -- seconds, the same for every rank
 
--- Hand-picked: fixed for every player, independent of the theme, and clear of the bar's own white, red
--- and gold, and of the steel and the mana blue a stone or an oil gives it.
+-- Fixed for every player and every theme. Clear of the bar's own white, red and gold, and of the steel and mana
+-- blue a stone or oil gives it.
 S.COLORS = {
-	righteousness = { 1.00, 0.95, 0.35 },   -- lemon
-	command       = { 1.00, 0.58, 0.22 },   -- amber
-	crusader      = { 0.45, 0.95, 0.85 },   -- turquoise: the faster swing
-	fury          = { 1.00, 0.32, 0.62 },   -- rose
-	justice       = { 0.70, 0.50, 1.00 },   -- violet
-	light         = { 0.55, 0.95, 0.45 },   -- green
-	wisdom        = { 0.30, 0.68, 1.00 },   -- cerulean
-	martyrdom     = { 0.64, 0.38, 0.50 },   -- dusky mauve: the seal that bleeds you
+	righteousness = { 1.00, 0.95, 0.35 },
+	command       = { 1.00, 0.58, 0.22 },
+	crusader      = { 0.45, 0.95, 0.85 },
+	fury          = { 1.00, 0.32, 0.62 },
+	justice       = { 0.70, 0.50, 1.00 },
+	light         = { 0.55, 0.95, 0.45 },
+	wisdom        = { 0.30, 0.68, 1.00 },
+	martyrdom     = { 0.64, 0.38, 0.50 },
 }
 local OTHER = { 0.85, 0.80, 0.95 }   -- a seal the table doesn't know
 
-S.kind, S.ends = nil, nil   -- the seal in place, and when it runs out
+S.kind, S.ends = nil, nil   -- the seal in place, and when it runs out (GetTime)
 S.groups = {}               -- per kind of seal: { kind, ids = { [spell] = true }, color, make }
-local up = false            -- the swing row shows
-local watchers = {}         -- S.Watch
-local run = 0               -- expiry timers set so far: only the latest counts
-local swing                 -- the swing bar's handle (Overlay), once joined
+local up = false
+local watchers = {}
+local run = 0               -- counts expiry timers. Only the latest counts.
+local swing                 -- the swing bar's handle, once joined
 local attached = false      -- the main-hand bar exists
 local over                  -- the handle's frame over the fill
 local events
@@ -46,17 +44,16 @@ function S.Color(kind)
 	return S.COLORS[kind] or OTHER
 end
 
--- fn(kind, was) when the seal in place changes: kind is nil when it ran out or went; was is the seal a
--- cast replaced while that one still ran, nil for one read from the auras or run out.
+-- fn(kind, was) runs when the seal changes. kind is nil when it ran out. was is the seal a cast replaced while it
+-- still ran, or nil.
 function S.Watch(fn)
 	watchers[#watchers + 1] = fn
 end
 
--- A group's frame: a hatch in the seal's color over the whole fill (the frame itself is a point in the
--- container's layout).
+-- The frame itself is a point in the container's layout. Its hatch covers the whole fill.
 local function Maker(group)
 	return function(button)
-		-- (The game's own button: it takes no script of ours, and no call while auras are secret.)
+		-- The game's own button. It takes no script of ours, and no call while auras are secret.
 		Shy.Scriptless(button)
 		local tex = button:CreateTexture(nil, "ARTWORK")
 		Skin.Hatch(tex)
@@ -106,7 +103,7 @@ local function Show()
 	end
 end
 
--- The container needs the bar and the handle both: whichever comes second builds it.
+-- The container needs both the bar and the handle. Whichever comes second builds it.
 local function Ready()
 	if over or not (attached and swing) then return end
 	over = swing.Overlay()
@@ -135,8 +132,7 @@ function Set(kind, ends, was)
 	for _, fn in ipairs(watchers) do xpcall(fn, geterrorhandler(), kind, was) end
 end
 
--- The auras, seal by seal, where the game lets them be read: GetPlayerAuraBySpellID answers nil for a
--- secret aura too, so a "none" counts only when no seal is secret right now.
+-- GetPlayerAuraBySpellID returns nil for a secret aura too. So "no seal" counts only when no seal is secret now.
 local function Read()
 	local kind, ends, sure = nil, nil, true
 	for spell, k in pairs(ns.seals) do
@@ -195,7 +191,7 @@ local function Follow(now)
 	end
 end
 
--- The swing bar's module: the container is the seal's; the light and the flash are Twist.lua's.
+-- The container is the seal's. The light and the flash are Twist.lua's.
 local module = {}
 
 function module.Attach(bar)
@@ -215,7 +211,7 @@ function S.Apply()
 	Show()
 end
 
--- What the seal follows, for the copy box.
+-- For the copy box.
 function S.Report()
 	return ("Swing bar: %s  seal: %s (%s s left)  colors the bar: %s (%s)  auras secret now: %s"):format(
 		swing and (up and "showing" or "hidden") or "none (ShyDock)", tostring(S.kind),

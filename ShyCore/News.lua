@@ -1,14 +1,15 @@
--- What's new: a window as you log in after an update, for what the release brings.
+-- What's new: what the release brings, told as you log in after an update on the family's one card (Shy.Changes),
+-- under anything it asks. /shy news opens it in a window of its own.
 --   What changed: every release's notes since the account last saw them (Shy.CHANGES, Data/Changes.lua), newest
 --   first, each line the addon it is about and what you'll notice. A long list scrolls.
 --   A release's own story (Shy.News.Add): a title and a line or two, shown while that release is the one you run.
 --   It may list the switches this character turned off that bear on it, each ticked to turn back on.
--- Nobody is told before their character is set up (a fresh install: everything is new to it), and nothing comes up
--- in a fight, over the setup window or over Your addons (Others.lua).
+-- Nobody is told before their character is set up (a fresh install: everything is new to it).
 --   Shy.News.Add(item)   item = { id, release = "5.2.6", addon (whose version: "ShyCore"), title, icon,
 --                                 lines = { "a sentence", ... },
 --                                 off = function() return { { text = "a switch", on = function() end }, ... } end }
 --   Shy.News.Due()       the stories this character hasn't been told of, or asked about
+--   Shy.News.Login()     what the card tells this login: the stories due, with .releases, or nil
 --   Shy.News.Open(all)   the window: what's due, or with `all` this release's notes and stories (/shy news)
 -- Account-wide, outside profiles: ShyCoreDB.news = { seen = { [id] = true }, saw = "5.2.16" (the notes read up to),
 --                                                    asked = { [character] = { [id] = true } } }
@@ -133,15 +134,24 @@ end
 
 -- The window
 
-local win, open, shown, picks, notes
-local made = {}            -- the regions laid on the body last time: hidden before the next lay
+local win, open, shown, picks
 
-local function Clear()
-	for _, region in ipairs(made) do region:Hide() end
-	wipe(made)
+-- host: what the news is drawn on, the window or the card. host.news = { made = the regions laid last time, area =
+-- the notes' scroll area }, hidden before the next lay.
+local function Drawn(host)
+	host.news = host.news or { made = {} }
+	return host.news
 end
 
-local function Keep(region)
+local function Clear(host)
+	local drawn = Drawn(host)
+	for _, region in ipairs(drawn.made) do region:Hide() end
+	wipe(drawn.made)
+	if drawn.area then drawn.area:Hide() end
+end
+
+local function Keep(host, region)
+	local made = Drawn(host).made
 	made[#made + 1] = region
 	return region
 end
@@ -156,12 +166,12 @@ local function Para(parent, color, width, text, size)
 	return fs
 end
 
--- Told and asked: the notes read, every story shown seen and this character asked about each.
-local function Settle()
+-- Told and asked: the notes read, every story told (`items`) seen and this character asked about each.
+local function Settle(items)
 	local book = Book()
 	if not book then return end
 	local asked = Asked()
-	for _, item in ipairs(shown or {}) do
+	for _, item in ipairs(items or shown or {}) do
 		book.seen[item.id] = true
 		asked[item.id] = true
 	end
@@ -206,19 +216,21 @@ local function Create()
 end
 
 -- A section's heading: its name in the head's ink.
-local function Heading(body, text, y)
-	local head = Keep(UI.Text(body, text, K.TITLE, true, C.head))
-	head:SetPoint("TOPLEFT", K.PAD, -y)
-	return y + K.TITLE + K.GAP
+local function Heading(host, text, y, pad)
+	local head = Keep(host, UI.Text(host.body, text, K.TITLE, true, C.head))
+	UI.HeadInk(head, "header")
+	head:SetPoint("TOPLEFT", pad, -y)
+	return y + K.TITLE + K.GAP, head
 end
 
 -- The notes, release by release in a scroll area: the version and its date, then each group (Added, Changed,
 -- Fixed) under its name, each line the addon it is about and what changed.
-local function Notes(body, y, inner)
-	local area = notes
+local function Notes(host, releases, y, inner, pad)
+	local body, drawn = host.body, Drawn(host)
+	local area = drawn.area
 	if not area then
 		area = UI.ScrollArea(body, inner, K.CHANGES)
-		notes = area
+		drawn.area = area
 		area.made = {}
 	end
 	for _, region in ipairs(area.made) do region:Hide() end
@@ -231,8 +243,9 @@ local function Notes(body, y, inner)
 		region:Show()
 		return region
 	end
-	for r, release in ipairs(shown.releases) do
-		if r > 1 then at = at + K.ITEM_GAP end
+	local cap = host.notesTall or K.CHANGES
+	-- A release's version and its day, on one line.
+	local function Version(release)
 		local name = Hold(UI.Text(area.content, release.version, K.TEXT, true, C.head))
 		name:SetPoint("TOPLEFT", 0, -at)
 		if Day(release.date) ~= "" then
@@ -240,6 +253,11 @@ local function Notes(body, y, inner)
 			date:SetPoint("LEFT", name, "RIGHT", 8, 0)
 		end
 		at = at + K.TEXT + K.GAP
+	end
+	for r, release in ipairs(releases) do
+		if r > 1 then at = at + K.ITEM_GAP end
+		-- (One alone has them after the heading.)
+		if #releases > 1 then Version(release) end
 		for _, group in ipairs(release.groups) do
 			local kind = Hold(UI.Text(area.content, group.title:upper(), UI.TYPE.small, true, C.dim))
 			kind:SetPoint("TOPLEFT", 0, -at)
@@ -265,65 +283,81 @@ local function Notes(body, y, inner)
 	area.content:SetHeight(max(at, 1))
 	-- (Cut between two lines, never through one.)
 	local tall = at
-	if at > K.CHANGES then
+	if at > cap then
 		tall = 0
 		for _, e in ipairs(ends) do
-			if e <= K.CHANGES then tall = max(tall, e) end
+			if e <= cap then tall = max(tall, e) end
 		end
 	end
 	area:SetHeight(tall)
 	area:ClearAllPoints()
-	area:SetPoint("TOPLEFT", body, "TOPLEFT", K.PAD, -y)
+	area:SetPoint("TOPLEFT", body, "TOPLEFT", pad, -y)
 	area:Show()
 	area:Update()
 	return y + tall + K.ITEM_GAP + K.GAP
 end
 
--- The notes, then this release's stories and what this character turned off for them, ticked to come back.
-local function Lay()
-	Clear()
-	local body, W = win.body, K.WIDTH
-	local inner = W - 2 * K.PAD
-	local y = UI.HEAD.window.line + UI.LINE + K.PAD
-	picks = {}
-	if notes then notes:Hide() end
-	if #shown.releases > 0 then
-		y = Heading(body, #shown.releases == 1 and "What changed" or "What changed since you last played", y)
-		y = Notes(body, y, inner)
+-- The notes, then the stories: a title and its lines each. The y under them.
+local function Draw(host, items, y, width, pad)
+	local body, inner = host.body, width - 2 * pad
+	if #items.releases > 0 then
+		local one, head = #items.releases == 1 and items.releases[1] or nil, nil
+		y, head = Heading(host, one and "What changed" or "What changed since you last played", y, pad)
+		if one then
+			local day = Day(one.date)
+			local version = Keep(host, UI.Text(body, day ~= "" and (one.version .. "  " .. day) or one.version, K.SMALL, false, C.dim))
+			version:SetPoint("LEFT", head, "RIGHT", 10, 0)
+		end
+		y = Notes(host, items.releases, y, inner, pad)
 	end
-	for _, item in ipairs(shown) do
-		local x = K.PAD
+	for _, item in ipairs(items) do
+		local x = pad
 		if item.icon then
-			local icon = Keep(body:CreateTexture(nil, "ARTWORK"))
+			local icon = Keep(host, body:CreateTexture(nil, "ARTWORK"))
 			icon:SetTexture(item.icon)
 			icon:SetSize(K.ICON, K.ICON)
-			icon:SetPoint("TOPLEFT", K.PAD, -y)
+			icon:SetPoint("TOPLEFT", pad, -y)
 			icon:Show()
 			x = x + K.ICON + K.GAP
 		end
-		local title = Keep(UI.Text(body, item.title, K.TITLE, true, C.head))
+		local title = Keep(host, UI.Text(body, item.title, K.TITLE, true, C.head))
+		UI.HeadInk(title, "header")
 		title:SetPoint("LEFT", body, "TOPLEFT", x, -y - K.ICON / 2)
 		y = y + K.ICON + K.GAP
 		for _, line in ipairs(item.lines or {}) do
-			local star = Keep(body:CreateTexture(nil, "ARTWORK"))
+			local star = Keep(host, body:CreateTexture(nil, "ARTWORK"))
 			UI.Mipped(star, Shy.MEDIA .. "GlyphStar")
 			star:SetSize(K.STAR, K.STAR)
 			Shy.Theme.Tint(star, Shy.Theme.Accent)
-			star:SetPoint("TOPLEFT", K.PAD + 2, -y - 2)
-			local text = Keep(Para(body, C.text, inner - K.STAR - K.GAP - 2, line))
-			text:SetPoint("TOPLEFT", K.PAD + K.STAR + K.GAP + 2, -y)
+			star:SetPoint("TOPLEFT", pad + 2, -y - 2)
+			local text = Keep(host, Para(body, C.text, inner - K.STAR - K.GAP - 2, line))
+			text:SetPoint("TOPLEFT", pad + K.STAR + K.GAP + 2, -y)
 			y = y + math.ceil(text:GetStringHeight()) + K.LINE_GAP
 		end
-		for _, entry in ipairs(Off(item)) do picks[#picks + 1] = { entry = entry, on = true } end
 		y = y + K.ITEM_GAP
 	end
+	return y
+end
+
+local OFF = { title = "You turned these off", words = "They work with what's new. Untick any you want to keep off." }
+
+-- What's told, then what this character turned off for it, ticked to come back.
+local function Lay()
+	Clear(win)
+	local body, W = win.body, K.WIDTH
+	local inner = W - 2 * K.PAD
+	local y = Draw(win, shown, UI.HEAD.window.line + UI.LINE + K.PAD, W, K.PAD)
+	picks = {}
+	for _, item in ipairs(shown) do
+		for _, entry in ipairs(Off(item)) do picks[#picks + 1] = { entry = entry, on = true } end
+	end
 	if #picks > 0 then
-		y = Heading(body, "You turned these off", y)
-		local say = Keep(Para(body, C.dim, inner, "They work with what's new. Untick any you want to keep off."))
+		y = Heading(win, OFF.title, y, K.PAD)
+		local say = Keep(win, Para(body, C.dim, inner, OFF.words))
 		say:SetPoint("TOPLEFT", K.PAD, -y)
 		y = y + math.ceil(say:GetStringHeight()) + K.GAP
 		for _, pick in ipairs(picks) do
-			local box = Keep(UI.Checkbox(body, pick.entry.text, function() return pick.on end, function()
+			local box = Keep(win, UI.Checkbox(body, pick.entry.text, function() return pick.on end, function()
 				pick.on = not pick.on
 			end, { box = K.BOX, size = K.TEXT }))
 			box:SetPoint("TOPLEFT", K.PAD, -y)
@@ -357,7 +391,7 @@ function News.Open(all)
 	return true
 end
 
-function News.Window() return win, picks, shown, notes end
+function News.Window() return win, picks, shown, win and Drawn(win).area end
 
 -- Whether no character on the account has been set up yet: a fresh install.
 local function Fresh()
@@ -368,10 +402,7 @@ local function Fresh()
 	return true
 end
 
--- As you log in, in its turn (Shy.Queue): out of a fight, setup put away or done, after the send-off and Your
--- addons. A character not set up yet is told nothing. On a fresh install the notes and stories are noted as read:
--- it is all new to them.
--- True on a fresh install, its notes and stories noted as read (once the game has settled, whatever else waits).
+-- True on a fresh install, its notes and stories noted as read (once the game has settled): it is all new to them.
 local function Mark()
 	local book = Book()
 	if not book then return true end
@@ -385,16 +416,61 @@ local function Mark()
 	return false
 end
 
-local function Try()
-	if Mark() then return false end
-	local setup = Shy.Setup
-	if setup and not setup.Done() then return false end
-	return News.Open()
+-- What the card tells this login. Looked up once: `told` once it's read, or there is nothing.
+local login = { told = true }
+
+function News.Login()
+	if login.told then return nil end
+	if not login.items then
+		local items = not Mark() and News.Due() or {}
+		items.releases = Releases()
+		if #items == 0 and #items.releases == 0 then
+			login.told = true
+			return nil
+		end
+		login.items = items
+	end
+	return login.items
 end
 
+Shy.Changes.Story = {
+	title = "What's new",
+	due = News.Login,
+	draw = Draw,
+	clear = Clear,
+	done = function(items)
+		Settle(items)
+		login.told, login.items = true, nil
+	end,
+}
+
+-- What this character turned off that goes with the stories told: a box each, ticked to come back.
+Shy.Changes.Add({
+	id = "news", order = 15, title = OFF.title,
+	words = function() return OFF.words end,
+	rows = function()
+		local rows = {}
+		for _, item in ipairs(News.Login() or {}) do
+			for _, entry in ipairs(Off(item)) do rows[#rows + 1] = { id = entry.text, label = entry.text, entry = entry } end
+		end
+		return #rows > 0 and rows or nil
+	end,
+	apply = function(chosen, rows)
+		for _, row in ipairs(rows) do
+			if chosen[row.id] then
+				local ok, err = pcall(row.entry.on)
+				if not ok then geterrorhandler()(err) end
+			end
+		end
+		return true
+	end,
+})
+
+-- (A character not set up as it logs in is told nothing till the next login.)
 Shy:On("SHY_LOGIN", function()
+	local setup = Shy.Setup
+	login.items, login.told = nil, setup ~= nil and not setup.Done()
 	C_Timer.After(K.WAIT, Mark)
-	Shy.Queue.Ask("news", 30, Try, function() return open == true end)
 end)
 -- /shy news: this release's news, told or not. /shy news 5.2.6: that release's, whatever
 -- runs (to look over news before its release ships).

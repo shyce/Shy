@@ -1,15 +1,12 @@
--- Reads an item: stats from C_Item.GetItemStats plus tooltip lines, usability from the tooltip's red text.
---
--- Item: { link, id, name, quality, sell, equipLoc, slots, stats = { a key of Stats.lua's each, and dps },
---   usable, why (the red line), later (required level, when that is the only bar), extra (has a use, equip or
---   on-hit effect), unread (stat keys not read), weight (body armor: 1 cloth to 4 plate), kind ("Leather") }.
---   Cached per link; ns.Forget() clears.
+-- Reads an item. Stats come from C_Item.GetItemStats plus tooltip lines, usability from the tooltip's red text.
+-- Item: { link, id, name, quality, sell, equipLoc, slots, stats = { Stats.lua keys, and dps }, usable, why (the red
+--   line), later (required level, when that is the only bar), extra (a use, equip or on-hit effect), unread (stat
+--   keys not read), weight (body armor: 1 cloth to 4 plate), kind ("Leather") }. Cached per link. ns.Forget() clears.
 
 local ADDON, ns = ...
 
--- GetItemStats keys are global string names, each read into the stat it is (Stats.lua). Ratings stay ratings
--- here; Model.lua asks the client what they come to at the character's level. Spell power is both damage and
--- healing; the other two one each.
+-- GetItemStats keys are global string names. Ratings stay ratings here. Model.lua asks the client what they're
+-- worth at your level.
 local STAT = { ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "dps" }
 for _, entry in ipairs(ns.STATS) do
 	for _, game in ipairs(entry.game) do STAT[game] = entry.key end
@@ -22,25 +19,21 @@ local EXTRA_STAT_NAMES = {
 	school_frost = "Frost Damage", school_arcane = "Arcane Damage", school_shadow = "Shadow Damage",
 }
 
--- The game's key for each stat, to name it (the first of its keys).
 ns.STAT_KEY = { dps = "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" }
 for _, entry in ipairs(ns.STATS) do ns.STAT_KEY[entry.key] = entry.game[1] end
 
--- Bonus armor is already in the tooltip's armor line, which is read below. Resistance to every school is read
--- into each.
+-- Bonus armor is already in the tooltip's armor line, read below. All-school resistance is read into each school.
 local COVERED = { ITEM_MOD_EXTRA_ARMOR_SHORT = true, [ns.ALL_RESISTANCES] = true }
 
--- Whether a GetItemStats key is read.
 function ns.Counted(key)
 	return STAT[key] ~= nil or COVERED[key] == true
 end
 
--- GetItemStats calls a resistance ITEM_MOD_NATURE_RESISTANCE_SHORT, a global the game doesn't have;
--- the game's word for it is its school's RESISTANCEn_NAME ("Nature Resistance").
+-- GetItemStats names a resistance ITEM_MOD_NATURE_RESISTANCE_SHORT, a global the game doesn't have.
+-- The game's word for it is the school's RESISTANCEn_NAME ("Nature Resistance").
 local SCHOOL = { HOLY = 1, FIRE = 2, NATURE = 3, FROST = 4, SHADOW = 5, ARCANE = 6 }
 
--- A GetItemStats key as the game words it, capitalized. Never the key itself: one the game has no
--- word for is spelled out from the key ("ITEM_MOD_SOME_THING_SHORT" -> "Some thing").
+-- A key with no game word is spelled out ("ITEM_MOD_SOME_THING_SHORT" -> "Some thing"), never shown raw.
 local statNames, statNameCount = {}, 0
 function ns.StatName(key)
 	local cached = statNames[key]
@@ -67,7 +60,6 @@ function ns.StatName(key)
 	return name
 end
 
--- One of Stats.lua's stats by its key, as you read it ("Hit %", "Axes Skill").
 function ns.StatOf(key)
 	local entry = ns.STAT_BY[key]
 	if entry and entry.name then return entry.name end
@@ -118,7 +110,6 @@ local DUAL_LINES = {
 	{ "heal", "spell", "TOOLTIP_ITEM_STAT_SPELL_HEALING_INCREASE_DAMAGE_INCREASE" },
 }
 
--- Two slots means either one; Model.lua drops a one-hander's off-hand slot without dual wield.
 local SLOTS = {
 	INVTYPE_HEAD = { INVSLOT_HEAD },
 	INVTYPE_NECK = { INVSLOT_NECK },
@@ -145,7 +136,7 @@ local SLOTS = {
 	INVTYPE_RELIC = { INVSLOT_RANGED },
 }
 
--- Body armor, lightest first; the index is its weight. Cloaks get none.
+-- Body armor, lightest first. The index is its weight. Cloaks get none.
 local ARMOR = { Enum.ItemArmorSubclass.Cloth, Enum.ItemArmorSubclass.Leather, Enum.ItemArmorSubclass.Mail, Enum.ItemArmorSubclass.Plate }
 local WEIGHT = {}
 for weight, subclass in ipairs(ARMOR) do WEIGHT[subclass] = weight end
@@ -170,7 +161,7 @@ function ns.KeyTag(id, ilvl, suffix)
 	return ("k:%d:%d:%d"):format(id, ilvl, suffix)
 end
 
--- Turns a line format into a pattern capturing its sign and number (positional "%1$d" and float "%1$.1f%%" included).
+-- Turns a line format into a pattern that captures its sign and number. Handles "%1$d" and "%1$.1f%%" too.
 local CAPTURE = { c = "([%+%-])", s = "([%d%.,]+)", d = "(%d+)", f = "([%d%.,]+)" }
 local function Pattern(format)
 	local p = format:gsub("%%%%", "\1"):gsub("%%%d+%$", "%%"):gsub("%%%.%d+f", "%%f")
@@ -275,13 +266,13 @@ local function ReadTooltipData(item, data)
 				end
 			end
 		end
-		-- Armor type and weapon type are the right-hand text of the slot line.
+		-- The armor and weapon type sit on the slot line's right. Red there means you can't use it.
 		if type(right) == "string" and Red(line.rightColor) then
 			item.usable, item.why = false, item.why or right
 		end
 	end
 	if not item.usable then item.later = nil end
-	-- The tooltip includes random enchantments and enchants that GetItemStats can omit.
+	-- The tooltip shows random enchantments and enchants that GetItemStats can leave out.
 	for key, n in pairs(shown) do
 		if n > (item.stats[key] or 0) then item.stats[key] = n end
 	end
@@ -316,7 +307,7 @@ function ns.Read(link)
 	if item then return item end
 	local name, _, quality, ilvl, reqLevel, _, kind, _, equipLoc, icon, sell, classID, subclassID = C_Item.GetItemInfo(link)
 	if not name then
-		-- Not loaded yet: GET_ITEM_INFO_RECEIVED follows for it, and only then are verdicts asked again.
+		-- Not loaded yet. GET_ITEM_INFO_RECEIVED follows, and only then are verdicts asked again.
 		local id = C_Item.GetItemInfoInstant(link)
 		if id then ns.awaited[id] = true end
 		return
@@ -333,7 +324,6 @@ function ns.Read(link)
 	end
 	if slots then
 		FillStats(item, link)
-		-- No tooltip yet: don't cache, and ask again soon.
 		if not ReadTooltip(item) then
 			ns.Later(link)
 			return
@@ -348,7 +338,8 @@ function ns.Read(link)
 	return item
 end
 
--- Reads an Auction House itemKey ({ itemID, itemLevel, itemSuffix }), including random-suffix gear via C_TooltipInfo.GetItemKey.
+-- Reads an Auction House itemKey ({ itemID, itemLevel, itemSuffix }).
+-- Random-suffix gear is read through C_TooltipInfo.GetItemKey.
 function ns.ReadKey(key)
 	if type(key) ~= "table" or not key.itemID or issecretvalue(key.itemID) then return end
 	local id = key.itemID

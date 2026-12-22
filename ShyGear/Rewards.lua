@@ -1,7 +1,6 @@
--- Quest reward choices: marks the best upgrade and what sells for the most, and selects one at turn-in.
--- Anything you'd wear comes before coin. A pick is "clear" when every choice is fully read gear and one
--- upgrade leads or none exists; only a clear pick is taken unasked (ns.TakeReward). Nothing is written on
--- Blizzard's frames.
+-- Quest reward choices: marks the best upgrade and the best seller, and picks one at turn-in. Gear you'd wear comes
+-- before coin. A pick is "clear" when every choice is fully read gear and one upgrade leads, or none is an upgrade.
+-- Only a clear pick is taken unasked (ns.TakeReward).
 
 local ADDON, ns = ...
 local T = ns.T
@@ -12,9 +11,9 @@ local marks = setmetatable({}, { __mode = "k" })   -- reward button -> arrow mar
 local coins = setmetatable({}, { __mode = "k" })   -- reward button -> coin mark
 local waiting   -- a shown reward isn't loaded yet
 
--- choices: { { link =, count = }, ... }. Returns nil while an item isn't loaded, else
--- { index (nil: no pick), kind = "upgrade" | "later" | "sell", clear, sells (index), worth (copper), verdicts }.
--- Rewards are soulbound: what one sells for is the vendor's price.
+-- choices is { { link =, count = }, ... }. Returns nil while an item isn't loaded. Otherwise returns
+-- { index (nil for no pick), kind = "upgrade" | "later" | "sell", clear, sells (index), worth (copper), verdicts }.
+-- Rewards are soulbound, so what one sells for is the vendor price.
 function ns.PickReward(choices)
 	local verdicts = {}
 	local best, second, sells, worth
@@ -27,7 +26,7 @@ function ns.PickReward(choices)
 		if not v then
 			plain = false   -- not gear, or no verdict
 		else
-			-- An unscored effect or a later-level upgrade is left to the player.
+			-- An effect we can't score, or a later-level upgrade, is left to the player.
 			if v.extra or v.kind == "later" then plain = false end
 			if ns.MarkFor(v) then
 				if not best or v.keep > verdicts[best].keep then
@@ -75,7 +74,7 @@ local function Show()
 	local mode = T.db.reward
 	local pick
 	waiting = false
-	-- The map's quest details render through the quest giver's reward frame first; skip that pass.
+	-- The map's quest details render through the quest giver's reward frame first. Skip that pass.
 	local passing = info.questLog and rewards == QuestInfoRewardsFrame and QuestFrame:IsShown()
 	if mode ~= "off" and not passing and rewards:IsVisible() then
 		local choices = info.questLog and Logged(C_QuestLog.GetSelectedQuest()) or Offered()
@@ -101,14 +100,13 @@ local function Show()
 			coins[button] = coin
 		end
 		if coin then coin:Set(sells) end
-		-- At turn-in with nothing chosen: select it through Blizzard's own click handler.
+		-- At turn-in with nothing chosen, select it through Blizzard's own click handler.
 		if chosen and mode == "select" and not info.questLog and info.chooseItems and info.itemChoice == 0 then
 			QuestInfoItem_OnClick(button)
 		end
 	end
 end
 
--- At turn-in: the choice index to take unasked, or nil.
 function ns.TakeReward()
 	if not T.db.take then return end
 	local choices = Offered()
@@ -120,7 +118,6 @@ function ns.TakeReward()
 		T:Print(("took %s to sell (%s). Nothing was an upgrade."):format(item.link, ns.Money(pick.worth)))
 	else
 		local said = ("took %s: %s."):format(item.link, ns.Words(pick.verdicts[pick.index]))
-		-- Coin you passed up for it, where another sells for more.
 		local other = pick.sells ~= pick.index and pick.sells and ns.Read(choices[pick.sells].link)
 		if other then said = said .. (" %s would sell for %s."):format(other.link, ns.Money(pick.worth)) end
 		T:Print(said)

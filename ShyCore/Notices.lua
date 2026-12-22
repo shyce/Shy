@@ -141,10 +141,9 @@ local RING, RING_FACE = 24, 29
 local ARC = 64
 -- A sign in the circle is in the arrow's make, whatever it says (a word of news, an error, breath running
 -- out), so the circle reads the same from one voice to the next: the head's own signs fill its face
--- (Shy.Top.Make.Sign: HeadSigns, drawn for 44 units), anything else stands at SIGN (Hover's large glyphs are
+-- (Shy.Top.Make.SeatSign: HeadSigns), anything else stands at Make.SIGN (Hover's large glyphs are
 -- drawn for it). The light in its middle is the arrow's: BEAM of the circle across, at BEAM_ALPHA; a count
 -- under an emblem stands on the ring, COUNT_AT right of and under the middle.
-local SIGN = Shy.Top.Make.SIGN
 local BEAM, BEAM_ALPHA = 0.8, 0.35
 local COUNT_AT = 15
 -- A picture in the circle fills its face (41 across, inside the ring's dark line), an icon's square frame
@@ -642,10 +641,7 @@ local function Fill(m, id, def)
 		-- Every sign in the arrow's make: the ring, the weave and the light in its middle in the voice's
 		-- color's light (or the `lamp` it names), the sign in it too. One make for news, an error, an alarm.
 		local light = Make.Light(def.lamp or def.color or Theme.Accent)
-		local size = Make.Sign(m.sign, def.glyph)
-		m.sign:SetSize(size, size)
-		m.sign:ClearAllPoints()
-		m.sign:SetPoint("CENTER", 0, (def.count and size == SIGN) and 6 or 0)
+		local fills = Make.SeatSign(m.sign, def.glyph, CIRCLE, m.inside, def.count and 6 or 0)
 		UI.Tint(m.sign, light)
 		m.sign:Show()
 		UI.Tint(m.face, light)
@@ -657,7 +653,7 @@ local function Fill(m, id, def)
 		UI.Tint(m.beam, light, BEAM_ALPHA)
 		m.beam:Show()
 		-- (An emblem fills the face: the count stands on the ring at its lower right.)
-		if size ~= SIGN then
+		if fills then
 			Theme.Centre(m.count, m.inside, COUNT_AT, -COUNT_AT)
 		end
 	end

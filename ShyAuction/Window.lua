@@ -439,7 +439,7 @@ local function Build()
 	local labels = {}
 	for i, def in ipairs(listed) do labels[i] = def.label end
 	box = UI.Window({
-		id = "shyauction", portrait = "Interface\\Icons\\INV_Misc_Coin_02", title = "Auction house", width = L.w, height = L.h,
+		id = "shyauction", portrait = "Interface\\Icons\\INV_Misc_Coin_02", is = "auction", title = "Auction house", width = L.w, height = L.h,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return T.db.window == true end,
 		-- The × presses the game's own close button securely, so the auction house closes its usual way. That covers
@@ -488,6 +488,7 @@ local function Take()
 	Shy.HUD.Update(box)
 	Least()
 	Shop.Veil(kit, AuctionHouseFrame, box)
+	UI.WindowPortrait(box, "npc")   -- (the auctioneer before you now, in a look whose portrait shows them)
 	SkipTabs()
 	-- Laid out a frame later, so nothing a page draws can undo the swap.
 	C_Timer.After(0, function()

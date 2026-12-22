@@ -38,6 +38,12 @@ local EXTRA_ROW = 28                 -- second toolbar row when compact view + g
 local TAB_H, TAB_SQUARE_MID = 32, 20 -- square tab art is 38 tall (1..39 over the tab's foot): its middle is 20 up
 local SEARCH_MAX, SEARCH_MIN = 210, 100
 local NATIVE_ARROW_LIFT = 4          -- the game's settings button draws its arrow this far over its middle
+-- The window is the book and W by H more, the book LIFT over its foot: so the book's top is DROP under the window's,
+-- whatever size either has yet. GAP: from the window's portrait to what stands beside it. TAB_TOP: a tab's art ends
+-- this far over its foot. BOX: the search box's height. PROMPT: its prompt is kept 16 from its left and 20 from its right.
+-- ONE, TWO: the book's width at one page and two. ROOM: one page is this much wider where a portrait takes the tabs' place.
+local OUTER = { W = 6, H = 27, LIFT = 4, DROP = 27 - 4, GAP = 4, TAB_TOP = 39, BOX = 22, PROMPT = 16 + 20,
+	ONE = 440, TWO = 860, ROOM = 16 }
 local FOOT = 42                      -- the strip under the well, where the page keys sit
 local KEY_SIZE = 22
 -- How much of each parchment atlas is dark binding rather than paper (a share of the atlas): the top, the outer
@@ -68,7 +74,8 @@ local INK = {
 }
 local plain = setmetatable({}, { __mode = "k" })   -- font strings we hold plain, let go in Clear
 local tipHooked = setmetatable({}, { __mode = "k" })
-local nativeLook = false   -- the window wears the game's own look: spell and tab icons keep the game's frames
+-- The window wears a game look: spell and tab icons keep the game's frames. Then the frame it wears (UI.GameFrameOf).
+local nativeLook = false
 local wellFrame
 local laying = false
 
@@ -100,6 +107,27 @@ local function Book() return PlayerSpellsFrame and PlayerSpellsFrame.SpellBookFr
 
 local function BaseWellTop() return nativeLook and WELL_NATIVE or WELL end
 local function BandTop() return nativeLook and BAND_TOP_NATIVE or BAND_TOP end
+-- Where something whose top is `top` under the book's stands, from the book's left: the well's edge, or clear of the
+-- window's portrait (the frame worn's own, a circle) where that hangs so low. From the frame's own numbers alone:
+-- nothing here is measured, so it is the same before and after the window is sized.
+local function PastPortrait(top)
+	local P = type(nativeLook) == "table" and nativeLook.PORTRAIT
+	if not P then return WELL_LEFT end
+	local r = P.SIZE / 2
+	local under = OUTER.DROP + top - (r - P.Y)   -- how far under the circle's middle
+	if under >= r then return WELL_LEFT end
+	local half = under > 0 and math.sqrt(r * r - under * under) or r
+	return math.max(WELL_LEFT, math.floor(P.X + r + half + OUTER.GAP + 0.5))
+end
+-- The middle of the row over the tabs, under the book's top, when the toolbar takes two.
+local function UpperRow(wellTop) return (BandTop() + (wellTop - 38)) / 2 end
+-- The room the search box takes to show its prompt whole.
+local function SearchNeed(box)
+	local words = box and box.Instructions
+	local wide = words and words.GetUnboundedStringWidth and words:GetUnboundedStringWidth()
+	if type(wide) ~= "number" or issecretvalue(wide) or wide <= 0 then return SEARCH_MIN end
+	return math.max(SEARCH_MIN, math.ceil(wide) + OUTER.PROMPT)
+end
 local function PadActive()
 	return UI.PadOn() or (InputUtil ~= nil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled() == true)
 end
@@ -126,8 +154,16 @@ local function IsMiniBook(f, spells)
 	if type(views) == "number" then return views == 1 end
 	return f ~= nil and f.IsMinimized ~= nil and f:IsMinimized() == true
 end
+-- How much wider one page is: the search box's room back, where the window's portrait stands the tabs aside.
+local function PageRoom()
+	return PastPortrait(BaseWellTop() - OUTER.TAB_TOP) > WELL_LEFT and OUTER.ROOM or 0
+end
+-- The book's width: one page (small) or two.
+local function BookWide(small)
+	return small and OUTER.ONE + PageRoom() or OUTER.TWO
+end
 local function HeaderMetrics(spells, bw)
-	bw = bw or (IsMiniBook(Frame(), spells) and 440 or 860)
+	bw = bw or BookWide(IsMiniBook(Frame(), spells))
 	local pad = PadActive()
 	local platePad = nativeLook and 0 or 4
 	local options = spells and spells.SettingsDropdown
@@ -137,12 +173,20 @@ local function HeaderMetrics(spells, bw)
 	local faceW = IconWide(spells and spells.SettingsTopFaceIcon, 22)
 	local searchIconW = IconWide(spells and spells.SearchBoxIcon, 22)
 	local tabsW = TabsSpan(spells and spells.CategoryTabSystem)
-	local leftEnd = WELL_LEFT + tabsW + (pad and (prevW + nextW + 8) or 0)
+	-- (One row: the tabs beside the window's portrait. Two: the tabs under it, the search box beside it.)
+	local base = BaseWellTop()
+	local left = PastPortrait(base - OUTER.TAB_TOP)
+	local boxLeft = left
+	local leftEnd = left + tabsW + (pad and (prevW + nextW + 8) or 0)
 	local rightStart = bw + WELL_RIGHT - optW - (pad and (faceW + 6) or 0)
 	local avail = rightStart - leftEnd - (pad and (searchIconW + 16 + 2 * platePad) or (10 + 2 * platePad))
-	local twoRow = spells ~= nil and avail < SEARCH_MIN
+	local twoRow = spells ~= nil and avail < SearchNeed(spells.SearchBox)
+	if twoRow then
+		left = PastPortrait(base + EXTRA_ROW - OUTER.TAB_TOP)
+		boxLeft = PastPortrait(UpperRow(base + EXTRA_ROW) - OUTER.BOX / 2)
+	end
 	return {
-		bw = bw, pad = pad, platePad = platePad, optW = optW,
+		bw = bw, pad = pad, platePad = platePad, optW = optW, left = left, boxLeft = boxLeft,
 		prevW = prevW, nextW = nextW, faceW = faceW, searchIconW = searchIconW,
 		avail = avail, twoRow = twoRow,
 		wellTop = BaseWellTop() + (twoRow and EXTRA_ROW or 0),
@@ -158,8 +202,8 @@ end
 local function LayoutBook(kit, spells)
 	if not (kit and spells) or laying then return end
 	laying = true
-	local bw = (spells.GetWidth and (spells:GetWidth() or 0) > 100) and spells:GetWidth()
-		or (IsMiniBook(Frame(), spells) and 440 or 860)
+	local mini = IsMiniBook(Frame(), spells)
+	local bw = (spells.GetWidth and (spells:GetWidth() or 0) > 100) and spells:GetWidth() or BookWide(mini)
 	local hm = HeaderMetrics(spells, bw)
 	local wellTop = hm.wellTop
 	local cat = spells.CategoryTabSystem
@@ -169,12 +213,12 @@ local function LayoutBook(kit, spells)
 	-- Square tab frames begin 1 unit above the tab button's bottom: -wellTop - 1 seats their bottom pixel on the well.
 	local catBottom = -wellTop - (squareTabs and 1 or 0)
 	local tabRowMid = catBottom + tabMid
-	local ctrlRowMid = hm.twoRow and -((BandTop() + (wellTop - 38)) / 2) or tabRowMid
+	local ctrlRowMid = hm.twoRow and -UpperRow(wellTop) or tabRowMid
 	if spells.PreviousCategoryIcon then
-		kit:Place(spells.PreviousCategoryIcon, nil, nil, { "LEFT", spells, "TOPLEFT", WELL_LEFT, tabRowMid })
+		kit:Place(spells.PreviousCategoryIcon, nil, nil, { "LEFT", spells, "TOPLEFT", hm.left, tabRowMid })
 	end
 	if cat then
-		local catX = WELL_LEFT + (hm.pad and (hm.prevW + 4) or 0)
+		local catX = hm.left + (hm.pad and (hm.prevW + 4) or 0)
 		kit:Place(cat, nil, nil, { "BOTTOMLEFT", spells, "TOPLEFT", catX, catBottom })
 		if spells.NextCategoryIcon then
 			kit:Place(spells.NextCategoryIcon, nil, nil, { "CENTER", cat, "BOTTOMRIGHT", 4 + hm.nextW / 2, tabMid })
@@ -198,19 +242,19 @@ local function LayoutBook(kit, spells)
 		local rightTarget = (hm.pad and spells.SettingsTopFaceIcon) or options
 		local boxY = (not hm.pad and nativeLook) and NATIVE_ARROW_LIFT or 0
 		if hm.twoRow then
-			local leftX = WELL_LEFT + (hm.pad and (hm.searchIconW + 6 + hm.platePad) or hm.platePad)
+			local leftX = hm.boxLeft + (hm.pad and (hm.searchIconW + 6 + hm.platePad) or hm.platePad)
 			if rightTarget then
-				kit:Place(box, nil, 22,
+				kit:Place(box, nil, OUTER.BOX,
 					{ "LEFT", spells, "TOPLEFT", leftX, ctrlRowMid },
 					{ "RIGHT", rightTarget, "LEFT", -(6 + hm.platePad), boxY })
 			else
-				kit:Place(box, nil, 22,
+				kit:Place(box, nil, OUTER.BOX,
 					{ "LEFT", spells, "TOPLEFT", leftX, ctrlRowMid },
 					{ "RIGHT", spells, "TOPRIGHT", WELL_RIGHT - hm.platePad, ctrlRowMid })
 			end
 		elseif rightTarget then
 			local boxW = math.max(96, math.min(SEARCH_MAX, hm.avail))
-			kit:Place(box, boxW, 22, { "RIGHT", rightTarget, "LEFT", -(6 + hm.platePad), boxY })
+			kit:Place(box, boxW, OUTER.BOX, { "RIGHT", rightTarget, "LEFT", -(6 + hm.platePad), boxY })
 		end
 		if spells.SearchBoxIcon then
 			kit:Place(spells.SearchBoxIcon, nil, nil, { "RIGHT", box, "LEFT", -(6 + hm.platePad), 0 })
@@ -245,7 +289,8 @@ local function LayoutBook(kit, spells)
 	if paged then
 		local viewY = 50 - wellTop - 14
 		if rawget(paged, "View1") then
-			kit:Place(paged.View1, nil, nil, { "TOPLEFT", paged, "TOPLEFT", 30 + RIM_X, viewY })
+			-- (One page made wider keeps its spells in the paper's middle.)
+			kit:Place(paged.View1, nil, nil, { "TOPLEFT", paged, "TOPLEFT", 30 + RIM_X + (mini and PageRoom() / 2 or 0), viewY })
 		end
 		if rawget(paged, "View2") then
 			kit:Place(paged.View2, nil, nil, { "TOPLEFT", paged, "TOPLEFT", 30 + RIM_X + BOOK_COL * 2 + 24, viewY })
@@ -396,8 +441,8 @@ local function HideButtonArt(kit, button)
 	end
 end
 
-local function PaintBook(kit, native)
-	nativeLook = native == true
+local function PaintBook(kit, native, look)
+	nativeLook = native == true and (UI.GameFrameOf and UI.GameFrameOf(look) or true)
 	local spells = Book()
 	if not spells then return end
 	-- Hide chrome we replace; keep the original spellbook parchment art (BookBGHalved, BookBGLeft, BookBGRight,
@@ -488,16 +533,16 @@ local function BookSize(small)
 	local f = Frame()
 	local spells = Book()
 	if small == nil then small = IsMiniBook(f, spells) end
-	local bw = small and 440 or 860
+	local bw = BookWide(small)
 	return bw, BOOK_H + WellTop(spells, bw) - WELL
 end
 
 local function PageSize(tab, small)
 	if tab == PlayerSpellsUtil.FrameTabs.ClassTalents then
-		return Talents.Width() + 6, Talents.Height() + 27
+		return Talents.Width() + OUTER.W, Talents.Height() + OUTER.H
 	elseif tab == PlayerSpellsUtil.FrameTabs.SpellBook then
 		local w, h = BookSize(small)
-		return w + 6, h + 27
+		return w + OUTER.W, h + OUTER.H
 	end
 end
 
@@ -524,7 +569,7 @@ local SIZE = ([[
 			w, h = self:GetAttribute("book-w"), self:GetAttribute("book-h")
 		end
 		if w and h then
-			local bw, bh = w - 6, h - 27
+			local bw, bh = w - %d, h - %d
 			if abs(book:GetWidth() - bw) >= 0.5 or abs(book:GetHeight() - bh) >= 0.5 then
 				book:SetWidth(bw)
 				book:SetHeight(bh)
@@ -537,7 +582,7 @@ local SIZE = ([[
 		window:SetWidth(w)
 		window:SetHeight(h)
 	end
-]]):format(BOOK_SPLIT)
+]]):format(BOOK_SPLIT, OUTER.W, OUTER.H)
 
 local function Sizer(parent, events)
 	local f = Frame()
@@ -605,7 +650,7 @@ local function Size()
 		w, h = PageSize(PlayerSpellsUtil.FrameTabs.SpellBook)
 		local spells = Book()
 		if spells and w then
-			local bw, bh = w - 6, h - 27
+			local bw, bh = w - OUTER.W, h - OUTER.H
 			if (math.abs(spells:GetWidth() - bw) >= 0.5 or math.abs(spells:GetHeight() - bh) >= 0.5)
 				and not (InCombatLockdown() and spells:IsProtected()) then
 				spells:SetSize(bw, bh)
@@ -1147,7 +1192,7 @@ do
 
 	local function PageBounds()
 		local head = own.head
-		local l, _, r, b = UI.LookInside(head and (head.look or head.native and Theme.GAME_LOOK) or nil)
+		local l, _, r, b = UI.LookInside(head and (head.look or head.native and (head.gameLook or Theme.GAME_LOOK)) or nil)
 		l, r, b = math.max(2, l or 2), math.max(2, r or 2), math.max(2, b or 2)
 		local f = Frame()
 		local fw, fh = f and f:GetWidth() or 0, f and f:GetHeight() or 0
@@ -1617,11 +1662,32 @@ do
 	end
 end
 
+-- Whose talents are up, for a look that shows a spec or a class in the window's portrait: the class and the spec's
+-- icon of someone you inspect. Nil for your own.
+local whose = {}
+local function Whose()
+	local f = Frame()
+	if type(f.IsInspecting) ~= "function" or not f:IsInspecting() then return nil end
+	local classID, specID = f:GetClassID(), f:GetSpecID()
+	if issecretvalue(classID) or issecretvalue(specID) then return nil end
+	local info = classID and C_CreatureInfo.GetClassInfo(classID)
+	local icon = specID and select(4, GetSpecializationInfoByID(specID)) or nil
+	if issecretvalue(icon) then icon = nil end
+	whose.class, whose.spec = info and info.classFile or false, icon or false
+	return whose
+end
+
 local function Hook(m)
 	M = m
 	Talents.Hook(m)
 	local f = Frame()
 	local spells = Book()
+	-- (The game sets its portrait anew: for a tab, a spec, someone inspected. A look's own picture over it follows.)
+	if type(rawget(f, "UpdatePortrait")) == "function" then
+		hooksecurefunc(f, "UpdatePortrait", function()
+			if m.on and type(nativeLook) == "table" then ns.LookPortrait(m.kit, f, nativeLook.key, "spells", Whose()) end
+		end)
+	end
 	local function SyncBook()
 		if m.on and spells then Size(); LayoutBook(m.kit, spells); Arm(m.on); Clicks.Sync() end
 	end
@@ -1679,13 +1745,15 @@ end
 
 local function Paint(m, kit)
 	local f = Frame()
-	local win = ns.Window(kit, f, { game = true, native = not ns.Themed("spells"), picture = "Interface\\Icons\\INV_Misc_Book_09" })
+	local win = ns.Window(kit, f, { game = true, native = not ns.Themed("spells"), picture = "Interface\\Icons\\INV_Misc_Book_09",
+		is = "spells", said = Whose() })
 	local native = type(win) == "table" and win.native == true
-	if f.PortraitContainer and f.PortraitContainer.portrait then kit:Crop(f.PortraitContainer.portrait, unpack(ICON)) end
+	-- (Our title strip's icon: the game's picture trimmed square. In a game look its portrait is left as the game cuts it.)
+	if not native and f.PortraitContainer and f.PortraitContainer.portrait then kit:Crop(f.PortraitContainer.portrait, unpack(ICON)) end
 	-- (The maximize and restore pair: ns.Window keys it beside the × in your theme, and leaves the game's own in its look.)
-	PaintBook(kit, native)
+	PaintBook(kit, native, native and win.gameLook or nil)
 	Clicks.Paint(kit, win)
-	Talents.Paint(m, kit)
+	Talents.Paint(m, kit, native and win.gameLook or nil)
 	if ns.TalentBuild then ns.TalentBuild.On(true) end
 	ns.AfterCombat("spells:sizers", function() Arm(M.on) end)
 	Size()

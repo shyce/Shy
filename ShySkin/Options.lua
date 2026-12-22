@@ -311,6 +311,8 @@ end
 -- One of a piece's own settings: under its name while the piece is on (and its own `shown` says so).
 local function Option(m, o)
 	return { key = "options." .. m.id .. "." .. o.key, piece = o.piece, label = o.label, desc = o.desc, words = m.title,
+		-- (A slider's range, a choice's picks, and a value read its own way.)
+		min = o.min, max = o.max, step = o.step, settle = o.settle, get = o.get, items = o.items,
 		shown = function()
 			return m:IsOn() == true and (m.shown == nil or m.shown() == true) and (o.shown == nil or o.shown() == true)
 		end,
@@ -433,6 +435,20 @@ if S and S.Step then
 		if Voiced() then kept.voice = Shy.Voice.Joined() == true end
 		return kept
 	end
+	local function PutOn(kept, moving)
+		-- (The voice addon built in or not is the account's: a profile switched keeps it as picked.)
+		if kept.voice ~= nil and not moving and Voiced() then Shy.Voice.SetJoined(kept.voice) end
+		T.db.modules, T.db.alone = Shy.CopyTable(kept.modules), Shy.CopyTable(kept.alone)
+		if kept.themed then T.db.themed = Shy.CopyTable(kept.themed) end
+		if kept.square ~= nil then
+			T.db.options.minimap = T.db.options.minimap or {}
+			T.db.options.minimap.square = kept.square
+		end
+		Wear(kept.on)
+		T:Apply()
+		if ns.Framed then ns.Framed() end
+		Shy.Settings.Refresh()
+	end
 	S.Step({
 		-- (A page of the theme's walk: Next comes here after the theme, with or without Advanced.)
 		id = "skin", order = 15.5, title = "Windows and bars", walk = "theme", glyph = "window",
@@ -465,27 +481,21 @@ if S and S.Step then
 		Run = function(plan)
 			local answers = { on = T:Restyled() }
 			plan.skin.on = answers.on
-			if S.Act(plan) == "stay" then Wear(answers.on) else S.Wait("skin", answers) end
+			local act = S.Act(plan)
+			-- (A new profile takes the table whole, as it stands. One you join keeps its own pieces.)
+			if act == "stay" then Wear(answers.on) else S.Wait("skin", act == "fresh" and Snapshot() or answers) end
 			return false
 		end,
-		Later = function(answers) Wear(answers.on) end,
+		-- (moving: the voice addon is the account's, set already.)
+		Later = function(answers)
+			if answers.modules then PutOn(answers, true) else Wear(answers.on) end
+		end,
 		-- (The look, every piece's switch, each window's frame and the minimap's square as they stood: put back whole
 		-- without Finish.)
 		Worn = Snapshot,
 		PutBack = function(kept, moving)
 			if type(kept) ~= "table" then return Wear(kept) end
-			-- (The voice addon built in or not is the account's: a profile switched keeps it as picked.)
-			if kept.voice ~= nil and not moving and Voiced() then Shy.Voice.SetJoined(kept.voice) end
-			T.db.modules, T.db.alone = Shy.CopyTable(kept.modules), Shy.CopyTable(kept.alone)
-			if kept.themed then T.db.themed = Shy.CopyTable(kept.themed) end
-			if kept.square ~= nil then
-				T.db.options.minimap = T.db.options.minimap or {}
-				T.db.options.minimap.square = kept.square
-			end
-			Wear(kept.on)
-			T:Apply()
-			if ns.Framed then ns.Framed() end
-			Shy.Settings.Refresh()
+			PutOn(kept, moving)
 		end,
 	})
 end

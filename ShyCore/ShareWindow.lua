@@ -400,7 +400,7 @@ local function Create()
 		for i, page in ipairs(PAGES) do
 			if page == at then return i end
 		end
-	end, function(i) W.Open(PAGES[i]) end, { width = inner })
+	end, function(i) W.Open(PAGES[i]) end, { width = inner, pages = true })
 
 	-- What can still go back, over every page.
 	local band = CreateFrame("Frame", nil, body)

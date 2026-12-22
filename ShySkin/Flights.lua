@@ -300,7 +300,7 @@ end
 
 local function Build()
 	desk = Shop.Desk({
-		id = "shyskin.flights", title = WORDS.title,
+		id = "shyskin.flights", title = WORDS.title, is = "flight",
 		portrait = "Interface\\Icons\\" .. (UnitFactionGroup("player") == "Horde" and "Ability_Mount_Wyvern_01" or "Ability_Mount_Gryphon_01"), glyph = "flight",
 		width = L.w, height = L.h, least = L.least,
 		frame = function() return TaxiFrame end,

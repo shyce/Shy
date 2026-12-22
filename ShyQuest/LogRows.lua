@@ -1791,7 +1791,7 @@ local function ListMake()
 			T:SetQuestStyle(index == 2 and "guide" or "zone")
 			ListFill()
 		end,
-		{ width = LIST.switch, height = LIST.control })
+		{ width = LIST.switch, height = LIST.control, pages = true })
 	list.mode:SetPoint("TOPLEFT", body, "TOPLEFT", LIST.pad, -top)
 	-- How many quests you hold, level with it at the right (at the row's start while there is no switch: Ways).
 	list.count = UI.Text(body, "", LIST.small, false, C.dim)

@@ -1,4 +1,4 @@
--- Settings in the /shy window's Settings room, and /shy scanner commands.
+-- The settings list and the /shy scanner commands.
 
 local _, ns = ...
 local T = ns.T
@@ -13,6 +13,16 @@ local function MutedCount()
 	return n
 end
 
+-- One creature at a time through T:SetMuted, so the map and the plates hear each one.
+local function ClearMuted()
+	local ids = {}
+	for id, on in pairs(T.db.muted) do
+		if on then ids[#ids + 1] = id end
+	end
+	for _, id in ipairs(ids) do T:SetMuted(id, false) end
+	return #ids
+end
+
 T:Settings({
 	apply = function() ns.Apply() end,
 
@@ -24,7 +34,7 @@ T:Settings({
 	{ key = "plates", label = "Marks on nameplates", words = "nameplate icon horn rare",
 		desc = "Put the rare emblem on a rare creature's nameplate." },
 	{ key = "share", label = "Share with your party", words = "group sync party sighting",
-		desc = "Tell party members running our UI when you spot a rare, and hear theirs." },
+		desc = "Tell your party when you spot something, and hear about theirs. They need these addons too." },
 
 	{ section = "In the head" },
 	{ key = "sound", label = "Alert sound", words = "audio chime warning mute",
@@ -39,7 +49,7 @@ T:Settings({
 		desc = "Light the game's icon on your taskbar when a creature is spotted." },
 	{ key = "hold", label = "Time on screen", min = 5, max = 30, step = 1,
 		format = function(v) return v .. "s" end,
-		desc = "How long a sighting stays up in the head before tucking into recent sightings." },
+		desc = "How long a sighting stays in the head before it moves to recent sightings." },
 	{ key = "cooldown", label = "Quiet time", min = 30, max = 300, step = 15,
 		format = function(v) return v .. "s" end,
 		desc = "How long before the same creature can ring the alert again." },
@@ -52,10 +62,10 @@ T:Settings({
 		desc = "Put raid markers on nearby quest mobs and rares when you press your target or sweep key." },
 	{ key = "markInGroup", label = "Mark while grouped", sub = true,
 		enabled = function() return T.db.autoMark end,
-		desc = "Keep auto-marking nearby quest mobs and rares while you are in a party." },
+		desc = "Keep auto-marking nearby quest mobs and rares while you're in a party or raid." },
 	{ key = "range", label = "Sweep reach", min = 60, max = 180, step = 10, settle = true,
 		format = function(v) return v .. " yd" end,
-		desc = "How close to a spawn point you stand for the sweep key to look for it." },
+		desc = "How close you need to be to a spawn point for the sweep key to look for it." },
 
 	{ section = "Muted creatures" },
 	{ id = "unmute", label = "Muted alerts", button = "Clear all",
@@ -64,11 +74,7 @@ T:Settings({
 			return n == 0 and "None" or (n .. " muted")
 		end,
 		enabled = function() return MutedCount() > 0 end,
-		run = function()
-			wipe(T.db.muted)
-			ns.Apply()
-			Shy.Settings.Refresh()
-		end,
+		run = function() ClearMuted() end,
 		desc = "Turn alerts back on for every creature you muted." },
 })
 
@@ -84,9 +90,6 @@ T:Command("clear", "clear recent sightings", function()
 end)
 
 T:Command("unmute", "unmute every creature you muted", function()
-	local n = MutedCount()
-	wipe(T.db.muted)
-	ns.Apply()
-	Shy.Settings.Refresh()
+	local n = ClearMuted()
 	T:Print(n > 0 and ("unmuted %d %s."):format(n, n == 1 and "creature" or "creatures") or "nothing was muted.")
 end)

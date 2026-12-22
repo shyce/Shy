@@ -1,6 +1,8 @@
 -- Places the game's damage meter while nothing else does: no layout of ours is active (Arrange.lua places it
 -- there) and no gamepad preset places it (Shy.PadScreen.Meters: the preset does, and this file stands down).
 -- One place: the bottom right, straight across from chat, at chat's size. Enabled or not.
+-- Side bars down the screen's right edge there: it ends beside them, its left side still across from chat's.
+-- The quests above it get the room down to it (box.room), so a long list never runs into it.
 -- It is placed if we turned it on, you picked ours (ns.char.meterPlaced), or on the gamepad screen with our
 -- cooldown manager. A meter you had on before setup (ns.char.meterHad) or moved in Edit Mode is left alone.
 -- It never moves during combat.
@@ -99,13 +101,68 @@ local function Place(anew)
 	return right - (cr - cl), y, right, y + ct - cb
 end
 
--- The rect for the meter's frame, then the rect for its border, or nil.
-local function Spot(meter)
-	local l, b, r, t = Place()
+-- The place cut short of the side bars that stand down the screen's right edge in it (Shy.Bars.Stands: one hidden for a
+-- moment counts). Too narrow then: moved left at its least width.
+local SIDE_BARS = { "bar4", "bar5" }
+M.LEAST = 200   -- the narrowest the game lets its meter be
+local function Beside(l, b, r, t)
+	if not l then return l, b, r, t end
+	local edge
+	for _, id in ipairs(SIDE_BARS) do
+		local bar = Shy.Bars.Get(id)
+		if bar and bar.frame and Shy.Bars.Stands(id) then
+			local bl, bb, br, bt = Rect(bar.frame)
+			if bl and bt - bb > br - bl and bl > UIParent:GetWidth() / 2 and bl < r and br > l and bb < t and bt > b then
+				edge = math.min(edge or bl, bl)
+			end
+		end
+	end
+	if not edge then return l, b, r, t end
+	r = edge - (ns.T:Reach() or 0) - ns.Console.SEAM
+	return math.min(l, r - M.LEAST), b, r, t
+end
+
+-- Gives the quests above the meter the room down to `top`, where they stand between l and r. No l: all of it back.
+-- (Quests you placed yourself, or a layout of ours seats, are left alone.)
+local QUESTS = { shyquest = true, ["shyquest-objectives"] = true }
+local roomed = {}   -- id -> true: its room was given here
+local function Room(l, r, top)
+	for id in pairs(QUESTS) do
+		local box = HUD.Find(id)
+		if box and box.room and not box.arranged then
+			local ql, _, qr, qt
+			if l and not HUD.IsPlaced(box) then ql, _, qr, qt = Rect(box) end
+			if ql and ql < r and qr > l and qt > top then
+				roomed[id] = true
+				box.room(qt - top - ns.Console.SEAM)
+			elseif roomed[id] then
+				roomed[id] = nil
+				box.room(nil)
+			end
+		else
+			roomed[id] = nil
+		end
+	end
+end
+
+-- How far the meter's border stands in from its frame, by side. Folded, or as tall as its bars in a column, the border
+-- ends above the frame's foot: what is under it isn't border, so the foot last read whole counts (none read: the frame's).
+local inset = { foot = 0 }
+local function Insets(meter)
 	local ml, mb, mr, mt = Rect(meter)
 	local el, eb, er, et = Edges(meter)
-	if not (l and ml and el) then return nil end
-	return l - (el - ml), b - (eb - mb), r + (mr - er), t + (mt - et), l, b, r, t
+	if not (ml and el) then return nil end
+	local box = HUD.Adopted(meter)
+	if not (box and (box.folded or box.tallAs)) then inset.foot = eb - mb end
+	return el - ml, inset.foot, mr - er, mt - et
+end
+
+-- The rect for the meter's frame, then the rect for its border, or nil.
+local function Spot(meter)
+	local l, b, r, t = Beside(Place())
+	local left, foot, right, top = Insets(meter)
+	if not (l and left) then return nil end
+	return l - left, b - foot, r + right, t + top, l, b, r, t
 end
 
 -- Homes the threat meter between l and r with its bottom at y, as wide as that. No l: its own home and width back.
@@ -138,12 +195,21 @@ end
 -- l, b, r, t: the meter's border as just placed. Without them, or on a meter you placed, where it really is.
 local function Stand(meter, l, b, r, t)
 	if C_CVar.GetCVarBool("damageMeterEnabled") ~= true then
-		if not l then l, b, r, t = Place() end
+		if not l then l, b, r, t = Beside(Place()) end
+		Room()
 		return Threat(l, r, t and t + ns.Console.SEAM)
 	end
 	local box = HUD.Adopted(meter)
+	local ours = l ~= nil and not (box and ns.Placed(box))
 	if not l or (box and HUD.IsPlaced(box)) then l, b, r, t = Edges(meter) end
 	Threat(l, r, t and t + ns.Console.SEAM)
+	if not ours then return Room() end
+	-- (The threat meter's place counts whether it shows now or not: it comes up in a fight.)
+	local over = HUD.Find(THREAT)
+	if over and HUD.InLayout(over) and not ns.Placed(over) then
+		t = t + ns.Console.SEAM + over:GetHeight() * over:GetScale()
+	end
+	Room(l, r, t)
 end
 
 -- Tells our cooldown manager when the meter's place changed.
@@ -190,6 +256,7 @@ local function Apply()
 	-- let go of here.
 	if ns.Left() or ns.Layout.IsActive() or Preset() then
 		Away(box)
+		Room()
 		return Threat()
 	end
 	if not Ours() or Yours() then
@@ -243,10 +310,32 @@ function M.Soon()
 	C_Timer.After(0, Soon)
 end
 
--- Only chat and the meter itself decide its place.
+-- Once more after the bars and the quests have settled (the quests look for their place half a second on).
+M.LATE = 0.8
+local late = false
+local function Late()
+	late = false
+	M.Soon()
+end
+function M.SoonAndLate()
+	M.Soon()
+	if late or Idle() then return end
+	late = true
+	C_Timer.After(M.LATE, Late)
+end
+
+-- Chat, the side bars and the meter itself decide its place; the quests' own place decides their room.
+local DECIDES = { ["shybars.bar4"] = true, ["shybars.bar5"] = true }
+for id in pairs(QUESTS) do DECIDES[id] = true end
 local function PieceChanged(box)
 	local frame = box and box.foreign
 	if frame == ChatFrame1 or frame == rawget(_G, "DamageMeter") then M.Soon() end
+	if box and DECIDES[box.id] then M.SoonAndLate() end
+end
+-- (A quest list growing row by row changes nothing here.)
+local function PieceSized(box)
+	if box and QUESTS[box.id] then return end
+	PieceChanged(box)
 end
 
 M.SETTLE = 2   -- seconds after login before one more pass
@@ -257,7 +346,10 @@ function M.Start()
 		ns.char.meterHad = C_CVar.GetCVarBool("damageMeterEnabled") == true
 	end
 	Shy:On("SHY_HUD_MOVED", PieceChanged)
-	Shy:On("SHY_HUD_RESIZED", PieceChanged)
+	Shy:On("SHY_HUD_RESIZED", PieceSized)
+	Shy:On("SHY_BARS", function(what)
+		if not ns.Paged(what) then M.SoonAndLate() end
+	end)
 	for _, event in ipairs({ "SHY_SCREEN", "SHY_WINGS", "SHY_PAD_SCREEN", "SHY_PAD_HOMES", "SHY_PAD_ARRANGED", "SHY_THREAT_PIECE" }) do
 		Shy:On(event, M.Soon)
 	end
@@ -271,7 +363,7 @@ function M.Start()
 			if owed then M.Soon() end
 			return
 		end
-		M.Soon()
+		M.SoonAndLate()
 		if event == "PLAYER_ENTERING_WORLD" then C_Timer.After(M.SETTLE, M.Soon) end
 	end)
 	-- (At once: a preset reads where the meters are right after it takes them.)

@@ -1,7 +1,6 @@
 -- The tweaks step of the setup window (Shy.Setup.Questions).
--- Tweaks listed here are asked about, in this order (the window shows the first
--- ten); a tweak not registered on this character is skipped. The line is shown
--- on one line that doesn't wrap: keep it short.
+-- ASKED lists the tweaks it asks about, in order. The window shows the first ten.
+-- A tweak not registered on this character is skipped. Lines don't wrap, so keep them short.
 
 local ADDON, ns = ...
 
@@ -26,13 +25,12 @@ local function Items()
 	local items = {}
 	for _, f in ipairs(ns.features) do
 		local a = asked[f.id]
-		-- (One another addon does for now isn't asked about.)
 		if not f:Away() then
 			items[#items + 1] = {
 				key = f.id, group = f.category, title = f.title, desc = f.desc, default = f.default or false,
 				ask = a ~= nil, order = a and a.order, suggest = a and a.suggest, say = a and a.say,
 				get = function() return f:IsOn() and true or false end,
-				-- (Through the settings list, as a click there would.)
+				-- Through the settings list, so the row and its listeners hear it.
 				set = function(on) Shy.Settings.Change("Tweaks", "features." .. f.id, on and true or false) end,
 			}
 		end

@@ -1,22 +1,22 @@
--- What fills each crate, and what you hold. One stamp goes up when your bags, a price, a pick, your mail or bank change;
--- what is in your bags is read again only when they change. Every answer is kept until it moves.
---   Plan.Of(crate)     its bundles for every crate of it you hold (at least one), the one to use first leading: each
+-- What fills each crate, and what you hold. One stamp goes up when your bags, a price, a pick, your mail or bank
+-- change. Your bags are read again only when they change. Every answer is cached until the stamp moves.
+--   Plan.Of(crate)     its bundles for every crate of it you hold (at least one), best first. Each is
 --                      { item, need (one crate's), have (in your bags), bought (at the auction house, this visit),
---                      mailed, banked (what ShyBags last read there: told, never counted), fills (crates it fills
---                      now), short (what all of them lack: your bags and this visit's buying counted),
---                      unit (copper each, or nil), cost (one crate's), finish (short x unit; 0 with nothing short),
---                      ready (fills one now) }. One list per crate, filled again when the stamp moves: read it, don't
---                      keep it. nil for anything but a labelled crate
+--                      mailed, banked (ShyBags' last reading, shown but never counted), fills (crates it fills
+--                      now), short (what all of them lack, counting your bags and this visit's buying),
+--                      unit (copper each, or nil), cost (one crate's), finish (short x unit, 0 with nothing short),
+--                      ready (fills one now) }. One list per crate, refilled when the stamp moves. Read it, don't
+--                      keep it. Nil for anything but a labelled crate.
 --   Plan.Pick(crate)   the bundle it fills with: the one picked, else the first. Plan.SetPick(crate, item) picks one
---   Plan.Shopping()    what to get to fill every crate you hold, each with its pick, a thing taken by two labels
---                      counted once, in the crates' order: { { item, count (still to buy), bought (this visit), done,
---                      unit, cost }... }, what is left costs in all (nil while something has no price), how many left
+--   Plan.Shopping()    what to get to fill every crate you hold with its pick, in the crates' order. An item two
+--                      labels take is counted once. Returns { { item, count (still to buy), bought (this visit),
+--                      done, unit, cost }... }, the total left (nil while something has no price), how many left
 --   Plan.Held()        the crates in your bags: { unread = { item, bag, slot, count } or nil, labels = { { crate, bag,
 --                      slot, count }, ... } by level then item, counts = { [crate] = n } }. One pass over the bags
 --   Plan.Stack(item)   bag, slot of your biggest stack of a bundle's item, or nil
 --   Plan.Bought(item)  how many of it you bought at the auction house this visit
 --   Plan.Mailed(item), Plan.Banked(item)   how many ShyBags last read in your mailbox, your bank (0 without it)
---   Plan.Ready()       how many crates you can fill now, every label with its pick
+--   Plan.Ready()       how many crates you can fill now, each label with its pick
 --   Plan.Is(item)      "label" | "unread" | nil
 --   Plan.Stamp()       goes up with every change
 
@@ -30,7 +30,7 @@ local bagStamp = 0 -- moves only with your bags (Plan.Held)
 local plans = {}   -- crate -> { at = stamp, list = { bundle... } }
 local made = 0
 local held = { at = -1, labels = {}, unread = nil, stacks = {}, counts = {} }
-local picks = {}   -- crate -> the item of the bundle you picked, for the session
+local picks = {}   -- crate -> the picked bundle's item, for the session
 local shopping = { at = -1, list = {} }
 local wanted = {}  -- the items any bundle takes -> true
 
@@ -38,13 +38,12 @@ for _, def in pairs(ns.crates) do
 	for i = 2, #def, 2 do wanted[def[i]] = true end
 end
 
--- Bought at the auction house: it comes by mail, so while you stand there it is counted as yours and not bought again.
--- Gone as you leave: from then on only your bags count, the mail and the bank told beside them (ShyBags' readings).
+-- Bought items come by mail. While you're at the auction house they count as yours, so they aren't bought again.
+-- Cleared when you leave. After that only your bags count, with ShyBags' mail and bank readings shown beside them.
 local bought = {}   -- item -> how many, this visit
 
 function Plan.Bought(item) return bought[item] or 0 end
 
--- What ShyBags knows of your mailbox and bank (its own tables, read only), when it is on.
 local function Bags(what)
 	local bags = Shy.addons.Bags
 	local fn = bags and bags[what]
@@ -68,14 +67,14 @@ function Plan.Is(item)
 	if ns.unread[item] then return "unread" end
 end
 
--- What one costs you: a vendor's price or the auction house's, the cheaper.
+-- The cheaper of a vendor's price and the auction house's.
 local function Unit(item)
 	local auction = Shy.addons.Auction
 	if not (auction and auction.CraftUnit) then return nil end
 	return (auction:CraftUnit(item))
 end
 
--- Cheapest to fill them all first; what you hold costs nothing more, so it leads at a price alike.
+-- Cheapest to fill them all first. What you hold costs nothing more, so it leads at an equal price.
 local function Before(a, b)
 	local x, y = a.finish, b.finish
 	if (x == nil) ~= (y == nil) then return x ~= nil end
@@ -135,7 +134,7 @@ function Plan.Shopping()
 	shopping.at = stamp
 	local list = shopping.list
 	wipe(list)
-	-- In one order that holds as you buy: the crates' own, first to last, each thing where it is first wanted.
+	-- An order that stays put as you buy: the crates' order, each item where it's first wanted.
 	local want, order = {}, {}
 	for _, at in ipairs(Plan.Held().labels) do
 		local pick = Plan.Pick(at.crate)
@@ -176,9 +175,8 @@ local function ByLevel(a, b)
 	return a.crate < b.crate
 end
 
--- What a pass read of your bags, word for word: every slot a crate has to do with, its place, its item, how many and
--- whether it is locked, four numbers a slot in the bags' order. A change to anything else in your bags leaves it as
--- it was; any change to these is seen, nothing summed or hashed.
+-- A pass's reading of your bags, exact: four numbers per slot a crate cares about (place, item, count, locked), in
+-- bag order. Changes to other slots leave it alone. Any change to these is seen, with nothing summed or hashed.
 local KINDS = { wanted, ns.crates, ns.unread }
 local reads = { bags = {}, bagsTold = {}, away = {}, awayTold = {} }
 
@@ -196,8 +194,8 @@ local function Copy(from, to)
 	for i = #to, n + 1, -1 do to[i] = nil end
 end
 
-local seen, biggest = {}, {}   -- (a pass's own, kept between passes)
-local labelled, stacked = {}, {}   -- (the tables a pass fills, kept for the next: labels by place, stacks by item)
+local seen, biggest = {}, {}   -- a pass's own, reused between passes
+local labelled, stacked = {}, {}   -- reused by the next pass: labels by place, stacks by item
 function Plan.Held()
 	if held.at == bagStamp then return held end
 	wipe(held.labels)
@@ -208,8 +206,8 @@ function Plan.Held()
 	held.unread = nil
 	local read, n = reads.bags, 0
 	wipe(read)
-	-- (Every bag you carry, the reagent bag too: the game counts what is in it as yours. A slot's whole is asked only
-	-- of what a crate has to do with.)
+	-- Every bag you carry, the reagent bag too: the game counts what's in it as yours.
+	-- Only slots a crate cares about get the full GetContainerItemInfo call.
 	for bag = Enum.BagIndex.Backpack, Enum.BagIndex.ReagentBag do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
 			local id = C_Container.GetContainerItemID(bag, slot)
@@ -248,7 +246,7 @@ function Plan.Held()
 		end
 	end
 	table.sort(held.labels, ByLevel)
-	held.at = bagStamp   -- (only once whole: a pass cut short is made again next time)
+	held.at = bagStamp   -- only once whole, so a pass cut short runs again next time
 	return held
 end
 
@@ -257,8 +255,7 @@ function Plan.Stack(item)
 	if at then return at[1], at[2] end
 end
 
--- What ShyBags last read of your mailbox and bank, of everything a crate has to do with: its item, how many in each,
--- three numbers an item it holds anywhere there.
+-- ShyBags' last mail and bank reading of every item a crate cares about: item, mailed, banked per item held there.
 local function Elsewhere()
 	local read, n = reads.away, 0
 	wipe(read)
@@ -276,9 +273,8 @@ local function Elsewhere()
 	return read
 end
 
--- Bags and prices change many times a frame (a whole scan, a stack split): told once, next frame, and only where
--- what the crates read moved. Your bags and what ShyBags read of your mail and bank are weighed then: a change of
--- anything else in them tells nothing.
+-- Bags and prices change many times a frame (a whole scan, a stack split). Tell once, next frame, and only when
+-- what the crates read moved. Changes to anything else in your bags, mail or bank tell nothing.
 local due, bagsDue, awayDue, bagsKnown, awayKnown = false, false, false, false, false
 local Tell = Shy.Shop.Later(Shy.Clocked("crates: what changed", function()
 	if bagsDue then
@@ -319,7 +315,6 @@ function Plan.Start()
 	events:RegisterEvent("BAG_UPDATE_DELAYED")
 	events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 	events:SetScript("OnEvent", Shy.Clocked("crates: bags", function(_, event, item)
-		-- (An item's name came: only ours are worth drawing again for.)
 		if event == "GET_ITEM_INFO_RECEIVED" then
 			if wanted[item] or Plan.Is(item) then Changed() end
 			return
@@ -328,13 +323,12 @@ function Plan.Start()
 		bagsDue = true
 		Tell()
 	end))
-	-- What ShyBags read of your mailbox or bank.
 	Shy:On("SHY_BAGS_SCANNED", function(_, source)
 		if source ~= "mail" and source ~= "bank" and source ~= "sent" then return end
 		awayDue = true
 		Tell()
 	end)
-	-- (A price, a quote or a purchase of something no crate takes changes nothing here.)
+	-- A price, quote or purchase of an item no crate takes changes nothing here.
 	local ITEMED = { bought = true, price = true, quote = true, failed = true }
 	local WHOLE = { scan = true, shown = true, closed = true }
 	Shy:On("SHY_AUCTION", function(why, item, count)

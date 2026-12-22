@@ -1,8 +1,6 @@
--- ShyWarrior: lights an ability's own icon in the cooldown manager (or its action button) while it is open
--- (Openings.lua), times your shout and lights it when it's due (Shout.lua), and a light round the screen in
--- your look (Light.lua) for full rage and threat, with an alarm when a mob turns off you (Threat.lua), and lays
--- your keys out once for every level (Keys.lua). Sunder Armor and your shouts' times are the
--- cooldown manager's tracked bars (ShyCore's lineups). Loaded for your class alone.
+-- ShyWarrior: lights abilities while you can use them (Openings.lua), times your shout (Shout.lua), and lights the
+-- screen's edge for full rage and threat (Light.lua, Threat.lua). Lays your keys out for every level (Keys.lua).
+-- Sunder Armor and your shout times are bars in the cooldown manager (ShyCore's lineups). Loads only for warriors.
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyWarrior\\Media\\"
@@ -13,13 +11,13 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyWarrior",
 	smallIcon = MEDIA .. "ShyWarriorSmall",
 	savedVariables = "ShyWarriorDB",
-	share = { settings = "openings rage shout threat" },   -- what a code of your setup carries
-	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- the macros made for your keys are no setting: a reset keeps them yours
+	share = { settings = "openings rage shout threat" },   -- what a setup code carries
+	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- not settings, so a reset keeps your key macros
 	defaults = {
 		openings = { shown = true, interrupt = true, charge = true, sound = false },
 		shout = { shown = true, battle = true, commanding = true, warnSeconds = 20 },
-		rage = { shown = true, from = 0.8 },   -- the light rises from this share of your rage
-		-- (How you are read, and the aggro sound, are the family's: Shy.ThreatRole, Shy.ThreatSound.)
+		rage = { shown = true, from = 0.8 },   -- the share of your rage where the light starts
+		-- The threat role and aggro sound live in ShyCore (Shy.ThreatRole, Shy.ThreatSound).
 		threat = { glow = true, strength = 0.7, alarm = true },
 	},
 })
@@ -28,7 +26,7 @@ ns.MEDIA = MEDIA
 
 ns.isWarrior = select(2, UnitClass("player")) == "WARRIOR"
 
--- The highest rank of an ability you know, or nil. Kept until your spells change.
+-- Returns the highest rank you know, or nil. Cached until your spells change.
 local known = {}
 function ns.Known(key)
 	local id = known[key]
@@ -46,7 +44,7 @@ function ns.Known(key)
 	return id or nil
 end
 
--- Whether the stance you stand in lets you use it; else the name of the first stance that does.
+-- Returns true if your stance allows it. Else false and the name of the first stance that does.
 function ns.Stance(key)
 	local need = ns.spells[key].stances
 	if #need == 0 then return true end
@@ -57,8 +55,7 @@ function ns.Stance(key)
 	return false, C_Spell.GetSpellName(ns.stances[need[1]])
 end
 
--- Off cooldown, as far as the game will say: the global cooldown counts as ready, and a cooldown the game
--- keeps secret in a fight is taken as ready too.
+-- Returns true when off cooldown. The global cooldown counts as ready. So does a cooldown kept secret in combat.
 function ns.Ready(id)
 	local cd = C_Spell.GetSpellCooldown(id)
 	if not cd or cd.isOnGCD or not cd.isActive then return true end
@@ -67,14 +64,13 @@ function ns.Ready(id)
 	return start + duration - GetTime() < 0.25
 end
 
--- Whether you are the tank: as the family reads you (Shy.ThreatRole: the pick, else your role), and with no role
--- to go by, Defensive Stance says so.
+-- Shy.ThreatRole reads your pick, else your group role. With no role at all, Defensive Stance says you tank.
 function ns.IsTank() return Shy.ThreatRole() == "tank" end
 if ns.isWarrior then
 	Shy.TankHint(function() return GetShapeshiftFormID() == ns.forms.defensive end)
 end
 
--- Each module adds a refresh function; any option change calls them all.
+-- Each module adds a refresh function. Any option change calls them all.
 ns.refreshers = {}
 function ns.Refresh()
 	for _, fn in ipairs(ns.refreshers) do fn() end
@@ -82,8 +78,7 @@ function ns.Refresh()
 end
 
 function T:OnLoad()
-	-- How you were read, and the alarm's sound, were this addon's own before the family had one of each: carried
-	-- over once.
+	-- The threat role and alarm sound used to be saved here. Hand them to ShyCore once.
 	local threat = self.db.threat
 	Shy.AdoptThreatRole(threat.role)
 	if threat.sound == false then Shy.SetThreatSound(false) end
@@ -99,14 +94,14 @@ function T:OnLogin()
 		ns.Refresh()
 	end
 	spells:SetScript("OnEvent", Learned)
-	Shy:On("SHY_SPELLS", Learned)   -- (the spellbook, said by ShyCore only when it really changed)
+	Shy:On("SHY_SPELLS", Learned)   -- ShyCore fires it only when the spellbook really changed
 	ns.SetupOpenings()
 	ns.SetupShout()
 	ns.SetupThreat()
 end
 
 if ns.isWarrior then
-	T:Command("light", "show the threat light from held to lost", function()
+	T:Command("light", "preview the light for rage and threat", function()
 		if ns.Threat then ns.Threat.Try() end
 	end)
 end

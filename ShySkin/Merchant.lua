@@ -1138,6 +1138,7 @@ end
 local function Build()
 	desk = Shop.Desk({
 		id = "shyskin.merchant", title = WORDS.title, portrait = "Interface\\Icons\\INV_Misc_Coin_01", glyph = "vendor",
+		is = "vendor",
 		frame = function() return MerchantFrame end,
 		on = function() return M ~= nil and M.on == true end,
 		try = function(fn) Shop.Try(M, fn) end,
@@ -1871,6 +1872,11 @@ local function TickRefresh(self)
 	local on = row ~= nil and row.r ~= nil and row.r.checked == true
 	if self.ticked == on and self.themeAt == themeGen then return end
 	self.ticked, self.themeAt = on, themeGen
+	-- (In a look with a check box of its own the box wears that, as UI.Checkbox does, and this one is put away.)
+	local wears = UI.CheckWear(self, SELLROW.box, on)
+	self.fill:SetShown(not wears)
+	self.edge:SetShown(not wears)
+	if wears then return self.check:Hide() end
 	local fill = on and C.fill or C.bg
 	local edge = on and C.hot or Skin.colors.metal
 	local mark = C.onFill
@@ -2617,6 +2623,8 @@ Draw = Shy.Clocked("skin: vendor drawn", function()
 	local mode = visit.mode or ALL
 	if (mode == BACK and backs == 0) or (mode == FOR_YOU and forYou == 0) then mode = ALL end
 	visit.mode = mode
+	-- (What the window is now, for a look that shows another picture over what you can buy back.)
+	if UI.WindowIs then UI.WindowIs(box, mode == BACK and "buyback" or "vendor") end
 	-- What the strip asks for, by the search.
 	local find = visit.find and visit.find:lower()
 	local list, ln = SCRATCH.list, 0

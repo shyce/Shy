@@ -59,6 +59,7 @@
 --
 --   Shy.HUD.Grip(box, opts)               -- the same table, for a box made earlier
 --   Shy.HUD.Grip(box, { over = frame })   -- a box of ours whose brackets are on another frame of its own
+--   Shy.HUD.GripPast(button, on)          -- no handle gives way to this button, though it stands under one
 --   Shy.HUD.Grip(box, {                   -- an adopted game frame (the chat, the damage meter):
 --       size = true,                      -- a drag sets its width and height (HUD.Sized) as the mouse
 --                                         -- goes, within the bounds the game gives it
@@ -799,7 +800,10 @@ local function StepSize(x, y)
 	box.applying = false
 	Act.Place(box, l, b)
 	SaySize(w / k, h / k)
-	if not box.loose then Shy:Fire("SHY_HUD_SIZING", box) end
+	if box.loose then return end
+	-- (What is docked to it goes along: a bar under it is as wide as it at every step.)
+	if box.handSized then HUD.Apply(box) end
+	Shy:Fire("SHY_HUD_SIZING", box)
 end
 
 -- A game frame: sized by its handle as a box of ours flows, live, its moving edges landing on lines as the mouse goes
@@ -830,13 +834,17 @@ local function BeginSize(h, x, y)
 	if box.loose then
 		if h.opts.held then h.opts.held(frame, true) end
 	else
+		box.handSized = true   -- (HUD.Apply leaves it be until it is let go)
 		Shy:Fire("SHY_HUD_MOVING", box)
 	end
 end
 
 local function EndSize()
+	-- (The last step is always taken, though the mouse rested: whatever sized the frame since, it ends at yours.)
+	drag.at[1] = nil
 	StepSize(GetCursorPosition())
 	local box, point = drag.box, drag.point
+	box.handSized = nil
 	local frame = box.foreign
 	HUD.ShowGuides(nil, nil)
 	local left, bottom, width, height = Act.Rect(box)
@@ -859,9 +867,21 @@ end
 -- line stays on it (landedX: its side did, landedY: its top or foot).
 function KeepSize(box, left, bottom, width, height, point, landedX, landedY)
 	local s = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
-	local saved = Act.Keep(box)
-	saved.w = landedX and width / s or floor(width / s + 0.5)
-	saved.h = landedY and height / s or floor(height / s + 0.5)
+	local w = landedX and width / s or floor(width / s + 0.5)
+	local h = landedY and height / s or floor(height / s + 0.5)
+	if box.tallAs then
+		-- Its height is its owner's (HUD.Tall): the one dragged to is told and never kept. A width dragged is kept
+		-- as ever, beside the height the frame keeps without its owner's.
+		local keptW, keptH = HUD.KeptSize(box)
+		if keptW and abs(w - keptW) > 0.5 then
+			local saved = Act.Keep(box)
+			saved.w, saved.h = w, saved.h or keptH
+		end
+		Shy:Fire("SHY_HUD_TALL", box, h)
+	else
+		local saved = Act.Keep(box)
+		saved.w, saved.h = w, h
+	end
 	-- The drag anchored the frame anew. Back on its own anchors at the new size; where those don't
 	-- leave the edges the drag never moved where they were, it is kept there as a place the player set.
 	box.placed = true
@@ -875,6 +895,19 @@ function KeepSize(box, left, bottom, width, height, point, landedX, landedY)
 	-- Dragged by its left, the right edge stays; by its top, the foot; otherwise the left edge and the top.
 	local wantLeft = point:find("LEFT", 1, true) and (left + width - nowWidth) or left
 	local wantBottom = point:find("TOP", 1, true) and bottom or (bottom + height - nowHeight)
+	if Act.Docked(box) then
+		-- (Docked, it keeps how far along its host's side it stands. That is measured anew from the edge that was
+		-- held still: kept as it was, the piece would jump by as much as it was sized.)
+		local faces = Act.Facing(box)
+		local beside = faces == "LEFT" or faces == "RIGHT"
+		local fl, fb, fw, fh = Act.Rect(Act.Face(box))
+		if fl and abs(beside and nowBottom - wantBottom or nowLeft - wantLeft) > 0.75 then
+			Act.HoldDocked(box, fl + wantLeft - nowLeft, fb + wantBottom - nowBottom, fw, fh,
+				point:find("LEFT", 1, true) ~= nil, point:find("TOP", 1, true) ~= nil, true)
+		end
+		Act.Moved(box)
+		return
+	end
 	if abs(nowLeft - wantLeft) > 0.75 or abs(nowBottom - wantBottom) > 0.75 then
 		Act.Place(box, wantLeft, wantBottom)
 		Act.Remember(box)
@@ -1479,6 +1512,7 @@ local function Release()
 		-- (An error on the way is said, and the drag still ends: never a handle left holding the mouse.)
 		local End = (was.mode == "size" and EndSize) or (was.mode == "shape" and EndShape) or (was.mode == "flow" and EndFlow) or EndScale
 		xpcall(End, geterrorhandler())
+		was.box.handSized = nil
 		drag = nil
 		catcher:Hide()
 		HideSheet()
@@ -1804,8 +1838,13 @@ end
 -- A button of the piece under a handle wins (a window's cog in its corner): the handle lets the mouse through to
 -- whatever stands there (the cog, or a button laid over it) until the mouse leaves the handle. A tool is a button
 -- smaller than half the piece each way: a piece that is a button all over (a unit frame) keeps its corners. Looked
--- for as the mouse comes on, never while it rests.
-local Yield = { DEPTH = 4, TOOL = 0.5, held = {} }
+-- for as the mouse comes on, never while it rests. A button told of with HUD.GripPast never wins.
+local Yield = { DEPTH = 4, TOOL = 0.5, held = {}, past = setmetatable({}, { __mode = "k" }) }
+-- `on`: no handle gives way to this button. For a game button out of use but still there (the damage meter's own
+-- resize corner), and for a header that is one button.
+function HUD.GripPast(button, on)
+	Yield.past[button] = on and true or nil
+end
 function Yield.Control(frame, depth, w, h)
 	if depth > Yield.DEPTH then return false end
 	for _, child in ipairs({ frame:GetChildren() }) do
@@ -1813,7 +1852,7 @@ function Yield.Control(frame, depth, w, h)
 		-- returns false for them. Shy.Sealed detects that state.
 		local shown = not (child:IsForbidden() or Shy.Sealed(child)) and child:IsVisible()
 		if not issecretvalue(shown) and shown then
-			if child:IsObjectType("Button") and child:IsMouseOver() then
+			if not Yield.past[child] and child:IsObjectType("Button") and child:IsMouseOver() then
 				local cw, ch = child:GetWidth(), child:GetHeight()
 				if not (issecretvalue(cw) or issecretvalue(ch))
 					and ((cw < w * Yield.TOOL and ch < h * Yield.TOOL)

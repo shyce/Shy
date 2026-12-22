@@ -2975,6 +2975,8 @@ function Tier.Shares(elapsed, used)
 	return ms, (aloft and aloft / 2 or Tier.SPARE) * part, most
 end
 driver:SetScript("OnUpdate", Shy.Clocked("ground: a frame's work", function(_, elapsed)
+	-- (Held: nothing is worked out. Way.lua.)
+	if T.Held() then return end
 	local now = GetTime()
 	if now ~= frame then frame, spent = now, 0 end
 	local ms, spare, most = Tier.Shares(elapsed, spent)
@@ -7690,7 +7692,8 @@ end
 -- Each world's ground ------------------------------------------------------------------------------
 -- A world's ground is some megabytes: it ships in an addon of its own (ShyWay_Ground_<world>), loaded
 -- when someone first comes into that world, so only what is walked on is held. Until it is, nothing is
--- known there (callers keep the straight line), and SHY_TERRAIN says when it is.
+-- known there (callers keep the straight line), and SHY_TERRAIN says when it is. It loads as the loading
+-- screen comes down, once the world is the one you're in, never in the middle of the screen.
 local GROUND_ADDON = "ShyWay_Ground_"
 local function LoadGround()
 	local world = select(8, GetInstanceInfo())
@@ -7720,7 +7723,7 @@ end
 local arrivals = CreateFrame("Frame")
 arrivals:RegisterEvent("PLAYER_ENTERING_WORLD")
 Shy.Entered(arrivals)
-arrivals:SetScript("OnEvent", LoadGround)
+arrivals:SetScript("OnEvent", function() Shy.AfterLoading(LoadGround) end)
 
 -- What the player can do now to come down a cliff or cross water (Slowed falls, above): worked out again
 -- whenever a spell, a reagent or a cooldown may have changed, and SHY_TERRAIN sent when the ways change.

@@ -2,14 +2,15 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffHots|r
 ## Notes: Shows on health bars the healing your HoTs have left |cff888888/shy hots|r
 ## Author: Shyce Cream
-## Version: 6.1.9
-## X-Date: 2026-12-21
+## Version: 6.1.10
+## X-Date: 2026-12-22
 ## IconTexture: Interface\AddOns\ShyHots\Media\ShyHotsMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
 ## X-Shy-Load: setup
 ## X-Shy-Feature: HoT timers
 ## X-Shy-Group: fight
+## X-Shy-Default: 1
 ## Group: ShyCore
 ## SavedVariables: ShyHotsDB
 

@@ -212,10 +212,14 @@ end
 --   Art.Glow(subject) -> file         its own shape, white and soft: tinted and laid under it, 1 / Art.glow its size
 --   Art.Side(drawn) -> side           the square that shows `drawn` units of picture (a map's: Shy.Maps.MARKER)
 --   Art.Set(texture, subject[, drawn]) -> true, or false with no picture of it: the texture is left as it was
+--   Art.Seat(texture, file, ring, at[, lift])  one that stands inside a ring `ring` units across, on region `at`'s middle:
+--                                     its middle to the eye on the ring's, all of it inside any look's ring. file: a
+--                                     picture's (Art.File), or a head sign's name. lift: units up from the middle
 --   Art.TRACKING                      the game's minimap tracking filters (Enum.MinimapTrackingFilter's names) -> subject
 --   Art.Tracked(filterID) -> subject  the subject a tracking filter finds, or nil
 do
-	local Art = { fill = 28 / 32, glow = 0.75 }
+	-- (room: the circle a picture in a ring fills, a share of the ring: what the widest look's ring leaves clear.)
+	local Art = { fill = 28 / 32, glow = 0.75, room = 0.72 }
 	Shy.Art = Art
 	Art.PICTURE = {
 		["!"] = "Quest", ["?"] = "TurnIn", quest = "Quest", turnin = "TurnIn",
@@ -230,13 +234,14 @@ do
 		airboat = "Zeppelin", portal = "Portal", dungeon = "Dungeon", raid = "Raid", rare = "Rare", note = "Note",
 		battle = "Battle", under = "Under", lever = "Lever",
 	}
-	local files = {}
+	local files, names = {}, {}
 
 	function Art.File(subject)
 		local file = files[subject]
 		if file == nil then
 			local name = subject ~= nil and Art.PICTURE[subject]
 			file = name and (Shy.MEDIA .. "Pin" .. name) or false
+			if file then names[file] = name end
 			if subject ~= nil then files[subject] = file end
 		end
 		return file or nil
@@ -258,6 +263,15 @@ do
 		texture:SetTexCoord(0, 1, 0, 1)
 		if drawn then texture:SetSize(drawn / Art.fill, drawn / Art.fill) end
 		return true
+	end
+
+	local PLAIN = { 0, 0, 0.5 }
+	function Art.Seat(texture, file, ring, at, lift)
+		local seat = Shy.PictureSeats and Shy.PictureSeats[names[file] or file] or PLAIN
+		local side = ring * Art.room / 2 / seat[3]
+		texture:SetSize(side, side)
+		texture:ClearAllPoints()
+		texture:SetPoint("CENTER", at, "CENTER", -seat[1] * side, seat[2] * side + (lift or 0))
 	end
 
 	-- What each kind of the game's tracking finds, so its picture is ours wherever it shows.
@@ -649,8 +663,8 @@ end
 -- A text field (a search box, an input): skinned as any control (UI.Skin), and in a look that keeps the game's art (the
 -- native look) the game's own field in place of our fill and edge, as its bags' search box wears it
 -- (InputBoxVisualTemplate: common-search-border, its round ends END across), in the game art's color while that is
--- tinted (UI.NativeMetal), as its buttons are. Its states stay with its lens and its words: the game's field shows
--- none. Worn again as the look changes.
+-- tinted (UI.NativeMetal), as its buttons are. A look with art of its own under those names wears that. Its states
+-- stay with its lens and its words: the game's field shows none. Worn again as the look changes.
 --   UI.Field(f)   on a frame UI.Skin has dressed
 local FIELD = { END = 8, ATLAS = { "common-search-border-left", "common-search-border-middle", "common-search-border-right" },
 	all = setmetatable({}, { __mode = "k" }) }
@@ -659,10 +673,7 @@ function FIELD.Wear(f)
 	local art = f.shyField
 	if on and not art then
 		art = {}
-		for i, atlas in ipairs(FIELD.ATLAS) do
-			art[i] = f:CreateTexture(nil, "BACKGROUND", nil, 1)
-			art[i]:SetAtlas(atlas)
-		end
+		for i in ipairs(FIELD.ATLAS) do art[i] = f:CreateTexture(nil, "BACKGROUND", nil, 1) end
 		art[1]:SetPoint("TOPLEFT")
 		art[1]:SetPoint("BOTTOMLEFT")
 		art[1]:SetWidth(FIELD.END)
@@ -672,6 +683,12 @@ function FIELD.Wear(f)
 		art[2]:SetPoint("TOPLEFT", art[1], "TOPRIGHT")
 		art[2]:SetPoint("BOTTOMRIGHT", art[3], "BOTTOMLEFT")
 		f.shyField = art
+	end
+	-- (The art of the look worn, where it has its own for these names. Set as the look changes only.)
+	local look = on and Theme.Look() or nil
+	if look and f.shyFieldLook ~= look then
+		f.shyFieldLook = look
+		for i, atlas in ipairs(FIELD.ATLAS) do Shy.Slot.GameWear(art[i], atlas, look) end
 	end
 	local metal = on and UI.NativeMetal and UI.NativeMetal() or nil
 	for _, t in ipairs(art or {}) do
@@ -687,6 +704,50 @@ function UI.Field(f)
 	FIELD.Wear(f)
 end
 Shy:On("SHY_THEME", function() Shy.EachSeen(FIELD.all, FIELD.Wear) end)
+
+-- A search field's lens and its cross: the family's glyph in the theme's inks, or the art of a look that has its own
+-- under the game's names, as the game's search box wears it (SearchBoxTemplate: SIZE a side, the lens grey until
+-- the field is in use, the cross half there until pointed at). Worn again as the look changes.
+--   UI.FieldGlyph(t, kind, file, size, fit)   kind: "lens" or "clear". file, size: the family's glyph and how big
+--                                        it is. fit: in whole screen pixels (UI.GlyphFit)
+--   UI.FieldGlyphLit(t, on)              the field in use, or the cross pointed at
+FIELD.GLYPH = { SIZE = 10, REST = 0.6, FADED = 0.5, lens = "common-search-magnifyingglass", clear = "common-search-clearbutton",
+	all = setmetatable({}, { __mode = "k" }) }
+function FIELD.GlyphWear(t)
+	local G = FIELD.GLYPH
+	local g = G.all[t]
+	local look = Theme.Look()
+	if g.look ~= look then
+		g.look = look
+		local own = UI.GamePiece and UI.GamePiece(G[g.kind], look)
+		g.own = own ~= nil
+		if own then
+			UI.Mipped(t, own.file)
+			t:SetTexCoord(own.leftTexCoord, own.rightTexCoord, own.topTexCoord, own.bottomTexCoord)
+			if g.fit then UI.GlyphFit(t, G.SIZE) else t:SetSize(G.SIZE, G.SIZE) end
+		else
+			UI.Mipped(t, g.file)
+			t:SetTexCoord(0, 1, 0, 1)
+			if g.fit then UI.GlyphFit(t, g.size) else t:SetSize(g.size, g.size) end
+		end
+	end
+	if not g.own then return Theme.Tint(t, g.on and C.head or C.dim) end
+	if g.kind == "clear" then return Theme.Tint(t, 1, 1, 1, g.on and 1 or G.FADED) end
+	local k = g.on and 1 or G.REST
+	Theme.Tint(t, k, k, k, 1)
+end
+function UI.FieldGlyph(t, kind, file, size, fit)
+	FIELD.GLYPH.all[t] = { kind = kind, file = file, size = size, fit = fit, on = false }
+	FIELD.GlyphWear(t)
+end
+function UI.FieldGlyphLit(t, on)
+	local g = FIELD.GLYPH.all[t]
+	on = on and true or false
+	if g.on == on then return end
+	g.on = on
+	FIELD.GlyphWear(t)
+end
+Shy:On("SHY_THEME", function() Shy.EachSeen(FIELD.GLYPH.all, FIELD.GlyphWear) end)
 
 -- point, then tex coords that mirror the bracket art for that corner.
 local BRACKETS = {

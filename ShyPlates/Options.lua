@@ -84,9 +84,17 @@ local function Sizes(rows, kind, whose, enabled)
 	rows[#rows + 1] = { key = at .. "scale", label = "Size", min = 0.7, max = 1.5, step = 0.05, format = Percent,
 		settle = true, words = "scale bigger smaller", enabled = enabled, apply = Relay,
 		desc = "How big " .. whose .. " nameplate is." }
-	rows[#rows + 1] = { key = at .. "width", label = "Width", min = 90, max = 160, step = 2, settle = true,
+	-- (Until you set one, the width is your theme's: kept as "look". Set back to what that gives, it follows again.)
+	local function Kind() return kind and T.db[kind] or T.db end
+	rows[#rows + 1] = { key = at .. "width", label = "Width", min = 90, max = 230, step = 2, settle = true,
+		get = function() return ns.Plate.Width(Kind()) end,
+		set = function(v) Kind().width = v == L.WIDTH and "look" or v end,
+		default = function() return L.WIDTH end, format = function(v) return tostring(math.floor(v + 0.5)) end,
 		enabled = enabled, apply = Relay, desc = "How wide " .. whose .. " health bar is." }
 	rows[#rows + 1] = { key = at .. "nameSize", label = "Name size", min = 9, max = 14, step = 1, settle = true,
+		get = function() return ns.Plate.NameSize(Kind()) end,
+		set = function(v) Kind().nameSize = v == L.NAME_SIZE and "look" or v end,
+		default = function() return L.NAME_SIZE end,
 		enabled = enabled, apply = Relay, desc = "How big " .. whose .. " name is." }
 	-- (An enemy's is the game's Nameplate Information. Changed there, every kind's follows.)
 	rows[#rows + 1] = { key = at .. "health", label = "Health text", words = "percent number information", enabled = enabled,
@@ -150,7 +158,7 @@ local rows = {
 		},
 		desc = "How the health and cast bars are filled." },
 	{ key = "font", label = "Name font", words = "letters text game blizzard native theme forever shyui rounded",
-		enabled = On, apply = Relay, dropdown = true, shows = function(v) return Shy.UI.LookPart(v, "shy") end,
+		enabled = On, apply = Relay, dropdown = true, shows = function(v) return ns.Plate.PartOf("font", v) end,
 		items = {
 			{ value = "game", text = "Forever" },
 			{ value = "shy", text = "ShyUI" },
@@ -279,7 +287,7 @@ Add({ key = "pets", label = "Friendly pets", words = "minions totems guardians",
 	desc = "Pets and totems on your side get a small nameplate, out of the game's 40. Same as the game's Minions." })
 
 Add({ section = "Your pet" })
-Add({ id = "petShown", label = "Shown as", words = "pet minion demon mind control health bar threat aggro", default = "bar",
+Add({ id = "petShown", label = "Shown as", words = "pet minion demon mind control health bar", default = "bar",
 	enabled = On,
 	apply = function()
 		D.Game()
@@ -292,7 +300,7 @@ Add({ id = "petShown", label = "Shown as", words = "pet minion demon mind contro
 		{ value = "bar", text = "Health bar" },
 		{ value = "npc", text = "As friendly NPCs" },
 	},
-	desc = "Its health bar is drawn over the rest. With threat colors on, it says how well your pet holds what it fights." })
+	desc = "Its health bar is drawn over the rest." })
 Sizes(rows, "pet", "your pet's", With(function() return T.db.ownPet end, "Your pet is shown as friendly NPCs are."))
 
 -- From here on the rows go by what a plate is asked: what is it casting, how near is the kill, what is on it,
@@ -321,6 +329,9 @@ Add({ key = "castTarget", label = "Cast target", sub = true, words = "aimed at w
 	enabled = With(Casting, CASTS_OFF),
 	desc = "Who the cast is aimed at, past the bar's end, in gold when that's you. Same as the game's Spell Target." })
 Add({ key = "castTime", label = "Cast time left", sub = true, apply = CastTime, enabled = With(Casting, CASTS_OFF),
+	get = function() return ns.Cast.Time() end,
+	set = function(v) T.db.castTime = v == L.CAST_TIME and "look" or v end,
+	default = function() return L.CAST_TIME end,
 	desc = "Seconds left, at the right end of the cast bar." })
 
 Add({ section = "Health" })
@@ -382,6 +393,9 @@ Add({ key = "threatText", label = "Threat number", needs = "Threat", words = "ag
 
 Add({ section = "Names" })
 Add({ key = "level", label = "Level", enabled = On, apply = Names,
+	get = function() return ns.Plate.Level() end,
+	set = function(v) T.db.level = v == L.LEVEL and "look" or v end,
+	default = function() return L.LEVEL end,
 	desc = "The level before the name of players and anything you can attack. Elites and rares always show theirs in a seal." })
 Add({ key = "classColors", label = "Class colors", enabled = On,
 	apply = Shared(function() D.Tell("UpdateName", "UpdateColor") end),
@@ -395,7 +409,9 @@ Add({ key = "combo", label = "Combo points", words = "pips", enabled = On,
 	shown = function() return Class("ROGUE", "DRUID") end,
 	apply = function() D.Tell("UpdateCombo") end,
 	desc = "Five pips under your target's plate, gold to crimson as they fill." })
+-- (Until you pick, the mark is the nameplate style's: the row shows what that gives.)
 Add({ key = "target", label = "Target mark", words = "highlight line brackets corners", enabled = On, apply = Target,
+	shows = function(v) return ns.Plate.MarkOf(v) end,
 	items = {
 		{ value = "lift", text = "Richer colors" },
 		{ value = "line", text = "Line along the top" },
@@ -403,6 +419,18 @@ Add({ key = "target", label = "Target mark", words = "highlight line brackets co
 		{ value = "none", text = "None" },
 	},
 	desc = "How your target's plate stands out. A line or brackets are in your color, gold for your focus." })
+-- (Until you set it, your theme says. Set back to what that gives, it follows again.)
+Add({ key = "grow", label = "Grow your target", words = "bigger larger size selected scale", enabled = On, apply = Relay,
+	get = function() return ns.Plate.Grows() end,
+	set = function(v) T.db.grow = v == L.GROW and "look" or v end,
+	default = function() return L.GROW end,
+	desc = "The plate you target gets bigger. The others keep their size." })
+Add({ key = "small", label = "Small plates for minor mobs", words = "simplified simple pets totems weak size", enabled = On,
+	apply = Relay,
+	get = function() return ns.Plate.Small() end,
+	set = function(v) T.db.small = v == L.SMALL and "look" or v end,
+	default = function() return L.SMALL end,
+	desc = "Weak mobs, pets and totems get a small bar with no name. Target one to see it all." })
 Add({ key = "dim", label = "Other plates", min = 0.4, max = 1, step = 0.05, words = "fade opacity dim", enabled = On,
 	apply = Target, format = function(v) return v >= 1 and "Not dimmed" or Percent(v) end,
 	desc = "How visible the other plates stay while you have a target." })

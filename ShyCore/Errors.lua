@@ -292,6 +292,123 @@ end
 
 Install()
 
+-- What a call blocked in a fight was standing on. A field of the game's that addon code wrote makes the game's own
+-- code run as that addon once it reads it, and in a fight its protected calls are then blocked. So each such field
+-- is named with the addon that wrote it: on the frame the call was for, its bar and its parents (kept with the entry),
+-- and in the lists the game's bar code reads on its way there (kept once on the bag, as of the last such call).
+local TAINT = {
+	most = 10,      -- fields named in one reading; the rest are counted
+	parents = 3,    -- parents of the frame looked at
+	wait = 1,       -- seconds a reading of the game's lists stands: blocked calls come many at a time
+	globals = { "ACTION_HIGHLIGHT_MARKS", "ON_BAR_HIGHLIGHT_MARKS", "PET_ACTION_HIGHLIGHT_MARKS", "VIEWABLE_ACTION_BAR_PAGES" },
+	-- The game's frames that hand its bar buttons their events, each with the list it keeps them in.
+	lists = { "ActionBarButtonEventsFrame", "frames", "ActionBarActionEventsFrame", "frames",
+		"ActionBarButtonRangeCheckFrame", "actions", "ActionBarButtonUsableWatcherFrame", "actions" },
+	read = -1,      -- when the game's lists were last read
+}
+
+-- A frame's name, or nil for a table without one.
+function TAINT.Name(t)
+	if type(t) ~= "table" or type(t.GetName) ~= "function" then return nil end
+	local ok, name = pcall(t.GetName, t)
+	if ok and type(name) == "string" and not issecretvalue(name) and name ~= "" then return name end
+end
+
+function TAINT.Key(key)
+	if type(key) == "string" then return "." .. key end
+	if type(key) == "number" then return "[" .. key .. "]" end
+	return "[" .. (TAINT.Name(key) or type(key)) .. "]"
+end
+
+-- One field of t, noted when an addon wrote it. A kind of key the game won't check is noted once.
+function TAINT.Field(out, where, t, key)
+	if issecretvalue(key) then return end
+	local ok, secure, owner = pcall(issecurevariable, t, key)
+	if not ok then
+		out.blind = out.blind or {}
+		out.blind[type(key)] = true
+		return
+	end
+	if issecretvalue(secure) or secure then return end
+	out.n = out.n + 1
+	if out.n <= TAINT.most then out[out.n] = where .. TAINT.Key(key) .. " (" .. (Text(owner) or "?") .. ")" end
+end
+
+function TAINT.Fields(out, where, t)
+	if type(t) ~= "table" then return end
+	for key in pairs(t) do TAINT.Field(out, where, t, key) end
+end
+
+-- A reading as text, nil when nothing was found and every key could be checked.
+function TAINT.Said(out)
+	local lines = {}
+	for i = 1, math.min(out.n, TAINT.most) do lines[i] = out[i] end
+	if out.n > TAINT.most then lines[#lines + 1] = ("and %d more"):format(out.n - TAINT.most) end
+	if out.blind then
+		local kinds = {}
+		for kind in pairs(out.blind) do kinds[#kinds + 1] = kind end
+		table.sort(kinds)
+		lines[#lines + 1] = "not checked: keys that are a " .. table.concat(kinds, " or a ")
+	end
+	if #lines == 0 then return nil end
+	return table.concat(lines, "\n")
+end
+
+-- The frame a blocked call names ("MultiBarRightButton5:SetShown()"), its bar and its parents.
+function TAINT.Frame(what)
+	local name = type(what) == "string" and what:match("^([%w_]+):")
+	local frame = name and rawget(_G, name)
+	if type(frame) ~= "table" then return nil end
+	local out, done = { n = 0 }, {}
+	local function Look(label, t)
+		if type(t) ~= "table" or done[t] then return end
+		done[t] = true
+		TAINT.Fields(out, label, t)
+		TAINT.Fields(out, label .. ".actionButtons", rawget(t, "actionButtons"))
+		TAINT.Fields(out, label .. ".shownButtonContainers", rawget(t, "shownButtonContainers"))
+	end
+	Look(name, frame)
+	local bar = rawget(frame, "bar")
+	Look(TAINT.Name(bar) or "bar", bar)
+	local at = frame
+	for _ = 1, TAINT.parents do
+		local ok, up = pcall(at.GetParent, at)
+		if not ok or type(up) ~= "table" or up == UIParent then break end
+		Look(TAINT.Name(up) or "parent", up)
+		at = up
+	end
+	return TAINT.Said(out) or "nothing on " .. name .. ", its bar or its parents"
+end
+
+-- The game's lists, read at most once a moment.
+function TAINT.Lists()
+	local now = GetTime()
+	if now - TAINT.read < TAINT.wait then return end
+	TAINT.read = now
+	local out = { n = 0 }
+	for _, name in ipairs(TAINT.globals) do
+		TAINT.Field(out, "_G", _G, name)
+		TAINT.Fields(out, name, rawget(_G, name))
+	end
+	for i = 1, #TAINT.lists, 2 do
+		local name, key = TAINT.lists[i], TAINT.lists[i + 1]
+		local holder = rawget(_G, name)
+		if type(holder) == "table" then
+			TAINT.Field(out, "_G", _G, name)
+			TAINT.Field(out, name, holder, key)
+			local list = rawget(holder, key)
+			TAINT.Fields(out, name .. "." .. key, list)
+			-- (A watcher keeps a list of buttons for each action slot.)
+			if key == "actions" and type(list) == "table" then
+				for slot, buttons in pairs(list) do
+					if not issecretvalue(slot) then TAINT.Fields(out, name .. ".actions[" .. tostring(slot) .. "]", buttons) end
+				end
+			end
+		end
+	end
+	bag.taint = { at = GetServerTime(), session = bag.session, text = TAINT.Said(out) or "nothing" }
+end
+
 -- Protected calls an addon was kept from, and the game's Lua warnings. A blocked or forbidden call is told
 -- while it is being made, so the stack read here leads to the line that made it; each line is its own entry.
 -- The game names a call it can't put a name to "UNKNOWN()": said here as a protected action.
@@ -338,12 +455,19 @@ local function Record(event, a, b, raw, at, line)
 		if stack == "" then stack = "[" .. addon .. "]" end
 		local kind = forbidden and "forbidden" or "blocked"
 		local message = words:format(addon, what)
+		local new = byKey[KeyOf(kind, message, site or stack)] == nil
 		local locals
-		if at and byKey[KeyOf(kind, message, site or stack)] == nil then
+		if at and new then
 			local dump = debuglocals(at + 2, true)
 			if type(dump) == "string" and not issecretvalue(dump) and dump ~= "" then locals = dump end
 		end
 		key = select(2, Put(kind, message, stack, locals, addon, site))
+		-- (After the entry is in: a reading that fails costs only itself.)
+		if new and kind == "blocked" and InCombatLockdown() then
+			local ok, taint = pcall(TAINT.Frame, what)
+			if ok and byKey[key] then byKey[key].taint = taint end
+			pcall(TAINT.Lists)
+		end
 	end
 	if line then
 		local root, x, z = Seen(event, a, b)
@@ -445,6 +569,7 @@ end
 function E.Clear()
 	wipe(bag.list)
 	wipe(byKey)
+	bag.taint = nil
 	Forget()
 	Soon()
 end
@@ -521,6 +646,10 @@ local function Told(lines, entry, number)
 	if entry.where then head = head .. ", " .. entry.where end
 	lines[#lines + 1] = number and (number .. ". " .. head) or head
 	lines[#lines + 1] = entry.message
+	if entry.taint and entry.taint ~= "" then
+		lines[#lines + 1] = "Written by an addon:"
+		lines[#lines + 1] = entry.taint
+	end
 	-- (A blocked call's stack is the path that made it. One with none is only the addon's name again.)
 	if entry.stack and entry.stack ~= "" and entry.kind ~= "warning" and entry.stack ~= "[" .. tostring(entry.addon) .. "]" then
 		lines[#lines + 1] = "Stack:"
@@ -542,6 +671,12 @@ function E.Report()
 		"Addons: " .. Loaded(),
 	}
 	if refused then lines[#lines + 1] = "The game kept its own error handler: " .. refused end
+	local taint = bag.taint
+	if type(taint) == "table" and type(taint.text) == "string" then
+		lines[#lines + 1] = ("The game's bar lists at the last call blocked in a fight (%s, session %s), written by an addon:"):format(
+			When(taint.at), tostring(taint.session))
+		lines[#lines + 1] = taint.text
+	end
 	local list, times = {}, 0
 	for _, entry in ipairs(bag.list) do
 		list[#list + 1] = entry

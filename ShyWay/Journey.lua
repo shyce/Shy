@@ -36,6 +36,8 @@
 --        opts.lead: the journey being followed; it is kept until another is clearly quicker (STAY)
 --        opts.by: { flight = false, boat = false, ... }: ways not to take
 --        opts.now: worked out on the spot (a test, a generator), never "working"
+--        Under a loading screen or in a dungeon (T.Held, Way.lua) every journey is nil and "working", one asked
+--        on the spot too: SHY_TERRAIN says when to ask again.
 --        opts.done: called once when a walk this journey waits on is known (Shy.Way.Ask's `done`): whoever
 --        asked asks again then, in that frame, and need not wait for the news, which comes a second apart
 --   T.Follow(journey), T.Following() -> journey        the journey the player follows now, as whoever leads them

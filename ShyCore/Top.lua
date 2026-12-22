@@ -2380,23 +2380,26 @@ end
 -- A sign in the head's circle, in the arrow's make (the waypoint arrow there): the dial's ring, the weave on
 -- its dark face and a soft light in its middle, all in the color's light (Theme.Hot), the sign in it too.
 -- The head's own signs (HeadSigns.blp, every size drawn at its own: news, a place discovered, the server's word, the bags full, a level,
--- an alarm, a caught error, air running out) fill the face as the arrow's emblem does once there, EMBLEM units, drawn for it;
+-- an alarm, a caught error, air running out) fill the face as the arrow's emblem does once there (Shy.Art.Seat);
 -- any other (a hover glyph's name, or a file drawn for SIGN units) stands at SIGN.
 --   Top.Make.SIGNS: the sheet's names, in its order
---   Top.Make.Sign(texture, sign) -> the size to show it at
+--   Top.Make.SeatSign(texture, sign, ring, at, lift) -> whether it fills the face
+--                       lays the sign in a ring `ring` units across on region `at`'s middle; lift: how far up one that
+--                       doesn't fill it stands
 --   Top.Make.Light(color) -> { r, g, b }: the color's light (a palette table, { r, g, b } or a function)
 Make.SIGNS = { "news", "go", "talk", "full", "level", "alert", "bug", "breath" }
-Make.EMBLEM, Make.SIGN = 44, 24
+Make.SIGN = 24
 local SIGN_CELL = {}
 for i, name in ipairs(Make.SIGNS) do SIGN_CELL[name] = i - 1 end
 
-function Make.Sign(texture, sign)
+function Make.SeatSign(texture, sign, ring, at, lift)
 	local cell = SIGN_CELL[sign]
 	if cell then
 		local col, row = cell % 4, math.floor(cell / 4)
 		UI.Mipped(texture, Shy.MEDIA .. "HeadSigns")
 		texture:SetTexCoord(col / 4, (col + 1) / 4, row / 2, (row + 1) / 2)
-		return Make.EMBLEM
+		Shy.Art.Seat(texture, sign, ring, at)
+		return true
 	end
 	if sign:find("\\", 1, true) then
 		UI.Mipped(texture, sign)
@@ -2404,7 +2407,10 @@ function Make.Sign(texture, sign)
 	else
 		Shy.Hover.Glyph(texture, sign, Make.SIGN)
 	end
-	return Make.SIGN
+	texture:SetSize(Make.SIGN, Make.SIGN)
+	texture:ClearAllPoints()
+	texture:SetPoint("CENTER", at, "CENTER", 0, lift or 0)
+	return false
 end
 
 function Make.Light(color)

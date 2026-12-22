@@ -1,10 +1,8 @@
--- Error spam, action bar text, player and NPC names, camera, screen effects and the beta issue reporter.
+-- Error spam, player and NPC names, camera, screen glow and the beta issue reporter.
 
 local ADDON, ns = ...
 
 local TakeCVar, ReturnCVar = ns.TakeCVar, ns.ReturnCVar
-
--- Combat
 
 local SPAM = {}
 for _, key in ipairs({
@@ -36,19 +34,15 @@ ns.Feature({
 			if not hide then UIErrorsFrame:TryDisplayMessage(messageType, message, RED_FONT_COLOR:GetRGB()) end
 		end,
 	},
-	-- UIErrorsFrame stops listening; the handler above re-displays what is kept.
+	-- UIErrorsFrame stops listening, and the handler above shows again what isn't spam.
 	Enable = function() UIErrorsFrame:UnregisterEvent("UI_ERROR_MESSAGE") end,
 	Disable = function() UIErrorsFrame:RegisterEvent("UI_ERROR_MESSAGE") end,
 })
 
--- Player names
-
--- Overhead names are engine-drawn and can't be recolored, so name-only
--- nameplates replace them (Blizzard's CVars), with the name redrawn on top.
--- Friendly plates in instances are forbidden to addons: only the CVars apply there.
--- Nameplates are restricted (no measuring, no reading anchors): Blizzard's name
--- is faded out and a new one drawn over it, never moved.
--- Both names tweaks stand down while ShyPlates draws the nameplates: it writes the names itself.
+-- Overhead names are drawn by the engine and can't be recolored. So name-only nameplates replace them
+-- (Blizzard's CVars), with the name redrawn on top. Addons can't touch friendly plates in instances, so only
+-- the CVars apply there. Plates are restricted (no measuring, no reading anchors), so Blizzard's name is
+-- faded out and ours drawn over it, never moved. Both name tweaks stop while ShyPlates draws nameplates.
 
 local FRIENDLY_NAMES = {
 	nameplateShowFriendlyPlayers = 1,
@@ -56,7 +50,7 @@ local FRIENDLY_NAMES = {
 	nameplateUseClassColorForFriendlyPlayerUnitNames = 1,
 }
 local ALLY_ATLAS = "friendslist-recentallies-yellow"
--- UI.NameFont families: the chosen face for Latin and Cyrillic, Blizzard's fonts for Korean and Chinese.
+-- UI.NameFont families. The chosen face covers Latin and Cyrillic. Blizzard's fonts cover Korean and Chinese.
 local FONTS = {
 	{ value = "shy", text = "ShyUI", font = Shy.FONT_ROUNDED,
 		files = { roman = Shy.FONT_ROUNDED, russian = Shy.FONT_ROUNDED } },
@@ -99,7 +93,7 @@ local function PlayerPlate(frame)
 	return IsPlate(frame) and frame:IsPlayer()
 end
 
--- "player", "npc", or nil to leave Blizzard's name.
+-- Returns "player", "npc", or nil to leave Blizzard's name.
 local function Kind(frame)
 	if not IsPlate(frame) then return nil end
 	local feature = frame:IsPlayer() and classNames or npcNames
@@ -122,8 +116,8 @@ local function Badge(size)
 	return " " .. CreateAtlasMarkup(ALLY_ATLAS, size, size)
 end
 
--- One anchor, so the name is never clipped. A name-only plate anchors at its
--- bottom, lifted by the setting plus `raise` (room for a line underneath).
+-- One anchor, so the name is never clipped. A name-only plate anchors at its bottom, lifted by the setting
+-- plus `raise` (room for a line under it).
 local function Place(frame, nameOnly, raise)
 	local ours = ourNames[frame]
 	ours:ClearAllPoints()
@@ -134,8 +128,8 @@ local function Place(frame, nameOnly, raise)
 	end
 end
 
--- NPCs have no native name-only mode: fade these (never hide or move them;
--- plates are restricted and Blizzard shows and hides the pieces itself).
+-- NPCs have no native name-only mode, so these fade. Never hide or move them. Plates are restricted and
+-- Blizzard shows and hides the pieces itself.
 local BARS = { "HealthBarsContainer", "PlayerLevelDiffFrame", "ClassificationFrame", "AurasFrame" }
 
 local function ShowBars(frame, shown)
@@ -167,7 +161,7 @@ local function OurName(frame)
 	return ours
 end
 
--- Font and outline come from classNames for every name; only the size differs.
+-- Every name takes classNames' font and outline. Only the size differs.
 local function Dress(ours, size)
 	local opt = classNames.opt
 	ours:SetFontObject(NameFont(opt.font, math.floor(size + 0.5), OUTLINES[opt.outline]))
@@ -184,8 +178,6 @@ local function NameColor(frame)
 	if c then return c.r, c.g, c.b end
 	return 1, 1, 1
 end
-
--- NPC names
 
 local REACTION = Shy.Theme.REACTION
 local HOSTILE, NEUTRAL, FRIENDLY, TAPPED = REACTION.hostile, REACTION.neutral, REACTION.friendly, REACTION.tapped
@@ -212,7 +204,6 @@ local function Idle(frame)
 	return not target and not fighting
 end
 
--- "  12" or "  12+" (elite) in difficulty color.
 local function LevelText(unit)
 	local attackable, level, class = UnitCanAttack("player", unit), UnitEffectiveLevel(unit), UnitClassification(unit)
 	if issecretvalue(attackable) or issecretvalue(level) or issecretvalue(class) or not attackable then return "" end
@@ -252,8 +243,8 @@ local function ShowTitle(frame, text, size)
 		ourTitles[frame] = title
 	end
 	Dress(title, size)
-	-- Not UI.Ink: the theme reads a region's color back, which a restricted
-	-- plate forbids. Repainted on SHY_THEME instead.
+	-- Not UI.Ink. The theme reads a region's color back, which a restricted plate forbids.
+	-- SHY_THEME repaints it instead.
 	local c = Shy.UI.colors.head
 	title:SetTextColor(c[1], c[2], c[3])
 	title:SetText(text)
@@ -316,7 +307,6 @@ function PaintName(frame)
 	ours:Show()
 end
 
--- Blizzard redraws every visible name; the PaintName hook follows.
 local function RefreshNames()
 	for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
 		local frame = not plate:IsForbidden() and plate.UnitFrame
@@ -347,13 +337,15 @@ local function ApplyNames(f)
 end
 
 local function Restyled(f) return f.opt.friendly or f.opt.enemy end
+-- NPC names use the player names' font and outline too.
+local function Dressed(f) return Restyled(f) or (npcNames.running == true and Restyled(npcNames)) end
 
 local function PlatesOn()
 	local plates = Shy.addons.Plates
 	return plates ~= nil and plates.IsOn ~= nil and plates:IsOn() == true
 end
 
--- Which side is restyled is a game setting too. The rest only redraws the names.
+-- Which sides are restyled is also a game setting. Other options only redraw the names.
 local HOLDS = { friendly = true, enemy = true }
 
 classNames = ns.Feature({
@@ -366,13 +358,13 @@ classNames = ns.Feature({
 	yields = PlatesOn,
 	options = {
 		{ key = "friendly", kind = "checkbox", label = "Friendly players", default = true,
-			desc = "A friendly player shows a name alone, with no health bar." },
+			desc = "Friendly players show just their name, with no health bar." },
 		{ key = "enemy", kind = "checkbox", label = "Enemy players", default = true,
 			desc = "An enemy player's name and health bar take their class color." },
 		{ key = "allies", kind = "checkbox", label = "Mark recent allies", default = true,
 			desc = "Players you grouped with lately get a badge after their name." },
-		{ key = "font", kind = "dropdown", label = "Name font", default = "shy", items = FONTS, enabled = Restyled,
-			desc = "Both fonts can write a name in any alphabet." },
+		{ key = "font", kind = "dropdown", label = "Name font", default = "shy", items = FONTS, enabled = Dressed,
+			desc = "Either font shows names in any alphabet." },
 		{ key = "size", kind = "slider", label = "Player name size", min = 9, max = 18, step = 1, default = 15, enabled = Restyled,
 			settle = true, format = function(v) return tostring(math.floor(v + 0.5)) end,
 			desc = "How big player names are. A long name is never cut short." },
@@ -380,7 +372,7 @@ classNames = ns.Feature({
 			settle = true, enabled = function(f) return f.opt.friendly end, widest = 0,
 			format = function(v) return v == 0 and "Right above the head" or ((v > 0 and "+" or "") .. math.floor(v + 0.5)) end,
 			desc = "How far above the head a friendly name sits." },
-		{ key = "outline", kind = "dropdown", label = "Outline", default = "thin", enabled = Restyled,
+		{ key = "outline", kind = "dropdown", label = "Outline", default = "thin", enabled = Dressed,
 			items = {
 				{ value = "none", text = "Shadow only" },
 				{ value = "thin", text = "Thin outline" },
@@ -403,11 +395,8 @@ classNames = ns.Feature({
 	end,
 })
 
--- NPC names
-
--- A plate names an NPC only when the "NPC Names" rules allow, and Blizzard's
--- name-only mode covers friendly players alone. So nameplateShowAll and
--- nameplateForceShowUnitName are set, and an idle NPC's bars are faded here.
+-- A plate names an NPC only when the "NPC Names" rules allow, and Blizzard's name-only mode covers friendly
+-- players only. So nameplateShowAll and nameplateForceShowUnitName are set, and idle NPCs' bars fade.
 
 -- For state that changes without Blizzard redrawing the name (target, combat).
 local function RepaintNames()
@@ -417,8 +406,8 @@ local function RepaintNames()
 	end
 end
 
--- A new target changes only two plates: the one targeted now and the one that was. The rest are left as they
--- are drawn. An answer the game keeps secret is drawn as busy, and the next change draws every plate again.
+-- A new target changes only two plates, the new target and the old one. The rest are left as drawn.
+-- A secret answer is drawn as busy, and the next change redraws every plate.
 local targetFrame, unsure = nil, true
 local function RepaintTarget()
 	local was, all = targetFrame, unsure
@@ -440,7 +429,7 @@ local function RepaintTarget()
 	end
 end
 
--- Of the names, only the job lines wear the theme's color: a swap recolors them and draws nothing again.
+-- Only the job lines use the theme's color, so a theme change just recolors them.
 Shy:On("SHY_THEME", function()
 	if not npcNames.running then return end
 	local c = Shy.UI.colors.head
@@ -456,14 +445,14 @@ local function RepaintUnit(_, _, unit)
 	if frame and not frame:IsForbidden() then PaintName(frame) end
 end
 
--- Whether nameplates show at all (ShyPlates holds these while it draws them: Driver.lua's REVEAL).
+-- Whether nameplates show at all. ShyPlates holds these while it draws them (Driver.lua's REVEAL).
 local SHOWS = { nameplateShowAll = true, nameplateShowEnemies = true }
 
 local function ApplyNPCNames(f)
 	ns.OutOfCombat("npcNames", function()
 		local on = f.running
-		-- Standing down for ShyPlates: whether nameplates show at all is its to hold now. What was kept goes to it,
-		-- not back to the game (given back here, the plates it just turned on would go off).
+		-- Stopping for ShyPlates, which now holds whether nameplates show. Your value goes to it, not back to the
+		-- game. Given back here, the plates it just turned on would go off.
 		local plates = not on and PlatesOn() and Shy.addons.Plates or nil
 		local function Want(cvar, wanted)
 			if wanted then
@@ -502,8 +491,9 @@ npcNames = ns.Feature({
 			enabled = function(f) return f.opt.enemy end,
 			desc = "Anything you can attack shows its level after its name. A + marks an elite." },
 		{ key = "size", kind = "slider", label = "NPC name size", min = 9, max = 18, step = 1, default = 13,
-			settle = true, format = function(v) return tostring(math.floor(v + 0.5)) end,
-			desc = "How big NPC names are. Their font and outline are the ones picked for player names." },
+			enabled = Restyled, settle = true,
+			format = function(v) return tostring(math.floor(v + 0.5)) end,
+			desc = "How big NPC names are. They use the font and outline you picked for player names." },
 	},
 	events = {
 		PLAYER_ENTERING_WORLD = ApplyNPCNames,
@@ -521,8 +511,6 @@ npcNames = ns.Feature({
 		if HOLDS[key] then ApplyNPCNames(f) else RefreshNames() end
 	end,
 })
-
--- System
 
 local FAR = 2.6           -- the furthest the game lets the camera go
 local SLIDER_END = 2.0    -- where the game's own Max Camera Distance slider stops
@@ -576,19 +564,15 @@ ns.Feature({
 	end,
 })
 
--- The issue reporter
-
--- Blizzard_PTRFeedback (beta and PTR only). PTR_IssueReporter is one unprotected
--- frame holding the label and bug button. Blizzard shows and hides it with plain
--- Show / Hide; post-hooks on those track what it wants. Don't HookScript OnShow:
--- Blizzard re-sets that script at PLAYER_ENTERING_WORLD.
+-- Blizzard_PTRFeedback (beta and PTR only). PTR_IssueReporter is one unprotected frame with the label and
+-- bug button. Blizzard shows and hides it with plain Show and Hide, and post-hooks on those track what it
+-- wants. Don't HookScript OnShow, because Blizzard sets that script again at PLAYER_ENTERING_WORLD.
 
 local reporter = PTR_IssueReporter   -- nil on a client without the tool
 
 if reporter then
 	local hideReporter
-	-- Whether Blizzard wants the reporter shown. Nil until the tweak is first
-	-- switched on (Disable runs once at login for every feature that is off).
+	-- Whether Blizzard wants the reporter shown. Nil until the tweak is first switched on.
 	local wanted
 	local putting   -- set during this file's own Show / Hide
 
@@ -606,9 +590,8 @@ if reporter then
 		if box then box:Hide() end
 	end
 
-	-- Post-hook on HookIntoTooltip, which appends the reporter's line (under a
-	-- blank one unless noGap). A tooltip can't drop a line, so both are emptied
-	-- and the tooltip resized; a tooltip holding nothing else is hidden.
+	-- Post-hook on HookIntoTooltip, which adds the reporter's line (under a blank one unless noGap). A tooltip
+	-- can't drop a line, so both are emptied and it resizes. A tooltip with nothing else is hidden.
 	local function TuckLine(tooltip, _, _, _, noGap)
 		if not (hideReporter.running and hideReporter.opt.tooltips) then return end
 		if not tooltip or tooltip:IsForbidden() then return end

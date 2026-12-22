@@ -1,16 +1,14 @@
--- The crates' foot, laid as the auction house's scan bar is: its mark and words at the left, what to get in the middle
--- (each thing's slot, how many and its price, in the crates' order, what you bought ticked off where it stands), and
--- one button at the right end that goes through it all, a click at a time:
---   "buy" (the auction house's Crates page): Buy next asks the price of the next thing, all your crates take of it;
---          Pay pays it. Greyed while the price is asked and while it is bought. A chip asks for its own thing.
---   "fill" (the crates window): Fill next, the game's own button, fills the next crate ready (else opens the next);
---          greyed, counting the cast down, while one fills.
+-- The crates' foot, laid out like the auction house's scan bar: mark and words at the left, what to get in the
+-- middle (each item's slot, count and price, in the crates' order, bought ones ticked off), and one button at the
+-- right that works through it a click at a time:
+--   "buy" (the auction house's Crates page): Buy next asks the price of the next item, as many as your crates
+--          take. Pay pays it. Greyed while the price is asked and while it's bought. A chip asks for its own item.
+--   "fill" (the crates window): Fill next, a secure button, fills the next crate ready, else opens the next.
+--          Greyed with a countdown while one fills.
 --   local foot = ns.Wares.New(band, L, kind)   L: the scan bar's measures (pad, market, button, buttonHeight)
---   foot:Draw(width, upcoming)                  upcoming: the list's row to fill next (List's Upcoming), for "fill"
---   foot:Tick()                                 a cast's tenth: the countdown alone
---   foot:Least()                                the least width it takes for what it shows (after Draw)
--- The market (its mark and words) and a chip are as wide as L.market and K.chip at the least, wider where what they
--- say needs it.
+--   foot:Draw(width, upcoming)                  upcoming: the list's next row (List's Upcoming), for "fill"
+--   foot:Tick()                                 redraws only the countdown
+--   foot:Least()                                the minimum width for what it shows (after Draw)
 
 local ADDON, ns = ...
 local T = ns.T
@@ -44,7 +42,7 @@ local function Auction()
 	return auction and auction.IsOpen and auction:IsOpen() and auction or nil
 end
 
--- A first press asks the price of count of item; a second, with that price on the button, pays it.
+-- The first press asks the price. A second, with that price on the button, pays it.
 local function Buy(item, count)
 	local auction = Auction()
 	if not auction then return end
@@ -85,7 +83,6 @@ local function Chip(foot)
 	return chip
 end
 
--- The game's own button, in the make of the family's gold one (the crates window's Fill next).
 local function SecureButton(foot, band, L)
 	local b = CreateFrame("Button", nil, band, "SecureActionButtonTemplate")
 	b:RegisterForClicks("AnyUp", "AnyDown")
@@ -124,7 +121,7 @@ function Wares.New(band, L, kind)
 	return foot
 end
 
--- Buy next: the thing a quote stands for, else the first not bought yet.
+-- The item a quote is for, else the first not bought yet.
 function Meta:Next(wares)
 	local auction = Auction()
 	local quoted = auction and auction:Quoted()
@@ -141,7 +138,7 @@ function Meta:Press()
 	if next then Buy(next.item, next.count) end
 end
 
--- The chips, from a little before the one up next, as many as the middle holds, in columns of one width.
+-- The width text would take. The string's own text is put back.
 local function Wide(fs, text)
 	local was = fs:GetText()
 	fs:SetText(text or "")
@@ -150,13 +147,11 @@ local function Wide(fs, text)
 	return (w and not issecretvalue(w)) and math.ceil(w) or 0
 end
 
--- A chip's words: how many of what, and what it costs (or that it's bought).
 local function Said(w, at)
 	return ("%d %s"):format(w.done and w.bought or w.count, Name(w.item)),
-		w.done and "Bought" or (w.cost and Money(w.cost, at) or "no price")
+		w.done and "Bought" or (w.cost and Money(w.cost, at) or "No price")
 end
 
--- The market's width and a chip's, for what they say now.
 function Meta:Measure(wares)
 	local L = self.L
 	local words = math.max(Wide(self.title, self.title:GetText()), Wide(self.sub, self.sub:GetText()))
@@ -218,7 +213,6 @@ function Meta:DrawChips(width, wares, lit)
 	end
 end
 
--- Buy next, in its state: the price asked, the price to pay, the thing being bought, or all of it bought.
 function Meta:DrawBuy(wares, next)
 	local b = self.button
 	b:SetShown(#wares > 0)
@@ -242,7 +236,6 @@ function Meta:DrawBuy(wares, next)
 	b:SetPrimary(true)
 end
 
--- Fill next, the game's own: the next crate's action, or greyed and counting down while one fills.
 function Meta:DrawFill(upcoming)
 	local b = self.button
 	if InCombatLockdown() then return end

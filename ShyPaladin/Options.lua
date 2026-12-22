@@ -1,4 +1,4 @@
--- Settings: your seal's color on the swing bar and seal twisting, then the way to your keys.
+-- Settings: your seal's color on the swing bar, seal twisting, and a way to your keys.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -19,7 +19,6 @@ T:Settings({
 	{ key = "color", label = "Color by seal", words = "swing timer righteousness command crusader",
 		desc = "Your swing bar fills in the color of the seal you have up. Out of range is still red." },
 	{ key = "twist", label = "Seal twisting", items = twists, words = "unsealed wrath echo sound ding chime bell",
-		-- (You hear the sound you pick.)
 		apply = function(v)
 			T:Apply()
 			ns.Twist.Play(v)
@@ -28,7 +27,7 @@ T:Settings({
 	{ note = "Both show on your swing timer, so keep it switched on." },
 
 	{ section = "Keys", needs = "Keys", shown = Mine },
-	{ label = "Your keys", button = "Open", words = "hotkeys bindings macros bars layout abilities",
+	{ id = "keys", label = "Your keys", button = "Open", words = "hotkeys bindings macros bars layout abilities",
 		run = function() Shy.Hub.Open("keys") end,
 		desc = "See what each key does, set them up, or put them back." },
 })

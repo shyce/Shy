@@ -1,18 +1,17 @@
--- The game's pop-ups wait as notices at the top instead: loot won, a boss's banner and its loot,
--- achievements, level ups and what they bring, recipes, mounts and pets learned. While it is on, the
--- frames that pop them up stop hearing those events (as "Hide error spam" does for the red text) and
--- they are heard here; each frame gets them back when it goes off.
+-- The game's pop-ups wait as notices up top instead: loot won, a boss kill and its loot, achievements,
+-- level ups and what they bring, and recipes, mounts and pets learned. While on, the game's frames stop
+-- hearing those events (like Hide error spam) and they're heard here. Each frame gets them back when it's off.
 
 local ADDON, ns = ...
 local UI = Shy.UI
 local C = UI.colors
 
 local KEEP = 8                -- rows a notice keeps, the newest first
-local HOLD = 12               -- seconds a notice stands after the last of its kind came, before it leaves by itself
+local HOLD = 12               -- seconds a notice stays after the last of its kind, then it leaves by itself
 local TOASTS_AT_ONCE = 20     -- the most event toasts read off the game's queue in one go
 
--- What each of the game's frames hears that is a notice here. Criteria toasts (a step of an achievement)
--- are taken and dropped: the achievement itself is the notice.
+-- The events each game frame hears that become notices here. Criteria toasts (an achievement's steps) are
+-- taken and dropped, because the achievement itself is the notice.
 local TAKEN = {
 	AlertFrame = { "ACHIEVEMENT_EARNED", "CRITERIA_EARNED", "LOOT_ITEM_ROLL_WON", "SHOW_LOOT_TOAST", "SHOW_LOOT_TOAST_UPGRADE",
 		"SHOW_LOOT_TOAST_LEGENDARY_LOOTED", "NEW_RECIPE_LEARNED", "NEW_MOUNT_ADDED", "NEW_PET_ADDED" },
@@ -21,9 +20,8 @@ local TAKEN = {
 }
 local taken = {}              -- frame name -> { event = true } for what this took and gives back
 
-local news = {}               -- kind -> rows, the newest first, with .total since it was last cleared (by hand,
-                              -- or by itself: a notice leaves HOLD after the last of its kind, and the next one
-                              -- of that kind begins a count of its own)
+local news = {}               -- kind -> rows, newest first. .total counts since it was last cleared,
+                              -- by hand or when the notice left HOLD after the last of its kind.
 
 local function Plain(v)
 	if v == nil or issecretvalue(v) then return nil end
@@ -50,13 +48,12 @@ local function Link(link)
 	return link
 end
 
--- A spell's rank as the game words it ("Rank 2"), or the kind word a spell's card has at its head.
+-- A spell's rank as the game words it ("Rank 2"), or else "Spell".
 local function SpellWord(id)
 	local rank = Plain(C_Spell.GetSpellSubtext(id))
 	return (rank and rank ~= "") and rank or "Spell"
 end
 
--- The kinds of news: their sign, the color it stands in and the hover's head.
 local KINDS = {
 	loot = { order = 20, glyph = "loot", head = "Loot",
 		Color = function(rows)
@@ -70,7 +67,7 @@ local KINDS = {
 		Head = function(rows) return rows.total == 1 and "Boss defeated" or "Bosses defeated" end },
 	feat = { order = 22, glyph = "star", color = C.alert,
 		Head = function(rows) return rows.total == 1 and "Achievement" or "Achievements" end },
-	-- The level reached heads what it brings (its row is the head, not one of them).
+	-- The level reached heads what it brings. Its row is the head, not one of the list.
 	level = { order = 23, glyph = "up", color = C.hot,
 		Head = function(rows)
 			for _, row in ipairs(rows) do
@@ -100,8 +97,8 @@ local function Others(kind)
 	return false
 end
 
--- The rows the list shows: a boss stands with its loot under it; the level reached is the heading, and a
--- row only while it brought nothing else.
+-- The rows the list shows. A boss has its loot under it. The level reached is the heading, and shows as
+-- a row only when it brought nothing else.
 local function Rows(kind)
 	local out, heads = {}, {}
 	for _, row in ipairs(news[kind] or {}) do
@@ -140,7 +137,7 @@ function Post(kind)
 		hold = ns.Toasts.hold,
 		gone = function() news[kind] = nil end,
 		menu = function(root)
-			-- (Loot stays in the loot record after its notice is gone: the way to it.)
+			-- Loot stays in the loot record after its notice is gone, so this opens it.
 			if kind == "loot" and ns.Loot and ns.Loot.On() and ns.LootWindow then
 				root:CreateButton("Open loot record", ns.LootWindow.Open):SetPrimary()
 			end
@@ -153,8 +150,8 @@ function Post(kind)
 	})
 end
 
--- Where ShyCore has the column's head, loot won and a level reached also take its circle for a moment:
--- the item's own picture and its name in its quality's color, or the level's sign and the level.
+-- Where ShyCore has the column's head, loot won and a level reached also take its circle for a moment.
+-- It shows the item's picture and name in quality color, or the level glyph and the level.
 local SAY = 3
 local function Lifted(color)
 	return { color[1] + (1 - color[1]) * 0.3, color[2] + (1 - color[2]) * 0.3, color[3] + (1 - color[3]) * 0.3 }
@@ -191,8 +188,6 @@ local function Add(kind, row)
 	Say(kind, row, rows)
 end
 
--- Loot
-
 local function Item(link, quantity)
 	quantity = Plain(quantity)
 	local color, quality = Quality(Plain(link))
@@ -223,8 +218,6 @@ local function Loot(_, event, ...)
 		Add("loot", Item((...), 1))
 	end
 end
-
--- A boss, and what it dropped for the group.
 
 local function Boss(_, event, ...)
 	if event == "BOSS_KILL" then
@@ -258,8 +251,8 @@ local function Boss(_, event, ...)
 	end
 end
 
--- Achievements: as the game toasts them, an achievement earned before on another character only when it
--- says so.
+-- Achievements, as the game toasts them. One earned before on another character shows only when its flags
+-- say so.
 
 local function Feat(_, event, id, earnedBefore)
 	if event ~= "ACHIEVEMENT_EARNED" then return end
@@ -268,8 +261,6 @@ local function Feat(_, event, id, earnedBefore)
 	if not isGuild and earnedBefore and not FlagsUtil.IsSet(flags, ACHIEVEMENT_FLAGS_TOAST_ON_REPEAT_COMPLETION) then return end
 	Add("feat", { icon = icon, text = Plain(name), right = points and points > 0 and tostring(points) or nil, rightColor = C.alert })
 end
-
--- Recipes, mounts and pets learned.
 
 local function Learned(_, event, id)
 	if event == "NEW_RECIPE_LEARNED" then
@@ -284,9 +275,9 @@ local function Learned(_, event, id)
 	end
 end
 
--- Level ups and what they bring: the game keeps these in a queue of its own, read off here as they come.
--- The level reached heads the notice; each spell it brings is a row of its own, as a spell (its card on
--- hover). A spell learned at any other time is a thing learned.
+-- Level ups and what they bring. The game queues these itself, and they're read off as they come. The level
+-- heads the notice, and each spell it brings is a row (its card on hover). A spell learned any other time
+-- counts as learned.
 
 local function Toast(info)
 	local TYPE = Enum.EventToastEventType
@@ -361,6 +352,6 @@ ns.Feature({
 	end,
 })
 
--- For tests and for the report: what is waiting, by kind.
--- (hold: how long a notice stands; nil keeps every one until it is cleared by hand.)
+-- For tests and the report: what's waiting, by kind.
+-- hold is how long a notice stays. Nil keeps each one until it's cleared by hand.
 ns.Toasts = { news = news, taken = taken, Clear = Clear, ClearAll = ClearAll, hold = HOLD }

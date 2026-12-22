@@ -335,6 +335,10 @@ function UI.Panel(f, opts)
 			f.shyLook.row = opts.row == true
 			f.shyLook.tip = opts.tip == true   -- a hover's (a look may wear its tooltip's make: Native, the game's own)
 			f.shyLook.read = opts.read == true   -- read at a glance over the world: its ground no clearer than UI.GROUND.read
+			-- What the piece is, for a look that houses pieces by what they are ("meter", "chat", "tracker", "tool"...),
+			-- and whether it asked for the tooltip's fill: a notice, housed as a hover is.
+			f.shyLook.is = opts.is
+			f.shyLook.notice = opts.fill ~= nil and opts.fill == UI.colors.tip
 			if strip then
 				local lip = (opts.cap or opts.hud) and UI.HEAD.piece.lip or UI.HEAD.window.lip
 				f.shyLook.headStripTop = top

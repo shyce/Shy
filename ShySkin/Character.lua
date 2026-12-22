@@ -216,8 +216,22 @@ end
 
 -- The window
 
+-- The title in the color the game sets for the open page.
+local function GameTitle()
+	local info = characterFrameDisplayInfo[CharacterFrame.activeSubframe] or characterFrameDisplayInfo.Default
+	CharacterFrame.TitleContainer.TitleText:SetTextColor(info.titleColor:GetRGBA())
+end
+
+-- A game look keeps the game's title color.
 local function InkTitle()
+	if own.game then return end
 	CharacterFrame.TitleContainer.TitleText:SetTextColor(C.text[1], C.text[2], C.text[3])
+end
+
+-- What the game look worn says of this window (its frame's DOLL): nil in your theme, and in a look that says nothing.
+local function Doll()
+	local F = own.game and UI.GameFrameOf and UI.GameFrameOf(own.game)
+	return F and F.DOLL or nil
 end
 
 local function ShowFace()
@@ -231,7 +245,8 @@ local function PaintWindow(kit)
 	-- (In the game's own look: your class's icon in the small ring, always there to draw.)
 	local _, class = UnitClass("player")
 	local set = ns.Window(kit, frame, { portrait = "own", game = true, picture = "Interface\\Icons\\ClassIcon_" .. class })
-	if set.native then return end
+	own.game = set.native and set.gameLook or nil
+	if set.native then return GameTitle() end
 	local holder = frame.PortraitContainer
 	-- The face stands where the window's icon does: inside the look's border (set.iconX), placed again each paint.
 	local rim = ns.Own(kit, holder, "faceRim", function(o)
@@ -287,6 +302,23 @@ local function Round(t, spec, h)
 	return t
 end
 
+-- A race's painting from (left, top) to (right, bottom) of its texels, a texture a file at `sublevel`. each(t, x0, y0,
+-- x1, y1) places one, told the texels it shows.
+local function Cut(kit, key, sublevel, path, left, top, right, bottom, each)
+	for i = 1, 4 do
+		local wide, low = i % 2 == 0, i > 2
+		local x0, x1 = wide and ART.cut or left, wide and right or ART.cut
+		local y0, y1 = low and ART.cut or top, low and bottom or ART.cut
+		local fx, fy = wide and ART.cut or 0, low and ART.cut or 0   -- where the file starts in the painting
+		local fw, fh = wide and ART.right or ART.cut, low and ART.low or ART.cut
+		local t = Layer(kit, key .. i, sublevel)
+		t:SetTexture(path .. i)
+		t:SetTexCoord((x0 - fx) / fw, (x1 - fx) / fw, (y0 - fy) / fh, (y1 - fy) / fh)
+		each(t, x0, y0, x1, y1)
+		ground[#ground + 1] = t
+	end
+end
+
 -- The race's painting cut to the pane's shape at one scale. Returns the path of its files.
 local function Painting(kit, h)
 	local _, race = UnitRace("player")
@@ -296,20 +328,10 @@ local function Painting(kit, h)
 	local scale = h / (ART.h - 2 * ART.trim)   -- units a texel
 	local keep = PANE.w / scale                -- texels across
 	local left, top = (ART.w - keep) / 2, ART.trim
-	local right, bottom = left + keep, ART.h - ART.trim
-	for i = 1, 4 do
-		local wide, low = i % 2 == 0, i > 2
-		local x0, x1 = wide and ART.cut or left, wide and right or ART.cut
-		local y0, y1 = low and ART.cut or top, low and bottom or ART.cut
-		local fx, fy = wide and ART.cut or 0, low and ART.cut or 0   -- where the file starts in the painting
-		local fw, fh = wide and ART.right or ART.cut, low and ART.low or ART.cut
-		local t = Layer(kit, "home" .. i, -1)
-		t:SetTexture(path .. i)
-		t:SetTexCoord((x0 - fx) / fw, (x1 - fx) / fw, (y0 - fy) / fh, (y1 - fy) / fh)
+	Cut(kit, "home", -1, path, left, top, left + keep, ART.h - ART.trim, function(t, x0, y0, x1, y1)
 		t:SetVertexColor(tint, tint, tint)
 		InPane(t, (x0 - left) * scale, (y0 - top) * scale, (x1 - x0) * scale, (y1 - y0) * scale)
-		ground[#ground + 1] = t
-	end
+	end)
 	return path
 end
 
@@ -377,9 +399,138 @@ local function Drift(_, elapsed)
 	end
 end
 
+-- The first page as a game look says it (Doll). HERE: where this client's window stands its own pieces, in units
+-- from a pane's top left (its CharacterFrame.xml and PaperDollFrame.xml): the strip your level stands on, the gear's
+-- two columns and a slot's size, the weapons' top over the pane's foot, the small tabs' foot, the stats pane's width.
+-- `room`: between two slots, down a column and across the weapons. `last`: the slots no other follows closely.
+local HERE = { pane = 20, strip = 36, slotLeft = 24, slotRight = 20, slot = 37, weapons = 67, tabsFoot = 47, stats = 233,
+	room = { down = 6, across = 6 },
+	last = { CharacterWristSlot = true, CharacterTrinket1Slot = true, CharacterRangedSlot = true, CharacterAmmoSlot = true } }
+-- (A tab's plate stands under the game's picture, which this client keeps on the same layer.)
+local GAME = { CORNERS = { "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" },
+	TAB_PARTS = { { "plate", "BACKGROUND", -1 }, { "cover", "OVERLAY", 0 }, { "light", "HIGHLIGHT", 0 } } }
+
+-- A region of ours from (x0, y0) to (x1, y1) of a pane's top left.
+function GAME.Place(t, host, x0, y0, x1, y1)
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", host, "TOPLEFT", x0, -y0)
+	t:SetPoint("BOTTOMRIGHT", host, "TOPLEFT", x1, -y1)
+end
+
+-- An inset's nine regions on the window's frame. They join `list`: shown with the page, or with the stats.
+function GAME.Inset(kit, key, list)
+	local parts = {}
+	for i = 1, 9 do
+		parts[i] = Layer(kit, key .. i, i == 1 and -1 or 2)
+		list[#list + 1] = parts[i]
+	end
+	return parts
+end
+
+-- The two insets: the left one ends inside the window's edge while the stats are shut, a step from them while open.
+function GAME.Insets()
+	local lay = GAME.lay
+	if not lay then return end
+	local frame, I = CharacterFrame, lay.inset
+	local tall = CHARACTER_FRAME_HEIGHT - HERE.pane
+	local right = CHARACTER_FRAME_COLLAPSED_WIDTH - (frame:IsRightPaneCollapsed() and lay.edge or I.GAP)
+	UI.GameInsetLay(lay.left, frame.LeftPaneHost, I.IN, HERE.strip, right, tall - I.IN)
+	UI.GameInsetLay(lay.right, frame.RightPaneHost, 0, HERE.tabsFoot - 1, HERE.stats - I.IN, tall - I.IN)
+end
+
+-- The race's picture behind the model: the look's own cut of it, greyed, scaled whole to the border's width, under
+-- black by race.
+function GAME.Picture(kit, model, host, x0, y0, x1, y1)
+	local _, race = UnitRace("player")
+	if issecretvalue(race) or race == nil then return end
+	local scale = (x1 - x0) / model.W   -- units a texel
+	local left, top = model.X, model.Y
+	local bottom = top + math.min(model.H, (y1 - y0) / scale)
+	Cut(kit, "gameHome", 0, DressUpTexturePath(race), left, top, left + model.W, bottom, function(t, tx0, ty0, tx1, ty1)
+		t:SetDesaturated(true)
+		GAME.Place(t, host, x0 + (tx0 - left) * scale, y0 + (ty0 - top) * scale, x0 + (tx1 - left) * scale, y0 + (ty1 - top) * scale)
+	end)
+	local dark = Layer(kit, "gameDark", 1)
+	dark:SetColorTexture(0, 0, 0, model.DARK[race:upper()] or model.DARK.other)
+	GAME.Place(dark, host, x0, y0, x1, y0 + (bottom - top) * scale)
+	ground[#ground + 1] = dark
+end
+
+-- The border round the model's picture, over the model: four corners and the edges between them.
+function GAME.Border(kit, doll, host, x0, y0, x1, y1)
+	local B, scene = doll.MODEL.BORDER, CharacterModelScene
+	local function Piece(key)
+		local t = ns.Own(kit, scene, "border" .. key, function(o) return o:CreateTexture(nil, "OVERLAY") end)
+		t:ClearAllPoints()
+		return t
+	end
+	local at = {}
+	for _, corner in ipairs(GAME.CORNERS) do
+		local t = Piece(corner)
+		t:SetTexture(doll.PARTS)
+		t:SetTexCoord(unpack(B[corner]))
+		t:SetSize(B.SIZE, B.SIZE)
+		t:SetPoint(corner, host, "TOPLEFT", corner:find("LEFT") and x0 or x1, corner:find("TOP") and -y0 or -y1)
+		at[corner] = t
+	end
+	local top, bottom, left, right = Piece("Top"), Piece("Bottom"), Piece("Left"), Piece("Right")
+	for t, cut in pairs({ [top] = B.TOP, [bottom] = B.BOTTOM }) do
+		t:SetTexture(B.ACROSS, "REPEAT", "CLAMP")
+		t:SetHorizTile(true)
+		t:SetTexCoord(0, 1, cut[1], cut[2])
+		t:SetHeight(B.THICK)
+	end
+	for t, cut in pairs({ [left] = B.LEFT, [right] = B.RIGHT }) do
+		t:SetTexture(B.DOWN, "CLAMP", "REPEAT")
+		t:SetVertTile(true)
+		t:SetTexCoord(cut[1], cut[2], 0, 1)
+		t:SetWidth(B.THICK)
+	end
+	top:SetPoint("TOPLEFT", at.TOPLEFT, "TOPRIGHT", 0, B.OUT)
+	top:SetPoint("TOPRIGHT", at.TOPRIGHT, "TOPLEFT", 0, B.OUT)
+	bottom:SetPoint("BOTTOMLEFT", at.BOTTOMLEFT, "BOTTOMRIGHT", 0, -B.OUT)
+	bottom:SetPoint("BOTTOMRIGHT", at.BOTTOMRIGHT, "BOTTOMLEFT", 0, -B.OUT)
+	left:SetPoint("TOPLEFT", at.TOPLEFT, "BOTTOMLEFT", -B.OUT, 0)
+	left:SetPoint("BOTTOMLEFT", at.BOTTOMLEFT, "TOPLEFT", -B.OUT, 0)
+	right:SetPoint("TOPRIGHT", at.TOPRIGHT, "BOTTOMRIGHT", B.OUT, 0)
+	right:SetPoint("BOTTOMRIGHT", at.BOTTOMRIGHT, "TOPRIGHT", B.OUT, 0)
+end
+
+-- The first page's ground: the two insets, and between the gear the race's picture in its border.
+function GAME.Ground(kit, doll, home)
+	local model, host = doll.MODEL, CharacterFrame.LeftPaneHost
+	-- (The window's own line stands this far in from its right edge: its frame's BG.)
+	local F = UI.GameFrameOf(own.game)
+	GAME.lay = { inset = doll.INSET, edge = F.BG and F.BG.RIGHT or doll.INSET.IN,
+		left = GAME.Inset(kit, "insetLeft", ground), right = GAME.Inset(kit, "insetRight", sky) }
+	GAME.Insets()
+	local x0 = HERE.slotLeft + HERE.slot + model.SLOTS
+	local x1 = CHARACTER_FRAME_COLLAPSED_WIDTH - HERE.slotRight - HERE.slot - model.SLOTS
+	local y0 = HERE.strip + model.TOP
+	local y1 = CHARACTER_FRAME_HEIGHT - HERE.pane - HERE.weapons - model.FOOT
+	if home then GAME.Picture(kit, model, host, x0 + model.IN, y0 + model.IN, x1 - model.IN, y1 - model.IN) end
+	GAME.Border(kit, doll, host, x0, y0, x1, y1)
+end
+
+-- The class's picture under the stats, in the look's art: scaled whole to the inset's width, from its top left.
+function GAME.Class(kit, doll)
+	local _, class = UnitClass("player")
+	local piece = UI.GamePiece(doll.STATS.class:format(class:lower()), own.game)
+	if not piece then return end
+	local t = ns.Own(kit, CharacterStatsPaneScrollBox, "classArt", function(o) return o:CreateTexture(nil, "BACKGROUND") end)
+	local I = doll.INSET
+	local wide = HERE.stats - I.IN - 2 * I.CONTENT
+	t:SetTexture(piece.file)
+	t:SetTexCoord(unpack(piece.coords))
+	t:SetSize(wide, wide * piece.height / piece.width)
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", CharacterFrame.RightPaneHost, "TOPLEFT", I.CONTENT, -(HERE.tabsFoot - 1) - I.CONTENT)
+end
+
 -- The ground shows with the first page, the sky only beside the stats.
 local function ShowGround()
 	local page = M.on and PaperDollFrame:IsShown()
+	if page and own.game then GAME.Insets() end
 	for _, t in ipairs(ground) do t:SetShown(page) end
 	local open = page and not CharacterFrame:IsRightPaneCollapsed()
 	for _, t in ipairs(sky) do t:SetShown(open) end
@@ -443,11 +594,16 @@ local function PaintDoll(m, kit)
 	HideAtlas(kit, right, "UI-Character-Info-Stat-BG")
 	kit:Hide(right.StoneBg)
 	for _, child in ipairs({ right:GetChildren() }) do HideAtlas(kit, child, "common-framedivider") end
-	local divider = ns.Hairline(kit, right, "divider")
-	divider:ClearAllPoints()
-	divider:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -(WIN.head - 20))   -- the pane starts 20 down
-	divider:SetPoint("BOTTOMLEFT", right, "BOTTOMLEFT", 0, 2)
-	divider:SetWidth(1)
+	-- (A game look that says the page stands it in two insets: no line of ours between the panes.)
+	local doll = Doll()
+	local game = doll and doll.MODEL
+	if not game then
+		local divider = ns.Hairline(kit, right, "divider")
+		divider:ClearAllPoints()
+		divider:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -(WIN.head - 20))   -- the pane starts 20 down
+		divider:SetPoint("BOTTOMLEFT", right, "BOTTOMLEFT", 0, 2)
+		divider:SetWidth(1)
+	end
 
 	local strip = PaperDollFrame.TopBackgroundStripHost
 	kit:Hide(strip.TopBackgroundStrip)
@@ -459,7 +615,10 @@ local function PaintDoll(m, kit)
 	kit:Hide(scene.BackgroundOverlay)
 	wipe(ground)
 	wipe(sky)
-	if m.opt.home then
+	GAME.lay = nil
+	if game then
+		GAME.Ground(kit, doll, m.opt.home)
+	elseif m.opt.home then
 		Ground(kit)
 	else
 		local well = ns.Own(kit, scene, "well", function(o)
@@ -472,16 +631,32 @@ local function PaintDoll(m, kit)
 		end)
 		well:SetVertexColor(C.well[1], C.well[2], C.well[3])
 	end
+	-- (A game look that names the tile for them: the game's own button in that art, its picture in its own colors.)
+	local controls = doll and doll.CONTROLS
+	local up = controls and UI.GamePiece(controls.up, own.game)
+	local down = controls and UI.GamePiece(controls.down, own.game)
 	for _, key in ipairs(MODEL_BUTTONS) do
 		local button = scene.ControlFrame[key]
-		kit:Hide(button:GetNormalTexture())
-		kit:Hide(button:GetPushedTexture())
-		kit:Key(button, { inset = { 5, 5, 5, 5 } })
-		kit:Tint(button.Icon, C.glyph)
+		local normal, pushed = button:GetNormalTexture(), button:GetPushedTexture()
+		if up and down then
+			kit:Fade(normal, 1)
+			kit:Fade(pushed, 1)
+			kit:Art(normal, up.file, { coords = up.coords })
+			kit:Art(pushed, down.file, { coords = down.coords })
+			kit:Tint(button.Icon, WHITE, true)
+		else
+			kit:Hide(normal)
+			kit:Hide(pushed)
+			kit:Key(button, { inset = { 5, 5, 5, 5 } })
+			kit:Tint(button.Icon, C.glyph)
+		end
 	end
 
-	Font(kit, CharacterLevelText, UI.TextFont(UI.TYPE.body), C.text)
-	Font(kit, PetCharacterLevelText, UI.TextFont(UI.TYPE.body), C.text)
+	-- (The line under the title: in a game look that names a font for it, that font in its own color.)
+	local level = doll and doll.LEVEL and _G[doll.LEVEL]
+	local ink = level and { level:GetTextColor() } or C.text
+	Font(kit, CharacterLevelText, level or UI.TextFont(UI.TYPE.body), ink)
+	Font(kit, PetCharacterLevelText, level or UI.TextFont(UI.TYPE.body), ink)
 	ProgressBar(kit, PetPaperDollFrameExpBar)
 
 	local toggle = frame.RightPaneToggleButton
@@ -515,8 +690,15 @@ local function ShowSlot(slot)
 	local tile = tiles[slot]
 	if not (tile and M.on) then return end
 	local empty = SlotEmpty(slot)
-	M.kit:Fade(slot.icon, empty and 0.35 or 1)
-	if empty then slot.icon:SetDesaturated(true) end   -- Blizzard desaturates a filled slot itself while it is locked
+	-- (On a game look's stone seat an empty slot keeps its picture as the game shows it.)
+	local doll = Doll()
+	local dim = empty and not (doll and doll.SEATS)
+	M.kit:Fade(slot.icon, dim and 0.35 or 1)
+	if dim then
+		slot.icon:SetDesaturated(true)   -- Blizzard desaturates a filled slot itself while it is locked
+	elseif empty then
+		slot.icon:SetDesaturated(false)
+	end
 	tile:Empty(empty)
 	-- The slot shows the quality; Blizzard's square IconBorder is hidden.
 	M.kit:Hide(slot.IconBorder)
@@ -548,18 +730,73 @@ local function FollowAmmoCount()
 	if M and M.on and M.kit and AmmoDigits() ~= M.ammoDigits then AmmoCount(M.kit) end
 end
 
+-- The stone seat a game look stands behind a gear slot: the left column's, the right's, or the foot's for a weapon,
+-- at the slot's own size. Where this client leaves more room before the next slot than the look's seats meet over,
+-- the seat is cut in three at its run: up to it, the run drawn out over the look's share of that room, and from it on.
+function GAME.Seat(kit, slot, doll)
+	local S = doll.SEATS
+	local side = slot.IsLeftSide
+	local spec = (side == true and S.left) or (side == false and S.right) or S.foot
+	local wide = slot:GetWidth()
+	local k = (type(wide) == "number" and not issecretvalue(wide) and wide > 0) and wide / S.SLOT or 1
+	local run, c = spec.run, spec[6]
+	local down = not run or run[1] == "down"
+	local long = down and spec[2] or spec[1]
+	local more = run and not HERE.last[slot:GetName()] and (HERE.room[run[1]] - S.ROOM[run[1]]) * S.SHARE or 0
+	-- (Each cut: its first and last texel along the run's way, and how many units it covers.)
+	local cuts = more > 0 and { { 0, run[2], run[2] }, { run[2] + 0.5, run[2] + 0.5, more }, { run[2], long, long - run[2] } }
+		or { { 0, long, long } }
+	local off = 0
+	for i, cut in ipairs(cuts) do
+		local t = ns.Own(kit, slot, "seat" .. i, function(o) return o:CreateTexture(nil, "BACKGROUND", nil, -1) end)
+		local from, to = cut[1] / long, cut[2] / long
+		t:SetTexture(doll.PARTS)
+		t:ClearAllPoints()
+		if down then
+			t:SetTexCoord(c[1], c[2], c[3] + (c[4] - c[3]) * from, c[3] + (c[4] - c[3]) * to)
+			t:SetSize(spec[1] * k, cut[3] * k)
+			t:SetPoint(spec[3], slot, spec[3], spec[4] * k, (spec[5] - off) * k)
+		else
+			t:SetTexCoord(c[1] + (c[2] - c[1]) * from, c[1] + (c[2] - c[1]) * to, c[3], c[4])
+			t:SetSize(cut[3] * k, spec[2] * k)
+			t:SetPoint(spec[3], slot, spec[3], (spec[4] + off) * k, spec[5] * k)
+		end
+		off = off + cut[3]
+	end
+end
+
+-- The caps at the two ends of the weapons' row of seats: before the first one's, after the last one's.
+function GAME.SeatEnds(kit, doll)
+	local S, row = doll.SEATS, PaperDollItemsFrame.WeaponSlots
+	if not S.ends then return end
+	for key, slot in pairs({ first = row[1], last = row[#row] }) do
+		local spec = S.ends[key]
+		local t = ns.Own(kit, slot, "seatEnd" .. key, function(o) return o:CreateTexture(nil, "BACKGROUND") end)
+		t:SetTexture(doll.PARTS)
+		t:SetTexCoord(unpack(spec[4]))
+		t:SetSize(spec[1], spec[2])
+		t:ClearAllPoints()
+		t:SetPoint(spec[3], slot, "TOPLEFT", S.foot[4] + (key == "last" and S.foot[1] or 0), S.foot[5])
+	end
+end
+
 local function PaintSlots(kit)
+	local doll = Doll()
+	-- (On a game look's seat a slot wears the tile that look says: its own frame, no ground of ours under the icon.)
+	local wear = doll and doll.SEATS and doll.SEATS.tile
 	for _, slot in ipairs(Slots()) do
+		if doll and doll.SEATS then GAME.Seat(kit, slot, doll) end
 		kit:Hide(slot.BorderFrame)          -- nil on the ammo slot
 		-- Getters, not keys: the ammo slot's XML defines its textures without the item button's keys.
 		kit:Hide(slot:GetNormalTexture())
 		kit:Hide(slot:GetHighlightTexture())
-		tiles[slot] = kit:Tile(slot, { icon = slot.icon })
+		tiles[slot] = kit:Tile(slot, { icon = slot.icon, style = wear and wear.style or nil, well = not (wear and wear.well == false) })
 		ns.Lit(kit, slot:GetPushedTexture(), slot, C.lit)
 		ns.Number(kit, slot.Count)
 		if slot.popoutButton then kit:Button(slot.popoutButton, C.metal, C.lit, C.hover) end
 		ShowSlot(slot)
 	end
+	if doll and doll.SEATS then GAME.SeatEnds(kit, doll) end
 	local ammo = CharacterAmmoSlot
 	HideAtlas(kit, ammo, "UI-Character-Info-GearSlotSmall")
 	AmmoCount(kit)
@@ -588,11 +825,85 @@ local function SideTabs()
 	return { PaperDollSidebarTab1, PaperDollSidebarTab2, PaperDollSidebarTab3, PaperDollSidebarTab4 }
 end
 
-local function SyncSideTabs()
-	if not M.on then return end
+-- Where a piece of a game look's tab stands on this client's wider one: the look's tab on the button's foot, x0 in.
+function GAME.TabPoint(tab, T, spec, x0)
+	local point, x, y = spec[3], spec[4], spec[5]
+	if point == "BOTTOM" then return { point, tab, "BOTTOMLEFT", x0 + T.W / 2 + x, y } end
+	if point == "TOPLEFT" then return { point, tab, "BOTTOMLEFT", x0 + x, T.H + y } end
+	return { point, tab, "BOTTOMLEFT", x0 + x, y }
+end
+
+-- A game look's tabs: the open one's plate is cut lower in the art, the others show their cover and, under the mouse,
+-- their light. The row's right ornament stands by the last tab that shows.
+function GAME.SyncTabs(T)
+	local last
 	for _, tab in ipairs(SideTabs()) do
 		local a = art[tab]
-		if a then
+		if a and a.plate then
+			local open = tab:GetChecked() == true
+			a.plate:SetTexCoord(unpack(open and T.plate.open or T.plate[6]))
+			a.cover:SetShown(not open)
+			a.light:SetShown(not open)
+			if tab:IsShown() then last = tab end
+		end
+	end
+	local right = GAME.tabsEnd
+	if right and last then
+		right:ClearAllPoints()
+		right:SetPoint("BOTTOMLEFT", last, "BOTTOMLEFT", art[last].x0 + T.W + T.ends.right.AWAY, 0)
+	end
+end
+
+-- The small tabs as a game look draws them: its plate, cover and light on each, the game's picture in its place.
+function GAME.Tabs(kit, doll)
+	local T, list = doll.TABS, SideTabs()
+	for _, tab in ipairs(list) do
+		HideAtlas(kit, tab, "UI-Character-Info-StatTab")
+		kit:Hide(tab:GetCheckedTexture())
+		local wide = tab:GetWidth()
+		local x0 = math.floor(((type(wide) == "number" and not issecretvalue(wide)) and wide - T.W or 0) / 2)
+		local a = { x0 = x0 }
+		for _, part in ipairs(GAME.TAB_PARTS) do
+			local spec = T[part[1]]
+			local t = ns.Own(kit, tab, "game" .. part[1], function(o) return o:CreateTexture(nil, part[2], nil, part[3]) end)
+			t:SetDrawLayer(part[2], part[3])
+			t:SetTexture(doll.TABS_ART)
+			t:SetTexCoord(unpack(spec[6]))
+			t:SetSize(spec[1], spec[2])
+			t:ClearAllPoints()
+			t:SetPoint(unpack(GAME.TabPoint(tab, T, spec, x0)))
+			a[part[1]] = t
+		end
+		-- (A tab the game gives no picture file shows a face: you, or your pet.)
+		local said = PAPERDOLL_SIDEBARS[tab:GetID()]
+		local icon = (said and said.icon == nil and T.face) or T.icon
+		kit:Place(tab.Icon, icon[1], icon[2], GAME.TabPoint(tab, T, icon, x0))
+		if icon[6] then kit:Crop(tab.Icon, unpack(icon[6])) end
+		kit:Tint(tab.Icon, WHITE, true)
+		art[tab] = a
+	end
+	local ends = {}
+	for _, side in ipairs({ "left", "right" }) do
+		local spec = T.ends[side]
+		local t = ns.Own(kit, PaperDollSidebarTabs, "gameEnd" .. side, function(o) return o:CreateTexture(nil, "ARTWORK") end)
+		t:SetTexture(doll.TABS_ART)
+		t:SetTexCoord(unpack(spec[3]))
+		t:SetSize(spec[1], spec[2])
+		ends[side] = t
+	end
+	ends.left:ClearAllPoints()
+	ends.left:SetPoint("BOTTOMRIGHT", list[1], "BOTTOMLEFT", art[list[1]].x0 - T.ends.left.AWAY, 0)
+	GAME.tabsEnd = ends.right
+	GAME.SyncTabs(T)
+end
+
+local function SyncSideTabs()
+	if not M.on then return end
+	local doll = Doll()
+	if doll and doll.TABS then return GAME.SyncTabs(doll.TABS) end
+	for _, tab in ipairs(SideTabs()) do
+		local a = art[tab]
+		if a and a.tile then
 			local open = tab:GetChecked() == true
 			a.tile:Steel(open and C.hover or nil)
 			a.line:SetShown(open)
@@ -603,6 +914,8 @@ local function SyncSideTabs()
 end
 
 local function PaintSideTabs(kit)
+	local doll = Doll()
+	if doll and doll.TABS then return GAME.Tabs(kit, doll) end
 	for i, tab in ipairs(SideTabs()) do
 		HideAtlas(kit, tab, "UI-Character-Info-StatTab")
 		kit:Hide(tab:GetCheckedTexture())
@@ -639,6 +952,17 @@ end
 -- already has is skipped: the stats are rebuilt on every aura change.
 local function StatRow(kit, row)
 	if kit:Has(row.Background) then return end
+	-- A game look with its own art for the stats keeps the game's header and rows, in that art.
+	local doll = Doll()
+	local stats = doll and doll.STATS
+	local piece = stats and UI.GamePiece(row.Title and stats.head or stats.line, own.game)
+	if piece then
+		kit:Art(row.Background, piece.file, { coords = piece.coords })
+		if row.Title then return end
+		kit:Place(row.Background, piece.width, piece.height, { "CENTER", row, "CENTER", 0, 0 })
+		kit:Fade(row.Background, stats.faint)
+		return
+	end
 	if row.Title then
 		kit:Hide(row.Background)
 		Font(kit, row.Title, UI.TitleFont(UI.TYPE.body), UI.colors.head)
@@ -914,7 +1238,7 @@ end
 
 -- Updates the open tab's highlight, the spine's length and the dividers.
 local function SyncTabs()
-	if not M.on then return end
+	if not M.on or own.sideGame then return end
 	local last
 	for _, tab in ipairs(Tabs()) do
 		if tab:IsShown() then last = tab end
@@ -938,7 +1262,7 @@ end
 local function SizeTabs()
 	local function Size()
 		for _, tab in ipairs(Tabs()) do
-			if M.on then
+			if M.on and not own.sideGame then
 				if not sizes[tab] then sizes[tab] = { tab:GetSize() } end
 				tab:SetSize(TAB.w, TAB.h)
 			elseif sizes[tab] then
@@ -951,7 +1275,10 @@ local function SizeTabs()
 end
 
 local function PaintTabs(kit)
+	-- (A look with side tabs of its own laid them with the window: they keep the game's size and nothing here is drawn.)
+	own.sideGame = own.game ~= nil and ns.LookSideTabs(own.game)
 	SizeTabs()
+	if own.sideGame then return end
 	-- The spine behind the tabs (Widgets.lua), as the spellbook's.
 	own.spine = ns.Spine(kit, CharacterFrame, "spine")
 	local accent = { Theme.Accent() }
@@ -1028,16 +1355,16 @@ end
 local function HookTabs()
 	for i, tab in ipairs(Tabs()) do
 		hooksecurefunc(tab, "SetChecked", function(self)
-			if not M.on then return end
+			if not M.on or own.sideGame then return end
 			FitIcon(self, i)
 			SyncTabs()
 		end)
 		-- Blizzard nudges the icon on mouse down from its own anchor; ours stands on its seat, so nudge from there.
 		tab:HookScript("OnMouseDown", function(self, button)
-			if M.on and button == "LeftButton" then self.Icon:SetPoint("CENTER", self, "CENTER", TAB.x + 1, -1) end
+			if M.on and not own.sideGame and button == "LeftButton" then self.Icon:SetPoint("CENTER", self, "CENTER", TAB.x + 1, -1) end
 		end)
 		tab:HookScript("OnMouseUp", function(self, button)
-			if M.on and button == "LeftButton" then self.Icon:SetPoint("CENTER", self, "CENTER", TAB.x, 0) end
+			if M.on and not own.sideGame and button == "LeftButton" then self.Icon:SetPoint("CENTER", self, "CENTER", TAB.x, 0) end
 		end)
 		tab:HookScript("OnEnter", function(self)
 			if art[self] then art[self].over = true end
@@ -1389,7 +1716,7 @@ M = ns.Module({
 		PaperDollFrame:HookScript("OnShow", ShowGround)
 		PaperDollFrame:HookScript("OnHide", ShowGround)
 		hooksecurefunc(frame, "UpdateCharacterModeTabPortrait", function()
-			if m.on then FitIcon(Tabs()[1], 1) end
+			if m.on and not own.sideGame then FitIcon(Tabs()[1], 1) end
 		end)
 		hooksecurefunc(frame, "UpdateTabLayout", SyncTabs)
 		HookTabs()
@@ -1417,9 +1744,7 @@ M = ns.Module({
 	Clear = function(m)
 		if m.on then return end
 		SizeTabs()
-		-- The title color Blizzard's UpdateTitle would set for the open page.
-		local info = characterFrameDisplayInfo[CharacterFrame.activeSubframe] or characterFrameDisplayInfo.Default
-		CharacterFrame.TitleContainer.TitleText:SetTextColor(info.titleColor:GetRGBA())
+		GameTitle()
 		for _, slot in ipairs(Slots()) do
 			if SlotEmpty(slot) then slot.icon:SetDesaturated(false) end
 		end
@@ -1443,8 +1768,10 @@ M = ns.Module({
 		end
 		PaintPanes(kit)   -- after the lists: the reputation pane reads its bar's color
 		PaintTabs(kit)
-		Shed(kit)
-		Crest(kit)
+		-- (A game look may say no light of ours under the title bar, and stand the class's picture under the stats.)
+		local doll = Doll()
+		if not (doll and doll.LIGHT == false) then Shed(kit) end
+		if doll and doll.STATS and doll.STATS.class then GAME.Class(kit, doll) else Crest(kit) end
 		if m.opt.short then SHORT.Paint(kit) end
 		ShowGround()
 	end,

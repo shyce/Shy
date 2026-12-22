@@ -1,6 +1,5 @@
--- Spatial proximity lookup on the player's current UI map. A paced driver looks every STEP_SECONDS while you move
--- on foot, once as you stop, and never during a flight. A look makes no tables: pocket records are reused and the
--- pocket's ids are compared against the last ones kept in an array.
+-- Finds watched spawns and rares near you on your current map. A driver looks every STEP_SECONDS while you move
+-- on foot, once when you stop, and never in flight. A look makes no tables, because pocket records are reused.
 
 local _, ns = ...
 local T, D = ns.T, ns.Data
@@ -9,11 +8,11 @@ local Grid = {}
 ns.Grid = Grid
 
 local STEP_SECONDS = 0.45
-local MIN_MOVE_SQ = 0.000004      -- ~2-4 yards on a zone map before re-evaluating
+local MIN_MOVE_SQ = 0.000004      -- about 2-4 yards on a zone map. A smaller step doesn't look again
 local EMPTY = {}
-local pocket = {}                 -- ordered nearby creatures: { { creature = c, yards = d, x = px, y = py }, ... }
-local pool = {}                   -- pocket records, reused in place
-local lastIds, lastCount = {}, 0  -- creature ids of the last pocket told, in order
+local pocket = {}                 -- nearby creatures, sorted: { { creature, yards, x, y, map, quest }, ... }
+local pool = {}                   -- pocket records, reused
+local lastIds, lastCount = {}, 0  -- creature ids of the last pocket sent out, in order
 local lastMap, lastX, lastY
 local mapSizes = {}               -- uiMapID -> { w, h }
 
@@ -28,10 +27,10 @@ local function MapWorldSize(map)
 	return 3500, 2333
 end
 
--- The nearest of a flat x, y list to (x, y), against the best so far.
+-- Nearest point of a flat x, y list to (x, y), compared with the best so far.
 local function ScanFlat(pts, x, y, wide, tall, bestSq, bx, by)
 	if not pts then return bestSq, bx, by end
-	-- Watched entries from ShyQuest may pass 0..9999 integers or 0..1 shares.
+	-- Watched entries may hold 0..9999 integers or 0..1 shares.
 	local scale = (pts[1] and pts[1] > 1.5) and 0.0001 or 1
 	for i = 1, #pts - 1, 2 do
 		local px, py = pts[i] * scale, pts[i + 1] * scale
@@ -44,7 +43,7 @@ local function ScanFlat(pts, x, y, wide, tall, bestSq, bx, by)
 	return bestSq, bx, by
 end
 
--- Nearest spawn or patrol point of `c` on `map` to `(x, y)` (0..1 shares), returning yards, px, py.
+-- Nearest spawn or patrol point of `c` on `map` to (x, y) in 0..1 shares. Returns yards, px, py.
 local function NearestPoint(c, map, x, y, wide, tall)
 	local bestSq, bx, by = math.huge, nil, nil
 	if c.points and (not c.map or c.map == map) then
@@ -67,7 +66,6 @@ local function ByDistance(a, b)
 	return a.yards < b.yards
 end
 
--- Adds one record to the pocket, reusing the pool's.
 local function Put(c, d, px, py, map, quest)
 	local n = #pocket + 1
 	local r = pool[n]
@@ -79,7 +77,7 @@ local function Put(c, d, px, py, map, quest)
 	pocket[n] = r
 end
 
--- Whether the pocket's ids differ from the last told; keeps the new ones.
+-- Returns whether the pocket's ids changed since last time, and stores the new ones.
 local function Changed()
 	local n = #pocket
 	local changed = n ~= lastCount

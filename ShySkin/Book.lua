@@ -4,6 +4,7 @@
 -- writes on that in, so a letter reads as a letter and a plaque as a plaque. The pages turn by two keys of the
 -- family's make where the game's arrows were, their words and the page's number in the family's fonts; the bar
 -- that fills while a text is made out wears the bars' fill.
+-- In a look that keeps the game's own windows it is the game's whole, in the look's frame.
 --
 -- Regions only: the game sizes the window to the text (a great book is larger), lays the page out and shows and
 -- hides the keys itself.
@@ -57,10 +58,19 @@ local function Turn(kit, button, turn)
 	end
 end
 
-local function Paint(kit)
+local barColor   -- the game's color for the bar
+
+local function Paint(m, kit)
 	local frame = ItemTextFrame
-	for _, region in ipairs(Stone(frame)) do kit:Hide(region) end
-	ns.Window(kit, frame, { portrait = false, game = true })
+	local stone = Stone(frame)
+	local set = ns.Window(kit, frame, { portrait = false, game = true })
+	-- (In a look that keeps the game's windows it is the game's whole: the book in its ring, the page in its inset.)
+	m.native = set.native == true
+	if m.native then
+		if barColor then ItemTextStatusBar:SetStatusBarColor(barColor[1], barColor[2], barColor[3], barColor[4]) end
+		return
+	end
+	for _, region in ipairs(stone) do kit:Hide(region) end
 	kit:Hide(frame.Inset.NineSlice)
 	kit:Hide(frame.Inset.Bg)
 	ns.ScrollBar(kit, ItemTextScrollFrame.ScrollBar)
@@ -80,8 +90,6 @@ local function Paint(kit)
 	bar:SetStatusBarColor(Shy.Theme.Accent())
 end
 
-local barColor   -- the game's color for the bar
-
 ns.Module({
 	id = "book",
 	title = "Books and letters",
@@ -96,7 +104,7 @@ ns.Module({
 		barColor = { ItemTextStatusBar:GetStatusBarColor() }
 	end,
 
-	Paint = function(_, kit) Paint(kit) end,
+	Paint = function(m, kit) Paint(m, kit) end,
 
 	Clear = function(m)
 		if m.on or not barColor then return end

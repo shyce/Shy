@@ -1,15 +1,11 @@
--- ShyGear: compares an item with what is equipped and marks upgrades, weighed for your talent build.
--- API (Shy.addons.Gear): :Judge(link) verdict or nil, :Words(verdict) "+4% damage, +2% survival",
--- :Parts(verdict) and :Trade(link, wornLinks) what each stat changed is worth to you (Model.lua),
--- :Counted(key) whether a GetItemStats key is weighed at all, :Weighs(link, wornLink) false when your
--- build would never put the item in that worn item's place (a tank's shield),
--- :StatName(key) a GetItemStats key as the game words it ("Nature Resistance"),
--- :TakeReward() reward index or nil, :PickReward(choices) the pick among { { link =, count = }, ... } (Rewards.lua),
--- :MarkFor(verdict) mark kind or nil, :Mark(host) mark with :Set(kind), :Overall(verdict) its whole in one figure
--- ("+6%"), :ScaleTargets() the builds and roles there are weights for (Model.lua), :OwnScale(target) how many weights
--- of it are yours, :OtherSpec() your other talent group's build { target ("spec:2"), name } or nil, :OpenWeights(). Bus: SHY_GEAR when verdicts may
--- have changed (ask again then: a verdict is nil while the game is still loading what it needs). :Stamp() a number
--- that goes up when every verdict may have (your gear, stats, talents, level, settings), not when one item's came in.
+-- Compares an item with what you wear and marks upgrades, weighed for your talent build.
+-- API (Shy.addons.Gear): :Judge(link) verdict or nil. :Words(verdict) "+4% damage, +2% survival".
+--   :Overall(verdict) "+6%". :Parts(verdict), :Trade(link, wornLinks) and :Counted(key) (Model.lua, Items.lua).
+--   :Weighs(link, wornLink) false when your build would never put the item there (a tank's shield).
+--   :StatName(key), :TakeReward(), :PickReward(choices), :MarkFor(verdict), :Mark(host) with :Set(kind).
+--   :ScaleTargets(), :OwnScale(target), :OtherSpec(), :OpenWeights().
+--   :Stamp() goes up when every verdict may change, not when one item loads.
+-- Bus: SHY_GEAR when verdicts may have changed. Ask again then: a verdict is nil while the game loads data.
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyGear\\Media\\"
@@ -17,11 +13,11 @@ local MEDIA = "Interface\\AddOns\\ShyGear\\Media\\"
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Gear",
 	category = "items",
-	rest = { tooltip = false, bags = false, reward = "off" },   -- off with no reload: nothing marked
+	rest = { tooltip = false, bags = false, reward = "off" },   -- nothing marked while off, with no reload
 	icon = MEDIA .. "ShyGear",
 	smallIcon = MEDIA .. "ShyGearSmall",
 	savedVariables = "ShyGearDB",
-	-- What a code of your setup carries. `mine` stays yours: a reward is never picked for you by someone's code.
+	-- What a shared setup code carries. `mine` never travels, so someone's code can't pick rewards for you.
 	share = { settings = "bags lean reward tooltip detail worse", mine = "take" },
 	defaults = {
 		lean = "balanced",   -- damage | balanced | tough
@@ -36,7 +32,7 @@ local T = Shy:NewAddon(ADDON, {
 ns.T = T
 ns.MEDIA = MEDIA
 
--- Hand-written: the client has no table of what a class gears for. First entry is the default.
+-- Hand-written, because the client has no table of what a class gears for. The first entry is the default.
 ns.FOCUS = {
 	WARRIOR = { "melee", "tank" },
 	ROGUE = { "melee" },
@@ -50,7 +46,6 @@ ns.FOCUS = {
 }
 local ANY_CLASS = { "melee", "caster" }
 
--- Your weights' section in the /shy window's Play room (Weights.lua), by its heading.
 ns.WEIGHTS_HEAD = "Stat weights"
 
 ns.FOCUS_NAME = {
@@ -72,13 +67,12 @@ function ns.Focuses()
 	return ns.FOCUS[ns.Class()] or ANY_CLASS
 end
 
--- The talent build you play (ShyCore's: what your talents are): { id, name, role, goal }, or nil.
 function ns.Build()
 	return Shy.Build and Shy.Build.Played() or nil
 end
 
--- What gear is weighed for with no role picked: "build" (the talent build, when its weights are known),
--- else the build's role, else the class's first role.
+-- What gear is weighed for with no role picked. "build" when the build's weights are known, else the build's
+-- role, else the class's first role.
 function ns.Follows()
 	local list = ns.Focuses()
 	local build = ns.Build()
@@ -92,7 +86,6 @@ function ns.Follows()
 	return list[1]
 end
 
--- What gear is weighed for: a role picked in the settings, else what it follows.
 function ns.Focus()
 	local picked = ShyGearCharDB and ShyGearCharDB.focus
 	if picked then
@@ -123,7 +116,7 @@ local function RunRefreshers()
 	Shy:Fire("SHY_GEAR")
 end
 
--- Verdicts that couldn't be given may be ready now: everything showing one asks again.
+-- Verdicts that couldn't be given may be ready now, so everything showing one asks again.
 function ns.Tell()
 	if not pending then
 		pending = true
@@ -131,7 +124,6 @@ function ns.Tell()
 	end
 end
 
--- What a verdict goes by has changed.
 function ns.Refresh()
 	stamp = stamp + 1
 	if ns.Stale then ns.Stale() end
@@ -139,13 +131,12 @@ function ns.Refresh()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- A verdict waited on the game (an item's tooltip, the gear worn, stats kept back): ask again soon. Everything
--- showing one is told only once one of them is given: asking again for what still waits changes nothing.
+-- A verdict waited on the game, so ask again soon. Displays are told only once one is given.
 local function Retry()
 	retrying = false
 	waiting, round = round, waiting
 	local given = blind
-	-- (What you wear or your stats couldn't be read: every verdict may be another now.)
+	-- Your gear or stats couldn't be read, so every verdict may differ now.
 	if blind then stamp = stamp + 1 end
 	blind = nil
 	for link, tries in pairs(round) do
@@ -198,8 +189,8 @@ function T:OpenWeights(target) ns.OpenWeights(target) end
 
 function T:OnLoad()
 	ShyGearCharDB = ShyGearCharDB or {}
-	-- (A draft kept stat weights for the whole account by class, and survival weights by character: each class's
-	-- go to the first of its characters to log in, the old ones go.)
+	-- An early version kept stat weights per account by class, and survival weights per character.
+	-- Each class's weights go to the first of its characters to log in. The old survival weights are dropped.
 	ShyGearCharDB.weights = nil
 	local old = T.db.scales
 	local class = old and select(2, UnitClass("player"))
@@ -222,14 +213,14 @@ function T:OnLogin()
 	-- Talents change what a stat is worth (Model.lua reads them from the tree).
 	local TALENTS = { TRAIT_CONFIG_UPDATED = true, PLAYER_TALENT_UPDATE = true, ACTIVE_COMBAT_CONFIG_CHANGED = true,
 		ACTIVE_TALENT_GROUP_CHANGED = true }
-	-- (The spellbook from ShyCore, said only when it really changed: a talent's spell learned.)
+	-- ShyCore's spellbook event fires only on a real change, such as a talent's spell learned.
 	Shy:On("SHY_SPELLS", function()
 		if ns.ForgetTalents then ns.ForgetTalents() end
 		ns.Refresh()
 	end)
 	for event in pairs(TALENTS) do events:RegisterEvent(event) end
 	events:SetScript("OnEvent", function(_, event, id)
-		-- Item data arrives all the while (loot, chat links, tooltips): only an item a verdict waits on is news.
+		-- Item data arrives all the time (loot, chat links, tooltips). Only an item a verdict waits on is news.
 		if event == "GET_ITEM_INFO_RECEIVED" then
 			if id and ns.awaited[id] then
 				ns.awaited[id] = nil
@@ -264,5 +255,5 @@ function ns.ShowReport()
 	Shy.UI.ShowCopyBox("How your gear is weighed", text)
 end
 
--- For finding faults: how your gear is weighed, to copy. Not listed.
+-- For finding faults. Shows how your gear is weighed, to copy. Not listed.
 T:Command("report", nil, function() ns.ShowReport() end)

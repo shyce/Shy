@@ -168,6 +168,7 @@ local WINDOWS = {
 		words = "lfg looking for group who list dungeon",
 		frame = "LFGParentFrame",
 		pages = { "LFGListingFrame", "LFGBrowseFrame", "LFGWhoListFrame" },
+		is = "group", stands = "LFGParentFramePortrait",
 		x = "LFGParentFrameCloseButton",
 		side = { ".ListingTab", ".BrowsingTab", ".WhoListingTab" },
 		tabs = { ".Tab1", ".Tab2", ".Tab3" },
@@ -204,7 +205,9 @@ local function Paint(m, kit, def)
 	local native = false
 	if def.pages then
 		Each(frame, def.pages, function(page)
-			if ns.Window(kit, page, { portrait = false, game = true, x = x }).native then native = true end
+			-- (def.is, def.stands: what the window is, and the piece of the game's that stands in its portrait ring.)
+			local opts = { portrait = false, game = true, x = x, is = def.is, stands = def.stands and At(nil, def.stands) or nil }
+			if ns.Window(kit, page, opts).native then native = true end
 		end)
 	else
 		local opts = { game = true, x = x }

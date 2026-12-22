@@ -1,11 +1,8 @@
--- Openings: while an ability is there to be used, its own icon in the cooldown manager lights up in your color,
--- a frame and a sheen across it; one the cooldown manager doesn't show (Raging Blow, or one taken off it) lights
--- on the action bar instead. Execute, Overpower, Revenge, Victory Rush and Raging Blow as the game makes them
--- usable; Overpower also for a few seconds after your target dodges, framed in gold with the stance it needs
--- when you stand in another; Pummel or Shield Bash while your target casts something you can interrupt;
--- Charge or Intercept while your target is in reach; Taunt in red when a mob you were tanking turns to someone
--- else (Threat.lua calls ns.Openings.Aggro). Only what the game answers in a fight is asked: whether a spell is
--- usable and in range, never an aura. The light itself is the family's (Shy.Alerts): this says what is lit.
+-- Openings: lights an ability's icon in the cooldown manager while you can use it. One the manager doesn't show
+-- lights on the action bar instead. Overpower also lights for a few seconds after a dodge, in gold with the stance
+-- it needs. Taunt lights red when a mob you tanked turns (Threat.lua calls O.Aggro).
+-- It only asks whether a spell is usable and in range, since the game answers those in combat. Never auras.
+-- Shy.Alerts draws the light.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -16,8 +13,8 @@ ns.Openings = O
 
 local DODGE = 5              -- seconds Overpower stays open after a dodge
 local AGGRO = 8              -- seconds the Taunt cue stays at most
-local EVERY = 0.15           -- seconds between looks while a target is there (range changes with no event)
-local ORDER = 10             -- a warrior's lights come before an alert's on the same icon
+local EVERY = 0.15           -- seconds between checks while targeting, since range changes send no event
+local ORDER = 10             -- a warrior's lights win over an alert's on the same icon
 local KEYS = { "execute", "overpower", "revenge", "victoryRush", "ragingBlow", "pummel", "shieldBash",
 	"charge", "intercept", "taunt", "mockingBlow", "battleShout", "commandingShout" }
 local FALLBACK_STOPS = { "shieldBash", "pummel" }
@@ -27,7 +24,7 @@ local OPENING_KEYS = { "execute", "revenge", "victoryRush", "ragingBlow" }
 
 local lit = {}               -- key -> { look = "open" | "stance" | "aggro", note } while it should light
 local litPool = {}           -- reused per-key light records
-local was = {}               -- key -> true for what lit at the last look (for the sound)
+local was = {}               -- key -> true for what lit last time, for the sound
 local stopKeys = {}          -- scratch list for interrupt spell keys
 local byID = {}              -- any rank's spell ID -> key
 for _, key in ipairs(KEYS) do
@@ -46,7 +43,6 @@ local function Usable(id)
 	return C_Spell.IsSpellUsable(id) == true
 end
 
--- What should light now, into `lit`.
 local function Light(key, look, note)
 	local slot = litPool[key]
 	if not slot then
@@ -57,8 +53,7 @@ local function Light(key, look, note)
 	lit[key] = slot
 end
 
--- What you interrupt with, as keys: the family's one reading of what a class stops a cast with (Shy.Stops), the
--- one with the longer cooldown first. A core from before it had that reading: the two it always was.
+-- Your interrupt keys from Shy.Stops, the longer cooldown first. An older ShyCore without it gets the fixed two.
 local function Stops()
 	local mine = Shy.Stops and Shy.Stops.Mine()
 	if not mine then return FALLBACK_STOPS, #FALLBACK_STOPS end
@@ -149,14 +144,14 @@ local function Update()
 end
 O.Update = Update
 
--- What lights now, for the tests and the report: key -> look.
+-- For the tests and the report. Returns key -> look.
 function O.Lit()
 	local out = {}
 	for key, light in pairs(lit) do out[key] = light.look end
 	return out
 end
 
--- A mob you were tanking has turned (or, with false, you have it back).
+-- A mob you tanked has turned. Pass false once you have it back.
 function O.Aggro(lost)
 	aggro = lost and { at = GetTime() } or nil
 	Update()

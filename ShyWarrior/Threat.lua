@@ -1,11 +1,8 @@
--- What the light round the screen says (Light.lua draws it, in your look). In any fight it rises in your color as
--- your rage nears full: the game itself puts your rage through a curve (UnitPowerPercent), dark below the share
--- set, rising to full at the cap, and its answer, which it may keep secret in a fight, goes straight to the
--- light's gate. In a group fight threat trouble takes it over while it lasts: gold as someone catches up on a
--- mob you tank (or as you near pulling one you don't), crimson once one is lost. The worst mob of the target
--- and the nameplates sets it (Shy.Aggro, which reads them for the family). The aggro alarm: a tank who loses a
--- mob sees the light flash and Openings light Taunt red; the sound is the family's (Shy.Aggro plays it once,
--- whichever addons warn of it).
+-- Threat: what the light round the screen shows (Light.lua draws it). In combat it rises in your color as your rage
+-- nears full. The game runs your rage through a curve (UnitPowerPercent). The result can be secret, so it goes
+-- straight to the light's gate. In a group, threat trouble takes over: gold as you slip, red once a mob is lost.
+-- Shy.Aggro reads the worst mob from your target and nameplates, and plays the alarm sound once for every addon.
+-- On the alarm the light flashes and Openings lights Taunt red.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -14,12 +11,12 @@ local UI, Theme = Shy.UI, Shy.Theme
 local Th = {}
 ns.Threat = Th
 
-local EVERY = 0.2            -- seconds between looks in a fight
+local EVERY = 0.2            -- seconds between checks in combat
 local GLIDE = 3              -- how fast the light follows (per second)
-local TROUBLE = 0.5          -- a tank's margin under this is threat trouble: it takes the light over
+local TROUBLE = 0.5          -- a tank's margin under this takes over the light
 local DPS_FROM = 0.6         -- anyone else's
 local LOST = Theme.THREAT.lost
-local TRY = {                -- /shy warrior light: a second each (rage as the gate would let it through)
+local TRY = {                -- /shy warrior light steps, a second each. gate fakes the rage gate.
 	{ gate = 0.45 }, { gate = 1 }, { margin = 0.4 }, { margin = 0.2 }, { margin = 0 },
 }
 
@@ -28,13 +25,13 @@ local now = { r = 1, g = 1, b = 1, a = 0 }   -- what is shown
 local want = { r = 1, g = 1, b = 1, a = 0, speed = 0.25, depth = 0.1 }
 local mode                   -- "rage" (the gate is your rage), "threat", "try" or nil
 local tryGate = 1
-local gleam = 0              -- the rim's flash: a mob lost
-local margin                 -- the worst margin now (nil: nothing to say)
+local gleam = 0              -- the rim's flash when a mob is lost
+local margin                 -- the worst margin now, nil when there's nothing to say
 local trying                -- the preview's start time
 local flashed = false
-local gateOpen = false       -- the gate is set to a plain 1
+local gateOpen = false       -- true once the gate is set to a plain 1
 
--- Your rage through the curve: 0 under the share set, 0.35 there, 0.8 just short of full, 1 at the cap.
+-- Rage through the curve: 0 under the set share, 0.35 there, 0.8 just short of full, 1 at the cap.
 local curve, curveFrom
 local function RageCurve()
 	local from = T.db.rage.from
@@ -53,14 +50,14 @@ local function Fighting()
 	return UnitAffectingCombat("player") == true
 end
 
--- The threat color at a margin: crimson (0) to gold (TROUBLE).
+-- The threat color at margin m, from red at 0 to gold at TROUBLE.
 local function Trouble(m)
 	local gold = UI.colors.alert
 	local t = math.max(0, math.min(1, m / TROUBLE))
 	return LOST[1] + (gold[1] - LOST[1]) * t, LOST[2] + (gold[2] - LOST[2]) * t, LOST[3] + (gold[3] - LOST[3]) * t
 end
 
--- What the light should be: threat trouble at margin `m` first, else your rage in a fight.
+-- Sets `want`. Threat trouble at margin `m` comes first, else your rage in combat.
 local function Aim(m, tank)
 	local from = tank and TROUBLE or DPS_FROM
 	if m ~= nil and m < from then
@@ -88,8 +85,7 @@ local function Gate()
 		gateOpen = false
 		ns.Light.Gate(tryGate)
 	elseif not gateOpen and (mode ~= nil or now.a < 0.01) then
-		-- (Out of a fight the light fades out under the gate your rage last set: opened while it was still
-		-- fading, the whole border flashed up as the fight ended.)
+		-- Out of combat the light fades under the last rage gate. Opening it mid-fade flashed the whole border.
 		gateOpen = true
 		ns.Light.Gate(1)
 	end
@@ -109,14 +105,13 @@ local function Animate(_, dt)
 	ns.Light.Color(now.r, now.g, now.b)
 	ns.Light.Strength(a * breath, math.min(1, (a > 0.01 and 0.3 or 0) + a * (0.55 + 0.45 * breath) + gleam * strength),
 		math.min(0.75, a * 0.8))
-	-- Faded out with nothing coming: rest.
 	if want.a == 0 and now.a < 0.01 and gleam == 0 then
 		now.a = 0
 		ns.Light.Shown(false)
 	end
 end
 
--- A mob you tanked went to someone who is no tank (Shy.Aggro: "lost"): the light flashes red, Taunt lights.
+-- Shy.Aggro said "lost": a mob you tanked went to someone who isn't a tank.
 local function Alarm()
 	ns.Openings.Aggro(true)
 	gleam = 1
@@ -140,7 +135,7 @@ local function Aggro(change)
 	end
 end
 
--- The family's reading of the mobs runs while the light or the alarm wants it.
+-- Shy.Aggro reads the mobs only while the glow or the alarm needs it.
 local function Want()
 	Shy.Aggro.Want("ShyWarrior", T.db.threat.glow or T.db.threat.alarm)
 end
@@ -157,7 +152,7 @@ local function Wake()
 	end
 end
 
--- Shows the light as rage fills and caps, then as threat slips and is lost: a second at each step.
+-- Previews the light. Rage fills and caps, then threat slips and is lost, a second per step.
 function Th.Try()
 	trying, flashed = GetTime(), false
 	ns.Light.Shown(true)

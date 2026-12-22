@@ -75,12 +75,17 @@ local function Kept()
 	return hud and box and hud[box.id]
 end
 
+-- What it wears where the look dresses a quest tracker its own way (UI.PieceDress): its measures, lettering and
+-- art. Nil: its own make, as S has it.
+local function Dress() return UI.Dressed("tracker") end
+
 -- ShyDock's column says how wide it is. Elsewhere it is as wide as you made it.
 local function Width()
 	if sizing and flown then return flown.w end
 	if given then return given end
 	local kept = Kept()
-	return kept and kept.w or S.width
+	local D = Dress()
+	return kept and kept.w or (D and D.width) or S.width
 end
 
 -- The height you made it, or nil: as tall as its quests.
@@ -148,12 +153,13 @@ local function Quest(entry)
 	local id = entry.id
 	local q = { id = id, title = entry.title, level = entry.level, done = entry.complete, failed = entry.failed, lines = {} }
 	if q.failed then
-		q.lines[1] = { text = "Failed", color = C.bad }
+		q.lines[1] = { text = "Failed", color = C.bad, kind = "failed" }
 	elseif ns.Folded(id) then
 		-- (Its objectives folded away from its menu, as on the quest window: its name alone.)
 	elseif q.done then
 		local who = ns.QuestTaker and ns.QuestTaker(id)   -- (the nearest who would: LogRows.lua)
-		q.lines[1] = { text = who and ("Turn in to " .. who) or "Ready to turn in", color = C.good, check = true }
+		q.lines[1] = { text = who and ("Turn in to " .. who) or "Ready to turn in", color = C.good, check = true,
+			kind = "ready" }
 	else
 		q.kind = ns.QuestKind(id)
 		local letters = ns.Objectives(id)
@@ -169,7 +175,7 @@ local function Quest(entry)
 	local left, total = L.Clock(id)
 	if left and not q.done then
 		q.clock = true
-		table.insert(q.lines, 1, { text = "Time left", right = Clock(left), color = C.alert, total = total })
+		table.insert(q.lines, 1, { text = "Time left", right = Clock(left), color = C.alert, total = total, kind = "clock" })
 	end
 	q.item = Item(id, q.done)
 	return q
@@ -229,8 +235,39 @@ end
 
 -- Rows
 
+-- Under the mouse: a wash over the row. Dressed, a section's fold button lights and a quest's words wear their lit ink.
 local function Light(row, on)
-	row.light:SetShown(on)
+	if not row.dress then
+		row.light:SetShown(on)
+		return
+	end
+	if row.zone then
+		if row.shyDressKey then row.shyDressKey:Light(on) end
+		return
+	end
+	local title = row.title
+	if title.rest then UI.Ink(title, on and title.lit or title.rest) end
+	for _, line in ipairs(row.lines) do
+		if line:IsShown() and line.rest then UI.Ink(line, on and line.lit or line.rest) end
+	end
+end
+
+-- A row written in another make than its last: what the dress put on it is let go.
+local function Remake(row, D)
+	if row.dress == D then return end
+	row.dress = D
+	row.light:Hide()
+	if D then return end
+	row.title.rest = nil
+	UI.DressWords(row.title, nil)
+	UI.DressWords(row.sub, nil)
+	UI.Ink(row.sub, C.dim)
+	row.mark:ClearAllPoints()
+	row.mark:SetPoint("CENTER", row, "TOPLEFT", S.rail, -S.title / 2)
+	for _, line in ipairs(row.lines) do
+		line.rest = nil
+		UI.DressWords(line, nil)
+	end
 end
 
 local function RowEnter(row)
@@ -315,6 +352,9 @@ local function NewRow()
 	row:SetScript("OnEnter", RowEnter)
 	row:SetScript("OnLeave", RowLeave)
 	row:SetScript("OnClick", RowClick)
+	-- (A dressed section's fold button is drawn pressed while its header is held.)
+	row:SetScript("OnMouseDown", function() if row.shyDressKey then row.shyDressKey:Press(true) end end)
+	row:SetScript("OnMouseUp", function() if row.shyDressKey then row.shyDressKey:Press(false) end end)
 	ns.HudMenu(box, row, function(root) RowMenu(root, row) end, row)
 	return row
 end
@@ -327,8 +367,11 @@ end
 local function Blank(row)
 	row.id, row.zone, row.popup, row.item = nil, nil, nil, nil
 	row:Hide()
+	if row.band then row.band:Hide() end
+	UI.DressKey(row)
 	for _, line in ipairs(row.lines) do
 		line:Hide()
+		if line.dash then line.dash:Hide() end
 		line.right:Hide()
 		line.track:Hide()
 		line.fill:Hide()
@@ -339,6 +382,7 @@ end
 
 -- A zone's line: the caret, its name, and how many quests at which levels.
 local function WriteZone(row, group, width)
+	Remake(row, nil)
 	row.zone, row.open = group.name, group.open
 	row.mark:Hide()
 	row.caret:Show()
@@ -419,6 +463,7 @@ end
 
 -- A quest: its mark, its name and level, its lines.
 local function WriteQuest(row, q, width)
+	Remake(row, nil)
 	row.id = q.id
 	row.caret:Hide()
 	row.mark:Show()
@@ -449,6 +494,7 @@ end
 
 -- A quest waiting for a click (the game's box for it, in its tracker): its mark, its name, what a click does.
 local function WritePopup(row, popup, width)
+	Remake(row, nil)
 	row.id, row.popup, row.offer = popup.id, true, popup.offer
 	row.caret:Hide()
 	row.mark:Show()
@@ -466,6 +512,174 @@ local function WritePopup(row, popup, width)
 		color = C.dim }, S.title, width)
 	row:SetHeight(y)
 	return y
+end
+
+-- The rows as a look's dress lays them (Dress): a section's header in its art with its fold button, a quest's name
+-- and lines in its lettering and inks, each where its measures say.
+
+-- A zone's line as a section's header: its art on its middle, its name, the fold button at its right.
+local function DressZone(row, group, width)
+	local D = Dress()
+	local sec = D.section
+	Remake(row, D)
+	row.zone, row.open = group.name, group.open
+	row.mark:Hide()
+	row.caret:Hide()
+	local band = row.band
+	if not band then
+		band = row:CreateTexture(nil, "BACKGROUND")
+		row.band = band
+	end
+	UI.DressArt(band, D, sec.art)
+	-- (Drawn for a tracker `wide` across: as much wider as this one is.)
+	band:SetSize(sec.artW * width / sec.wide, sec.artH)
+	band:ClearAllPoints()
+	band:SetPoint("CENTER", row, "CENTER")
+	band:Show()
+	local key = UI.DressKey(row, D, sec.fold, group.open and "open" or "shut")
+	key.up:ClearAllPoints()
+	key.up:SetPoint("RIGHT", row, "RIGHT", sec.fold.x, 0)
+	local levels = group.low and (group.low == group.high and ns.LevelText(group.low)
+		or ns.LevelText(group.low) .. "-" .. ns.LevelText(group.high)) or ""
+	UI.DressWords(row.sub, D.words)
+	row.sub:SetText(#group.quests .. (levels ~= "" and ("  ·  " .. levels) or ""))
+	row.sub:ClearAllPoints()
+	row.sub:SetPoint("RIGHT", key.up, "LEFT", -sec.x, 0)
+	row.sub:Show()
+	local title = row.title
+	UI.DressWords(title, sec.words)
+	title.rest = nil
+	title:SetWordWrap(false)
+	title:SetMaxLines(1)
+	title:SetText(group.name)
+	title:ClearAllPoints()
+	title:SetPoint("LEFT", row, "LEFT", sec.x, 0)
+	title:SetWidth(width - 3 * sec.x - sec.fold.w + sec.fold.x - row.sub:GetStringWidth())
+	row:SetHeight(sec.tall)
+	return sec.tall
+end
+
+-- One of a quest's lines, its top `y` under the row's top: a dash and its words, the count said first. A line that
+-- only says how the quest stands (done, failed, its time) wears no dash and keeps its room.
+local function DressLine(row, line, entry, y, width, D, taken)
+	local Ln, x = D.line, D.quest.x
+	local dash = line.dash
+	if not dash then
+		dash = UI.Text(row, "", UI.TYPE.note, false, C.text)
+		line.dash = dash
+	end
+	UI.DressWords(dash, Ln.words)
+	dash:SetText(_G[Ln.dash] or "- ")
+	dash:ClearAllPoints()
+	dash:SetPoint("TOPLEFT", row, "TOPLEFT", x, -y + Ln.dashY)
+	local kind = entry.kind
+	local done = entry.done or kind == "ready" or kind == "hint"
+	dash:SetAlpha((done or kind) and 0 or 1)
+	dash:Show()
+	local text = entry.text
+	if kind == "ready" then
+		text = _G[Ln.ready] or text
+	elseif entry.need then
+		text = ("%d/%d %s"):format(entry.have or 0, entry.need, text)
+	elseif entry.right then
+		text = text .. ": " .. entry.right
+	end
+	local late = kind == "failed" or kind == "clock"
+	UI.DressWords(line, Ln.words)
+	line.rest = (late and Ln.failed) or (done and Ln.done) or Ln.words.color
+	line.lit = (late and Ln.failedLit) or (done and Ln.done) or Ln.lit
+	UI.Ink(line, line.rest)
+	line:SetWidth(math.max(20, width - x - dash:GetStringWidth() - taken))
+	line:SetWordWrap(true)
+	line:SetMaxLines(0)
+	line:SetText(text)
+	line:ClearAllPoints()
+	line:SetPoint("TOPLEFT", dash, "TOPRIGHT", 0, -Ln.dashY)
+	line:Show()
+	return math.max(1, line:GetNumLines()) * Ln.tall
+end
+
+-- A quest: its mark before its name, its name and level, its lines under it.
+local function DressQuest(row, q, width)
+	local D = Dress()
+	local Q = D.quest
+	Remake(row, D)
+	row.id = q.id
+	row.caret:Hide()
+	row.sub:Hide()
+	local mark = row.mark
+	mark:Show()
+	if q.done then mark:Set("turnin") else mark:Set("goal", false, nil, q.kind) end
+	mark:SetAlpha(q.failed and 0.5 or 1)
+	mark:ClearAllPoints()
+	mark:SetPoint("CENTER", row, "TOPLEFT", Q.x + Q.mark.x - Q.mark.size / 2, Q.mark.y - Q.mark.size / 2)
+	-- (Its item's button stands at its top right: its name and its lines end short of it.)
+	local taken = q.item and (D.item.size + D.item.gap) or 0
+	local level = ns.LevelText(q.level)
+	local title = row.title
+	UI.DressWords(title, Q.words)
+	title.rest, title.lit = Q.words.color, Q.lit
+	UI.Ink(title, title.rest)
+	title:SetWidth(width - Q.x - taken)
+	title:SetWordWrap(true)
+	title:SetMaxLines(0)
+	title:SetText(q.title .. (level ~= "" and ("  " .. level) or ""))
+	title:ClearAllPoints()
+	title:SetPoint("TOPLEFT", row, "TOPLEFT", Q.x, 0)
+	row.item = q.item
+	local y = math.max(1, title:GetNumLines()) * Q.tall
+	for i, entry in ipairs(q.lines) do
+		y = y + D.line.apart
+		y = y + DressLine(row, Line(row, i), entry, y, width, D, taken)
+	end
+	row:SetHeight(y)
+	return y
+end
+
+-- A quest waiting for a click, as a quest: its mark, its name, what a click does.
+local function DressPopup(row, popup, width)
+	local tall = DressQuest(row, { id = popup.id, title = popup.title, lines = {
+		{ text = popup.offer and "Click to see the quest" or "Click to turn it in", kind = "hint" } } }, width)
+	row.popup, row.offer = true, popup.offer
+	row.mark:Set(popup.offer and "pickup" or "turnin")
+	return tall
+end
+
+-- An item's button as the dress frames it: the icon whole, its frame's art on its middle. Or as it was made.
+local function TileWear(tile, D)
+	if tile.dress == D then return end
+	tile.dress = D
+	local icon = tile.icon
+	icon:ClearAllPoints()
+	if not D then
+		tile:SetSize(S.tile, S.tile)
+		icon:SetPoint("TOPLEFT", 1, -1)
+		icon:SetPoint("BOTTOMRIGHT", -1, 1)
+		icon:SetTexCoord(unpack(UI.ICON_TRIM))
+		tile.slot:Show()
+		if tile.frame then
+			tile.frame:Hide()
+			tile.lit:Hide()
+		end
+		return
+	end
+	local item = D.item
+	tile:SetSize(item.size, item.size)
+	icon:SetAllPoints()
+	icon:SetTexCoord(0, 1, 0, 1)
+	tile.slot:Hide()
+	if not tile.frame then
+		tile.frame = tile:CreateTexture(nil, "OVERLAY")
+		tile.frame:SetPoint("CENTER")
+		tile.lit = tile:CreateTexture(nil, "HIGHLIGHT")
+		tile.lit:SetAllPoints()
+		tile.lit:SetBlendMode("ADD")
+	end
+	UI.DressArt(tile.frame, D, item.frame)
+	tile.frame:SetSize(item.frameSize, item.frameSize)
+	tile.frame:Show()
+	tile.lit:SetTexture(item.light)
+	tile.lit:Show()
 end
 
 -- The item buttons
@@ -515,6 +729,7 @@ local function Stand()
 	holder:SetShown(up)
 	holder:SetScale(box:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	local n = 0
+	local D = Dress()
 	for _, row in ipairs(rows) do
 		if up and row:IsShown() and row.item and row:GetRight() then
 			n = n + 1
@@ -523,10 +738,15 @@ local function Stand()
 			local item = row.item
 			tile.index = item.index
 			tile:SetAttribute("item", item.item and ("item:" .. item.item) or item.link)
+			TileWear(tile, D)
 			tile.icon:SetTexture(item.icon)
 			tile.count:SetText(item.charges and item.charges > 1 and item.charges or "")
 			tile:ClearAllPoints()
-			tile:SetPoint("TOPRIGHT", holder, "BOTTOMLEFT", row:GetRight() - S.pad + 2, row:GetTop() + 1)
+			if D then
+				tile:SetPoint("TOPRIGHT", holder, "BOTTOMLEFT", row:GetRight(), row:GetTop())
+			else
+				tile:SetPoint("TOPRIGHT", holder, "BOTTOMLEFT", row:GetRight() - S.pad + 2, row:GetTop() + 1)
+			end
 			tile:Show()
 		end
 	end
@@ -568,8 +788,19 @@ local function Lay()
 	UI.FoldLine(list, not shut)
 	-- (How full your log is.)
 	list.count:SetText(("%d of %d"):format(L.held or #L.order, L.most or C_QuestLog.GetMaxNumQuestsCanAccept()))
-	local n, y = 0, S.top
-	local most = Room() - S.foot - (strip and ns.XP.Height() or 0)
+	-- (Dressed, its own words wear the dress's lettering and its header is as tall as the dress says.)
+	local D = Dress()
+	if D ~= list.dress then
+		list.dress = D
+		for _, words in ipairs({ list.count, list.more, list.empty }) do
+			UI.DressWords(words, D and D.words or nil)
+			if not D then UI.Ink(words, C.dim) end
+		end
+		O.head:SetHeight(D and D.head.tall - 2 or S.strip)
+	end
+	local foot, lead = D and D.foot or S.foot, D and D.quest.x or S.gutter
+	local n, y = 0, D and D.top or S.top
+	local most = Room() - foot - (strip and ns.XP.Height() or 0)
 	timed = false
 	if not shut then
 		local left = 0
@@ -595,13 +826,28 @@ local function Lay()
 			row:Show()
 			y = y + tall
 		end
-		for _, popup in ipairs(popups) do Put(WritePopup, popup, 0) end
-		for g, group in ipairs(groups) do
-			Put(WriteZone, group, (g > 1 or #popups > 0) and S.zoneGap or 0)
-			if group.open then
-				for i, q in ipairs(group.quests) do
-					timed = timed or q.clock == true
-					Put(WriteQuest, q, i > 1 and S.gap or 1)
+		if D then
+			-- (As the dress spaces them: a quest under a section's header or under the quest before, a section under
+			-- whatever stands over it.)
+			for i, popup in ipairs(popups) do Put(DressPopup, popup, i > 1 and D.quest.apart or 0) end
+			for g, group in ipairs(groups) do
+				Put(DressZone, group, (g > 1 or #popups > 0) and D.section.over or 0)
+				if group.open then
+					for i, q in ipairs(group.quests) do
+						timed = timed or q.clock == true
+						Put(DressQuest, q, i > 1 and D.quest.apart or D.section.under)
+					end
+				end
+			end
+		else
+			for _, popup in ipairs(popups) do Put(WritePopup, popup, 0) end
+			for g, group in ipairs(groups) do
+				Put(WriteZone, group, (g > 1 or #popups > 0) and S.zoneGap or 0)
+				if group.open then
+					for i, q in ipairs(group.quests) do
+						timed = timed or q.clock == true
+						Put(WriteQuest, q, i > 1 and S.gap or 1)
+					end
 				end
 			end
 		end
@@ -609,7 +855,7 @@ local function Lay()
 		if left > 0 then
 			list.more:SetText(("%d more"):format(left))
 			list.more:ClearAllPoints()
-			list.more:SetPoint("TOPLEFT", S.gutter, -y - 1)
+			list.more:SetPoint("TOPLEFT", lead, -y - 1)
 			y = y + S.line
 		end
 	else
@@ -620,7 +866,7 @@ local function Lay()
 	list.empty:SetShown(empty)
 	if empty then
 		list.empty:ClearAllPoints()
-		list.empty:SetPoint("LEFT", list, "TOPLEFT", S.gutter, -y - S.line / 2)
+		list.empty:SetPoint("LEFT", list, "TOPLEFT", lead, -y - S.line / 2)
 		y = y + S.line
 	end
 	for i = n + 1, #rows do Blank(rows[i]) end
@@ -635,17 +881,17 @@ local function Lay()
 			strip:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
 			strip:SetPoint("TOPRIGHT", list, "TOPLEFT", width, -y)
 			strip:Refresh()
-			y = y + ns.XP.Height() - S.foot
+			y = y + ns.XP.Height() - foot
 		end
 	end
 	-- (Nothing under the header at all: it is the header alone, as folded.)
 	local bare = n == 0 and not empty and not (strip and not shut) and not list.more:IsShown()
-	local tall = (shut or bare) and UI.FOLDED or (y + S.foot)
+	local tall = (shut or bare) and (D and D.head.tall or UI.FOLDED) or (y + foot)
 	box:SetHeight(tall)
 	-- Unsized, standing alone, what it holds is the size it is made at: the grip puts it on, or the one you kept.
 	if not (shut or given or sizing or Tall()) and Shy.HUD.Made then
 		least[2] = math.min(S.size.short, tall)
-		Shy.HUD.Made(box, S.width, tall)
+		Shy.HUD.Made(box, D and D.width or S.width, tall)
 	end
 	Shy.HUD.Folded(box, shut)
 	Shy.HUD.Update(box)
@@ -717,13 +963,15 @@ local function Build()
 	list:SetPoint("TOPLEFT")
 	list:SetPoint("BOTTOMLEFT")
 	list:SetWidth(S.width)
-	UI.Panel(list, { hud = true, title = S.strip })
+	UI.Panel(list, { hud = true, title = S.strip, is = "tracker" })
 	local bar = CreateFrame("Button", nil, list)
 	bar:SetPoint("TOPLEFT", 2, -2)
 	bar:SetPoint("TOPRIGHT", -2, -2)
 	bar:SetHeight(S.strip)
 	bar:SetFrameLevel(list:GetFrameLevel() + 2)
-	O.fold = UI.PieceHead(list, { button = bar, title = "Objectives" })
+	O.fold = UI.PieceHead(list, { button = bar, title = "Objectives", lay = function(head)
+		if list.count then head:Stand(list.count, "RIGHT", "RIGHT") end
+	end })
 	bar:SetScript("OnMouseUp", function(_, button)
 		if button ~= "LeftButton" or Shy.HUD.WasDragged(box) then return end
 		ns.char.objectivesShut = not ns.char.objectivesShut or nil
@@ -828,7 +1076,7 @@ Shy:On("SHY_LOGIN", function()
 	Shy:On("SHY_BARS", function(what)
 		if box and (what.shown or what.grid or what.list) then RehomeSoon() end
 	end)
-	for _, event in ipairs({ "SHY_HUD_LAYOUT", "SHY_MINIMAP_PLACED", "SHY_CONSOLE" }) do
+	for _, event in ipairs({ "SHY_HUD_LAYOUT", "SHY_MINIMAP_PLACED", "SHY_CONSOLE", "SHY_PAD_SCREEN" }) do
 		Shy:On(event, function() if box then RehomeSoon() end end)
 	end
 	-- (An info bar docked under the map or gone from there: it starts under them.)

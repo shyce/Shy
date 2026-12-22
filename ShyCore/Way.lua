@@ -21,6 +21,8 @@ Shy.Way = {
 	-- On foot
 	Has = function(...) return false end,
 	Grounds = function(...) return false end,
+	-- (Nothing is worked out here, so nothing is held back.)
+	Held = function(...) return false end,
 	Ask = Nothing,
 	AskWay = Nothing,
 	Without = Nothing,

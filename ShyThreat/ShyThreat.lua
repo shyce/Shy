@@ -1,33 +1,32 @@
--- Who has aggro and who is about to pull it: the threat table of the mob you're fighting, for your group,
--- in a meter that stands with the damage meter. Read.lua reads the game, Meter.lua draws it.
+-- Who has aggro and who is about to pull it, for the mob you're fighting.
+-- Read.lua reads the game. Meter.lua draws it.
 --
 -- Public (Shy.addons.Threat):
 --   T:Mob()      the unit the meter reads now ("mouseover", "target", "targettarget", "pettarget"), or nil
---   T:Rows()     what it shows: { unit, name, class, pet, tanking, status, scaled, lead, me, readable }, in order
---   T:IsTank()   whether the meter reads you as the tank: the family's one choice (Shy.ThreatRole), which the
---                nameplates' threat colors and a class's light read too
---   T:Piece()    the meter as a piece of a planned screen ({ id, width, height, scale, head, row, rows }), nil while
---                it is off; bus SHY_THREAT_PIECE when that changes (ShyDock plans the screen again)
+--   T:Rows()     the rows shown, in order: { unit, name, class, pet, tanking, status, scaled, lead, me, readable }
+--   T:IsTank()   whether the meter reads you as the tank (Shy.ThreatRole, shared with the nameplates)
+--   T:Piece()    the meter as a piece of a planned screen ({ id, width, height, scale, head, row, rows }), or nil
+--                while off. Fires SHY_THREAT_PIECE when it changes.
 
 local ADDON, ns = ...
 
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Threat",
 	category = "combat",
-	rest = { on = false },   -- off with no reload: no meter
+	rest = { on = false },   -- turned off without a reload
 	icon = "Interface\\AddOns\\ShyThreat\\Media\\ShyThreat",
 	smallIcon = "Interface\\AddOns\\ShyThreat\\Media\\ShyThreatSmall",
 	savedVariables = "ShyThreatDB",
-	share = { settings = "hover on pets rows warn when" },   -- what a code of your setup carries
+	share = { settings = "hover on pets rows warn when" },   -- the settings a setup code carries
 	defaults = {
-		on = true,            -- the meter on screen
-		when = "combat",      -- "combat": in your fights (not one fought alone: no group, no pet) | "always": up between fights too, the last fight
-		                      -- kept | "group": in group fights. Layout mode always shows it, to place and size.
-		rows = 6,             -- the rows it is planned at (its height until you size it); more scroll
-		pets = true,          -- pets' rows
-		hover = true,         -- a nameplate under the mouse in a fight: the meter reads that mob
-		warn = true,          -- the header lights as you near the pull (or, tanking, as the next player catches up)
-		-- (How you are read and the warning sound are the family's: Shy.ThreatRole, Shy.ThreatSound.)
+		on = true,
+		when = "combat",      -- "combat" skips fights alone (no group, no pet). "always" keeps the last fight up.
+		                      -- "group" shows group fights only. Layout mode always shows it.
+		rows = 6,             -- planned height until you size it. More rows scroll.
+		pets = true,
+		hover = true,         -- in combat, the nameplate under the mouse picks the mob
+		warn = true,          -- the header lights near the pull, or as the next player nears you when tanking
+		-- Your role and the warning sound live in ShyCore (Shy.ThreatRole, Shy.ThreatSound).
 	},
 })
 ns.T = T
@@ -35,7 +34,7 @@ ns.T = T
 local appliers = {}
 ns.appliers = appliers
 
--- When the meter shows (T.db.when), as the settings and the meter's menu offer it.
+-- Choices for T.db.when, shared by the settings and the meter's menu.
 ns.WHEN = {
 	{ value = "combat", text = "In combat" },
 	{ value = "always", text = "Always" },
@@ -53,8 +52,7 @@ function T:Mob() return ns.Read.mob end
 function T:Rows() return ns.Read.rows end
 
 function T:OnLoad()
-	-- How you were read before the family had one choice for it: carried over once. (The meter's own sound,
-	-- near the pull, gave way to the family's, when aggro changes hands.)
+	-- Moves a role saved before Shy.ThreatRole existed into it, once. The meter's own sound setting is gone.
 	Shy.AdoptThreatRole(self.db.role)
 	self.db.role, self.db.sound = nil, nil
 end
@@ -63,7 +61,7 @@ function T:OnLogin()
 	ns.Meter.Start()
 end
 
--- For finding faults: a made-up fight, and what the game says of the threat on your target. Not listed.
+-- Debug commands. Not listed in the help.
 T:Command("test", nil, function()
 	ns.Meter.Try()
 	T:Print("a made-up fight for ten seconds, so you can see and place the meter.")

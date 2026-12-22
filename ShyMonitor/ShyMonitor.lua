@@ -1,7 +1,6 @@
--- ShyMonitor: the task manager. What every addon costs the game, from all of them down to the one handler
--- behind a number, read from what the addons register with ShyCore (the clocks, counters and memory
--- hooks) and from the game's own profiler. Loaded when first opened; closed, nothing of it runs. Other addons
--- may add rooms to it (Rooms.lua).
+-- ShyMonitor: the task manager. What each addon costs the game, from the totals down to the handler behind a
+-- number. It reads what addons register with ShyCore (clocks, counters, memory hooks) and the game's profiler.
+-- It loads when first opened and runs nothing while closed. Other addons may add rooms (Rooms.lua).
 --
 --   /shy monitor           open or close the window
 --   /shy monitor <addon>   open at that addon (the name, or its suffix: quest, way)
@@ -17,7 +16,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyMonitor",
 	smallIcon = MEDIA .. "ShyMonitorSmall",
 	savedVariables = "ShyMonitorDB",
-	share = { mine = "watch" },   -- nothing of it goes into a code of your setup
+	share = { mine = "watch" },   -- left out of setup codes
 	defaults = {
 		watch = 30,   -- seconds between clean-ups while Watch is on
 		room = nil,   -- the room last shown, while other addons add rooms
@@ -26,12 +25,12 @@ local T = Shy:NewAddon(ADDON, {
 ns.T = T
 
 function T:OnLoad()
-	-- (A log of a piece kept here once; it is kept elsewhere now.)
+	-- Clears a saved log an older version kept here.
 	if self.db then self.db.trace = nil end
 end
 
--- Set only what changed: a region is given a value once per change, never per refresh. Words, a number
--- and words made of several numbers may share one string: each way forgets what the others last wrote.
+-- Each setter writes a region only when its value changes, never on every refresh. Text, Num and Stale may
+-- share one string, so each clears what the others cached.
 local floor, format = math.floor, string.format
 function ns.Text(fs, text)
 	if fs.shyText ~= text then
@@ -39,8 +38,7 @@ function ns.Text(fs, text)
 		fs:SetText(text)
 	end
 end
--- A number shown with `fmt`: the text is remade only when its shown digits change (`steps` an
--- integer, the digits past the point as a power of ten).
+-- Remakes the text only when the shown digits change. `steps` is 10 to the number of decimals shown.
 function ns.Num(fs, value, fmt, steps)
 	local key = floor(value * (steps or 1) + 0.5)
 	if fs.shyKey ~= key or fs.shyFmt ~= fmt then
@@ -48,8 +46,8 @@ function ns.Num(fs, value, fmt, steps)
 		fs:SetText(format(fmt, value))
 	end
 end
--- Words made of several numbers: true once `key` (the digits shown, as one number) has changed, and the
--- caller writes them again.
+-- For text built from several numbers. Returns true when `key` (the shown digits as one number) changed,
+-- and the caller then writes the text.
 function ns.Stale(fs, key)
 	if fs.shyKey == key and fs.shyFmt == nil then return false end
 	fs.shyKey, fs.shyFmt, fs.shyText = key, nil, nil
@@ -69,7 +67,7 @@ function ns.Height(region, h)
 	end
 	return false
 end
--- A region hung from its parent's top left at (x, y), again only when the place changed.
+-- Anchors TOPLEFT at (x, y), only when the place changed. Returns true if it moved.
 function ns.At(region, x, y)
 	if region.shyX ~= x or region.shyY ~= y then
 		region.shyX, region.shyY = x, y
@@ -86,7 +84,7 @@ function ns.Shown(region, on)
 		region:SetShown(on)
 	end
 end
--- A bar filled to `share` (0 to 1), in steps of a `steps`th: finer than a pixel of it, so it looks the same.
+-- Fills `bar` to `share` (0 to 1) in steps of 1/steps. Finer steps than a pixel would look the same.
 function ns.Fill(bar, share, steps)
 	local key = floor(share * steps + 0.5)
 	if bar.shyFill ~= key then
@@ -95,8 +93,7 @@ function ns.Fill(bar, share, steps)
 	end
 end
 
--- The errors are ShyCore's own window, until the task manager has a view of them. A room's key opens the room.
--- Nothing asked: where it opens by itself.
+-- The errors open ShyCore's window until a view for them is added. With no view, opens home.
 function T:Open(view, key)
 	local W = ns.Window
 	if view == nil then return W.OpenHome() end
@@ -115,8 +112,7 @@ function T:OpenWindow()
 	ns.Window.OpenHome()
 end
 
--- Another addon's view in the window: the def as W.View takes it (Window.lua's header). Returns the kit this
--- addon's own views draw with, so it looks and costs the same.
+-- Adds another addon's view (the def W.View takes, see Window.lua). Returns the kit our own views use.
 function T:AddView(name, def)
 	ns.Window.View(name, def)
 	return ns.Kit
@@ -128,9 +124,7 @@ local function AddonNamed(word)
 	end
 end
 
--- /shy monitor and what was typed after it: nothing opens or closes the window, a room's key or name opens that
--- room, an addon's name opens it at that addon, "errors" opens the errors caught. (The core has the command:
--- this addon loads when it is first used.)
+-- ShyCore owns the command and loads this addon on first use.
 function T:Ask(words)
 	local cmd = strtrim(words or ""):lower()
 	local room = ns.Rooms and ns.Rooms.Find(cmd)
@@ -143,6 +137,6 @@ function T:Ask(words)
 	elseif AddonNamed(cmd) then
 		ns.Window.Open("addon", AddonNamed(cmd))
 	else
-		T:Print("add an addon's name, or \"errors\".")
+		T:Print("I don't know that one. Type an addon's name, or \"errors\".")
 	end
 end

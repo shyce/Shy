@@ -200,6 +200,7 @@
 --                                       -- drawn to its foot, before what is docked to it is placed again
 --   Shy.HUD.Lifted(frame)               -- how far it stands lifted now, in UIParent units: add it back to dock to it
 --   Shy.HUD.Cover(box, frame)           -- the box's mover lies over `frame` instead of the box (a deck's column)
+--   Shy.HUD.SetOver(box, over)          -- how far that column stands over the box: its top stays put and on the screen
 --   Shy.HUD.SetCarried(box, on)         -- another piece moves it (a box docked in a deck): no mover of its own,
 --                                       -- nothing snaps to it; its own size and lock are kept
 --   Shy.HUD.Lead(box, leader)           -- the box is part of `leader` (the top's column under its head): no mover,
@@ -341,6 +342,8 @@
 --                                       -- move has drifted (the deck seats it by its foot); done once let go
 --   Shy.HUD.SetScale(box, scale)   -- a window's own Scale setting: kept as its scale, and drawn so now
 --   Shy.HUD.Attach(box, to, point, relativePoint, x, y)   Shy.HUD.IsDragging(box)
+--   local to, x, y = Shy.HUD.HangFrom(box, to, relativePoint, x, y)   -- the frame to hang `box` from where `to` is a
+--                                       -- texture, and how far off it: the game hangs no guarded frame from a texture
 --
 --   Shy.HUD.GridStep(v)          -- a distance rounded to the grid (unchanged with Shift held)
 --   local x, y = Shy.HUD.Guide(frame)   -- a game window an addon drags itself: on every frame of the drag
@@ -533,8 +536,51 @@ end
 local function Clear(box)
 	if box.plain and box.ClearAllPointsBase then box:ClearAllPointsBase() else box:ClearAllPoints() end
 end
-local function Anchor(box, ...)
-	if box.plain and box.SetPointBase then box:SetPointBase(...) else box:SetPoint(...) end
+-- The game hangs no frame it guards from a region that is no frame (a texture: a housing's outline), nor from a frame
+-- that hangs from one. So a piece hangs from frames alone. What to hang `box` from in place of `to`, and how far off
+-- its `rel` point, the box's units: `to`, x and y themselves where it is a frame.
+--   an outline hung by its two corners from one frame: that frame, by as far as the outline is set in from it. The
+--   game then moves the box as the frame moves or is sized, as it would by the outline
+--   any other region: the frame it is drawn on, by how far apart the two stand now
+function HUD.HangFrom(box, to, rel, x, y)
+	x, y = x or 0, y or 0
+	if to == UIParent or type(to) ~= "table" or not to.IsObjectType or to:IsObjectType("Frame") then return to, x, y end
+	rel = rel or "CENTER"
+	-- (Where `rel` is along a side: 0 its left or foot, 1 its right or top.)
+	local ax = rel:find("LEFT", 1, true) and 0 or rel:find("RIGHT", 1, true) and 1 or 0.5
+	local ay = rel:find("BOTTOM", 1, true) and 0 or rel:find("TOP", 1, true) and 1 or 0.5
+	local own = box:GetEffectiveScale()
+	if to:GetNumPoints() == 2 then
+		local p1, t1, r1, x1, y1 = to:GetPoint(1)
+		local p2, t2, r2, x2, y2 = to:GetPoint(2)
+		local secret = issecretvalue(p1) or issecretvalue(t1) or issecretvalue(r1) or issecretvalue(x1) or issecretvalue(y1)
+			or issecretvalue(p2) or issecretvalue(t2) or issecretvalue(r2) or issecretvalue(x2) or issecretvalue(y2)
+		if not secret and p1 == "BOTTOMRIGHT" then p1, r1, x1, y1, p2, r2, x2, y2 = p2, r2, x2, y2, p1, r1, x1, y1 end
+		if not secret and p1 == "TOPLEFT" and r1 == p1 and p2 == "BOTTOMRIGHT" and r2 == p2 and t1 and t1 == t2
+			and t1:IsObjectType("Frame") then
+			local k = to:GetEffectiveScale() / own
+			return t1, x + (x1 + (x2 - x1) * ax) * k, y + (y2 + (y1 - y2) * ay) * k
+		end
+	end
+	local on = to:GetParent()
+	local l, b, w, h = to:GetLeft(), to:GetBottom(), to:GetWidth(), to:GetHeight()
+	local fl, fb, fw, fh = on:GetLeft(), on:GetBottom(), on:GetWidth(), on:GetHeight()
+	if not (l and b and w and h and fl and fb and fw and fh) or issecretvalue(l) or issecretvalue(b) or issecretvalue(w)
+		or issecretvalue(h) or issecretvalue(fl) or issecretvalue(fb) or issecretvalue(fw) or issecretvalue(fh) then
+		return on, x, y
+	end
+	local s, fs = to:GetEffectiveScale(), on:GetEffectiveScale()
+	return on, x + ((l + w * ax) * s - (fl + fw * ax) * fs) / own, y + ((b + h * ay) * s - (fb + fh * ay) * fs) / own
+end
+local function Anchor(box, point, to, ...)
+	if to ~= UIParent and type(to) == "table" and to.IsObjectType and not to:IsObjectType("Frame") then
+		local rel, x, y = ...
+		rel = rel or point
+		to, x, y = HUD.HangFrom(box, to, rel, x, y)
+		if box.plain and box.SetPointBase then box:SetPointBase(point, to, rel, x, y) else box:SetPoint(point, to, rel, x, y) end
+		return
+	end
+	if box.plain and box.SetPointBase then box:SetPointBase(point, to, ...) else box:SetPoint(point, to, ...) end
 end
 local function ScaleTo(box, scale)
 	if box.plain and box.SetScaleBase then box:SetScaleBase(scale) else box:SetScale(scale) end
@@ -563,6 +609,11 @@ local function ApplySize(box, saved, active)
 		box.resized = nil
 		local base = own or box.unlifted
 		if base then w, h = base.w, base.h end
+	end
+	-- (A height its owner gives it, HUD.Tall: over the one it keeps, whichever that is. Taken away, that one is back.)
+	if own and active and box.tallAs then
+		w, h = w or own.w, box.tallAs
+		box.resized = true
 	end
 	if not (w and h) then return end
 	box.applying = true
@@ -617,7 +668,24 @@ function Edge.Own(box, saved)
 end
 
 function Edge.Drop(saved)
-	saved.ax, saved.ay, saved.dx, saved.dy = nil, nil, nil, nil
+	saved.ax, saved.ay, saved.dx, saved.dy, saved.over = nil, nil, nil, nil, nil
+end
+
+-- A piece that is the foot of a taller column (HUD.SetOver: box.over, how far the column stands over it). Its entry
+-- keeps how tall the column was as it was placed (saved.over): grown since, the foot stands that much lower, so the
+-- column's top stays where you put it.
+function Edge.Grown(box, saved)
+	return box.over and saved.over and box.over - saved.over or 0
+end
+
+-- `y` kept so that the column is on the screen: its foot first, then its top, which always wins.
+function Edge.Under(box, saved, point, relativePoint, y)
+	if not box.over or saved.off then return y end
+	local s, tall, height = Scaled(box), UIParent:GetHeight(), box:GetHeight()
+	local level = relativePoint:sub(1, 3) == "TOP" and tall or relativePoint:sub(1, 6) == "BOTTOM" and 0 or tall / 2
+	local foot = level / s + y - (point:sub(1, 3) == "TOP" and height or 0)
+	local kept = math.min(math.max(foot, 0), tall / s - height - box.over)
+	return y + kept - foot
 end
 
 -- The edge an entry's x, y and top stand nearest, for the size its piece has now.
@@ -627,7 +695,8 @@ function Edge.Keep(box, saved)
 	if not (saved.x and saved.y) or issecretvalue(w) or issecretvalue(h) or issecretvalue(s) or s <= 0 then return Edge.Drop(saved) end
 	local wide, tall = UIParent:GetWidth() / s, UIParent:GetHeight() / s
 	local bottom = saved.top and box.hang and saved.top - h or saved.y
-	saved.ax, saved.ay = Edge.Third(saved.x + w / 2, wide), Edge.Third(bottom + h / 2, tall)
+	saved.over = saved.over or box.over
+	saved.ax, saved.ay = Edge.Third(saved.x + w / 2, wide), Edge.Third(bottom + (h + (saved.over or 0)) / 2, tall)
 	local across, up = Edge.Own(box, saved)
 	saved.dx = saved.x + across * w - saved.ax * wide
 	saved.dy = bottom + up * h - saved.ay * tall
@@ -635,7 +704,8 @@ end
 
 -- The anchor an entry asks for: its own point, the screen's, and the offsets.
 function Edge.Held(box, saved)
-	return Edge.Point(Edge.Own(box, saved)), Edge.Point(saved.ax, saved.ay), saved.dx, saved.dy
+	local point, to = Edge.Point(Edge.Own(box, saved)), Edge.Point(saved.ax, saved.ay)
+	return point, to, saved.dx, Edge.Under(box, saved, point, to, saved.dy - Edge.Grown(box, saved))
 end
 
 -- Onto its edge where it stands, and nothing else: no size, scale or dock is looked at (HUD.Apply does those).
@@ -654,11 +724,32 @@ function Edge.Seat(box, saved)
 	box.applying = false
 end
 
+-- As a layout goes on, the game measures its own pieces: its side bars get the room between the minimap and the menu.
+-- A map we hold low leaves them none, and they are never placed. So while the game lays them, its pieces stay where it
+-- puts them. They go to their places with us once it is done.
+Edge.late = {}   -- the pieces that wait, in order, and each as a key
+function Edge.Aside(box)
+	if EditModeManagerFrame.layoutApplyInProgress ~= true or Edge.late[box] then return end
+	Edge.late[box] = true
+	Edge.late[#Edge.late + 1] = box
+	-- (The game's code failed on the way: a frame on, they go anyway.)
+	if #Edge.late == 1 then C_Timer.After(0, Edge.Rejoin) end
+end
+function Edge.Rejoin()
+	local late = Edge.late
+	if #late == 0 then return end
+	Edge.late = {}
+	for _, box in ipairs(late) do
+		if not box.retired then HUD.Apply(box) end
+	end
+end
+hooksecurefunc(EditModeManagerFrame, "UpdateLayoutInfo", function() Edge.Rejoin() end)
+
 -- x, y and top as the piece stands now: what reads them reads the truth after the screen changed.
 function Edge.Mirror(box, saved)
 	local left, bottom = box:GetLeft(), box:GetBottom()
 	if not left or issecretvalue(left) or issecretvalue(bottom) then return end
-	saved.x, saved.y = left, bottom
+	saved.x, saved.y = left, bottom + Edge.Grown(box, saved)
 	if saved.top then saved.top = box:GetTop() end
 end
 
@@ -905,6 +996,7 @@ end
 
 -- (docked: its size and scale alone; HUD.Apply hangs it from its host.)
 local function ApplyForeign(box, docked)
+	if box.handSized then return end
 	local saved = Saved(box)
 	local active = Active(box)
 	ApplySize(box, saved, active)
@@ -1364,6 +1456,8 @@ local Hand = { others = {}, n = 0, held = false, rides = {}, kept = {}, slack = 
 	wide = false, past = { TOP = {}, BOTTOM = {} },
 	-- game frame -> the panel it stands in with others (HUD.SetBlock): { region, lead, title, n }; panels: by region
 	blocks = setmetatable({}, { __mode = "k" }), panels = setmetatable({}, { __mode = "k" }),
+	-- a housing's region -> how it was last laid (Hand.Relaid): { points, then each one's two offsets }
+	laid = setmetatable({}, { __mode = "k" }),
 	-- frame -> its glide while it glides (Glide.lua): Rect reads where it is going.
 	shift = setmetatable({}, { __mode = "k" }),
 	-- The seat tried (Hand.Try): its side, host and the stack piece it goes before (false: the stack's end), and the
@@ -1450,7 +1544,7 @@ function Hand.Rows()
 	end
 end
 -- A seat tried: the fields of the piece's entry it writes, and the entry as it was, to put back (false: none).
-Hand.KEYS = { "x", "y", "top", "foot", "along", "snug", "off", "dock", "dockTo", "order", "ax", "ay", "dx", "dy", "kind" }
+Hand.KEYS = { "x", "y", "top", "foot", "along", "snug", "off", "dock", "dockTo", "order", "ax", "ay", "dx", "dy", "over", "kind" }
 Hand.back = { had = false, opened = false, on = false, by = false, level = false, hostSnug = false }
 for _, key in ipairs(Hand.KEYS) do Hand.back[key] = false end
 Hand.along = { false, 0 }
@@ -2132,7 +2226,9 @@ local function ApplyDocked(box, side)
 		if room > 0 then y = y + off[2] * room / s end
 	end
 	box.dockedLevel = level
+	-- (A face that is no frame: hung from the frame it stands on, HUD.HangFrom.)
 	local face = HostFace(anchor, box)
+	face, x, y = HUD.HangFrom(box, face, pair[2], x, y)
 	local stands = false
 	if box:GetNumPoints() == 1 then
 		local p, to, rp, px, py = box:GetPoint(1)
@@ -2142,7 +2238,9 @@ local function ApplyDocked(box, side)
 	end
 	if not stands then
 		Clear(box)
-		Anchor(box, pair[1], face, pair[2], x, y)
+		-- (A frame by now: hung as it is, with nothing asked of it again.)
+		if box.plain and box.SetPointBase then box:SetPointBase(pair[1], face, pair[2], x, y)
+		else box:SetPoint(pair[1], face, pair[2], x, y) end
 	end
 	-- (New on the side of its host that faces the host's own, or gone from it: the host makes room for it now, or
 	-- closes up.)
@@ -2185,6 +2283,7 @@ function HUD.DockRoom(box, tall, own)
 end
 
 function HUD.Apply(box)
+	if Edge.late[box] then return end   -- (the game is laying it: Edge.Rejoin places it after)
 	if Busy(box) then
 		waiting[box] = true
 		return
@@ -2198,6 +2297,12 @@ function HUD.Apply(box)
 		if off ~= (box.slack ~= nil) then Hand.Loose(box, off) end
 	end
 	if box.foreign then
+		-- (Sized by its handle: the handle alone sizes and places it until it is let go, Grip.lua. What is docked to
+		-- it goes along.)
+		if box.handSized then
+			if Follow then Follow(box) end
+			return
+		end
 		-- Docked, a game frame hangs from its host as ours do: its size and scale as ever, its place the host's side.
 		local side = DockSide(box)
 		if side then
@@ -2261,7 +2366,8 @@ function HUD.Apply(box)
 			point, relativePoint, x, y = "TOPLEFT", "BOTTOMLEFT", saved.x, saved.top
 			Edge.Later()
 		elseif saved and saved.x then
-			point, relativePoint, x, y = "BOTTOMLEFT", "BOTTOMLEFT", saved.x, saved.y
+			point, relativePoint, x = "BOTTOMLEFT", "BOTTOMLEFT", saved.x
+			y = Edge.Under(box, saved, point, relativePoint, saved.y - Edge.Grown(box, saved))
 			Edge.Later()
 		else
 			local p, s = box.defaultPoint, Scaled(box)
@@ -3776,7 +3882,7 @@ local function Remember(box)
 		-- Docked, its place is its host's side: back against it.
 		HUD.Apply(box)
 	else
-		saved.x, saved.y = box:GetLeft(), box:GetBottom()
+		saved.x, saved.y, saved.over = box:GetLeft(), box:GetBottom(), box.over
 		-- A piece that folds stands by its top and grows down; let go of low on the screen, by its foot, growing up.
 		-- (A window that turns over its header stands by its foot while it does: UI.WindowFold.)
 		local low
@@ -4674,6 +4780,21 @@ local function Riders(box, out)
 	end
 	if n > 1 then table.sort(list, Hand.RiderBefore) end
 	return list
+end
+
+-- True while a piece the game guards rides on `box`, docked to it or to what is docked to it: in a fight it stays
+-- where it is, whatever `box` does. `each(other)`: called for every such piece.
+function HUD.GuardedOn(box, each)
+	local any = false
+	for i = 1, #boxes do
+		local other = boxes[i]
+		if other ~= box and not other.retired and Guarded(other) and Rides(other, box) then
+			if not each then return true end
+			any = true
+			each(other)
+		end
+	end
+	return any
 end
 
 -- Chat and the damage meter at the side of the action bars are one band with them. They stand beside the bars' housing
@@ -5812,6 +5933,12 @@ function HUD.TakeUp(box, byX, byY, lines)
 	if dragging or pending then return false end
 	-- (Where it stands can't be read: asked first, so nothing is told of a carry that never was.)
 	if not Rect(Lead(box)) then return false end
+	-- (A piece that moves itself may hand its drag to another: its own ends here.)
+	local by = Own.box
+	if by then
+		Own.box = nil
+		Shy:Fire("SHY_HUD_MOVED", by)
+	end
 	local x, y = GetCursorPosition()
 	if byX and byY then x, y = byX, byY end
 	box.wasDragged = true
@@ -7350,6 +7477,7 @@ function HUD.Adopt(frame, def)
 			end
 			box.home[#box.home + 1] = entry
 		end
+		Edge.Aside(box)
 		HUD.Apply(box)
 	end))
 	if box.scalable then
@@ -7372,6 +7500,7 @@ function HUD.Adopt(frame, def)
 				if saved.top then saved.top = saved.top * was / scale end
 				if saved.ax then saved.dx, saved.dy = saved.dx * was / scale, saved.dy * was / scale end
 			end
+			Edge.Aside(box)
 			HUD.Apply(box)
 		end))
 	end
@@ -7427,12 +7556,55 @@ function HUD.Sized(frame)
 		local keptH = saved and saved.w and saved.h or (given and given[2])
 		local lift = box.lift or 0
 		local short = lift > 0 and math.abs(h - ((keptH or own.h) - lift)) <= 0.5
+		-- (So is the height its owner gives it, HUD.Tall.)
+		local stood = box.tallAs ~= nil and math.abs(h - (box.tallAs - lift)) <= 0.5
 		if not keptW or math.abs(w - keptW) > 0.5 then own.w = w end
-		if not short and (not keptH or math.abs(h - keptH) > 0.5) then own.h = h end
+		if not short and not stood and (not keptH or math.abs(h - keptH) > 0.5) then own.h = h end
 		HUD.Apply(box)
 	end))
 	local box = owners[frame]
 	if box then HUD.Apply(box) end
+end
+
+-- The width and height a sized frame keeps without its owner's height (HUD.Tall): yours, else its home's, else the
+-- game's own. Its own units. nil for a frame that keeps none.
+function HUD.KeptSize(box)
+	local own = box and box.foreign and sized[box.foreign]
+	if not own then return nil end
+	local saved, given = Saved(box), box.givenSize
+	if saved and saved.w and saved.h then return saved.w, saved.h end
+	if given then return given[1], given[2] end
+	return own.w, own.h
+end
+
+-- A height its owner gives an adopted, sized frame (the damage meter as tall as its bars), in its own units: it stands
+-- so whatever height it keeps. nil gives the kept one back. Nothing is saved, and the same height asked again does
+-- nothing. Asked in a fight, it waits for the fight's end.
+-- You drag its height while it stands so: bus "SHY_HUD_TALL" (box, height) says the one dragged to, the owner's to
+-- take. It is never kept (Grip.lua, KeepSize).
+do
+	local wants = {}   -- box -> the height asked in a fight (false: none)
+	local events = CreateFrame("Frame")
+	events:SetScript("OnEvent", function(self, event)
+		self:UnregisterEvent(event)
+		for box, height in pairs(wants) do
+			wants[box] = nil
+			HUD.Tall(box, height or nil)
+		end
+	end)
+	function HUD.Tall(box, height)
+		if not (box and box.foreign and sized[box.foreign]) or box.retired then return end
+		if InCombatLockdown() then
+			wants[box] = height or false
+			events:RegisterEvent("PLAYER_REGEN_ENABLED")
+			return
+		end
+		wants[box] = nil
+		local was = box.tallAs
+		if was == height or (was and height and math.abs(was - height) < 0.01) then return end
+		box.tallAs = height
+		HUD.Apply(box)
+	end
 end
 
 -- An adopted frame standing `units` shorter from its foot, its top where it was (0: as placed). For a
@@ -7622,7 +7794,7 @@ function Hand.Loose(box, on)
 		elseif box.window then
 			Reach(box)
 		else
-			f:SetClampRectInsets(0, 0, 0, 0)
+			f:SetClampRectInsets(0, 0, f == box and box.over or 0, 0)
 		end
 	end
 end
@@ -7697,12 +7869,36 @@ function HUD.TurnedUp(box)
 	return Turn(box, false)
 end
 
+-- Whether a housing's region was laid another way since this was last asked: by other anchors, or as far off them
+-- as it wasn't. (A piece docked to it hangs from the frame it stands on, by how far it was set in then: HUD.HangFrom.)
+function Hand.Relaid(region)
+	local kept = Hand.laid[region]
+	if not kept then
+		kept = { 0, 0, 0, 0, 0 }
+		Hand.laid[region] = kept
+	end
+	local n = region:GetNumPoints()
+	local changed = kept[1] ~= n
+	kept[1] = n
+	for i = 1, 2 do
+		local x, y, _
+		if i <= n then _, _, _, x, y = region:GetPoint(i) end
+		if issecretvalue(x) or issecretvalue(y) or type(x) ~= "number" or type(y) ~= "number" then x, y = 0, 0 end
+		if kept[2 * i] ~= x or kept[2 * i + 1] ~= y then changed = true end
+		kept[2 * i], kept[2 * i + 1] = x, y
+	end
+	return changed
+end
+
 function HUD.SetHousing(frame, region)
 	local was = housings[frame]
 	housings[frame] = region
+	local relaid = region ~= nil and Hand.Relaid(region)
 	local box = HUD.Adopted(frame)
 	if not box then return end
 	watch.Due(box)   -- (its outline goes round the housing)
+	-- (The same housing told again, laid another way: what is docked to it is hung again where it stands now.)
+	if was == region and relaid and Follow then Follow(box) end
 	-- (What is docked to it hangs from its housing, and it docks by its housing itself: another one, and all are hung
 	-- again.)
 	if was == region or not Follow then return end
@@ -7766,9 +7962,10 @@ function HUD.HungRight(box)
 	if not by or box:GetNumPoints() ~= 1 then return true end
 	local _, to = box:GetPoint(1)
 	if issecretvalue(to) then return true end
-	if to == HostFace(by, box) then return true end
+	-- (A face that is no frame is hung from as its frame: HUD.HangFrom.)
+	if to == HUD.HangFrom(box, HostFace(by, box)) then return true end
 	local plain = by.foreign and (HUD.HousingOf(by.foreign) or by.foreign) or Face(by)
-	return to ~= plain and not (Shy.Housings and Shy.Housings.Is(to))
+	return to ~= HUD.HangFrom(box, plain) and not (Shy.Housings and Shy.Housings.Is(to))
 end
 
 -- The panel `frame` stands in with others: its region, and the frame that speaks for it. nil alone.
@@ -7949,6 +8146,21 @@ function HUD.WasDragged(box)
 	return box.wasDragged == true
 end
 
+-- How far a column stands over the box that is its foot, in the box's units: told as it changes. Placed by you, its
+-- top stays where it is as it grows and shrinks, and never leaves the screen. True when the box was placed again.
+function HUD.SetOver(box, over)
+	local saved = Saved(box)
+	local placed = saved ~= nil and saved.x ~= nil and dragging ~= box
+	-- (An entry from before says no height: the one it has now.)
+	if placed and not saved.over then saved.over = over end
+	if box.over and math.abs(box.over - over) < 0.01 then return false end
+	box.over = over
+	if not Hand.slack[box] then box:SetClampRectInsets(0, 0, over, 0) end
+	if not placed then return false end
+	HUD.Apply(box)
+	return true
+end
+
 -- The mover over another frame than the box: a deck whose base is only an anchor under its column.
 function HUD.Cover(box, frame)
 	box.cover = frame   -- and its edges are the box's, for whatever lines up with it (Snap)
@@ -8046,13 +8258,8 @@ end)
 function HUD.Attach(box, to, point, relativePoint, x, y)
 	if Busy(box) then return end
 	box.applying = true
-	if box.foreign then
-		Clear(box)
-		Anchor(box, point, to, relativePoint, x, y)
-	else
-		box:ClearAllPoints()
-		box:SetPoint(point, to, relativePoint, x, y)
-	end
+	Clear(box)
+	Anchor(box, point, to, relativePoint, x, y)
 	box.applying = false
 end
 
@@ -8219,14 +8426,14 @@ function HUD.Spot(box)
 	local saved = Saved(box)
 	if not (saved and saved.x) then return nil end
 	return { x = saved.x, y = saved.y, scale = saved.scale, top = saved.top, foot = saved.foot,
-		ax = saved.ax, ay = saved.ay, dx = saved.dx, dy = saved.dy }
+		ax = saved.ax, ay = saved.ay, dx = saved.dx, dy = saved.dy, over = saved.over }
 end
 
 function HUD.SetSpot(box, spot)
 	if not (spot and spot.x) then return end
 	local saved = Keep(box)
 	saved.x, saved.y, saved.scale, saved.top, saved.foot = spot.x, spot.y, spot.scale, spot.top, spot.foot
-	saved.ax, saved.ay, saved.dx, saved.dy = spot.ax, spot.ay, spot.dx, spot.dy
+	saved.ax, saved.ay, saved.dx, saved.dy, saved.over = spot.ax, spot.ay, spot.dx, spot.dy, spot.over
 	-- (A place of its own: one that docks stands free there.)
 	if box.dock then saved.dock, saved.dockTo, saved.along = false, nil, nil elseif saved.dockTo then Loosen(box) end
 	HUD.Apply(box)
@@ -8424,7 +8631,11 @@ end
 function HUD.Places()
 	local kept = Shy.CopyTable(core.db.hud or {})
 	for _, saved in pairs(kept) do
-		if type(saved) == "table" then Edge.Drop(saved) end
+		if type(saved) == "table" then
+			local over = saved.over   -- (y is the foot of a column this tall)
+			Edge.Drop(saved)
+			saved.over = over
+		end
 	end
 	-- (A stack's order goes with it. Bars docked by code have no order written, only when each was last shown, so
 	-- put back they would stack in the order they happen to show. Each is kept at its place in its stack now.)

@@ -10,8 +10,9 @@
 --           under the damage meter while the console seats it or it stands as chat's pair (the gamepad's screen),
 --           else under the minimap
 --   under   one bar, rendered as the last row of ShyXP's piece under the action bars. Falls back to "own" when
---           ShyXP is missing or the game's own bars use that row
---   top     one bar docked to the top of the screen, as wide as the screen
+--           ShyXP is missing or the game's own bars use that row. Dragged off that row (Row.lua) it is the first bar
+--           on its own ("loose"), until it is reset
+--   top    one bar docked to the top of the screen, as wide as the screen
 --   foot    one bar docked to the bottom of the screen
 -- A plugin's `bar` field picks its default bar. In "own" and "split", db.second = false disables the second bar. The
 -- first bar then holds every plugin, as it does in "top" and "foot".
@@ -155,21 +156,40 @@ function B.Wanted()
 	return Shy.Console.PanelPlace() or "own"
 end
 
--- Whether the bar is rendered in ShyXP's row under the action bars. True only while ShyXP has that row free.
-function B.Under()
+-- Whether the bar belongs in ShyXP's row under the action bars. True only while ShyXP has that row free.
+function B.RowFree()
 	if T.asleep or B.Wanted() ~= "under" then return false end
 	local xp = Shy.addons.XP
 	return xp ~= nil and xp.UnderFree ~= nil and xp:UnderFree() == true
 end
 
+-- Whether you took the bar off that row (Row.lua): it stands where you put it. Reset, it has no place of its own and
+-- is the row again.
+local FIRST = { id = "shypanel.right" }
+function B.Loose()
+	if Db().loose ~= true then return false end
+	local saved = Shy.HUD.Entry(FIRST)
+	return saved ~= nil and (saved.x ~= nil or saved.dockTo ~= nil)
+end
+
+-- Whether the bar is rendered in that row.
+function B.Under()
+	return B.RowFree() and not B.Loose()
+end
+
 -- The layouts that show the main bars as pieces. PAIR: the ones with room for two bars. In the others ("top",
--- "foot") one bar as wide as the screen holds every plugin.
-local PIECES, PAIR = { own = true, split = true, top = true, foot = true }, { own = true, split = true }
+-- "foot", and "loose", a bar taken off the row under the action bars) one bar holds every plugin.
+local PIECES, PAIR = { own = true, split = true, top = true, foot = true, loose = true }, { own = true, split = true }
 function B.Place()
 	if T.asleep then return nil end
-	if B.Under() then return "under" end
+	if B.RowFree() then return B.Loose() and "loose" or "under" end
 	local want = B.Wanted()
 	return PIECES[want] and want or "own"
+end
+-- The place the layout gives the bars, wherever you took them.
+local function Given()
+	local place = B.Place() or "own"
+	return place == "loose" and "under" or place
 end
 
 -- Whether the main bars are HUD pieces now: every layout but "under".
@@ -458,7 +478,7 @@ B.Claim, B.ClaimFor = Claim, ClaimFor
 -- The layout the bars are in: the console's layout while "Wherever fits" follows it and the bars stand where it
 -- puts them, else the place. (The row under the action bars taken by the game's own bars: under the map, as there.)
 function B.Layout()
-	local place = B.Place() or "own"
+	local place = Given()
 	if T.db.place == "auto" then
 		local now = Shy.Console.Layout()
 		if now and now.style and Shy.Console.PanelPlace() == place then return now.style end
@@ -1166,6 +1186,7 @@ function fit.Brief(line, width)
 			end
 		end
 	end
+	local quiet = false
 	for _, item in ipairs(order) do
 		local want = item.want
 		item.want = nil
@@ -1173,8 +1194,11 @@ function fit.Brief(line, width)
 		if item.form ~= want and not item.inTray then
 			item.form = want
 			Say(line, item)
+			if not item.wide then quiet = true end
 		end
 	end
+	-- (One that says nothing now, switched off since the last refresh, leaves its group.)
+	if quiet then Groups(line) end
 end
 -- Picks what a line shows. True when it picked (and its items are to be said again).
 local function Fit(line)
@@ -1245,9 +1269,7 @@ B.Fit = Fit
 -- The "+N" control stands where the bar ends, and line.cut lists the hidden items (its tray). A divider (UI.Divider)
 -- is centred in the gap between two neighbours of the same group. There is none between an end group and the middle
 -- group.
-local function Lay(line)
-	-- (During a drag the lane positions the items. Layout resumes when the line settles.)
-	if line.busy or line.fitting then return end
+function fit.Lay(line)
 	local width, tall = line:GetWidth(), line:GetHeight()
 	local extra = line.extra
 	if not extra and (not width or width <= 0) then return end
@@ -1344,6 +1366,34 @@ local function Lay(line)
 	if fit.tray.line == line then fit.tray.Lay() end
 end
 
+-- One line is told or laid at a time. The game may size a line in the middle of either (asking whether the mouse is
+-- over an item settles its size there and then): the layout that brings waits in fit.later till the work is done.
+-- fit.at is when the work began. It holds for that frame alone, so an error can't leave the bars waiting for good.
+fit.later = {}
+function fit.Busy() return fit.at ~= nil and fit.at == GetTime() end
+local function Lay(line)
+	-- (During a drag the lane positions the items. Layout resumes when the line settles.)
+	if line.busy or line.fitting then return end
+	if fit.Busy() then
+		fit.later[line] = true
+		return
+	end
+	fit.at = GetTime()
+	fit.later[line] = nil
+	fit.Lay(line)
+	fit.at = nil
+	fit.Later()
+end
+-- Lays the lines that waited.
+function fit.Later()
+	local line = next(fit.later)
+	while line do
+		fit.later[line] = nil
+		Lay(line)
+		line = next(fit.later)
+	end
+end
+
 -- A line that waited for the mouse is laid once the mouse is off it.
 Hover.OnCursor(function()
 	if next(fit.owed) == nil then return end
@@ -1359,12 +1409,17 @@ end)
 local function Tell(line, id)
 	-- (Items are created on the first refresh, so a line that is never shown creates none.)
 	if not line.byId then Fill(line) end
+	-- (Told from inside another line's work: that work goes on holding the layouts back.)
+	local mine = not fit.Busy()
+	if mine then fit.at = GetTime() end
 	if id == nil then Fit(line) end
 	local moved = false
 	for _, item in ipairs(line.items) do
 		if (id == nil or item.plugin.id == id or item.plugin.fact == id) and Say(line, item) then moved = true end
 	end
+	if mine then fit.at = nil end
 	if moved or id == nil then Lay(line) end
+	if mine then fit.Later() end
 end
 
 ---------------------------------------------------------------------------
@@ -2286,6 +2341,9 @@ function B.Rehome()
 		local box = boxes[which]
 		if box and Shy.HUD.IsChanged(box) then Shy.HUD.Forget(box, true) end
 	end
+	-- (A bar taken off the row under the action bars goes back to it.)
+	local own = ns.Sets.Own()
+	if own then own.loose = nil end
 end
 
 -- Picks a main layout from a menu. Picking the current layout again still puts moved bars back.
@@ -3085,6 +3143,8 @@ local function EditPanel(box)
 	end
 end
 
+B.EditPanel = EditPanel
+
 local function Make(which, box)
 	box.shyPanel = which
 	UI.Panel(box, { hud = true, mini = true, slim = true, brackets = false, line = false })
@@ -3134,6 +3194,7 @@ function B.Stand()
 	local now = (B.Place() or "off") .. (Second() and "" or " alone")
 	if now == stood then return end
 	stood = now
+	if ns.Row then ns.Row.Stand() end
 	for _, which in ipairs(MAIN) do
 		Shy.HUD.Update(boxes[which])
 		Shy.HUD.Apply(boxes[which])
@@ -3145,7 +3206,7 @@ end
 local placed
 function B.Apply()
 	-- (The layout in use: what its bars show is your own bars there or its set.)
-	ns.Sets.Retarget(B.Layout(), B.Place() or "own")
+	ns.Sets.Retarget(B.Layout(), Given())
 	-- (What a bar picks may change with any setting: each picks again, once, as it is laid or told.)
 	for line in pairs(lines) do line.fitW = nil end
 	-- (Recount the extra bars, create the pieces of the ones in use, and update every piece that exists.)
@@ -3188,6 +3249,7 @@ local HOME = {
 		left_says = "Under chat" },
 	top = { right = Top, says = "Top of the screen" },
 	foot = { right = Foot, says = "Bottom of the screen" },
+	loose = { right = function() return nil end, says = "Under your action bars" },
 }
 local function Home(which)
 	return function()

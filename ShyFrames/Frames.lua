@@ -168,6 +168,8 @@ Shy:On("SHY_BUFFS_ROWS", function()
 	F.Redraw()
 end)
 Shy:On("SHY_THEME", function()
+	-- Another unit frame style has other sizes, so every frame is laid out again. In a fight that waits for its end.
+	if Shy.Theme.StyleKey("frames") ~= L.styled then T:Apply() end
 	-- Your color or a theme-derived color may have changed. Only changes are applied.
 	Retone()
 	-- A new look may style names differently. Ink every name again.

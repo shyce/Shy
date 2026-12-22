@@ -5,7 +5,6 @@ local T = ns.T
 
 ns.RefreshOptions = Shy.Settings.Refresh
 
--- Your talent build first, when its weights are known. Then your class's roles.
 local function FocusItems()
 	local items = {}
 	local build = ns.Build()
@@ -15,19 +14,27 @@ local function FocusItems()
 	return items
 end
 
--- The default bags are away while the bag window stands in for them. It has its own upgrade mark.
+-- The bag window replaces the default bags and has its own upgrade mark, so this row hides then.
 local function DefaultBags()
 	local bags = Shy.addons.Bags
 	return not (bags and bags.owns and bags.owns.window)
 end
 
--- The default quest window is away while the quest page stands in for it. The page suggests a reward itself.
+-- The quest page replaces the default quest window and suggests a reward itself.
 local function QuestPage()
 	local talk = Shy.Talk
 	return talk ~= nil and talk.IsOn ~= nil and talk.IsOn() == true
 end
 
--- A tooltip and a hand-in read their switches as they come.
+-- The quest addon hands in for you only with auto turn-in on. Without it, picking does nothing.
+local function HandsIn()
+	local quest = Shy.addons.Quest
+	local giver = quest and quest.db and quest.db.giver
+	if giver and giver.auto and giver.turnIn then return true end
+	return false, "Auto turn-in at quest givers is off."
+end
+
+-- Tooltips and hand-ins read their settings each time, so these rows need no apply.
 local function Nothing() end
 
 T:Settings({
@@ -39,9 +46,9 @@ T:Settings({
 	end,
 
 	{ section = "What you gear for" },
-	{ label = "Gear for", items = FocusItems, words = "role build spec tank healer melee caster ranged",
+	{ id = "focus", label = "Gear for", items = FocusItems, words = "role build spec tank healer melee caster ranged",
 		get = function() return ns.Focus() end,
-		-- Picking what it follows anyway is no pick: it goes on following.
+		-- Picking what it already follows stores nil, so it keeps following.
 		set = function(v) ShyGearCharDB.focus = v ~= ns.Follows() and v or nil end,
 		default = function() return ns.Follows() end,
 		shown = function() return #FocusItems() > 1 end,
@@ -58,9 +65,9 @@ T:Settings({
 		says = function() return ns.OwnScales() and "Your own" or nil end,
 		run = function() ns.OpenWeights() end,
 		desc = "See and set what each stat is worth to any of your builds." },
-	{ label = "Your numbers", button = "Show", run = function() ns.ShowReport() end,
+	{ id = "report", label = "Your numbers", button = "Show", run = function() ns.ShowReport() end,
 		words = "report stats rates weights strength agility stamina intellect spirit attack power crit",
-		desc = "What a point of each stat gives you and how your gear is weighed, to read or copy." },
+		desc = "What each stat point gives you and how your gear is weighed, ready to copy." },
 
 	{ section = "Where upgrades show" },
 	{ key = "tooltip", label = "In item tooltips", apply = Nothing, words = "compare",
@@ -74,7 +81,7 @@ T:Settings({
 		},
 		desc = "How much an item's tooltip says. Hold Shift for every stat." },
 	{ key = "worse", label = "Worse gear too", sub = true, apply = Nothing, enabled = function() return T.db.tooltip end,
-		desc = "Gear that's worse or about the same says so too." },
+		desc = "Tooltips also say when gear is worse or about the same." },
 	{ key = "bags", label = "In your bags", apply = ns.Tell, shown = DefaultBags, words = "arrow mark",
 		desc = "Upgrades in your bags get an arrow." },
 
@@ -87,10 +94,11 @@ T:Settings({
 		},
 		desc = "In the quest log and the default quest window, the best upgrade gets an arrow and the best seller a coin." },
 	{ note = "Your quest page already suggests a reward. This only marks rewards in your quest log.", alert = true, shown = QuestPage },
-	{ key = "take", label = "Pick obvious rewards", needs = "Quest", apply = Nothing, words = "auto turn in hand",
+	{ key = "take", label = "Pick obvious rewards", needs = "Quest", apply = Nothing, enabled = HandsIn,
+		words = "auto turn in hand",
 		desc = "Takes the reward when one upgrade clearly wins, or the best seller when none is an upgrade. Needs auto turn-in on." },
 	{ note = "You still choose between potions, bags, items with effects and upgrades for later levels.", needs = "Quest" },
-	{ note = "A filled arrow is an upgrade. An outlined arrow is one for a few levels on. A coin is the reward that sells for the most." },
+	{ note = "A filled arrow is an upgrade. An outlined arrow is one in a few levels. A coin is the reward that sells for the most." },
 })
 
 Shy:On("SHY_BAGS_OWNS", Shy.Settings.Refresh)

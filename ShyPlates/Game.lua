@@ -10,6 +10,8 @@
 --   Game.Restore(db)    Shy.Leave: each shared setting as it was before the plates, unless you changed it since
 --   Game.Forget()       a row here wrote one of the settings read as they are: read again
 --   Game.Size()         the game's Size as a share of its default: every plate is that much bigger or smaller
+--   Game.Selected()     how much your target's plate grows: the game's scale for it, or ours where it has none
+--   Game.Simple()       how small a minor mob's plate is, the same way
 --   Game.Rise()         how far the debuff row stands over the name, with the game's Debuff Padding past its default
 --   Game.Cast(part)     whether the game's Cast Bar Information shows a part: "name" | "icon" | "you"
 
@@ -172,7 +174,8 @@ end
 -- The settings read as they are, kept until the game says one changed (or a row here wrote one: Game.Forget).
 local cached = {}
 function Game.Forget() wipe(cached) end
-local READ = { [SIZE] = true, [PADDING] = true, [CAST] = true }
+local SELECTED, SIMPLE = "nameplateSelectedScale", "nameplateSimplifiedScale"
+local READ = { [SIZE] = true, [PADDING] = true, [CAST] = true, [SELECTED] = true, [SIMPLE] = true }
 
 -- A number setting against its default (the game's own, else `fallback`).
 local function Number(cvar, fallback)
@@ -191,13 +194,35 @@ function Game.Size()
 	return size
 end
 
+function Game.Selected()
+	local grown = cached.selected
+	if not grown then
+		grown = tonumber(GetCVar(SELECTED)) or 1
+		if grown <= 1 then grown = L.SWELL.target end
+		cached.selected = grown
+	end
+	return grown
+end
+
+function Game.Simple()
+	local small = cached.simple
+	if not small then
+		small = tonumber(GetCVar(SIMPLE)) or 1
+		if small <= 0 or small >= 1 then small = L.SWELL.small end
+		cached.simple = small
+	end
+	return small
+end
+
 function Game.Rise()
-	local rise = cached.rise
-	if rise then return rise end
-	local now, default = Number(PADDING, 0)
-	rise = math.max(0, L.AURA_RISE + now - default)
-	cached.rise = rise
-	return rise
+	-- (The game's part is kept; ours is read each time, since a nameplate style may set it.)
+	local more = cached.rise
+	if not more then
+		local now, default = Number(PADDING, 0)
+		more = now - default
+		cached.rise = more
+	end
+	return math.max(0, L.AURA_RISE + more)
 end
 
 local PARTS = cast and { name = cast.SpellName, icon = cast.SpellIcon, you = cast.HighlightWhenCastTarget } or {}

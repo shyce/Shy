@@ -1,8 +1,6 @@
--- A short log of damage taken (UNIT_COMBAT on the player: amount and school, no source),
--- covering the part of a fight before the blows C_DeathRecap names.
--- Event order between UNIT_COMBAT and UNIT_HEALTH is not assumed: health before a blow is
--- the health one frame later plus the amount, else the health at the event, else the last
--- health above zero. Secret amounts are skipped and secret health is ignored.
+-- A short log of damage taken (UNIT_COMBAT on the player: amount and school, no source).
+-- It covers the part of a fight before the blows C_DeathRecap names.
+-- UNIT_COMBAT and UNIT_HEALTH may come in either order, so Before works the health out three ways.
 
 local ADDON, ns = ...
 local Secret = issecretvalue
@@ -30,7 +28,6 @@ local function Sample()
 	if health and health > 0 then alive = health end
 end
 
--- Runs a frame later: fills in the health after each of the frame's blows, newest first.
 local function Settle()
 	settling = false
 	local after = Health()

@@ -1,12 +1,11 @@
--- Mute sounds: the kinds of sound ticked are silenced, file by file (Data/Sounds.lua). The game
--- forgets mutes when it closes, so they are laid again at every login.
+-- Mute sounds. The ticked kinds are muted file by file (Data/Sounds.lua). The game forgets mutes when it
+-- closes, so they're set again at every login.
 
 local _, ns = ...
 
 if not MuteSoundFile or not UnmuteSoundFile or not ns.sounds then return end
 
--- key in Data/Sounds.lua, label, description, ticked when the tweak is first switched on, the round it was
--- recommended from (ns.Feature's `round`)
+-- key in Data/Sounds.lua, label, description, on by default, and the `round` it became recommended.
 local KINDS = {
 	{ "bells",    "City bells",      "The bell, horn or drums a capital sounds on the hour.", true },
 	{ "train",    "Train emote",     "The whistle when someone types /train.", true },

@@ -56,6 +56,12 @@ local ZONE = { row = 22, height = 32, sub = 19, gap = 4, controls = 28, switch =
 	opening = 4,    -- items a window you haven't sized shows; the rest scrolls
 	restop = 4,     -- most stops changed in one build that are written again row by row (card:Restop)
 	watch = { most = 4, row = 32 } }   -- creatures watched for: how many are listed, and the height of each one's two lines
+-- What the look dresses a quest tracker in (UI.PieceDress: its header, lettering, inks and section bands), or nil.
+ZONE.PART = "tracker"
+function ZONE.Dress() return UI.Dressed(ZONE.PART) end
+-- A string of the card's, lettered and inked as the dress says for its role: "head" the lead's name, "stop" a later
+-- stop's, "quest" a quest's name over its lines, "section" a heading. None: as the rest of its words.
+function ZONE.Letter(fs, role) return UI.DressLetter(fs, ZONE.PART, role) end
 local PLATE, PLATE_AIR = 34, 5      -- the countdown's plate, and the room kept above and below it
 local PLATE_IN = 7                   -- the plate's words from its right edge
 local CLOCK_ROOM = 34                -- what the plate keeps for its clock at the least
@@ -441,7 +447,8 @@ end
 
 -- A quest's name over its counts.
 local function Cap(title, level)
-	return { cap = true, text = title:upper() .. "  " .. LevelText(level) }
+	-- (plain: as the quest log spells it, for a look that letters a quest's name so.)
+	return { cap = true, text = title:upper() .. "  " .. LevelText(level), plain = title .. "  " .. LevelText(level) }
 end
 
 -- What an objective is got from, by the data, where the route has no camp for it (a finished one): the
@@ -1082,6 +1089,9 @@ local function Line(row, i)
 	line.right = UI.Text(row, "", RIGHT.size, false, C.text)
 	line.right:SetJustifyH("RIGHT")
 	line.rightSize = RIGHT.size
+	ZONE.Letter(line)
+	ZONE.Letter(line.cap, "quest")
+	ZONE.Letter(line.right)
 	-- (In whole screen pixels, on the pixel grid: three units are seldom whole pixels, and a bar wherever
 	-- its line fell came out a pixel thinner than the next, or not at all.)
 	line.track = row:CreateTexture(nil, "ARTWORK")
@@ -1098,6 +1108,7 @@ local function Line(row, i)
 	line.sub = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	line.sub:SetJustifyH("LEFT")
 	line.sub:SetWordWrap(true)
+	ZONE.Letter(line.sub)
 	row.lines[i] = line
 	return line
 end
@@ -1128,10 +1139,81 @@ local function RightSize(line, size)
 	size = size or RIGHT.size
 	if line.rightSize ~= size then
 		line.rightSize = size
+		-- (Given back first: a dress letters it again at its new size.)
+		UI.DressWords(line.right, nil)
 		line.right:SetFont((GameFontHighlight:GetFont()), size, "")
+		ZONE.Letter(line.right)
 	end
 	return RIGHT.size - size
 end
+
+-- A count as a dressed tracker writes it, before the words: "3/15 Lost Book".
+function ZONE.Counted(entry)
+	return ("%s/%s %s"):format(tostring(entry.have), tostring(entry.need), entry.text)
+end
+-- The tick of a line done: ours in the good color, or the dress's own picture.
+ZONE.WHITE = { 1, 1, 1 }
+function ZONE.Check(t, D)
+	local check = D and D.check or false
+	if t.shyDressed == check then return end
+	t.shyDressed = check
+	if check then
+		UI.DressArt(t, D, check.art)
+		t:SetSize(check.size, check.size)
+		UI.Tint(t, ZONE.WHITE)
+	else
+		UI.Mipped(t, ns.MEDIA .. "Check")
+		t:SetTexCoord(0, 1, 0, 1)
+		t:SetSize(10, 10)
+		UI.Tint(t, C.good)
+	end
+end
+
+-- A heading's words as a dressed tracker says a section's: "Errands".
+function ZONE.Title(text)
+	return (text:lower():gsub("(%a)(%a*)", function(first, rest) return first:upper() .. rest end))
+end
+-- A heading as the dress's section header: its band across `to` on the row's middle, `y` under its top, the
+-- words in from its left. Returns the row's height, or nil with no dress: the heading's own make.
+function ZONE.Section(heading, to, y, width)
+	local D = ZONE.Dress()
+	local sec = D and D.section
+	local band = heading.band
+	if not sec then
+		if band then band:Hide() end
+		return nil
+	end
+	if not band then
+		band = heading:GetParent():CreateTexture(nil, "BACKGROUND")
+		heading.band = band
+	end
+	UI.DressArt(band, D, sec.art)
+	-- (Drawn for a tracker `wide` across: as much wider as this one is.)
+	band:SetSize(sec.artW * width / sec.wide, sec.artH)
+	band:ClearAllPoints()
+	band:SetPoint("CENTER", to, "TOPLEFT", width / 2, -y - sec.tall / 2)
+	band:Show()
+	heading.rule:Hide()
+	heading:ClearAllPoints()
+	heading:SetPoint("LEFT", to, "TOPLEFT", sec.x, -y - sec.tall / 2)
+	return sec.tall
+end
+-- A heading's row: the dress's section header, or `own`.
+function ZONE.HeadingTall(own)
+	local D = ZONE.Dress()
+	return D and D.section and D.section.tall or own
+end
+-- A heading put away, its band with it.
+function ZONE.HeadingAway(heading)
+	heading:Hide()
+	heading.rule:Hide()
+	if heading.band then heading.band:Hide() end
+end
+-- A heading's words as they are said now.
+function ZONE.HeadingSaid(words) return ZONE.Dress() and ZONE.Title(words) or words end
+-- (For the list of the guide's steps, which lays headings of its own in the card's body.)
+ns.CardHeading = { PART = ZONE.PART, Dress = ZONE.Dress, Said = ZONE.HeadingSaid, Section = ZONE.Section, Tall = ZONE.HeadingTall,
+	Away = ZONE.HeadingAway, Letter = ZONE.Letter }
 
 -- An objective of a quest of several, on the lead: one unit of two lines (Objectives). Its letter disc in
 -- the rail's column, the thing and its count; under it, quiet, what it is got from and where that is.
@@ -1144,7 +1226,9 @@ local function WriteUnit(row, line, entry, y, width)
 	line.letter:ClearAllPoints()
 	line.letter:SetPoint("CENTER", row, "TOPLEFT", RAIL, -y - LINE_MID)
 	local taken = 0
-	if entry.need then
+	local D = ZONE.Dress()
+	local counted = entry.need and D and D.line and D.line.counted
+	if entry.need and not counted then
 		RightSize(line)
 		line.right:SetText(("%s%s"):format(UI.Wrap(entry.done and C.good or C.text, entry.have), UI.Wrap(C.dim, "/" .. entry.need)))
 		line.right:ClearAllPoints()
@@ -1153,7 +1237,7 @@ local function WriteUnit(row, line, entry, y, width)
 		taken = line.right:GetStringWidth() + 6
 	end
 	-- (Its words wrap, never cut: the quiet line under them moves down by `more`.)
-	local more = ZONE.Fit(line, width - GUTTER - PAD - taken, entry.text)
+	local more = ZONE.Fit(line, width - GUTTER - PAD - taken, counted and ZONE.Counted(entry) or entry.text)
 	UI.Ink(line, entry.color or C.text)
 	line:ClearAllPoints()
 	line:SetPoint("TOPLEFT", GUTTER, -y)
@@ -1165,6 +1249,8 @@ local function WriteUnit(row, line, entry, y, width)
 		line.where = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 		line.where:SetJustifyH("RIGHT")
 		line.where:SetWordWrap(false)
+		ZONE.Letter(line.under)
+		ZONE.Letter(line.where)
 	end
 	line.where:SetText(entry.where or "")
 	UI.Ink(line.where, entry.whereColor or C.dim)
@@ -1332,16 +1418,23 @@ function Writing(row, line, i, entry, y, width, wrap)
 		line.cap:SetWidth(width - GUTTER - PAD)
 		line.cap:SetWordWrap(true)
 		line.cap:SetMaxLines(0)
-		line.cap:SetText(entry.text)
+		-- (Dressed, a quest's name is spelled as the quest log spells it.)
+		line.cap:SetText(entry.plain and ZONE.Dress() and entry.plain or entry.text)
 		line.cap:ClearAllPoints()
 		line.cap:SetPoint("TOPLEFT", GUTTER, -y - air - 1)
 		line.cap:Show()
 		-- Tests and the links read the line itself.
 		line:SetText(entry.text)
-		return 13 + air + ZONE.More(line.cap, ZONE.wrap.cap)
+		-- (Dressed, its row and a wrapped line's are the dress's: its lettering is larger.)
+		local D = ZONE.Dress()
+		local stop = D and D.stop
+		return (stop and stop.cap or 13) + air + ZONE.More(line.cap, stop and stop.wrap or ZONE.wrap.cap)
 	end
 	if entry.unit then return WriteUnit(row, line, entry, y, width) end
 	local x = GUTTER
+	-- (Dressed as a tracker that writes a count before its words: no count at the right, no bar.)
+	local D = ZONE.Dress()
+	local counted = entry.need and D and D.line and D.line.counted
 	if entry.letter then
 		-- An objective of a quest of several, on a line of its own: its letter before it (done, grey).
 		line.letter = line.letter or ns.CreateLetter(row, LETTER)
@@ -1350,8 +1443,9 @@ function Writing(row, line, i, entry, y, width, wrap)
 		line.letter:SetPoint("CENTER", row, "TOPLEFT", GUTTER + LETTER / 2, -y - LINE_MID)
 		x = x + LETTER + 4
 	elseif entry.need and entry.done then
+		ZONE.Check(line.check, D)
 		line.check:ClearAllPoints()
-		line.check:SetPoint("TOPLEFT", GUTTER, -y - 2)
+		line.check:SetPoint("LEFT", row, "TOPLEFT", GUTTER, -y - LINE_MID)
 		line.check:Show()
 		x = x + 13
 	elseif entry.sign then
@@ -1386,7 +1480,9 @@ function Writing(row, line, i, entry, y, width, wrap)
 	end
 	local taken = 0          -- what stands at the line's right
 	local drop = 0           -- ... and how far under a count's top: smaller words hang lower, on the same baseline
-	if entry.need then
+	if counted then
+		-- (The count is in the words.)
+	elseif entry.need then
 		RightSize(line)
 		line.right:SetText(("%d%s"):format(entry.have, UI.Wrap(C.dim, "/" .. entry.need)))
 		UI.Ink(line.right, entry.done and C.dim or C.text)
@@ -1415,7 +1511,7 @@ function Writing(row, line, i, entry, y, width, wrap)
 	end
 	-- Every line wraps: its words are never cut, on the lead or on a later row, with a count or without.
 	-- `more` is the height of the lines past the first.
-	local more = ZONE.Fit(line, width - x - PAD - taken, entry.text)
+	local more = ZONE.Fit(line, width - x - PAD - taken, counted and ZONE.Counted(entry) or entry.text)
 	UI.Ink(line, entry.color or C.text)
 	line:ClearAllPoints()
 	line:SetPoint("TOPLEFT", x, -y)
@@ -1555,6 +1651,8 @@ local function CreateRow(card, lead)
 	row.title = UI.Text(row, "", words.title, true)
 	row.title:SetPoint("TOPLEFT", GUTTER, -words.top)
 	row.yards = UI.Text(row, "", words.yards, lead, lead and C.hot or C.dim)
+	ZONE.Letter(row.title, lead and "head" or "stop")
+	ZONE.Letter(row.yards)
 	row.SeatYards = SeatYards
 	SeatYards(row)
 	seated[row] = true
@@ -1684,7 +1782,9 @@ function ns.CreateCard(parent, onResize)
 	-- has a header of its own, so there it is put away whole and the card's controls stand in the deck's (card:Dock).
 	-- (Housed as the deck and the map's panel are, so it wears what they wear in every look: the game's rock in its own.
 	-- With `cap` its title is the whole header: the strip inside the rim stays STRIP.)
-	UI.Panel(card, { cap = true, title = STRIP + 2, facets = false, hud = true })
+	UI.Panel(card, { cap = true, title = STRIP + 2, facets = false, hud = true, is = ZONE.PART })
+	-- (Everything under it wears the inks a look dresses a tracker in.)
+	UI.DressPiece(card, ZONE.PART)
 	card.opened = {}      -- zones unfolded (true) or folded (false), by Fold's key; your quests alone: the character's
 	function card:Opened()
 		if ns.Levelling() or not ns.char then return self.opened end
@@ -1702,7 +1802,7 @@ function ns.CreateCard(parent, onResize)
 	card.titlebar:SetPoint("TOPRIGHT", -2, -2)
 	card.titlebar:SetHeight(STRIP)
 	card.titlebar:SetFrameLevel(card:GetFrameLevel() + 1)
-	card.fold = UI.PieceHead(card, { button = card.titlebar, title = "Quests", fold = false })
+	card.fold = UI.PieceHead(card, { button = card.titlebar, title = "Quests", fold = false, named = true })
 	card.name, card.caret = card.fold.title, card.fold.caret
 	card.titlebar:SetScript("OnMouseUp", function(_, button)
 		if button ~= "LeftButton" or (card.wasDragged and card.wasDragged()) then return end
@@ -1818,7 +1918,7 @@ function ns.CreateCard(parent, onResize)
 			if index == 2 and ns.Run and ns.Run.Doing() then ns.Run.Stop(true) end
 			T:SetQuestStyle(index == 2 and "guide" or "zone")
 		end,
-		{ width = ZONE.switch, height = 24, again = function(index)
+		{ width = ZONE.switch, height = 24, pages = true, again = function(index)
 			-- (Dungeon opens your dungeons every time. Guide lit for a chain ends it.)
 			return index == 3 or (index == 2 and ns.Run ~= nil and ns.Run.Doing() ~= nil)
 		end, tips = {
@@ -2186,6 +2286,7 @@ function ns.CreateCard(parent, onResize)
 		local heading = UI.Text(body, "", UI.TYPE.small, false, C.dim)
 		heading:SetWordWrap(false)
 		heading:SetJustifyH("LEFT")
+		ZONE.Letter(heading, "section")
 		heading.rule = body:CreateTexture(nil, "ARTWORK")
 		heading.rule:SetHeight(1)
 		UI.Paint(heading.rule, C.rowEdge, 0.8)
@@ -2199,6 +2300,8 @@ function ns.CreateCard(parent, onResize)
 	local function Standing(words, color)
 		local head = UI.Text(card, words, UI.TYPE.small, false, color)
 		head:SetWordWrap(false)
+		head.words = words
+		ZONE.Letter(head, "section")
 		head.rule = card:CreateTexture(nil, "ARTWORK")
 		head.rule:SetHeight(1)
 		UI.Paint(head.rule, C.rowEdge, 0.8)
@@ -2880,16 +2983,19 @@ function ns.CreateCard(parent, onResize)
 	local function Heading(self, at, text, y, onRail)
 		local heading = self.headings[at]
 		heading.used = true
-		local said = ("%s|%s|%s|%s"):format(text, y, tostring(onRail), width)
-		if heading.said == said then return HEADING_ROW end
+		local said = ("%s|%s|%s|%s|%d"):format(text, y, tostring(onRail), width, written.epoch)
+		if heading.said == said then return ZONE.HeadingTall(HEADING_ROW) end
 		heading.said = said
 		local x = onRail and GUTTER or PAD
-		heading:SetText(text)
+		heading:SetText(ZONE.Dress() and ZONE.Title(text) or text)
 		heading:SetWidth(0)
 		if heading:GetStringWidth() > width - x - PAD then heading:SetWidth(width - x - PAD) end
 		heading:ClearAllPoints()
 		heading:SetPoint("TOPLEFT", x, -y - HEADING_LIP)
 		heading:Show()
+		-- (Dressed: a section's header, its band in place of the hairline.)
+		local dressed = ZONE.Section(heading, self.body.content, y, width)
+		if dressed then return dressed end
 		local from = x + math.min(heading:GetStringWidth(), width - x - PAD) + 6
 		heading.rule:SetShown(from < width - PAD - 8)
 		heading.rule:ClearAllPoints()
@@ -2909,6 +3015,7 @@ function ns.CreateCard(parent, onResize)
 		heading.said = said
 		heading:SetText("")
 		heading:Hide()
+		if heading.band then heading.band:Hide() end
 		heading.rule:Show()
 		heading.rule:ClearAllPoints()
 		heading.rule:SetPoint("TOPLEFT", self.body.content, "TOPLEFT", onRail and GUTTER or PAD, -y - RULE_ROW / 2)
@@ -2919,16 +3026,21 @@ function ns.CreateCard(parent, onResize)
 	-- A heading that stands under the body (`head`: the errands', or what is watched for) at `y` on the card, a
 	-- hairline on to its edge; returns its height.
 	local function TrayHead(self, y, head)
-		local said = ("%s|%s"):format(y, width)
+		local said = ("%s|%s|%d"):format(y, width, written.epoch)
 		if head.said ~= said then
 			head.said = said
+			head:SetText(ZONE.Dress() and ZONE.Title(head.words) or head.words)
 			head:ClearAllPoints()
 			head:SetPoint("TOPLEFT", PAD, -y - HEADING_LIP)
-			head.rule:ClearAllPoints()
-			head.rule:SetPoint("TOPLEFT", self, "TOPLEFT", PAD + head:GetStringWidth() + 6, -y - HEADING_LIP - 5)
-			head.rule:SetPoint("TOPRIGHT", self, "TOPRIGHT", -PAD, -y - HEADING_LIP - 5)
+			-- (Dressed: a section's header, its band in place of the hairline.)
+			if not ZONE.Section(head, self, y, width) then
+				head.rule:Show()
+				head.rule:ClearAllPoints()
+				head.rule:SetPoint("TOPLEFT", self, "TOPLEFT", PAD + head:GetStringWidth() + 6, -y - HEADING_LIP - 5)
+				head.rule:SetPoint("TOPRIGHT", self, "TOPRIGHT", -PAD, -y - HEADING_LIP - 5)
+			end
 		end
-		return HEADING_ROW
+		return ZONE.HeadingTall(HEADING_ROW)
 	end
 
 	-- A row stands on the card (the lead), or in the body that scrolls under it: moved, it is placed afresh.
@@ -3055,6 +3167,16 @@ function ns.CreateCard(parent, onResize)
 		-- (What the lead says to GuideButtons.lua of its counts: none until it has laid them.)
 		self.claims, self.slots, self.spans = nil, nil, nil
 		self.titlebar:SetShown(not self.docked)
+		-- (Dressed, its header is as tall as the dress says, and every string of it wears the dress's lettering:
+		-- those made since the look was worn too.)
+		local D = ZONE.Dress()
+		local head = D and not self.docked and D.head or nil
+		local made = D and (tonumber(self:GetNumChildren()) or 0) + (tonumber(self.body.content:GetNumChildren()) or 0) or 0
+		if self.dressedAt ~= written.epoch or self.headWorn ~= head or self.madeAt ~= made then
+			self.dressedAt, self.headWorn, self.madeAt = written.epoch, head, made
+			self.titlebar:SetHeight(head and head.tall - 2 or STRIP)
+			if D then UI.DressSweep(self, ZONE.PART) end
+		end
 		self.fold:SetFoldable(self.list ~= nil)
 		self.fold:Set(not folded)
 		-- (Docked, the card wears none of its own header: card:Dock has it put away.)
@@ -3067,8 +3189,8 @@ function ns.CreateCard(parent, onResize)
 				row.placed = false
 			end
 			for _, head in ipairs({ self.watchHead, self.trayHead }) do
-				head:Hide()
-				head.rule:Hide()
+				ZONE.HeadingAway(head)
+				head.said = nil
 			end
 			self.leads = false
 			self.caption:Hide()
@@ -3089,7 +3211,7 @@ function ns.CreateCard(parent, onResize)
 			end
 			self.guideStop, self.full, self.stops = guide, false, {}
 			Head(self, guide ~= nil, #all, all[1])
-			return UI.FOLDED
+			return head and head.tall or UI.FOLDED
 		end
 
 		local stops, folds, total, tray = Choose(self, all)
@@ -3132,7 +3254,7 @@ function ns.CreateCard(parent, onResize)
 		end
 		-- Under the card's own strip, or right under the deck's header. Docked with no header to
 		-- put the pager in, it gets a line of its own over the lead.
-		local top = not self.docked and STRIP + 6 or self.column and 4 or PAGER + 6
+		local top = not self.docked and (head and D.top or STRIP + 6) or self.column and 4 or PAGER + 6
 		-- The controls (the mode switch and the quest filter) first, under it; only on the on-screen card.
 		local bar = self.controls
 		local barTall = 0
@@ -3217,7 +3339,8 @@ function ns.CreateCard(parent, onResize)
 		local said, saidColor = Caption(self, stop)
 		-- (Facts joined by a dot: too long for one line, the line ends at a dot. ZONE.Caption.)
 		Say(self.caption, here or ZONE.Caption(self.caption, said, width - GUTTER - PAD))
-		UI.Ink(self.caption, hereColor or (not here and saidColor) or C.dim)
+		-- (Dressed, "here" is said in the caption's own ink: the mark in the dial says what is found.)
+		UI.Ink(self.caption, (not ZONE.Dress() and hereColor) or (not here and saidColor) or C.dim)
 		self.caption:SetShown(stop ~= nil)
 		self.pick:SetShown(self.full and G.current ~= nil and stop ~= nil and not stop.urgent)
 		Node.Mine(first, stop)
@@ -3486,8 +3609,7 @@ function ns.CreateCard(parent, onResize)
 		for _, heading in ipairs(self.headings) do
 			if not heading.used and heading.said ~= false then
 				heading.said = false
-				heading:Hide()
-				heading.rule:Hide()
+				ZONE.HeadingAway(heading)
 			end
 		end
 
@@ -3496,8 +3618,9 @@ function ns.CreateCard(parent, onResize)
 		-- the body is.
 		y = Zones(self, folds, y, RowFor)
 		local strip = ns.XP.Strip(self)
-		local trayTall = (#watched > 0 and (HEADING_ROW + #watched * ZONE.watch.row + 4) or 0)
-			+ (#tray > 0 and (HEADING_ROW + #tray * BARE_ROW + 4) or 0)
+		local trayHead = ZONE.HeadingTall(HEADING_ROW)
+		local trayTall = (#watched > 0 and (trayHead + #watched * ZONE.watch.row + 4) or 0)
+			+ (#tray > 0 and (trayHead + #tray * BARE_ROW + 4) or 0)
 		local tall = y
 		local view = Body(self, bodyTop, tall, (strip and ns.XP.Height() + 4 or 6) + trayTall)
 		y = bodyTop + view
@@ -3532,8 +3655,11 @@ function ns.CreateCard(parent, onResize)
 		-- What is watched for, then the errands, a line each, both under their own heading.
 		local function Stand(head, list, bare)
 			head:SetShown(#list > 0)
-			head.rule:SetShown(#list > 0)
-			if #list == 0 then return end
+			if #list == 0 then
+				ZONE.HeadingAway(head)
+				head.said = nil
+				return
+			end
 			y = y + TrayHead(self, y, head)
 			for _, each in ipairs(list) do
 				local row = RowFor(each, nil, self)
@@ -4602,7 +4728,7 @@ function ns.QuestHome(wide, live)
 		local bar = Shy.Bars.Get(id)
 		local left, bottom, barRight, barTop
 		-- By whether the bar is switched on, not whether it shows now: a vehicle hiding it never moves the card.
-		if bar and bar.frame and Shy.Bars.On(id) then left, bottom, barRight, barTop = BarEdges(bar.frame, true) end
+		if bar and bar.frame and Shy.Bars.Stands(id) then left, bottom, barRight, barTop = BarEdges(bar.frame, true) end
 		if left and bottom < top and left - reach < right and barRight > right - wide then
 			besideLeft = math.min(besideLeft or left, left)
 			besideTop = math.max(besideTop or barTop, barTop)
@@ -4829,6 +4955,8 @@ function ns.SetupCard()
 		end
 	end)
 	Shy:On("SHY_HUD_LAYOUT", RehomeSoon)
+	-- (The gamepad picked up or put down: its screen has no side bars.)
+	Shy:On("SHY_PAD_SCREEN", RehomeSoon)
 	-- (An info bar docked under the map or gone from there.)
 	Shy:On("SHY_HUD_STACK", function(host)
 		if host and MinimapCluster and host == Shy.HUD.Adopted(MinimapCluster) then RehomeSoon() end

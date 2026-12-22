@@ -1,6 +1,5 @@
--- A crate's section on its tooltip (Shy.Tips): the bundles that fill it, the one to use first leading, each with its
--- picture and what it costs (a vendor's price or the auction house's, the cheaper); what you hold enough of is lit.
--- Last, where to fill it. Kept until your bags, a price or where you stand change (the plan's stamp).
+-- A crate's tooltip section (Shy.Tips): the bundles that fill it, best first, each with its icon and cost.
+-- Bundles you hold enough of are lit. Last, where to fill it. Rebuilt when the plan's stamp moves.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -11,7 +10,6 @@ ns.Tooltip = Tooltip
 
 local HERE, AWAY = "What it needs is on the Crates tab", "Fill it with /shy crates"
 
--- Where to fill it: at the auction house its window's tab, else the command.
 local function Where()
 	local auction = Shy.addons.Auction
 	return auction and auction.IsOpen and auction:IsOpen() and HERE or AWAY
@@ -30,12 +28,12 @@ function Tooltip.Build(about, out)
 	if not kind then return end
 	local C = UI.colors
 	if kind == "label" then
-		-- (Every bundle's name first: one still on its way, and the section waits for it.)
+		-- Wait until every bundle's name has loaded.
 		local bundles = ns.Plan.Of(id)
 		for _, b in ipairs(bundles) do
 			if not Name(b.item) then return end
 		end
-		out:Section("Fill with any one")
+		out:Section("Any of these fills it")
 		for _, b in ipairs(bundles) do
 			local name = Name(b.item)
 			out:Row({

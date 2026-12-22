@@ -91,6 +91,7 @@ local MENU = {
 	-- toolPad are the clear margin inside the caret's art and between a tool's edge and what is drawn of its glyph.
 	caretPad = 3, toolPad = 2,
 	check = 10,                       -- the tick of a picked row
+	more = 10,                        -- the caret of a row that opens a flyout
 	faceSize = 13,                    -- a row in a font of its own (a list of fonts)
 	rows = 20, min = 120, max = 440,  -- rows a level shows before its list scrolls; a menu's least and most width
 	share = 2 / 3,                    -- the most of the screen's height a level takes
@@ -393,6 +394,9 @@ local function MenuRowLook(row)
 	local over, down = (row.over or (row.lit and not opened)) and live, row.down and live
 	local open = opened and not over and live
 	local armed = item.armed ~= nil
+	-- (A look's own rows, its `menu`: its light under the mouse, its boxes and ticks, its words. MENU.Worn.)
+	local W = row.level.wears
+	if W then return MENU.Worn(row, W, live, over, armed) end
 	row.fill:SetShown(over)
 	if down then Theme.Paint(row.fill, C.pressed, 1) else Theme.Paint(row.fill, C.bgHot, 1) end
 	-- (A switch says on or off itself: its row wears no wash for it, at rest or under the mouse. Every other kind
@@ -423,6 +427,102 @@ local function MenuRowLook(row)
 	end
 end
 MENU.RowLook = MenuRowLook
+
+-- A row's tick and its flyout's caret, the family's.
+function MENU.Marks(row)
+	local check, more = row.check, row.more
+	UI.Mipped(check, Shy.MEDIA .. "GlyphCheck")
+	check:SetTexCoord(0, 1, 0, 1)
+	check:SetSize(MENU.check, MENU.check)
+	Theme.Tint(check, Theme.light)
+	UI.Mipped(more, Shy.MEDIA .. "GlyphCaret")
+	more:SetSize(MENU.more, MENU.more)
+	more:ClearAllPoints()
+	more:SetPoint("RIGHT", -(MENU.tail - MENU.caretPad), 0)
+	more:SetRotation(math.pi / 2)
+	Theme.Tint(more, C.dim)
+end
+
+-- A look's own rows (the look's `menu`, W). Its light under the mouse is `over`, added over the whole row. A row that
+-- is on or off (SQUARE) or one picked of several (ROUND) has the look's box on the rail and its tick while on,
+-- laid by W.Tick. A flyout's row has `more` at its right end. Words are whole, or the look's grey out of use:
+-- nothing is faded and nothing sinks. A confirm row that waits keeps the family's warning wash.
+-- Whether a row has a box there: it says on or off, and holds no control of its own.
+function MENU.Boxes(item)
+	return item.on ~= nil and not (item.choice or item.slider or item.items or item.tool)
+end
+-- As a row is laid out: its box, and the look's art on its marks the first time.
+function MENU.Wore(row, W, rail)
+	local stated = row.stated
+	if stated and not row.box then row.box = row.body:CreateTexture(nil, "ARTWORK", nil, -1) end
+	if row.box then row.box:SetShown(stated) end
+	if stated then
+		local round = not row.ticks
+		if row.wore ~= W or row.round ~= round then
+			row.round = round
+			W.Tick(row.box, row.check, round)
+			Theme.Tint(row.check, 1, 1, 1, 1)
+		end
+		row.box:ClearAllPoints()
+		row.box:SetPoint("CENTER", row.body, "LEFT", rail / 2, 0)
+	end
+	if row.wore == W then return end
+	row.wore = W
+	local more = row.more
+	more:SetTexture(W.more.file)
+	more:SetRotation(0)
+	more:SetSize(W.more.size, W.more.size)
+	more:ClearAllPoints()
+	more:SetPoint("RIGHT")
+	Theme.Tint(more, 1, 1, 1, 1)
+end
+-- Back in the family's.
+function MENU.Unworn(row)
+	row.wore, row.round = nil, nil
+	if row.box then row.box:Hide() end
+	if row.glow then row.glow:Hide() end
+	MENU.Marks(row)
+end
+-- For its state (MenuRowLook's, in the look's dress).
+function MENU.Worn(row, W, live, over, armed)
+	local item = row.item
+	row.fill:Hide()
+	row.light:Hide()
+	row.wash:SetShown(armed)
+	if armed then
+		local bad = C.bad
+		Shy.Gradient(row.wash, "HORIZONTAL", bad[1], bad[2], bad[3], MENU.armed, bad[1], bad[2], bad[3], 0)
+	end
+	local glow = row.glow
+	if over and not glow then
+		glow = row:CreateTexture(nil, "BACKGROUND", nil, 2)
+		glow:SetAllPoints()
+		glow:SetBlendMode("ADD")
+		row.glow = glow
+	end
+	if glow then
+		if over and row.glowFile ~= W.over then
+			row.glowFile = W.over
+			glow:SetTexture(W.over)
+		end
+		glow:SetShown(over and true or false)
+	end
+	row.check:SetShown(row.on and row.stated or false)
+	row.drain:SetShown(armed)
+	row.more:SetShown(item.items ~= nil)
+	row.body:SetAlpha(1)
+	-- (Words out of use are the look's grey. Words in a color of their own keep it.)
+	local ink = (item.heading or item.color or armed) and "own" or (live and "text" or "off")
+	if ink ~= row.inked then
+		row.inked = ink
+		if ink ~= "own" then Theme.Ink(row.text, W.inks[ink]) end
+	end
+	if row.step ~= 0 then
+		row.step = 0
+		row.body:SetPoint("TOPLEFT", 0, 0)
+		row.body:SetPoint("BOTTOMRIGHT", 0, 0)
+	end
+end
 
 -- Shows what a click changed in a level that stays open, without laying it out again. Only what can change is
 -- looked at: each row's tick, each segment and tool, and the words that are functions (a live detail: "3 of 7").
@@ -540,9 +640,6 @@ local function MenuRow(m, index)
 	-- A heading's context, at its right end (what the menu belongs to: see Tidy).
 	row.context = UI.Words(body, UI.NameFont(UI.TYPE.tiny), C.dim, { justify = "RIGHT", wrap = false })
 	row.check = body:CreateTexture(nil, "ARTWORK")
-	UI.Mipped(row.check, Shy.MEDIA .. "GlyphCheck")
-	row.check:SetSize(MENU.check, MENU.check)
-	Theme.Tint(row.check, Theme.light)
 	-- The line under a confirm row that shrinks as its wait runs out (MENU.Drain).
 	row.drain = row:CreateTexture(nil, "BORDER")
 	row.drain:SetPoint("BOTTOMLEFT")
@@ -589,11 +686,7 @@ local function MenuRow(m, index)
 	row:SetScript("OnMouseUp", function(self) self.down = false; MenuRowLook(self) end)
 	-- Submenu caret at the right.
 	row.more = body:CreateTexture(nil, "ARTWORK")
-	UI.Mipped(row.more, Shy.MEDIA .. "GlyphCaret")
-	row.more:SetSize(10, 10)
-	row.more:SetPoint("RIGHT", -(MENU.tail - MENU.caretPad), 0)
-	row.more:SetRotation(math.pi / 2)
-	Theme.Tint(row.more, C.dim)
+	MENU.Marks(row)
 
 	row:SetScript("OnClick", function(self, mouseButton)
 		PAD.pressed = (PAD.pressed or 0) + 1   -- (for finding faults: UI.PadAudit)
@@ -967,6 +1060,10 @@ function MENU.Header(m, title, strip)
 	local r, g, b = Theme.Accent()
 	Shy.Gradient(head.line, "HORIZONTAL", r, g, b, 0.9, r, g, b, 0)
 	Shy.Gradient(m.headWash, "HORIZONTAL", r, g, b, MENU.primary, r, g, b, 0)
+	-- (A look's own menu: the name in its title's ink, no line of ours under it.)
+	local W = UI.LookSays("menu") or nil
+	head.line:SetShown(not W)
+	Theme.Ink(name, W and W.inks.title or C.text)
 	head:SetHeight(tall)
 	m.headBand:SetHeight(tall)
 	return x + need + tail
@@ -984,6 +1081,9 @@ local function MenuRows(m, items, opts)
 	m.icons = icons
 	wipe(icons)
 	local pictured, stated, both = false, false, false
+	-- (A look's own rows, its `menu`: every row that is on or off has its box on the rail.)
+	local W = UI.LookSays("menu") or nil
+	m.wears = W
 	-- The carets' slot: with a row that opens a flyout, every row keeps the caret's room at its right end, so the
 	-- level's values and details end on one line whether their row has a caret or not.
 	local slot = 0
@@ -997,7 +1097,8 @@ local function MenuRows(m, items, opts)
 		icons[index] = MENU.Say(item.icon, item) or false
 		if not (item.heading or item.divider) then
 			-- (A switch stands at the row's right end: only a pick's tick is on the rail.)
-			local picture, state = (icons[index] or item.iconText) and true or false, item.on ~= nil and not MENU.Switched(item)
+			local picture = (icons[index] or item.iconText) and true or false
+			local state = item.on ~= nil and (not MENU.Switched(item) or (W ~= nil and MENU.Boxes(item)))
 			pictured, stated, both = pictured or picture, stated or state, both or (picture and state)
 			if item.items then slot = MENU.caret end
 		end
@@ -1019,7 +1120,7 @@ local function MenuRows(m, items, opts)
 	local per = UI.Per(opts.at or m.owner)
 	local total = 0
 	local function Tall(item)
-		if item.divider then return MENU.rule end
+		if item.divider then return W and W.divider.tall or MENU.rule end
 		if item.heading then return max(MENU.head, item.icon and (size + 4) or 0) end
 		return max(item.sub and MENU.tall or MENU.row, pictured and (size + 6) or 0)
 	end
@@ -1041,6 +1142,7 @@ local function MenuRows(m, items, opts)
 		row.on = plain and IsOn(item)
 		-- An on/off row wears a switch. A main action is told apart at rest.
 		row.ticks = plain and MENU.Switched(item)
+		row.stated = W ~= nil and plain and MENU.Boxes(item)
 		row.primary = plain and item.primary == true and not item.disabled
 		local height = Tall(item)
 		local lift = item.sub and 6 or 0
@@ -1050,8 +1152,13 @@ local function MenuRows(m, items, opts)
 		if cols == 1 then row:SetPoint("RIGHT") end
 		row:SetHeight(height)
 		row:EnableMouse(plain and not item.info)
-		row.check:ClearAllPoints()
-		row.check:SetPoint("CENTER", row.body, "LEFT", rail / 2, 0)
+		if W then
+			MENU.Wore(row, W, rail)
+		else
+			if row.wore then MENU.Unworn(row) end
+			row.check:ClearAllPoints()
+			row.check:SetPoint("CENTER", row.body, "LEFT", rail / 2, 0)
+		end
 
 		local text = row.text
 		text:ClearAllPoints()
@@ -1061,21 +1168,25 @@ local function MenuRows(m, items, opts)
 		if item.heading then
 			-- A section heading is a rule with its name written at the rule's left end, in the dim ink. A title
 			-- further down a list (the first one is the header block) is brighter and has no rule.
-			text:SetFontObject(UI.NameFont(UI.TYPE.small))
+			text:SetFontObject(W and _G[W.font] or UI.NameFont(UI.TYPE.small))
 			text:SetPoint("LEFT", textX, 0)
-			Theme.Ink(text, item.section and C.dim or C.text)
+			Theme.Ink(text, (W and W.inks.title) or (item.section and C.dim) or C.text)
 		else
-			text:SetFontObject(item.font and MenuFace(item.font) or opts.font or UI.NameFont(UI.TYPE.note))
+			text:SetFontObject(item.font and MenuFace(item.font) or opts.font or (W and _G[W.font]) or UI.NameFont(UI.TYPE.note))
 			text:SetPoint("LEFT", textX, lift)
-			Theme.Ink(text, armed and C.bad or item.color or C.text)
+			Theme.Ink(text, armed and C.bad or item.color or (W and W.inks.text) or C.text)
 		end
+		row.inked = nil
 		text:SetText(item.heading or (armed and item.confirm) or item.text or "")
-		row.rule:SetShown(item.divider == true or item.section == true)
-		if item.divider then
+		-- (A look's own rule is its art across the row. It has none after a heading.)
+		if item.divider and W then
+			row.rule:Art(row.body, W.divider)
+		elseif item.divider then
 			row.rule:Lay(row.body, rail, per)
-		elseif item.section then
+		elseif item.section and not W then
 			row.rule:Lay(row.body, textX + StringWidth(text) + MENU.gap, per, MENU.tail)
 		end
+		row.rule:SetShown(item.divider == true or (item.section == true and not W))
 		local sub = plain and MENU.Say(item.sub, item) or nil
 		row.sub:SetText(sub or "")
 		row.sub:SetPoint("LEFT", textX, -7)
@@ -1096,7 +1207,7 @@ local function MenuRows(m, items, opts)
 		-- is set to now, then the detail) end at `tail`, left of the carets' slot when the level has one, so they
 		-- line up whether their row has a caret or not. `right` is how far in the next part ends.
 		local right = item.items and tail or MENU.tail
-		local switch = row.ticks and MENU.Switch(row) or nil
+		local switch = row.ticks and not row.stated and MENU.Switch(row) or nil
 		if row.switch then row.switch:SetShown(switch ~= nil) end
 		if switch then
 			switch:ClearAllPoints()
@@ -1335,6 +1446,12 @@ local function MenuPlace(opts)
 	-- A menu dropped from its row (opts.row) hangs from the row the same way.
 	local from = side ~= "right" and (opts.from or (not opts.join and opts.row)) or nil
 	local lap, clear = join and MENU.edge or (from and 0 or -3), join and -1 or 0
+	-- (A look's own ground stands past the frame: its line meets the owner where the frame did, and never laps it.)
+	local out = MENU.Out()
+	if out then
+		lap = min(lap, 0) - ((side == "above" and out[4]) or (side == "right" and out[1]) or out[2])
+		clear = ((side == "right" or center) and 0) or (right and -out[3]) or out[1]
+	end
 	local gap, tab = menu.gap, menu.tab
 	gap:SetShown(join == true)
 	gap:ClearAllPoints()
@@ -1825,9 +1942,45 @@ end)
 -- layer, painted by the theme. UI.MENU_ROW is a row's measures, for laying one out as ours are.
 --   local parts = UI.MenuHousing(f)   -- fill, steel, inside, rail, railRule, accent
 -- (rail: the rail's width; railIcons: its width in a menu whose rows wear pictures, `icon` across.)
+-- A look with a menu ground of its own (its `menu`) wears that instead: Put(nine, f) lays it on nine textures round
+-- the frame, PAD is how far its line stands past the frame (left, top, right, bottom). Everything on the frame's
+-- BACKGROUND is put away for it. parts.Worn(f, pad) is told each time (pad: nil in the flat housing).
 UI.MENU_ROW = { edge = MENU.edge, pad = MENU.pad, rail = MENU.rail, railIcons = math.max(MENU.rail, MENU.icon + 10),
 	inset = MENU.inset, gap = MENU.gap, check = MENU.check, icon = MENU.icon, row = MENU.row, rule = MENU.rule,
 	tail = MENU.tail, caretPad = MENU.caretPad, over = MENU.over }
+
+MENU.housed = setmetatable({}, { __mode = "k" })   -- a menu's frame -> its housing's parts
+-- How far the look's ground stands past a menu's frame, nil in the flat housing.
+function MENU.Out()
+	local look = UI.LookSays("menu")
+	return look and look.PAD or nil
+end
+function MENU.Wear(f)
+	local parts = MENU.housed[f]
+	local look = UI.LookSays("menu") or nil
+	local own = look ~= nil
+	if own then
+		parts.ground = parts.ground or {}
+		for i = #parts.ground + 1, 9 do parts.ground[i] = f:CreateTexture(nil, "BORDER", nil, -8) end
+		look.Put(parts.ground, f)
+	end
+	if own ~= (parts.own or false) then
+		parts.own = own
+		f:SetDrawLayerEnabled("BACKGROUND", not own)
+		for _, t in ipairs(parts.ground) do t:SetShown(own) end
+	end
+	if parts.Worn then parts.Worn(f, own and look.PAD or nil) end
+end
+Shy:On("SHY_THEME", function() Shy.EachSeen(MENU.housed, MENU.Wear) end)
+-- (A menu stays as far inside the screen as its ground reaches.)
+function MENU.Clamp(f, pad)
+	local m = MENU.margin
+	if pad then
+		f:SetClampRectInsets(-m - pad[1], m + pad[3], m + pad[2], -m - pad[4])
+	else
+		f:SetClampRectInsets(-m, m, m, -m)
+	end
+end
 
 function UI.MenuHousing(f)
 	local parts = {}
@@ -1855,6 +2008,8 @@ function UI.MenuHousing(f)
 	parts.accent = f:CreateTexture(nil, "BACKGROUND", nil, -1)
 	parts.accent:SetWidth(2)
 	Theme.Paint(parts.accent, Theme.Accent)
+	MENU.housed[f] = parts
+	MENU.Wear(f)
 	return parts
 end
 
@@ -1872,6 +2027,10 @@ function Rule:Lay(row, left, per, right)
 	right = right or 0
 	local pixel = per and 1 / per or 1
 	local dark, lit = self.dark, self.lit
+	if self.file then
+		self.file = nil
+		dark:SetColorTexture(0, 0, 0, 0.6)
+	end
 	dark:ClearAllPoints()
 	dark:SetPoint("BOTTOMLEFT", row, "LEFT", left, 0)
 	dark:SetPoint("BOTTOMRIGHT", row, "RIGHT", -right, 0)
@@ -1881,9 +2040,21 @@ function Rule:Lay(row, left, per, right)
 	lit:SetPoint("TOPRIGHT", row, "RIGHT", -right, 0)
 	lit:SetHeight(pixel)
 end
+-- A look's own rule (its menu's `divider`: file, tall): its art across the row's middle, in place of the groove.
+function Rule:Art(row, art)
+	local dark = self.dark
+	if self.file ~= art.file then
+		self.file = art.file
+		dark:SetTexture(art.file)
+	end
+	dark:ClearAllPoints()
+	dark:SetPoint("LEFT", row, "LEFT")
+	dark:SetPoint("RIGHT", row, "RIGHT")
+	dark:SetHeight(art.tall)
+end
 function Rule:SetShown(on)
 	self.dark:SetShown(on)
-	self.lit:SetShown(on)
+	self.lit:SetShown(on and not self.file)
 end
 function Rule:Hide() self:SetShown(false) end
 function UI.MenuRule(parent)
@@ -2079,11 +2250,14 @@ local function MenuBuild(parent)
 	-- The housing (UI.MenuHousing): its rail as wide as the rows' pictures need (Fill).
 	local parts = UI.MenuHousing(f)
 	f.accent, f.rail, f.railRule = parts.accent, parts.rail, parts.railRule
+	parts.Worn = MENU.Clamp
+	MENU.Clamp(f, MENU.Out())
 	-- Covers the outline where the menu joins its button (MenuPlace).
 	f.gap = f:CreateTexture(nil, "BACKGROUND", nil, -2)
 	Theme.Paint(f.gap, C.panel, 1)
-	-- The tab on its edge under the part it drops from (opts.from), over the outline.
-	f.tab = f:CreateTexture(nil, "BORDER")
+	-- The tab on its edge under the part it drops from (opts.from), over the outline. (Of the flat housing, so on
+	-- its layer: a look's own ground has none.)
+	f.tab = f:CreateTexture(nil, "BACKGROUND", nil, 7)
 	f.tab:SetHeight(MENU.tab)
 	f.tab:SetSnapToPixelGrid(true)
 	f.tab:SetTexelSnappingBias(0)
@@ -2355,7 +2529,13 @@ function Fly.Place(m, child, row)
 	local y = MENU.edge + 1
 	local top = row:GetTop()
 	if top then y = y + max(0, MENU.margin - (top + y - child:GetHeight())) end
-	if leftward then
+	-- (A look's own ground stands past the frame: its line laps the row's end as that look says.)
+	local W = UI.LookSays("menu") or nil
+	if W and leftward then
+		child:SetPoint("TOPRIGHT", row, "TOPLEFT", W.LAP - W.PAD[3], y)
+	elseif W then
+		child:SetPoint("TOPLEFT", row, "TOPRIGHT", W.PAD[1] - W.LAP, y)
+	elseif leftward then
 		child:SetPoint("TOPRIGHT", row, "TOPLEFT", (m:GetLeft() - row:GetLeft()) + MENU.edge, y)
 	else
 		child:SetPoint("TOPLEFT", row, "TOPRIGHT", (m:GetRight() - row:GetRight()) - MENU.edge, y)

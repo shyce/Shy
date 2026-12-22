@@ -1,5 +1,5 @@
--- The Crates page of the auction house's window: every crate you hold and what it still needs, and the shopping list in
--- the scan bar's place. What you buy comes by mail, so nothing is filled here. Its tab counts the crates ready to fill.
+-- The Crates page of the auction house window: every crate you hold and what it still needs, with the shopping list
+-- in the scan bar's place. What you buy comes by mail, so nothing is filled here. Its tab counts crates ready to fill.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -9,8 +9,8 @@ local Page = {}
 ns.Page = Page
 
 local list, foot, added
-local INSET = { left = 10, right = 12, top = 4, bottom = 6 }   -- as the other pages stand in the window
--- (The list scrolls to the pad by the core, UI.PadArea: Up and Down through the crates are its too.)
+local INSET = { left = 10, right = 12, top = 4, bottom = 6 }   -- matches the window's other pages
+-- UI.PadArea scrolls the list to the gamepad focus, Up and Down through the crates included.
 local pad = { rowOrder = {}, mem = {}, stops = {} }
 
 local function Focus(to)
@@ -74,7 +74,6 @@ local function First()
 end
 
 local function Edge(dir, at)
-	-- Inside the crates list (a crate row or one of its bundle buttons).
 	local rowIdx, bundleIdx
 	for i = 1, #pad.rowOrder do
 		local row = pad.rowOrder[i]
@@ -93,7 +92,7 @@ local function Edge(dir, at)
 		end
 	end
 	if rowIdx then
-		-- (Past the first crate the pad stays. Past the last it goes down to the shopping list.)
+		-- Up past the first crate stays put. Down past the last goes to the shopping list.
 		if dir == "UP" then return true end
 		if dir == "DOWN" then
 			pad.mem.list = at
@@ -108,7 +107,6 @@ local function Edge(dir, at)
 		end
 		return true
 	end
-	-- Inside the shopping list foot (chips and Buy next button).
 	if foot and (at == foot.button or at:GetParent() == foot.band) then
 		if dir == "UP" then
 			pad.mem.foot = at
@@ -161,7 +159,7 @@ local function WirePad(target)
 	end })
 end
 
--- (Put in the window once the auction addon is there: at load, or as it comes on. Its tab only while this is on.)
+-- Added once the auction addon is there, at load or when it turns on. The tab shows only while this addon is on.
 local function Add()
 	local auction = Shy.addons.Auction
 	if added or not (auction and auction.AddPage) then return end
@@ -189,7 +187,7 @@ local function Add()
 		Count = function()
 			return ns.Plan.Ready(), false
 		end,
-		Keep = function() return T:Count() > 0 end,   -- (a crate held: the next visit opens here again)
+		Keep = function() return T:Count() > 0 end,   -- while you hold a crate, the next visit opens here again
 		First = First,
 		Edge = Edge,
 		Foot = {
@@ -204,7 +202,7 @@ end
 Add()
 Shy:On("SHY_JOINED", Add)
 
--- (The page drawn again while it is in view; out of view, only its tab's count.)
+-- Redraw the page while it's in view. Out of view only the tab's count changes.
 Shy:On("SHY_CRATES", function()
 	local auction = Shy.addons.Auction
 	if added and auction and auction.Redraw and auction:IsOpen() then auction:Redraw("crates") end

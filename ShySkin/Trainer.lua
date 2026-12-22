@@ -452,6 +452,7 @@ end
 local function Build()
 	desk = Shop.Desk({
 		id = "shyskin.trainer", title = WORDS.title, portrait = "Interface\\Icons\\INV_Misc_Book_11", glyph = "trainer",
+		is = "trainer",
 		width = L.w, height = L.h, least = L.least,
 		frame = function() return ClassTrainerFrame end,
 		on = function() return M ~= nil and M.on == true end,

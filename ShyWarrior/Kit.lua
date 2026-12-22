@@ -1,6 +1,5 @@
--- An icon of ShyWarrior's own (the shout reminder's): icon, Shy.Slot, a cooldown sweep, a light behind it and a
--- line of words under it.
---   icon:SetSpell(id)   icon:Glow(r, g, b, a)   icon.note (the words under)
+-- The shout reminder's icon: a Shy.Slot with a glow behind it and a line of text under it.
+--   icon:SetSpell(id)   icon:Glow(r, g, b, a)   icon.note (the text under it)
 
 local ADDON, ns = ...
 local UI, Slot, B = Shy.UI, Shy.Slot, Shy.Brand

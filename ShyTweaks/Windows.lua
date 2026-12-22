@@ -1,4 +1,4 @@
--- Move the bags: an open bag's title bar drags them all. (The game's windows move and size with ShySkin: Move.lua.)
+-- Move bags. Dragging an open bag's title bar moves them all. ShySkin moves the game's other windows.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -7,13 +7,9 @@ local hookedBags = {}
 local titleHandles = {}  -- bag -> drag handle over its title bar
 local bagsOn
 
--- Bags
+-- Separate bags are children of ContainerFrameContainer, which Blizzard never re-anchors. Offsetting it
+-- moves them all. The combined bag anchors to UIParent, so it's reparented into the holder.
 
--- Separate bags are children of ContainerFrameContainer, which Blizzard never
--- re-anchors: offsetting it moves them all. The combined bag is a child of
--- UIParent and anchors to its parent, so it is reparented into the holder.
-
--- ShyBags has replaced the default bags: leave them alone.
 local function BagsTaken()
 	local bags = Shy.addons.Bags
 	return bags ~= nil and bags.owns.window == true
@@ -32,7 +28,7 @@ local function HomeCombinedBag()
 		local old = bag:GetParent()
 		if old == parent then return end
 		FrameUtil.SetParentMaintainRenderLayering(bag, parent)
-		-- An open bag is still anchored to its old parent; carry the anchor over.
+		-- An open bag is still anchored to its old parent, so the anchor moves over.
 		local point, relativeTo, relativePoint, x, y = bag:GetPoint(1)
 		if relativeTo == old then
 			bag:ClearAllPoints()
@@ -91,7 +87,7 @@ function ns.ResetBags()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- An unnamed Blizzard button over the bag's title (the bag menu) swallows drags; this handle goes above it.
+-- An unnamed Blizzard button over the bag's title (the bag menu) swallows drags. This handle sits above it.
 local function TitleHandle(bag)
 	local title = bag.TitleContainer
 	local handle = CreateFrame("Frame", nil, bag)
@@ -122,9 +118,6 @@ local function HookBags()
 	end
 end
 
--- Features
-
--- (Left out while ShyBags' window stands in for the game's bags: there is nothing of the game's to move.)
 ns.Feature({
 	id = "moveBags",
 	category = "Windows",
@@ -137,7 +130,7 @@ ns.Feature({
 		GLOBAL_MOUSE_UP = function() BagDragStop() end,
 	},
 	options = {
-		{ kind = "button", label = "Moved bags", button = "Put back", shown = ns.BagsMoved,
+		{ kind = "button", id = "resetBags", label = "Moved bags", button = "Put back", shown = ns.BagsMoved,
 			desc = "Your bags go back to where the game opens them.",
 			run = function() ns.ResetBags() end },
 	},

@@ -1,6 +1,6 @@
--- Where lanes are anchored: beside or above a nameplate, and in a HUD box beside the player.
--- With ShyPlates, lanes anchor to its housing frame and take its extents from
--- Shy.addons.Plates:Room, so they hold at any plate scale; other nameplates get numbers above.
+-- Where lanes are anchored: beside or above a nameplate, on a unit frame, and in a HUD box beside you.
+-- With ShyPlates, lanes anchor to its housing frame and take extents from Shy.addons.Plates:Room,
+-- so they hold at any plate scale. Other nameplates get numbers above.
 
 local ADDON, ns = ...
 local T, Stage = ns.T, ns.Stage
@@ -14,18 +14,17 @@ local FOOT = -1      -- y from the housing's bottom that centers a number on the
 local OVER = 3       -- between the plate's topmost piece and a number above it
 local HEAL_X = 46    -- above a plate, heals start this far right of center
 local BARE = 1       -- assumed top extent of a nameplate ShyPlates doesn't draw
-local FELL = 1.2     -- seconds after a plate's last blow, or its going, that a gain is taken to come of it
+local FELL = 1.2     -- seconds after a plate's last hit, or its removal, that a gain counts as from that kill
 
--- The box beside the player: size, lane inset from each side and from the bottom, default position.
--- What you gain stands `over` the box's top, in its middle.
+-- Size, lane inset from the sides and bottom, and default position.
+-- Gains show `over` the box's top, centered.
 local YOU = { width = 300, height = 44, inward = 64, foot = 8, over = 22, point = { "CENTER", "CENTER", 0, -24 } }
 
 local byPlate = {}   -- nameplate -> its lanes
--- A friend with no nameplate to write by is written on their unit frame: over its top, in the middle.
+-- A friend with no nameplate gets heals over the top of their unit frame.
 local FRAME = { over = 2 }
 local onFrame = {}   -- a unit frame's button -> its lanes
-local buttons        -- unit -> its frame's button, asked of ShyFrames once
--- Numbers on unit frames stand over them.
+local buttons        -- unit -> its frame's button, built from ShyFrames once
 local above = CreateFrame("Frame", nil, UIParent)
 above:SetAllPoints()
 above:SetFrameStrata("MEDIUM")
@@ -35,15 +34,14 @@ function W.Pair()
 	return { hurt = Stage.Lane("deal"), heal = Stage.Lane("heal") }
 end
 
--- Sets a pair's lanes around `frame`: `full` (bar plate, not name-only) and how far its
--- pieces extend left, right and above. Crits always land above the center.
+-- `full` means a bar plate, not name-only. `left`, `right` and `top` are how far its pieces reach.
+-- Crits always land above the center.
 function W.Around(pair, frame, full, left, right, top)
 	pair.crit = pair.crit or Stage.Lane("deal")
 	pair.gain = pair.gain or Stage.Lane("gain")
 	local hurt, heal, crit, gain = pair.hurt, pair.heal, pair.crit, pair.gain
 	hurt.to, heal.to, crit.to, gain.to = frame, frame, frame, frame
-	-- What comes of killing it rises from over its middle, over where a crit lands, so the blow that killed
-	-- never stands on it.
+	-- Kill gains rise above where a crit lands, so they never cover the killing blow.
 	gain.rel, gain.x, gain.y, gain.justify, gain.fan = "TOP", 0, top + OVER + Stage.Landing(T.db.size), "CENTER", 1
 	if full and T.db.place == "beside" then
 		hurt.rel, hurt.x, hurt.y, hurt.justify, hurt.fan = "BOTTOMLEFT", -(left + GAP), FOOT, "RIGHT", -1
@@ -55,7 +53,7 @@ function W.Around(pair, frame, full, left, right, top)
 	crit.rel, crit.x, crit.y, crit.justify = "TOP", 0, top + OVER, "CENTER"
 end
 
--- A nameplate's lanes, re-placed on every call because the plate's extents change.
+-- Placed again on every call because the plate's extents change.
 function W.Plate(nameplate)
 	local pair = byPlate[nameplate]
 	if not pair then
@@ -75,7 +73,7 @@ function W.Plate(nameplate)
 	return pair
 end
 
--- A lane's anchor re-expressed from the nameplate's bottom: Stage.Detach's fallback.
+-- Stage.Detach's fallback. The lane's anchor measured from the nameplate's bottom.
 local function FromFoot(pair, lane, nameplate)
 	if not pair.half or lane.to == nameplate then return nil end
 	local x, y = lane.x, lane.y + pair.lift
@@ -89,7 +87,7 @@ local function FromFoot(pair, lane, nameplate)
 	return nameplate, "BOTTOM", x, y
 end
 
--- Whether the unit a nameplate carries has died; the game may keep that back, and then it is taken not to have.
+-- UnitIsDead can be secret. Then the unit counts as alive.
 local function Died(nameplate, unit)
 	if not unit then
 		if nameplate:IsForbidden() then return false end
@@ -101,8 +99,7 @@ local function Died(nameplate, unit)
 	return dead == true
 end
 
--- A nameplate is losing its unit (`unit`, where the caller knows it): its numbers carry on, and the blow
--- that killed it is marked.
+-- The nameplate is losing its unit. Its numbers carry on, and the killing blow gets marked.
 function W.LetGo(nameplate, unit)
 	local pair = byPlate[nameplate]
 	if not pair then return end
@@ -115,28 +112,27 @@ function W.LetGo(nameplate, unit)
 	Stage.Detach(pair.gain, FromFoot(pair, pair.gain, nameplate))
 end
 
--- A blow has just landed on the unit of these lanes: what is gained a moment after comes of it.
+-- Gains that follow soon after count as from this unit.
 function W.Hit(pair)
 	pair.at, W.recent = GetTime(), pair
 end
 
--- The unit of these lanes has died (it is seen to have, or experience has come of it): its last blow is
--- struck as the one that killed, once.
+-- Seen dead, or XP came right after a hit. Marks its last hit as the killing blow, once.
 function W.Slain(pair)
 	if pair.slain then return end
 	pair.slain = true
 	Stage.Final(pair.hurt, pair.crit)
 end
 
--- Where a gain is written: over the unit it has just come of (`ofKill`: it is a kind that comes of a
--- kill), else by your character. Returns the lane, and the unit's lanes in the first case.
+-- Kill gains (`ofKill`) go over the unit just hit, else by your character.
+-- Returns the lane, plus the unit's lanes in the first case.
 function W.Gain(ofKill)
 	local pair = W.recent
 	if ofKill and pair and ns.Feed.Drawing() and GetTime() - pair.at <= FELL then return pair.gain, pair end
 	return W.You().gain
 end
 
--- The lanes on a unit's frame (your party's, your target's), or nil where it has none in sight.
+-- Lanes on a party member's or your target's frame. Returns nil when it has no visible frame.
 function W.Frame(unit)
 	local frames = Shy.addons.Frames
 	if not (frames and frames.EachFrame) then return nil end
@@ -169,7 +165,6 @@ function W.You()
 	return you
 end
 
--- Sample numbers the box shows in layout mode.
 local samples = {}
 local function Sample(lane, point, text, color)
 	local fs = box:CreateFontString(nil, "OVERLAY")
@@ -178,7 +173,7 @@ local function Sample(lane, point, text, color)
 	samples[#samples + 1] = fs
 end
 
--- A sample another file adds (what you gain), once the box is made.
+-- Lets another file add a sample once the box exists.
 function W.Sample(lane, point, text, color)
 	Sample(lane, point, text, color)
 	W.PaintSamples()
@@ -199,13 +194,13 @@ function W.Start()
 		group = "alerts",
 		width = YOU.width, height = YOU.height, point = YOU.point,
 		shown = function() return false end,   -- visible in layout mode only
-		-- Its setting, "On you" (and the numbers with it, turned on). Applying tells the settings' rows.
+		-- Edit Mode's switch for "On you". Turning it on also turns the numbers on.
+		-- Through the list, so the rows' apply runs and the rest of the family hears it.
 		switch = {
 			get = function() return T.db.on ~= false and T.db.you ~= false end,
 			set = function(on)
-				if on then T.db.on = true end
-				T.db.you = on
-				ns.Apply()
+				if on then Shy.Settings.Change("Hits", "on", true) end
+				Shy.Settings.Change("Hits", "you", on)
 			end,
 			hint = "The hits and heals you take, beside you",
 		},

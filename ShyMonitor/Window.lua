@@ -1,24 +1,20 @@
--- The window: the family's main head, crumbs under its line, one view at a time in the body. It refreshes
--- itself twice a second while shown (a driver on the window's own frame: hidden, nothing runs) and gives a
--- region a value only when the value changed. A beat writes the numbers that move; every fourth one sorts,
--- sums and reads what is slow to read. The walk of every addon's memory has a clock of its own. It flows from
--- 760 x 420 up. With rooms (Rooms.lua) a rail of them stands at its left, and the crumbs start at the room.
+-- The window: the family's main head, crumbs under it, one view at a time in the body. A driver on its own frame
+-- refreshes it, so a hidden window runs nothing. With rooms (Rooms.lua) a rail sits at its left.
 --
 --   W.View(name, def)       a view: { title = fn(key) -> text, build = fn(body), lay = fn(w, h),
 --                           show = fn(key), refresh = fn(fast), copy = fn() -> title, text, reset = fn(),
 --                           under = fn(key) -> view, key, kids = fn(key) -> { { text, view, key } },
---                           memory = true (it shows memory by addon: the walk is made for it),
---                           only = fn() -> the one addon it shows (the beats read that one alone),
---                           room = key (the room it stands in), hide = fn() (another view takes the body, or the
---                           window shuts), quiet = fn() -> true while its owner draws it: no samples, no walk,
---                           no beats }
---                           (kids: what its crumb's caret lists; refresh(true): a beat between two slow
---                           ones, only what moves; refresh(): all of it)
---   W.Open(view, key)       opens at a view (made on the first open); the crumbs lead back
---   W.OpenHome()            opens where it opens by itself: the room last shown, or the task manager's home
---   W.Redraw()              the view shown written again now (a quiet view's owner draws it so)
+--                           memory = true (it shows memory by addon, so the walk runs for it),
+--                           only = fn() -> the one addon it shows (beats read only that one),
+--                           room = key (its room), hide = fn() (another view takes the body, or the window
+--                           closes), quiet = fn() -> true while its owner draws it: no samples, walk or beats }
+--                           (kids: what its crumb's caret lists. refresh(true): a fast beat, only what moves.
+--                           refresh(): everything.)
+--   W.Open(view, key)       opens at a view (built on first open); the crumbs lead back
+--   W.OpenHome()            opens at the room last shown, or the task manager's home
+--   W.Redraw()              redraws the view shown now (a quiet view's owner calls it)
 --   W.Close(), W.Toggle(), W.IsOpen()
---   W.Box()                 the window and its pieces, for the tests
+--   W.Box()                 the window and its pieces, for tests
 
 local _, ns = ...
 local T = ns.T
@@ -28,16 +24,16 @@ ns.Window = W
 
 W.WIDTH, W.HEIGHT = 940, 580
 W.MIN_W, W.MIN_H = 760, 420
-W.RAIL = 180            -- the rooms' rail, while there are rooms; the window opens that much wider
-W.ROOMS_H = 640         -- and this tall, the first time
+W.RAIL = 180            -- rooms rail width; the window opens that much wider
+W.ROOMS_H = 640         -- first-open height with rooms
 W.PAD = 12
-W.TOP = UI.HEAD.main.line + UI.LINE   -- the head, down to its line's foot
+W.TOP = UI.HEAD.main.line + UI.LINE   -- down to the foot of the head's line
 W.CRUMBS = 24
 local CRUMB_FONT, CRUMB_TALL = 12, 20
-local CRUMB_INSET = 9   -- a crumb's words this far in from its edge: the row starts that far left of the body
-local SLASH = 12        -- room for the slash between two crumbs
-local BEAT = 0.5        -- seconds between two refreshes
-local SLOW = 2          -- seconds between two that sort, sum and read the slow things
+local CRUMB_INSET = 9   -- crumb text inset, so the row starts this far left of the body
+local SLASH = 12        -- room for the slash between crumbs
+local BEAT = 0.5        -- seconds between refreshes
+local SLOW = 2          -- seconds between full refreshes (sort, sum, slow reads)
 local floor = math.floor
 
 local views = {}
@@ -59,12 +55,12 @@ function W.Views() return views end
 local function Rooms() return ns.Rooms and ns.Rooms.any end
 local function RailWidth() return (rail and rail:IsShown()) and W.RAIL or 0 end
 
--- A line of bars standing on their foot, the tallest the ring's largest value: bare (in a gauge), or on
--- a plate of its own with a title at its top left and a note at its right. Drawn again only once its ring
--- has a new sample, each bar to the half unit. Marks stand on it as a fine upright line with words at its top.
+-- A bar chart scaled to the ring's largest value. Bare in a gauge, or on its own plate with a title at its top
+-- left and a note at its right. It redraws only when the ring has a new sample, each bar to the half unit.
+-- Marks draw as a thin vertical line with text at its top.
 --   local s = ns.Spark(parent, bars, color[, title]);  s:Lay(w, h);  s:Draw(ring[, every])
---   s:Marks(list)   list: { { back = bars from the newest, words = "died at the gate" }, ... } newest last; the
---                   newest says its words, the rest say theirs on hover
+--   s:Marks(list)   list: { { back = bars from the newest, words = "died at the gate" }, ... } newest last. The
+--                   newest shows its text; the rest show it on hover.
 local Theme = Shy.Theme
 local function Mark(s, i)
 	local m = s.marks[i]
@@ -178,8 +174,8 @@ local function Lay(_, width, height)
 	end
 end
 
--- The crumbs, as the map's: the home, then the way down to the view shown, each a split button. Its words
--- go back there; its caret lists what lies under it (a view's kids), the one on the way lit.
+-- Crumbs like the map's: home, then the path down to the view shown, each a split button. The text goes back
+-- there. The caret lists the view's kids, with the one on the path lit.
 local function Crumb(i)
 	local c = crumbPool[i]
 	if c then return c end
@@ -195,7 +191,7 @@ local function Crumb(i)
 					function() W.Open(kid.view, kid.key) end)
 			end
 		end })
-	-- The view shown bright, those above it dim, the hover color while a click on the words would go there.
+	-- The view shown is bright and those above it dim. Hover color only when a click would go somewhere.
 	local look = b.OnLook
 	function b:OnLook(s)
 		look(self, s)
@@ -249,13 +245,12 @@ local function LayCrumbs()
 	end
 end
 
--- The view shown draws itself for now: nothing of the window's runs.
+-- The view draws itself for now, so nothing of the window's runs.
 local function Quiet()
 	return current ~= nil and current.quiet ~= nil and current.quiet() == true
 end
 
--- The costly reads, each a hitch of some tens of ms: Watch's clean-up, else the walk of every addon's memory
--- for a view that shows it.
+-- Each costly read is a hitch of tens of ms: Watch's clean-up, or the memory walk for a view that shows memory.
 local function CostlyDue(now)
 	local M = ns.Memory
 	return (M and M.WatchDue(now)) or (current.memory and ns.Samples.MemoryDue(now)) or false
@@ -273,7 +268,7 @@ local function Subs()
 	if rail and Rooms() then ns.Rooms.ReadSubs(rail) end
 end
 
--- All of it now, for a click: every sample read again, the view written whole.
+-- For a click: every sample read again and the whole view written.
 local function Refresh()
 	if not (open and current and current.refresh) then return end
 	if Quiet() then
@@ -289,7 +284,6 @@ local function Refresh()
 	current.refresh()
 end
 
--- A beat: what moves, and every SLOW seconds the rest.
 local function Beat(now)
 	local slow = now - slowAt >= SLOW
 	ns.Samples.Fast(now, current.only and current.only() or nil)
@@ -302,8 +296,8 @@ local function Beat(now)
 	current.refresh(not slow)
 end
 
--- The Measure menu: what costs something, each saying what, none in a fight. A row out of use is greyed, its
--- hover saying why. Watch and the error window are ticks.
+-- The Measure menu: each item costs something and says what. None run in combat. A row out of use is greyed
+-- and its tooltip says why.
 local function MeasureItems()
 	local M = ns.Memory
 	local fight = InCombatLockdown()
@@ -312,9 +306,9 @@ local function MeasureItems()
 		{ heading = "Measure" },
 		{ text = "Collect", sub = "One full clean-up now. Expect a short hitch", disabled = fight, tip = why,
 			click = function() M.Collect(GetTime()) Refresh() end },
-		{ text = "Watch", sub = "A clean-up every " .. tostring(T.db and T.db.watch or 30) .. " s while open; stand still", on = function() return M.watch == true end,
+		{ text = "Watch", sub = "A clean-up every " .. tostring(T.db and T.db.watch or 30) .. " s while open. Stand still", on = function() return M.watch == true end,
 			keep = true, click = function() M.SetWatch(not M.watch) Refresh() end },
-		{ text = "Measure churn", sub = "Holds off clean-up for ten seconds. Memory climbs meanwhile", disabled = fight or M.churn.running,
+		{ text = "Measure churn", sub = "Pauses clean-up for ten seconds. Memory climbs meanwhile", disabled = fight or M.churn.running,
 			tip = why or (M.churn.running and "It's measuring now.") or nil, click = function() M.StartChurn() Refresh() end },
 	}
 	if Shy.Errors then
@@ -348,7 +342,6 @@ local function Reset()
 	Refresh()
 end
 
--- Where the crumbs and the body stand: right of the rail while there is one.
 local function Place()
 	local left = RailWidth()
 	crumbs:ClearAllPoints()
@@ -358,7 +351,6 @@ local function Place()
 	body:SetPoint("TOPLEFT", left + W.PAD, -W.TOP - W.CRUMBS - W.PAD + 4)
 end
 
--- The rail of rooms, made once there are any: a row a room, under its group's caption.
 local function Rail()
 	if not Rooms() or not inside then return end
 	if not rail then
@@ -379,7 +371,6 @@ local function Rail()
 	Place()
 end
 
--- A plugin came: the rail made or laid again, the body moved over.
 function W.RoomsChanged()
 	if not box then return end
 	Rail()
@@ -423,13 +414,12 @@ local function Create()
 	marks:SetScript("OnEvent", function(_, event)
 		if open and MARK[event] and not Quiet() then ns.Samples.Mark(MARK[event]) end
 	end)
-	-- (As tall as the header's own buttons.)
-	local measure = UI.MenuButton(box.head, { items = MeasureItems, width = 84, height = box.head.size.control, plate = true, tip = "Measurements that cost a little: a clean-up, a watch, the churn" })
+	local measure = UI.MenuButton(box.head, { items = MeasureItems, width = 84, height = box.head.size.control, plate = true, tip = "Checks that cost a little: a clean-up, a watch and the churn" })
 	measure:SetLabel("Measure")
 	measure:SetPoint("RIGHT", box.head.buttons[2], "LEFT", -8, 0)
 	box.head.measure = measure
 
-	-- Everything under the header stands on the window's body: clear of the look's work round the edge (UI.Body).
+	-- UI.Body keeps everything under the header clear of the frame's edge art.
 	inside = UI.Body(box)
 	crumbs = CreateFrame("Frame", nil, inside)
 	crumbs:SetHeight(W.CRUMBS - 4)
@@ -440,8 +430,8 @@ local function Create()
 	Place()
 	Rail()
 
-	-- The refresh: a paced driver on the window's own frame, so a hidden window runs nothing, and it rests while the
-	-- view shown is quiet. The clocks time the beats, so they say what a refresh costs and how often one runs.
+	-- The driver on the window's frame runs nothing while hidden and pauses while the view is quiet.
+	-- The clocks time the beats, so they show what a refresh costs and how often it runs.
 	W.beat, W.costly = Shy.Clocked("monitor: refresh", Beat), Shy.Clocked("monitor: memory", Costly)
 	driver = Shy.Driver(box, "monitor: beats", Tick, false, BEAT)
 	Shy:On("SHY_THEME", function() if open and current and current.refresh then current.refresh() end end)
@@ -455,8 +445,6 @@ local function Build(view)
 	LayView(view, bodyW > 0 and bodyW or body:GetWidth(), bodyH > 0 and bodyH or body:GetHeight())
 end
 
--- The way down to a view: the home (its room's view while there are rooms), then what the view stands under,
--- then the view.
 local function Trail(view, key)
 	for i = #trail, 1, -1 do trail[i] = nil end
 	local def = views[view]
@@ -464,7 +452,7 @@ local function Trail(view, key)
 	local home, homeKey = room and room.view or "addons", room and room.viewKey
 	trail[1] = { view = home, key = homeKey }
 	if view == home and key ~= nil and key ~= homeKey then
-		-- (An item picked on the room's own page: on the crumbs after the room.)
+		-- An item picked on the room's own page goes on the crumbs after the room.
 		trail[2] = { view = view, key = key }
 	elseif view ~= home then
 		if def.under then
@@ -511,7 +499,7 @@ function W.Open(view, key)
 	Refresh()
 end
 
--- Where it opens by itself: the room last shown (Overview the first time), or the task manager's home.
+-- The room last shown (Overview the first time), or the task manager's home.
 function W.OpenHome()
 	local R = ns.Rooms
 	if R and R.any then

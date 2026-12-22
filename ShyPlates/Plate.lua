@@ -40,7 +40,7 @@ P.styled, P.arranged = 0, 0
 -- under the mouse: kept as each plate learns it, so Driver.lua walks these alone.
 P.aimed = setmetatable({}, { __mode = "k" })
 P.hovered = setmetatable({}, { __mode = "k" })
--- The plates of what is yours (your pet, a totem, a guardian). P.Mine, where set, is told when one comes or goes.
+-- The plates of what is yours (your pet, a totem, a guardian).
 P.mine = setmetatable({}, { __mode = "k" })
 -- What is made on the spot (a plate, a debuff row) has `slice` ms of a frame: past it the rest waits for the frames
 -- after. The first of a frame is always made. (GetTime is one value through a frame.)
@@ -88,16 +88,14 @@ local function Mine(self, mine)
 	mine = mine or nil
 	if P.mine[self] == mine then return end
 	P.mine[self] = mine
-	if P.Mine then P.Mine() end
 end
 
 local RAID_ICONS = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 -- The plate's states, in its own colors and art (no light laid round it: that washes the art out). Under the mouse
 -- its colors lift part way (Theme.Lift) and its art shines (UI.Shine: the art added over itself); your target's or
--- focus's plate, marked by "lift", all the way and brighter, its edge in your color (gold for your focus).
-local HOVER_LIFT, HOVER_SHINE = 0.55, 0.25
-local ACTIVE_LIFT, ACTIVE_SHINE = 1, 0.45
-local ACTIVE = {}           -- the edge's color while the plate is marked (UpdateEdge)
+-- focus's plate, marked by "lift", all the way and brighter, its edge in your color (gold for your focus). How far:
+-- L.STATE.
+local ACTIVE = {}          -- the edge's color while the plate is marked (UpdateEdge)
 local LOCK = 0.3            -- seconds the target mark flashes on a new target
 local GAIN = 0.35           -- seconds a pip flashes when its combo point arrives
 local GLEAM = 2.4           -- seconds between gleams at full combo points
@@ -121,11 +119,48 @@ local FONTS = {
 -- Forever's whatever was picked (no border is still no border). Its font stays a pick.
 local OURS = { border = "theme", bar = "theme", font = "shy" }
 function P.PartOf(part, value)
+	-- Left on "look", the nameplate style worn says first.
+	if value == "look" then
+		local says = Theme.StylePart("plates", part)
+		if says ~= nil then return says end
+	end
 	if part ~= "font" and value ~= "none" and UI.LookGameArt() then return "game" end
 	return UI.LookPart(value, OURS[part])
 end
 function P.Part(part)
 	return P.PartOf(part, ns.T.db[part])
+end
+
+-- A kind's width (Plate:Look's table; an enemy's with none): its own, or the look's while left on "look" (L.WIDTH).
+function P.Width(look)
+	local width = (look or ns.T.db).width
+	if width == "look" then return L.WIDTH end
+	return width
+end
+-- The level before a name: on or off once you set it, your theme's until then (L.LEVEL).
+function P.Level()
+	local level = ns.T.db.level
+	if level == "look" then return L.LEVEL end
+	return level
+end
+
+-- Your target's plate grows, and a minor mob's is small: the same way (L.GROW, L.SMALL).
+function P.Grows()
+	local grow = ns.T.db.grow
+	if grow == "look" then return L.GROW end
+	return grow
+end
+function P.Small()
+	local small = ns.T.db.small
+	if small == "look" then return L.SMALL end
+	return small
+end
+
+-- Its name's size, the same way (L.NAME_SIZE).
+function P.NameSize(look)
+	local size = (look or ns.T.db).nameSize
+	if size == "look" then return L.NAME_SIZE end
+	return size
 end
 
 -- The game's nameplate style (its setting, NamePlateConstants.STYLE_CVAR), as its art goes: "classic" (its old border
@@ -170,20 +205,26 @@ local LINE = { GROUND = { 0.04, 0.04, 0.04, 0.9 }, MEET = 1 }
 -- wears the game's bar or border (its art is drawn for that height: squeezed, its fine lines come and go as a plate
 -- changes size with the camera), else ours. True when it changed: every plate is laid out again (Driver's Restyle).
 function P.Measure()
+	local styled = Theme.StyleWear("plates", L)   -- the nameplate style's measures first, laid on Layout.lua's
 	local game = P.Part("bar") == "game" or P.Part("border") == "game"
-	local tall = game and P.GameBar() + 2 * L.INSET or L.HOUSING
-	if tall == L.HEALTH then return false end
+	-- (A style with art of its own round the bar says how tall that art's bar is.)
+	local bar = (L.ART and L.ART.tall) or P.GameBar()
+	local tall = game and bar + 2 * L.INSET or L.HOUSING
+	if tall == L.HEALTH and not styled then return false end
 	L.HEALTH, L.DOOM = tall, L.DoomFor(tall)
 	return true
 end
 
 -- A bar's fill as `part` has it: the game's (its style's fill, a plain dark track) or ours (the hatch). A bar with no
--- track (an overlay on the health bar: UpdateNear) takes the fill alone.
+-- track takes the fill alone.
 function P.Fill(bar, part)
 	local style = part == "game" and P.GameStyle() or "theme"
 	-- (In the look that wears the game's art, its own fill, as a unit's tooltip wears it, so the two read as one. The
 	-- game's nameplate fill is for one who picks Forever in another look.)
 	if UI.LookGameArt() then style = "theme" end
+	-- (A style with art of its own names its fill. The health bar's empty part is that art's ground: no track.)
+	local art = part == "game" and L.ART or nil
+	if art then style = bar.wash and "art" or "modern" end
 	if bar.worn == style then return end
 	bar.worn = style
 	bar.toned = nil   -- (another fill: its color told again, Plate:SetTone)
@@ -196,10 +237,10 @@ function P.Fill(bar, part)
 		end
 	else
 		Skin.Unhatch(bar)
-		bar:SetStatusBarTexture(GAME[style].fill)
+		bar:SetStatusBarTexture(style == "art" and art.fill or GAME[style].fill)
 		if trough then
 			Skin.Unhatch(trough)
-			trough:SetColorTexture(0, 0, 0, TROUGH)
+			trough:SetColorTexture(0, 0, 0, style == "art" and 0 or TROUGH)
 			trough:SetVertexColor(1, 1, 1, 1)
 			trough:SetHorizTile(false)
 		end
@@ -330,7 +371,7 @@ P.NONE = {}   -- an empty list shared by every plate: never written to
 P.PARTS = {
 	housing = Shy.Clocked("plates: a plate built, its housing", function(self, shell, span, per)
 		UI.Panel(shell, { hud = true, mini = true, brackets = false, line = false, fill = UI.colors.panel,
-			told = { span or ns.T.db.width, L.HEALTH, per or self:Pixel() } })
+			told = { span or P.Width(), L.HEALTH, per or self:Pixel() } })
 	end),
 	tag = Shy.Clocked("plates: a plate built, its tag", function(self) self:BuildTag() end),
 	seal = Shy.Clocked("plates: a plate built, its seal", function(self)
@@ -388,7 +429,7 @@ function P.Create(parent, reader)
 	local themed = P.Part("border") == "theme"
 	local shell = CreateFrame("Frame", nil, themed and house or parent)
 	if themed then
-		P.PARTS.housing(self, shell, ns.T.db.width, self:Pixel())
+		P.PARTS.housing(self, shell, P.Width(), self:Pixel())
 	else
 		shell:Hide()
 	end
@@ -466,7 +507,7 @@ function P.Create(parent, reader)
 	self.over = over
 
 	-- The name has a single anchor so it sizes to its text; neighbors anchor to its ends.
-	self.name = Text(root, ns.T.db.nameSize)
+	self.name = Text(root, P.NameSize())
 	-- A PvP flag's crest before a player's name (UpdateName): flagged is seen at a glance.
 	self.crest = root:CreateTexture(nil, "OVERLAY")
 	self.crest:SetPoint("RIGHT", self.name, "LEFT", -L.CREST_GAP, 0)
@@ -563,9 +604,31 @@ end
 function Plate:ThreatWords()
 	if not self.threatText then
 		self.threatText = Text(self.over, L.TEXT - 1, "LEFT")
-		self.threatText:SetPoint("LEFT", self.health, "LEFT", L.THREAT_TEXT, 0)
+		self:ThreatAt()
 	end
 	return self.threatText
+end
+
+-- Where the number stands: at the bar's left end, or before the health text while the name is in the bar.
+function Plate:ThreatAt()
+	local text = self.threatText
+	if not text then return end
+	text:ClearAllPoints()
+	if self.nameInside and L.NAME_IN then
+		text:SetPoint("RIGHT", self.healthText, "LEFT", -L.NAME_IN.threat, 0)
+	else
+		text:SetPoint("LEFT", self.health, "LEFT", L.THREAT_TEXT, 0)
+	end
+end
+
+-- Where a name in the bar ends: short of your threat's number while that shows, else of the health text.
+function Plate:NameEnd()
+	local inside = L.NAME_IN
+	if not (inside and self.nameInside) then return end
+	local to = self.threatSaid and self.threatText or self.healthText
+	if to == self.nameEnds then return end
+	self.nameEnds = to
+	self.name:SetPoint("RIGHT", to, "LEFT", -inside.right, 0)
 end
 
 function Plate:BuildTag()
@@ -867,9 +930,13 @@ function Plate:LayTarget()
 	self.line.right:SetPoint("BOTTOMRIGHT", root, "TOPRIGHT", right - line.inset, -1)
 end
 
--- The mark (db.target): the same in every look.
+-- The mark (db.target). Left on "look" it is the nameplate style's say, else your target's colors lifted.
+function P.MarkOf(mark)
+	if mark == "look" then return Theme.StylePart("plates", "target") or "lift" end
+	return mark
+end
 local function MarkStyle()
-	return ns.T.db.target
+	return P.MarkOf(ns.T.db.target)
 end
 
 -- The keel and its combo pips. Each pip is four textures: well (always shown), fill and glow (lit by a
@@ -964,47 +1031,95 @@ end
 -- differ. A plate the game guards in a fight waits for its end (P.fitting).
 function Plate:Fit()
 	self.kind = self:Kind()
+	local swell, was = self.swell, self.scaled
+	self:Swell()
 	local look = self:Look()
-	if look.width == self.width and look.nameSize == self.nameSize and self:Scale() == self.scaled then return end
+	if P.Width(look) == self.width and P.NameSize(look) == self.nameSize and self:Scale() == self.scaled then return end
 	if InCombatLockdown() and self.root:IsProtected() then
 		P.fitting = true
 		return
 	end
 	self:Arrange()
+	-- Targeted or let go in plain sight: it glides to its new size. (Laid out for that already: only the scale moves.)
+	if swell and swell ~= self.swell and was and not self.fresh then
+		self.swelling = { from = was / self.scaled, at = 0 }
+		self:Animate()
+	end
 end
 
--- The whole plate's size: the kind's, times the game's own Size setting (Game.Size).
+-- How the plate is sized for its unit and your target (P.Grows, P.Small). `swell`: its size now, as a share. `rest`:
+-- the same while it isn't your target. `minor`: its unit has a small plate. `bare`: it is small now, its bar alone.
+-- A name is never small. A target the game keeps secret isn't grown.
+function Plate:Swell()
+	local R, unit = self.read, self.unit
+	if not unit then
+		self.swell, self.rest, self.minor, self.bare = 1, 1, false, false
+		return
+	end
+	local info = self.tagInfo
+	local minor = self.kind == "enemy" and P.Small() and R.Minor(unit) and not (info and info.lead)
+		and not ((ns.T.db.calm or self.behind) and not R.Fighting(unit)) or false
+	local rest = minor and ns.Game.Simple() or 1
+	local target, secret = R.IsTarget(unit)
+	target = not secret and target
+	self.swell = target and (P.Grows() and ns.Game.Selected() or 1) or rest
+	self.rest, self.minor, self.bare = rest, minor, minor and not target
+end
+
+-- A small plate has no name, number or debuffs until you target it. (Told once the mode is picked: UpdateMode.)
+function Plate:Strip()
+	local stripped = self.bare and self.mode == "full" or false
+	if stripped == (self.stripped or false) then return end
+	self.stripped = stripped
+	self.name:SetShown(not stripped)
+	self.rank:SetAlpha(stripped and 0 or 1)
+	if self.unit and self.mode == "full" then self:WriteHealth(self.healthText) end
+	if self.unit and not self.fresh then ns.Auras.Attach(self) end
+end
+
+-- The whole plate's size: the kind's, times the game's own Size setting (Game.Size), and its swell.
 function Plate:Scale()
-	return self:Look().scale * ns.Game.Size()
+	return self:Look().scale * ns.Game.Size() * (self.swell or 1)
 end
 
--- The interface's scale times the plate's (it doesn't take its nameplate's: Create).
-function Plate:Size()
-	self.root:SetScale(UIParent:GetEffectiveScale() * self:Scale())
+-- The interface's scale times the plate's (it doesn't take its nameplate's: Create). `share`: part of the way there.
+function Plate:Size(share)
+	self.root:SetScale(UIParent:GetEffectiveScale() * self:Scale() * (share or 1))
+end
+
+-- A plate's width and height at `per` pixels a unit. (Round a style's art the bar itself is whole pixels: the art is
+-- laid to it by the pixel, LayArt.)
+local function Across(width, per)
+	local barW, barH = P.ArtBar(width, per)
+	if not (barW and P.Part("border") == "game") then return width, L.HEALTH end
+	local inset = L.Px(L.INSET, per)
+	return barW / per + 2 * inset, barH / per + 2 * inset
 end
 
 -- Applies every setting that affects size, position or font.
 function Plate:Arrange()
 	local look = self:Look()
 	local root, health = self.root, self.health
-	local width = look.width
-	self.width, self.nameSize, self.scaled = width, look.nameSize, self:Scale()
+	local width = P.Width(look)
+	self.width, self.nameSize, self.scaled = width, P.NameSize(look), self:Scale()
 	self:Size()
-	root:SetSize(width, L.HEALTH)
 	-- The bar by two corners, each the edge's whole pixels in from the plate's (laid to whole pixels: Create), so
 	-- the frame meets it alike on every side. (Its end by the root's: a tag's compartment runs the housing on past it.)
 	local per = self:Pixel()
 	local inset = L.Px(L.INSET, per)
+	root:SetSize(Across(width, per))
 	health:ClearAllPoints()
 	health:SetPoint("TOPLEFT", root, "TOPLEFT", inset, -inset)
 	health:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", -inset, inset)
 	self:LayMini()
 	self:LayGame()
 
-	self.name:SetFontObject(P.Font(look.nameSize))
-	self.nameSized = look.nameSize   -- (a pet's name is smaller: UpdateName)
+	self.name:SetFontObject(P.Font(self.nameSize))
+	self.nameSized = self.nameSize   -- (a pet's name is smaller: UpdateName)
 	self.title:SetFontObject(P.Font(L.TITLE))
-	self.healthText:SetFontObject(P.Font(L.TEXT))
+	self.healthText:SetFontObject(P.Font(L.HEALTH_TEXT or L.TEXT))
+	self.healthText:ClearAllPoints()
+	self.healthText:SetPoint("RIGHT", health, "RIGHT", -L.TEXT_INSET, 0)
 	if self.tag then self.tag.count:SetFontObject(P.Font(L.TEXT)) end
 	P.MeasureDigit()
 
@@ -1013,6 +1128,7 @@ function Plate:Arrange()
 	self.execute:SetPoint("TOP", health, "TOPLEFT", L.Fill(width, per) * share, 0)
 	self.execute:SetPoint("BOTTOM", health, "BOTTOMLEFT", L.Fill(width, per) * share, 0)
 
+	self:NameIn(self.mode == "full" and L.NAME_IN)   -- (before the debuff row, which stands over the name)
 	ns.Cast.Arrange(self)
 	ns.Auras.Arrange(self)
 	if ns.Doom then ns.Doom.Arrange(self) end
@@ -1030,13 +1146,21 @@ function Plate:Stack()
 	local up = self.combo.up == true
 	local holding = (up or self.casting) and true or false
 	local rows = up and L.COMBO.row or 0
-	if self.casting then rows = rows + L.CAST * (self.castGrow or 1) end
-	local shade = holding and self.mode == "full"
+	-- (A nameplate style's own cast row hangs under the keel, not in it: the keel's tray is for the combo points.)
+	local own = L.CAST_ROW ~= nil
+	if self.casting and not own then rows = rows + L.CAST * (self.castGrow or 1) end
+	local tray = not own or up
+	local shade = holding and tray and self.mode == "full"
 	local height = rows + L.KEEL.foot
 	if holding ~= self.keelHolds then
 		self.keelHolds = holding
 		keel:SetShown(holding)
 	end
+	if tray ~= self.keelTray then
+		self.keelTray = tray
+		keel.art:SetShown(tray)
+	end
+	if own and self.cast then ns.Cast.Place(self) end
 	if shade ~= self.keelShades then
 		self.keelShades = shade
 		keel.shade:SetShown(shade)
@@ -1102,14 +1226,17 @@ function Plate:Berth()
 		berth:SetPoint("BOTTOMRIGHT", self.bounds, "BOTTOMRIGHT", 0, -more)
 		return
 	end
-	local top, foot = self:NameGap() + self.nameSize + pad.air, pad.foot
+	-- (A small plate's is its bar's and its cast row's: the rest comes only while you target it.)
+	local minor = self.minor
+	local top, foot = ((self.nameInside or minor) and 0 or self:NameGap() + self.nameSize) + pad.air, pad.foot
 	if self.title:IsShown() then top = top + L.TITLE + L.TITLE_GAP end   -- (a friend's guild under the name)
 	local side = 0
 	if db.room == "all" then
 		-- (Asked once: whether a unit is a friend takes several calls to the game.)
-		local foe = (db.auras or db.steal or db.control) and not (self.unit ~= nil and self:IsFriend())
-		if foe and (db.auras or db.steal) then top = top + ns.Game.Rise() + L.AURA_H * db.auraSize end
-		if db.casts then foot = L.CAST + L.KEEL.foot - 1 + pad.air end
+		local foe = not minor and (db.auras or db.steal or db.control) and not (self.unit ~= nil and self:IsFriend())
+		if foe and (db.auras or db.steal) then top = top + ns.Game.Rise() + L.AURA_H * ns.Auras.Scale() end
+		local row = L.CAST_ROW
+		if db.casts then foot = (row and row.gap + row.bar + row.icon or L.CAST + L.KEEL.foot - 1) + pad.air end
 		-- Crowd control left of the bar, on its middle: its width, and its height over and under the bar.
 		if foe and db.control then
 			local wide, high = self:Side()
@@ -1124,11 +1251,83 @@ function Plate:Berth()
 	local more = (self.width + 2 * pad.side + right + side) * (pad.wide - 1) / 2
 	local left = pad.side + side + more
 	right = right + pad.side + more
+	-- Grown for your target, it keeps the room it had: `f` takes the growth back out of each reach. (The plate
+	-- stands L.LIFT over its nameplate's foot in its own scale, so that grows too.)
+	local f = (self.rest or 1) / (self.swell or 1)
+	if f ~= 1 then
+		local per = self:Pixel()
+		local w, h = Across(self.width, per)
+		local restW, restH = Across(self.width, per and per * f)
+		left, right = (left + restW / 2) * f - w / 2, (right + restW / 2) * f - w / 2
+		top = (L.LIFT + restH + top) * f - L.LIFT - h
+		foot = L.LIFT - (L.LIFT - foot) * f
+	end
 	if kept.full and kept[1] == left and kept[2] == right and kept[3] == top and kept[4] == foot then return end
 	kept.full, kept[1], kept[2], kept[3], kept[4] = true, left, right, top, foot
 	berth:ClearAllPoints()
 	berth:SetPoint("TOPLEFT", self.root, "TOPLEFT", -left, top)
 	berth:SetPoint("BOTTOMRIGHT", self.root, "BOTTOMRIGHT", right, -foot)
+end
+
+-- The name in the bar is the frame's over the bar: the bar would cover one of the plate's own.
+function Plate:NameIn(inside)
+	inside = inside and true or false
+	if inside == (self.nameInside or false) then return end
+	self.nameInside = inside
+	if not inside then self.nameLift, self.nameEnds = nil, nil end
+	self.name:SetParent(inside and self.over or self.root)
+	self.name:SetJustifyH(inside and "LEFT" or "CENTER")
+	self:ThreatAt()
+	-- (The debuff row stands over the name: over the plate now, or over the name again.)
+	if self.auras or self.auraSample then ns.Auras.Arrange(self) end
+end
+
+-- Where the raid mark, a rank's seal and a PvP flag's crest stand on a full plate: the mark right of everything, the
+-- seal on the housing's left end, the crest before the name. A nameplate style may stand them in a row left of the
+-- bar instead (L.BESIDE): the mark against the bar, the seal against that, then the crest. Told when one comes or goes.
+function Plate:Beside()
+	local def = self.mode == "full" and L.BESIDE or nil
+	local seal, crest, mark = self.seal, self.crest, self.mark
+	if not def then
+		if self.besided then
+			self.besided, self.besideReach = nil, nil
+			seal:SetScale(1)
+			seal:ClearAllPoints()
+			seal:SetPoint("CENTER", self.root, "LEFT", L.SEAL_AT, 0)
+			crest:ClearAllPoints()
+			crest:SetPoint("RIGHT", self.name, "LEFT", -L.CREST_GAP, 0)
+			mark:SetSize(L.MARK, L.MARK)
+			ns.Auras.Side(self)
+		end
+		return
+	end
+	self.besided = true
+	local to, reach = self.health, 0
+	mark:SetSize(def.mark, def.mark)
+	mark:ClearAllPoints()
+	mark:SetPoint("RIGHT", to, "LEFT", 0, 0)
+	if self.marked then to, reach = mark, def.mark end
+	-- (The seal at the style's size. Its dragon reaches past its ring: the dragon meets what is before it.)
+	local scale = def.seal or 1
+	local past = self.sealReach and math.max(0, self.sealReach - L.SEAL / 2) * scale or 0
+	seal:SetScale(scale)
+	seal:ClearAllPoints()
+	seal:SetPoint("RIGHT", to, "LEFT", -(def.gap + past) / scale, 0)
+	crest:ClearAllPoints()
+	if self.sealRank then
+		to, reach = seal, reach + def.gap + L.SEAL * scale + 2 * past
+		crest:SetPoint("RIGHT", to, "LEFT", -def.gap - past, 0)
+	else
+		crest:SetPoint("RIGHT", to, "LEFT", -def.gap, 0)
+	end
+	if self.crestShown then reach = reach + def.gap + L.CREST end
+	-- (From the housing's end, which is its edge past the bar's.)
+	reach = reach > 0 and reach - L.INSET or nil
+	if reach ~= self.besideReach then
+		self.besideReach = reach
+		ns.Auras.Side(self)
+		if self.berthAt then self:Berth() end
+	end
 end
 
 function Plate:ArrangeMode()
@@ -1167,8 +1366,10 @@ function Plate:ArrangeMode()
 	local right = 0
 	if tag then
 		tag:SetShown(celled)
-		tag.groove:SetShown(not plaqued)
-		tag.seam:SetShown(not plaqued)
+		-- (No seam beside a style's art round the bar: the tag stands outside it.)
+		local seamed = not plaqued and not (L.ART and P.Part("border") == "game")
+		tag.groove:SetShown(seamed)
+		tag.seam:SetShown(seamed)
 		tag.count:SetShown(not plaqued)
 		if tag.ring then tag.ring:SetShown(plaqued) end
 		seat:SetShown(info ~= nil and not celled)
@@ -1230,12 +1431,38 @@ function Plate:ArrangeMode()
 			self.title:ClearAllPoints()
 			self.title:SetPoint("BOTTOM", root, "TOP", 0, self:NameGap())
 		end
-		self.name:SetPoint("BOTTOM", root, "TOP", 0, self:NameGap() + rise)
+		-- (A nameplate style may say where the name stands: L.NAME_AT = { point, the plate's point, x, y }, or in the
+		-- bar, L.NAME_IN: from its left end to the health text, cut short there.)
+		local at, inside = L.NAME_AT, L.NAME_IN
+		self:NameIn(inside)
+		if inside then
+			self.name:SetPoint("LEFT", self.health, "LEFT", inside.left, 0)
+			self.nameEnds = nil
+			self:NameEnd()
+			-- (The debuff row stands over the plate then, and over a friend's guild on it.)
+			local lift = rise > 0 and rise + self:NameGap() or 0
+			if lift ~= (self.nameLift or 0) then
+				self.nameLift = lift
+				if self.auras or self.auraSample then ns.Auras.Arrange(self) end
+			end
+		elseif at then
+			self.name:SetPoint(at[1], root, at[2], at[3], at[4] + rise)
+		else
+			self.name:SetPoint("BOTTOM", root, "TOP", 0, self:NameGap() + rise)
+		end
 		-- The raid mark leaves room for a bracket, so it doesn't move when the unit is targeted.
 		self.mark:SetPoint("LEFT", root, "RIGHT", right + out + L.MARK_GAP, 0)
-		self.bounds:SetPoint("TOPLEFT", root, "TOPLEFT", -4, self:NameGap() + rise + self.nameSize + 2)
-		self.bounds:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", 4 + right, -3)
+		if inside then
+			-- (A click lands on the bar and a little round it.)
+			local x, y = inside.click[1], inside.click[2]
+			self.bounds:SetPoint("TOPLEFT", self.health, "TOPLEFT", -x, y + rise)
+			self.bounds:SetPoint("BOTTOMRIGHT", self.health, "BOTTOMRIGHT", x + right, -y)
+		else
+			self.bounds:SetPoint("TOPLEFT", root, "TOPLEFT", -4, self:NameGap() + rise + self.nameSize + 2)
+			self.bounds:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", 4 + right, -3)
+		end
 	else
+		self:NameIn(false)
 		-- Name only: the name sits low, raised by the title line when there is one.
 		local over = plaqued and math.ceil(def.rise / 2) or 0   -- plaque overhang above and below the name
 		-- The ring reaches lower than the strip, and a title wider than the name must clear it.
@@ -1251,6 +1478,7 @@ function Plate:ArrangeMode()
 		self.bounds:SetPoint("BOTTOM", root, "BOTTOM", 0, L.NAME_LIFT - L.LIFT - 2)
 		self.bounds:SetSize(math.min(self.width, 96), self.nameSize + 6 + rise)
 	end
+	self:Beside()
 
 	local reach = L.SHADE_REACH
 	self.shade:ClearAllPoints()
@@ -1286,7 +1514,7 @@ function Plate:Paint()
 	end
 	local look, stamp = Theme.Look(), Theme.LookStamp()
 	local border, bar, font = P.Part("border"), P.Part("bar"), P.Part("font")
-	local gameStyle = (bar == "game" or border == "game") and P.GameStyle() or false
+	local gameStyle = (bar == "game" or border == "game") and (L.ART or P.GameStyle()) or false
 	local per = self:Pixel()
 	local pc = self.paintCache
 	local colorOnly = pc[1] == look and pc[2] == stamp and pc[3] == border
@@ -1325,7 +1553,6 @@ function Plate:Paint()
 	self.font = font
 	P.Fill(self.health, bar)
 	if self.cast then P.Fill(self.cast, bar) end
-	if self.health.near then P.Fill(self.health.near, bar) end
 	self.shadeAlpha = border == "theme" and UI.LookMaterial(look).shade or 0
 	self.shade:SetAlpha(self.housed and 0 or self.shadeAlpha)
 	self:LayMini()
@@ -1434,7 +1661,7 @@ function Plate:LayHousing()
 	self:LayShell()
 	local art = self.miniArt
 	if not art or self.housed then return end
-	local span = (self.width or ns.T.db.width) + (self.reach or 0)
+	local span = (self.width or P.Width()) + (self.reach or 0)
 	if art.face then LayFace(self:Sky(), art.face, span - 2 * L.INSET, L.HEALTH - 2 * L.INSET, self.seed) end
 	LaySides(self, self.mini, art, self.house, span, L.HEALTH, L.INSET)
 end
@@ -1500,7 +1727,7 @@ function Plate:LayShell()
 		return
 	end
 	local per = self:Pixel()
-	local span = (self.width or ns.T.db.width) + (self.reach or 0)
+	local span = (self.width or P.Width()) + (self.reach or 0)
 	local look, stamp = Theme.Look(), Theme.LookStamp()
 	local was = self.shellAt
 	if not shell.shyLook then
@@ -1586,7 +1813,7 @@ function Plate:LayMini()
 		plaque.surface:SetShown(not (art and art.face) and self.plaqued == true)
 		plaque.on = self.plaqued == true
 	end
-	local span = (self.width or ns.T.db.width) + (self.reach or 0)   -- the housing, a tag's compartment and all
+	local span = (self.width or P.Width()) + (self.reach or 0)   -- the housing, a tag's compartment and all
 	if face then LayFace(self:Sky(), face, span - 2 * L.INSET, L.HEALTH - 2 * L.INSET, self.seed) end
 	if art and not housed then LaySides(self, self.mini, art, self.house, span, L.HEALTH, L.INSET) end
 	self:ShowMini()
@@ -1603,10 +1830,190 @@ function Plate:LayMini()
 	if self.unit then self:UpdateEdge() end
 end
 
+-- A nameplate style's own art round the bar (L.ART, laid there by the style worn):
+--   fill: the bar's fill, an atlas. tall: the bar's height that art is drawn for.
+--   ground, rim, veil: { atlas, slice = { left, top, right, bottom }, at = { x, y, x2, y2 } }: a piece of the style's
+--   art (Theme.StyleArt) from the bar's top left (x, y) to its bottom right (x2, y2). The ground lies under the bar,
+--   the rim round your target's or your focus's, the veil over every other plate's bar.
+-- Each piece is cut by its rect in its file and laid in nine parts: the corners at their own size, the sides and the
+-- middle stretched between them. A piece smaller than its two ends cuts the longer short where they meet.
+-- The bar clips what it holds, so no part is the bar's own: the ground is the housing's, under the bar, the rim and
+-- the veil stand on the frame over it.
+local ART = { PARTS = { "ground", "rim", "veil" },
+	ON = { ground = "house", rim = "over", veil = "over" }, LAYERS = { ground = "BACKGROUND", rim = "BORDER", veil = "BORDER" },
+	-- Each part's column and row of the three: 1 the start, 2 the middle, 3 the end.
+	COLS = { 1, 2, 3, 1, 2, 3, 1, 2, 3 }, ROWS = { 1, 1, 1, 2, 2, 2, 3, 3, 3 }, MID = 5, X = {}, Y = {}, U = {}, V = {} }
+P.artIn = 0   -- counts the art files that came late: a plate lays its art again
+
+-- A late file is in: every plate on screen is laid out again.
+local function ArtIn()
+	P.artIn = P.artIn + 1
+	P.arranged = P.arranged + 1
+	if ns.Driver and ns.Driver.Restyle then ns.Driver.Restyle() end
+end
+
+-- (A part with no room is `gone`: it stays hidden.)
+local function NineShown(set, shown)
+	shown = shown and true or false
+	if set.shown == shown then return end
+	set.shown = shown
+	local gone = set.gone
+	for i = 1, #set do
+		if set[i] then set[i]:SetShown(shown and not gone[i]) end
+	end
+end
+
+-- Two ends of `a` and `b` pixels in `room`: as they are, or the longer cut to fill it (the shorter keeps its line).
+local function Ends(a, b, room)
+	if a + b <= room then return a, b end
+	local short = math.min(a, b, math.floor(room / 2))
+	if a > b then return room - short, short end
+	return short, room - short
+end
+
+-- The bar's size in whole pixels under a style's art, for a plate `width` wide: nil where a pixel isn't known.
+function P.ArtBar(width, per)
+	if not (per and L.ART) then return nil end
+	return UI.Pixels(width - 2 * L.INSET, per, 1), UI.Pixels(L.ART.tall, per, 1)
+end
+
+-- Lays `set` round `to` by `def`. `wide` by `tall` is `to`'s size in pixels, `per` pixels a unit. A unit of the art
+-- takes a whole number of pixels and every part stands whole pixels from `to`'s top left, so a line one texel wide
+-- is whole on every side at any size. False while the piece's file is loading.
+local function LayNine(set, def, to, wide, tall, per)
+	local step = math.max(1, math.floor(per + 0.5))
+	-- (Drawn larger than a pixel a unit: the piece's finer drawing, where it has one.)
+	local art = (step > 1 and def.dense and Theme.StyleArt("plates", def.dense)) or Theme.StyleArt("plates", def.atlas)
+	if not art or not Shy.Load.Art(art[1], nil, ArtIn) then return false end
+	local at, slice = def.at, def.slice
+	local w, h = wide + (at[3] - at[1]) * step, tall + (at[2] - at[4]) * step
+	if w < 1 or h < 1 then return false end
+	-- The cuts across and down the piece: in pixels from `to`'s top left, and as shares of its file.
+	local X, Y, U, V = ART.X, ART.Y, ART.U, ART.V
+	X[1], Y[1] = at[1] * step, -at[2] * step
+	X[4], Y[4] = X[1] + w, Y[1] + h
+	local a, b = Ends(slice[1] * step, slice[3] * step, w)
+	X[2], X[3] = X[1] + a, X[4] - b
+	a, b = Ends(slice[2] * step, slice[4] * step, h)
+	Y[2], Y[3] = Y[1] + a, Y[4] - b
+	local du, dv = (art[3] - art[2]) / (art[6] * step), (art[5] - art[4]) / (art[7] * step)
+	U[1], U[4], V[1], V[4] = art[2], art[3], art[4], art[5]
+	U[2], U[3] = U[1] + (X[2] - X[1]) * du, U[4] - (X[4] - X[3]) * du
+	V[2], V[3] = V[1] + (Y[2] - Y[1]) * dv, V[4] - (Y[4] - Y[3]) * dv
+	local gone = set.gone
+	for i = 1, 9 do
+		local t = set[i]
+		if t then
+			local c, r = ART.COLS[i], ART.ROWS[i]
+			local none = X[c + 1] <= X[c] or Y[r + 1] <= Y[r]
+			gone[i] = none
+			if not none then
+				t:SetTexture(art[1])
+				t:SetTexCoord(U[c], U[c + 1], V[r], V[r + 1])
+				t:ClearAllPoints()
+				t:SetPoint("TOPLEFT", to, "TOPLEFT", X[c] / per, -Y[r] / per)
+				t:SetSize((X[c + 1] - X[c]) / per, (Y[r + 1] - Y[r]) / per)
+			end
+			if set.shown then t:SetShown(not none) end
+		end
+	end
+	return true
+end
+
+-- The style's art round the bar of a full plate that wears the game's border. Laid again only when it, the plate's
+-- size or a late file changed.
+function Plate:LayArt()
+	local gm = self.game
+	local art = (L.ART and self.mode == "full" and P.Part("border") == "game") and L.ART or false
+	local per = art and self:Pixel() or false
+	local wide = art and self.width or false
+	if art == gm.art and per == gm.artPer and wide == gm.artWide and gm.artIn == P.artIn then return end
+	gm.art, gm.artPer, gm.artWide, gm.artIn = art, per, wide, P.artIn
+	local sets = self.artSets
+	self.health.wash:SetShown(not art)
+	if not art then
+		if gm.arted then
+			gm.arted = false
+			self:ShowEdge()
+		end
+		if sets then
+			for _, id in ipairs(ART.PARTS) do NineShown(sets[id], false) end
+		end
+		return
+	end
+	if not sets then
+		sets = {}
+		self.artSets = sets
+		for _, id in ipairs(ART.PARTS) do
+			local set, on = { gone = {} }, self[ART.ON[id]]
+			for i = 1, 9 do
+				-- (The rim's middle is clear: no part.)
+				local t = (i ~= ART.MID or art[id].middle ~= false) and on:CreateTexture(nil, ART.LAYERS[id]) or false
+				if t then
+					t:SetRoundLayoutToNearestPixel(true)   -- (as the rest of the housing is: Create)
+					t:Hide()
+				end
+				set[i] = t
+			end
+			set.shown = false
+			sets[id] = set
+		end
+	end
+	if not gm.arted then
+		gm.arted = true
+		self:ShowEdge()
+	end
+	-- (A pixel not known: a unit taken as one.)
+	local barW, barH = P.ArtBar(wide, per)
+	if not barW then barW, barH = wide - 2 * L.INSET, art.tall end
+	for _, id in ipairs(ART.PARTS) do
+		gm[id] = LayNine(sets[id], art[id], self.health, barW, barH, per or 1)
+	end
+	self:AimArt()
+end
+
+-- Which of the art shows: the rim round your target or focus in the game's own color for each, the veil on the rest.
+-- A target the game keeps secret: both are up and the game picks by alpha.
+function Plate:AimArt()
+	local sets, gm = self.artSets, self.game
+	if not (sets and gm.arted) then return end
+	NineShown(sets.ground, gm.ground)
+	local rim, veil = sets.rim, sets.veil
+	if self.aimSecret then
+		NineShown(rim, gm.rim)
+		NineShown(veil, gm.veil)
+		for i = 1, 9 do
+			if rim[i] then rim[i]:SetAlphaFromBoolean(self.aimTarget, 1, 0) end
+			if veil[i] then veil[i]:SetAlphaFromBoolean(self.aimTarget, 0, 1) end
+		end
+		sets.told = true
+	else
+		if sets.told then
+			sets.told = nil
+			for i = 1, 9 do
+				if rim[i] then rim[i]:SetAlpha(1) end
+				if veil[i] then veil[i]:SetAlpha(1) end
+			end
+		end
+		local marked = (self.aimTarget or self.aimFocus) and true or false
+		NineShown(rim, gm.rim and marked)
+		NineShown(veil, gm.veil and not marked)
+	end
+	local color = (not self.aimSecret and self.aimFocus) and NAMEPLATE_BORDER_FOCUS_TARGET_COLOR or NAMEPLATE_BORDER_TARGET_COLOR
+	if color ~= rim.color then
+		rim.color = color
+		for i = 1, 9 do
+			if rim[i] then rim[i]:SetVertexColor(color.r, color.g, color.b) end
+		end
+	end
+end
+
 -- Forever's border round the bar while the plate wears it: our line (LINE), laid by the plate's own numbers (a
 -- nameplate can't be measured), round the housing and a tag's compartment with it.
 function Plate:LayGame()
-	local lined = P.Part("border") == "game" and self.mode == "full"
+	self:LayArt()
+	-- (A style's own art round the bar stands in the line's place.)
+	local lined = P.Part("border") == "game" and self.mode == "full" and not L.ART
 	local gm = self.game
 	-- (Lit in the look's metal where it has one: lit again when that changes.)
 	local metal = UI.LookMetal() or false
@@ -1709,7 +2116,9 @@ function Plate:ShowEdge()
 	-- (Over the game's frame, or none, only a meaning's: your target, a rank.)
 	-- (Round the game's art its frame carries the meaning itself: TintGame.)
 	local own = self.housed or self.miniArt or self.themed == false
-	local shown = not self.game.shown and (not own or (self.rimColor ~= nil and self.rimColor ~= Skin.colors.metal))
+	-- (A style's art has a rim of its own for your target.)
+	local shown = not self.game.shown and not self.game.arted
+		and (not own or (self.rimColor ~= nil and self.rimColor ~= Skin.colors.metal))
 	if shown ~= self.edgeShown then
 		self.edgeShown = shown
 		self.edge:SetShown(shown)
@@ -2130,7 +2539,7 @@ function Plate:SetUnit(unit)
 	self.tone, self.glide, self.hold, self.margin = nil, nil, nil, nil
 	self.warned, self.breath, self.threatSaid = nil, nil, nil
 	if self.threatText then self.threatText:Hide() end
-	if self.health.near then self.health.near:Hide() end
+	self:NameEnd()
 	-- What is known of the unit is kept while it is the one this plate last showed (back in sight); another forgets
 	-- it. (A GUID the game keeps can't be told apart: forgotten.)
 	if guid == nil or guid ~= self.shown then
@@ -2165,7 +2574,10 @@ function Plate:Clear()
 	self.tone, self.glide, self.hold, self.margin = nil, nil, nil, nil
 	self.warned, self.breath = nil, nil
 	if self.health.warn then self.health.warn:SetAlpha(0) end
-	if self.health.near then self.health.near:Hide() end
+	if self.swelling then
+		self.swelling = nil
+		self:Size()
+	end
 	self.minion = nil
 	self.behind, self.wallReads, self.gone, self.unseen = nil, nil, nil, false
 	self.titleWaits = false
@@ -2317,10 +2729,11 @@ function Plate:UpdateMode(told)
 		self.gone = gone
 		self:Fade()
 	end
-	local stale = self.stale
+	local stale, changed = self.stale, mode ~= self.mode
 	self.stale = false
-	if mode ~= self.mode then
-		self.mode = mode
+	self.mode = mode
+	self:Strip()
+	if changed then
 		if mode == "name" then ns.Cast.Stop(self) else ns.Cast.Read(self) end
 		self:ArrangeMode()
 		if not told then
@@ -2453,7 +2866,7 @@ function Plate:UpdateName()
 	local sealed = full and (rank ~= nil or foe)
 	-- A plaque says who, and what they do: the level comes with the plate. A player's level is said whoever
 	-- they are to you: a friend's quietly, an enemy's by difficulty as a creature's.
-	local level = (attackable or player) and db.level and not self.plaqued and not sealed and R.Level(unit) or nil
+	local level = (attackable or player) and P.Level() and not self.plaqued and not sealed and R.Level(unit) or nil
 	local quiet = (level and level > 0 and not attackable) and true or false
 	self.quiet = quiet or nil
 
@@ -2495,10 +2908,14 @@ function Plate:UpdateName()
 	-- White above a health bar; without a bar the name takes the color the bar would have had. A player's name is
 	-- in their class color, friend or foe: an enemy's bar is red or yellow (U.Color), so the bar says which side, the
 	-- name who. An enemy player with no bar is named in that red or yellow: the name says the side then. (Unless
-	-- enemies' bars take their class color too, db.enemyColors: the name does as well.)
+	-- enemies' bars take their class color too, db.enemyColors: the name does as well.) A name in the bar (L.NAME_IN)
+	-- stays white, so it reads on a bar in the same class color.
 	local r, g, b = C.name[1], C.name[2], C.name[3]
 	local stance = R.Stance(unit)
-	if R.Tapped(unit) then
+	local inBar = full and L.NAME_IN
+	if inBar then
+		if inBar.tapped and R.Tapped(unit) then r, g, b = inBar.tapped[1], inBar.tapped[2], inBar.tapped[3] end
+	elseif R.Tapped(unit) then
 		r, g, b = C.tapped[1], C.tapped[2], C.tapped[3]
 	elseif R.IsPlayer(unit) and not full and stance ~= "friendly" and not db.enemyColors then
 		local c = C[stance]
@@ -2530,6 +2947,7 @@ function Plate:UpdateName()
 	if crest ~= self.crestShown then
 		self.crestShown = crest
 		UI.Crest(self.crest, crest, L.CREST)
+		if self.besided then self:Beside() end
 	end
 
 	self:UpdateSeal(sealed and (rank or "player") or nil)
@@ -2636,6 +3054,7 @@ function Plate:UpdateSeal(rank)
 		local art = UI.RankDragon(rank, L.SEAL)
 		self.sealReach = rank and (art and art.span / 2 or L.SEAL / 2) or nil
 		seal.said = nil
+		if self.besided then self:Beside() end
 		-- (Crowd control stands past the dragon, and the plate's room takes it.)
 		ns.Auras.Side(self)
 		if self.berthAt then self:Berth() end
@@ -2747,10 +3166,12 @@ end
 function Plate:WriteHealth(text)
 	local R, unit, mode = self.read, self.unit, self:Look().health
 	-- Every health event: the shown state and a plain alpha are told only when they change.
+	if self.stripped then mode = "off" end
 	local shown = mode ~= "off"
 	if text.shyShown ~= shown then
 		text.shyShown = shown
 		text:SetShown(shown)
+		if not shown then text:SetText("") end   -- (a name in the bar runs to it: none, no room kept)
 	end
 	if mode == "value" or mode == "both" then
 		if mode == "both" then
@@ -2803,34 +3224,8 @@ local function Close(a, b)
 	return math.abs(a - b) < 1 / 255
 end
 
--- Your own pet's bar where the game keeps its standing to itself: how near the pull is can't be read, so nothing
--- can pick a color by it. The number goes straight to a fill of the lost color over the bar, as the threat
--- meter's goes to its bars: the bar reddens from its left end as the pull comes, and is all red at it.
-function Plate:UpdateNear()
-	local near = self.read == U and U.PetNear(self.unit, ns.T.db) or nil
-	local fill = self.health.near
-	if not Secret(near) then
-		if fill then fill:Hide() end
-		return
-	end
-	if not fill then
-		fill = CreateFrame("StatusBar", nil, self.health)
-		fill:SetAllPoints(self.health)
-		fill:SetFrameLevel(self.health:GetFrameLevel() + 1)
-		fill:SetMinMaxValues(0, 100)
-		self.health.near = fill
-	end
-	-- (In the bar's own fill, not a flat sheet: its shading, its ends and the border's shadow over it all show, the
-	-- threat's color laid on as the health's is.)
-	P.Fill(fill, P.Part("bar"))
-	fill:SetStatusBarColor(C.lost[1], C.lost[2], C.lost[3], 0.6)
-	fill:SetValue(near)
-	fill:Show()
-end
-
 function Plate:UpdateColor()
 	soon[self] = nil   -- (told now: not again at the frame's end)
-	self:UpdateNear()
 	local r, g, b, margin = U.Color(self.unit, ns.T.db, self.read)
 	local was = self.margin
 	self.margin = margin
@@ -2878,6 +3273,7 @@ function Plate:UpdateMark()
 	end
 	self.mark:SetShown(there)
 	if there then SetRaidTargetIconTexture(self.mark, index) end
+	if self.besided then self:Beside() end
 end
 
 -- For addons that draw beside a plate (ShyHits). Returns `full, left, right, top, half, lift, tall`:
@@ -2894,13 +3290,13 @@ function Plate:Room()
 		local per = self:Pixel()
 		right = right + L.TagWidth(self.tagInfo.count, per) + L.Px(L.CELL_GAP, per)
 	end
-	if self.marked then right = right + L.MARK_GAP + L.MARK end
+	if self.marked and not self.besided then right = right + L.MARK_GAP + L.MARK end
 	-- (A seal's dragon reaches past the housing's left end; crowd control stands past that.)
 	local left, top = self:Reach(), nil
 	if full then
-		top = self:NameGap() + self.nameSize + 2
+		top = self.nameInside and 0 or self:NameGap() + self.nameSize + 2
 		if self.title:IsShown() then top = top + L.TITLE + L.TITLE_GAP end
-		if db.auras or db.steal then top = top + ns.Game.Rise() + L.AURA_H * db.auraSize end
+		if db.auras or db.steal then top = top + ns.Game.Rise() + L.AURA_H * ns.Auras.Scale() end
 		if db.control and not (self.unit ~= nil and self:IsFriend()) then
 			local wide, high = self:Side()
 			left, top = left + L.AURA_GAP + wide, math.max(top, (high - L.HEALTH) / 2)
@@ -2921,6 +3317,8 @@ end
 -- How far the plate's own pieces reach past the housing's left end: the target's corners, a seal's dragon.
 function Plate:Reach()
 	local left = L.CORNER.gap + L.CORNER.t
+	-- (A style's row left of the bar: Beside.)
+	if self.besided then return math.max(left, self.besideReach or 0) end
 	if self.sealReach then left = math.max(left, -L.SEAL_AT + self.sealReach) end
 	return left
 end
@@ -2928,7 +3326,7 @@ end
 -- Crowd control's room left of the bar (Auras.Side), at its most: width and height.
 function Plate:Side()
 	local db = ns.T.db
-	local n, size = db.controlMost or 1, db.auraSize
+	local n, size = db.controlMost or 1, ns.Auras.Scale()
 	return (L.AURA_W * L.CONTROL * n + L.AURA_GAP * (n - 1)) * size, L.AURA_H * L.CONTROL * size
 end
 
@@ -2973,6 +3371,8 @@ function Plate:UpdateTarget(picked)
 		P.aimed[self] = true
 		self.locked = nil
 		self.marking = nil   -- (no color can be picked by a secret: the alpha alone tells it)
+		self.aimSecret, self.aimTarget, self.aimFocus = true, isTarget, nil
+		self:AimArt()
 		self:UpdateLift()
 		self:SetTargetMark(full, MarkColor())
 		for _, t in ipairs(self.pieces) do t:SetAlphaFromBoolean(isTarget, 1, 0) end
@@ -2993,6 +3393,8 @@ function Plate:UpdateTarget(picked)
 	self.locked = isTarget or nil
 	if not isTarget then self.lock = nil end   -- cancel a flash in progress
 	self.marking = MarkStyle() == "lift" and (isTarget and "target" or focused and "focus") or nil
+	self.aimSecret, self.aimTarget, self.aimFocus = nil, isTarget, focused
+	self:AimArt()
 	self:UpdateLift()
 	if focused then
 		local gold = UI.colors.alert
@@ -3006,7 +3408,7 @@ function Plate:UpdateTarget(picked)
 	self:Fade()
 	self:UpdateCombo(isTarget)
 	-- Newly targeted: the mark flashes white, then settles to the accent.
-	if isTarget and not was and not self.fresh and full and db.target ~= "none" then
+	if isTarget and not was and not self.fresh and full and MarkStyle() ~= "none" then
 		self.lock = LOCK
 		self:Animate()
 	end
@@ -3164,15 +3566,12 @@ function Plate:Shiny(texture, owner, layer, sub)
 	return texture
 end
 
--- The plate's state (see HOVER_LIFT): marked, under the mouse, or at rest. Every color that is ours is told again; a
+-- The plate's state (see L.STATE): marked, under the mouse, or at rest. Every color that is ours is told again; a
 -- secret one (a class color) is left as it is.
 function Plate:UpdateLift()
 	local k, shine = 0, 0
-	if self.marking then
-		k, shine = ACTIVE_LIFT, ACTIVE_SHINE
-	elseif self.hovered then
-		k, shine = HOVER_LIFT, HOVER_SHINE
-	end
+	local state = (self.marking and L.STATE.active) or (self.hovered and L.STATE.hover) or nil
+	if state then k, shine = state.lift, state.shine end
 	local edge = self.marking ~= self.edgeMarked
 	local lifted, shone = k ~= (self.lift or 0), shine ~= (self.shine or 0)
 	if not (lifted or shone or edge) then return end
@@ -3272,6 +3671,14 @@ end
 local function Lights(self, elapsed)
 	local busy = false
 
+	local swelling = self.swelling
+	if swelling then
+		swelling.at = swelling.at + elapsed
+		local t = math.min(1, swelling.at / L.SWELL.glide)
+		if t >= 1 then self.swelling = nil else busy = true end
+		self:Size(swelling.from + (1 - swelling.from) * t * (2 - t))
+	end
+
 	local glide = self.glide
 	if glide then
 		glide.at = glide.at + elapsed
@@ -3360,7 +3767,7 @@ local Lit = Shy.Clocked("plates: flashes", function(lights, elapsed) Lights(ligh
 
 function Plate:Animate()
 	Lights(self, 0)
-	if self.lock or self.glide or self.hold or self.warned or next(self.combo.flashes) or self.combo.points == L.COMBO.count then
+	if self.swelling or self.lock or self.glide or self.hold or self.warned or next(self.combo.flashes) or self.combo.points == L.COMBO.count then
 		self.animating = true
 		self.lights:SetScript("OnUpdate", Lit)
 	end

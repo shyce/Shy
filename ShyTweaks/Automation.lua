@@ -1,5 +1,4 @@
--- Quests, gossip, trainers, vendors and loot.
--- Holding Shift pauses every automation here for that interaction.
+-- Quests, gossip, trainers, vendors and loot. Holding Shift pauses each automation for that interaction.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -9,7 +8,7 @@ local function Money(copper)
 	return UI.Money(copper)
 end
 
--- Quests & NPCs (accepting and turning in quests lives in ShyQuest)
+-- Accepting and turning in quests is ShyQuest's job.
 
 ns.Feature({
 	id = "skipGossip",
@@ -28,8 +27,8 @@ ns.Feature({
 	},
 })
 
--- Train all: everything you can afford, in the one click. The game takes a purchase only from a click.
--- Never for a pet's lessons: the game teaches one only from its own Train button.
+-- Train all buys everything you can afford in one click. The game only takes a purchase from a click.
+-- Never for pet lessons. The game teaches those only from its own Train button.
 local trainButton
 
 local function PetLessons()
@@ -48,7 +47,7 @@ local function Available()
 	return count, cost
 end
 
--- From the top, as far as your gold goes; bought from the bottom up, so no skill's place moves under the rest.
+-- Picks from the top as far as your gold goes. Buys from the bottom up so no skill's index shifts.
 local function TrainAll()
 	if PetLessons() then return end
 	local plan, left = {}, GetMoney()
@@ -63,8 +62,7 @@ local function TrainAll()
 	for n = #plan, 1, -1 do BuyTrainerService(plan[n]) end
 end
 
--- ShySkin's trainer window has its own "Train all": this button hides while it does, and the tweak's row
--- is left out.
+-- ShySkin's trainer window has its own Train all. This button hides then, and so does the tweak's row.
 local function SkinTrains()
 	local skin = Shy.addons.Skin
 	return skin ~= nil and skin.owns ~= nil and skin.owns.trainAll == true
@@ -119,8 +117,6 @@ ns.Feature({
 	end,
 })
 
--- Loot & vendors
-
 local function JunkValue()
 	local total = 0
 	for bag = BACKPACK_CONTAINER, NUM_BAG_SLOTS do
@@ -135,7 +131,7 @@ local function JunkValue()
 	return total
 end
 
--- ShyBags sells junk and repairs while it's on: these stand down for it.
+-- ShyBags sells junk and repairs while it's on, so these tweaks stop for it.
 local function BagsOn() return Shy.addons.Bags ~= nil end
 
 ns.Feature({
@@ -233,7 +229,7 @@ ns.Feature({
 	},
 })
 
--- The two delete dialogs that ask for the word to be typed (rare items and better).
+-- The two delete dialogs that make you type the word (rare items and better).
 local TYPED = { "DELETE_GOOD_ITEM", "DELETE_GOOD_QUEST_ITEM" }
 
 ns.Feature({
@@ -245,7 +241,7 @@ ns.Feature({
 	default = false,
 	events = {
 		DELETE_ITEM_CONFIRM = function()
-			-- The game shows its dialog on the same event.
+			-- The game shows its dialog on this same event, so it's filled in next frame.
 			C_Timer.After(0, function()
 				for _, which in ipairs(TYPED) do
 					local dialog = StaticPopup_FindVisible(which)
@@ -256,8 +252,7 @@ ns.Feature({
 	},
 })
 
--- Cinematics and movies: Esc (Space or Enter on a movie) makes the game ask whether to stop;
--- the answer is yes, given on the same key press.
+-- Esc (Space or Enter on a movie) makes the game ask whether to stop. The answer is yes, on the same key press.
 local hooked
 
 local function SkipCinematic()

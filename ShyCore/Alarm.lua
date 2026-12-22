@@ -52,7 +52,7 @@ local POINT = 15                   -- the tall plaque's pointed end
 local LIGHT = 12
 local PICTURE = 40                 -- a picture in the circle: its face (41 across, inside the ring's dark line)
 local ZOOM = 0.08                  -- an icon's square frame, cut away on each side so its art fills the round
-local ALERT = "alert"              -- the exclamation mark: a head sign (Shy.Top.Make.Sign), filling the face
+local ALERT = "alert"              -- the exclamation mark: a head sign (Shy.Top.Make.SeatSign), filling the face
 local BEAM, BEAM_ALPHA = 0.8, 0.35 -- the light in the circle's middle, as the head's
 local TITLE, UNDER, RIGHT = 16, 11, 18
 local LEAST = 150                  -- the words never narrower
@@ -201,8 +201,7 @@ local function Card(parent)
 			self.picture:SetDesaturated(def.dim == true)
 		else
 			local light = Shy.Top.Make.Light(tone)
-			local size = Shy.Top.Make.Sign(self.sign, def.sign or ALERT)
-			self.sign:SetSize(size, size)
+			Shy.Top.Make.SeatSign(self.sign, def.sign or ALERT, CIRCLE, self.face)
 			UI.Tint(self.sign, light)
 			UI.Tint(self.face, light)
 			Shy.Skin.WeaveTint(self.weave, light)

@@ -63,9 +63,19 @@ end
 
 -- The portrait is its own file. A client that hasn't loaded it yet shows none of these rows.
 local function Portraits() return ns.Portrait ~= nil end
+-- A portrait setting as it is worn: "look" gives what your look's frames wear.
+local function Worn(key)
+	return function(v)
+		if v ~= "look" then return v end
+		return ns.Portrait and ns.Portrait.Look(key) or ns.PORTRAIT_OURS[key]
+	end
+end
+local function Pick(key)
+	if ns.Portrait then return ns.Portrait.Pick(key) end
+	return Worn(key)(T.db.portrait[key])
+end
 local function Pictured()
-	local db = T.db.portrait
-	return db.pair ~= "none" or db.small ~= "none" or db.party ~= "none"
+	return Pick("pair") ~= "none" or Pick("small") ~= "none" or Pick("party") ~= "none"
 end
 local Faces = {
 	{ value = "none", text = "None" },
@@ -82,7 +92,7 @@ local Rings = {
 	{ value = "accent", text = "Your color" },
 	{ value = "class", text = "Class color" },
 }
-local function Ringed() return Pictured() and T.db.portrait.style == "blizzard" end
+local function Ringed() return Pictured() and Pick("style") == "blizzard" end
 
 local function Bound()
 	local count = 0
@@ -252,11 +262,11 @@ local rows = {
 		enabled = function() return T.db.units.player end,
 		apply = function() if ns.Rest then ns.Rest.Update() end end,
 		desc = "A zzz floats over your frame in an inn or a city. Log out there and you build rested XP." },
-	-- Your pet's frame glows red while it attacks, so the switch works with either frame on.
-	{ key = "glow", label = "Rest and fight glow", sub = true, words = "status glow resting attacking combat gold red pulse",
+	-- Your pet's frame glows for its attack and its threat, so the switch works with either frame on.
+	{ key = "glow", label = "Rest and fight glow", sub = true, words = "status glow resting attacking combat gold red pulse pet threat aggro",
 		enabled = function() return T.db.units.player or T.db.units.pet end,
 		apply = function() if ns.Glow then ns.Glow.All() end end,
-		desc = "Your frame glows gold while you rest and red while you attack, like the game's." },
+		desc = "Your frame glows gold while you rest and red while you attack. Your pet's is green while it tanks, or red if your group has a tank." },
 	{ key = "units.target", label = "Target", words = "combo points",
 		desc = "Whoever you have targeted, with your combo points along the top." },
 	{ key = "units.targettarget", label = "Target's target", words = "tot", desc = "Who your target is targeting, in a smaller frame beside it." },
@@ -266,11 +276,22 @@ local rows = {
 		enabled = function() return T.db.units.pet end,
 		apply = function() if ns.Mood then ns.Mood.Update() end end,
 		desc = "Your pet's mood shows before its name. Its ring turns gold when it's content, red when it's unhappy." },
+	-- They stand where the game's player frame had them, so they need ours in its place.
+	{ key = "hawks", label = "Hawks", piece = "shyframes-pet", words = "hunter hawk summon pet life health time timer",
+		shown = function() return UnitClassBase("player") == "HUNTER" end,
+		enabled = function() return T.db.units.player and T.db.hideBlizzard end,
+		apply = function() if ns.Totems then ns.Totems.Apply() end end,
+		desc = "The hawks you call stand beside your pet, each with its time and its life round it." },
+	{ key = "totems", label = "Totems", piece = "shyframes-player", words = "shaman totem time timer earth fire water air",
+		shown = function() return UnitClassBase("player") == "SHAMAN" end,
+		enabled = function() return T.db.units.player and T.db.hideBlizzard end,
+		apply = function() if ns.Totems then ns.Totems.Apply() end end,
+		desc = "The totems you have down stand by your frame, each with its time." },
 	{ key = "units.focus", label = "Focus", desc = "Your focus, in a small frame beside yours." },
 	-- Each part uses Forever's art or ours, where your frames sit in the game's places. Until you pick, it follows your
 	-- theme ("look": Forever's with a Native one). The row's way back returns to that.
 	{ key = "border", label = "Border", words = "frame art game blizzard native theme forever shyui", apply = Redrawn,
-		dropdown = true, shows = function(v) return Shy.UI.LookPart(v) end,
+		dropdown = true, shows = function(v) return Shy.UI.StylePart("frames", "border", v) end,
 		items = {
 			{ value = "game", text = "Forever" },
 			{ value = "theme", text = "ShyUI" },
@@ -278,7 +299,7 @@ local rows = {
 		},
 		desc = "The border around your frame, your target's and your pet's." },
 	{ key = "fill", label = "Bars", words = "fill texture game blizzard native hatch theme forever shyui", apply = Redrawn,
-		dropdown = true, shows = function(v) return Shy.UI.LookPart(v) end,
+		dropdown = true, shows = function(v) return Shy.UI.StylePart("frames", "fill", v) end,
 		items = {
 			{ value = "game", text = "Forever" },
 			{ value = "theme", text = "ShyUI" },
@@ -288,23 +309,24 @@ local rows = {
 		desc = "Hides the game's own frame for each one you switch on here. The cast bar stays, and raid frames have their own switch." },
 
 	{ section = "Portrait", shown = Portraits },
+	-- Until you pick, each follows your theme's frames. The row's way back returns to that.
 	{ key = "portrait.pair", label = "You and your target", items = Faces, words = "face head 3d class icon picture player",
-		shown = Portraits,
+		shown = Portraits, shows = Worn("pair"),
 		desc = "A picture at the end of your frame, and at the far end of your target's." },
 	{ key = "portrait.small", label = "Small frames", items = Faces, words = "face head 3d class icon picture pet focus tot target's target",
-		shown = Portraits,
+		shown = Portraits, shows = Worn("small"),
 		desc = "A picture on your pet, your focus and your target's target." },
 	{ key = "portrait.party", label = "Party", items = Faces, words = "face head 3d class icon picture group",
-		shown = Portraits,
+		shown = Portraits, shows = Worn("party"),
 		desc = "A picture at the end of each party member's frame. The healing grid has none." },
 	{ key = "portrait.style", label = "Style", items = Styles, words = "portrait round circle ring square game blizzard",
-		shown = Portraits, enabled = Pictured,
+		shown = Portraits, enabled = Pictured, shows = Worn("style"),
 		desc = "Pick Like the game's to put each picture in a round ring at the very end of its frame." },
 	{ key = "portrait.ring", label = "Ring", items = Rings, sub = true, words = "portrait round circle color",
 		shown = Portraits, enabled = Ringed,
 		desc = "Your look's own ring, or a plain one in your color or a player's class color." },
 	{ key = "portrait.level", label = "Level circle", sub = true, words = "portrait level number ring",
-		shown = Portraits, enabled = function() return Ringed() and T.db.portrait.pair ~= "none" end,
+		shown = Portraits, enabled = function() return Ringed() and Pick("pair") ~= "none" end,
 		desc = "Your level and your target's sit in a small ring of their own on the picture." },
 	{ key = "control", label = "Crowd control", words = "sheep polymorph fear stun cc loss of control",
 		shown = Portraits, enabled = Pictured,

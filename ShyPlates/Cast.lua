@@ -49,32 +49,34 @@ local function Tenths()
 	return tenths
 end
 
+-- The seconds left of a cast: on or off once you set it, your theme's until then (L.CAST_TIME).
+function Cast.Time()
+	local on = ns.T.db.castTime
+	if on == "look" then return L.CAST_TIME end
+	return on
+end
+
+-- The size of the row's words: a nameplate style's own row says its own.
+local function Size()
+	return L.CAST_ROW and L.CAST_ROW.text or L.TEXT - 1
+end
+
+-- The row's parts. Where each stands is laid after (Lay): as the keel's bottom row, or as a nameplate style has it.
 function Cast.Build(plate)
-	-- Anchored to the keel's bottom, so the combo row above doesn't move.
 	local row = CreateFrame("Frame", nil, plate.keel)
-	row:SetPoint("BOTTOMLEFT", plate.keel, "BOTTOMLEFT", 0, L.KEEL.foot)
-	row:SetPoint("BOTTOMRIGHT", plate.keel, "BOTTOMRIGHT", 0, L.KEEL.foot)
-	row:SetHeight(L.CAST)
 	row:Hide()
 
 	local icon = CreateFrame("Frame", nil, row)
-	icon:SetSize(L.CAST_ICON, L.CAST_ICON)
-	icon:SetPoint("TOPLEFT", L.INSET, -2)
 	icon.line = icon:CreateTexture(nil, "BACKGROUND")
 	icon.line:SetAllPoints()
 	Theme.Paint(icon.line, UI.colors.pressed, 1)
 	icon.art = icon:CreateTexture(nil, "ARTWORK")
-	icon.art:SetPoint("TOPLEFT", 1, -1)
-	icon.art:SetPoint("BOTTOMRIGHT", -1, 1)
-	icon.art:SetTexCoord(unpack(UI.ICON_TRIM))   -- inside the icon's own border
 	icon.shield = ns.Plate.Glyph(icon, "shield", 8)
 	icon.shield:SetPoint("BOTTOMRIGHT", 2, -2)
 	icon.shield:SetVertexColor(L.COLORS.silver[1], L.COLORS.silver[2], L.COLORS.silver[3])
 	icon.shield:SetAlpha(0)
 
 	local bar = ns.Plate.Bar(row)
-	bar:SetPoint("TOPLEFT", icon, "TOPRIGHT", L.INSET, 0)
-	bar:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -L.INSET, 2)
 	-- "Interrupted" is a separate texture: a bar driven by SetTimerDuration may not release its value at once.
 	bar.stop = bar:CreateTexture(nil, "ARTWORK", nil, 1)
 	bar.stop:SetAllPoints()
@@ -85,12 +87,9 @@ function Cast.Build(plate)
 	over:SetAllPoints()
 	over:SetFrameLevel(bar:GetFrameLevel() + 2)
 	bar.time = over:CreateFontString(nil, "OVERLAY")
-	bar.time:SetPoint("RIGHT", bar, "RIGHT", -L.TEXT_INSET + 1, 0)
 	bar.time:SetJustifyH("RIGHT")
 	bar.time:SetWordWrap(false)
 	bar.spell = over:CreateFontString(nil, "OVERLAY")
-	bar.spell:SetPoint("LEFT", bar, "LEFT", L.TEXT_INSET - 1, 0)
-	bar.spell:SetPoint("RIGHT", bar.time, "LEFT", -2, 0)   -- a long name gives way to the time
 	bar.spell:SetJustifyH("LEFT")
 	bar.spell:SetWordWrap(false)
 	for _, fs in ipairs({ bar.time, bar.spell }) do
@@ -122,7 +121,7 @@ end
 
 local function Words(bar)
 	local fs = bar.over:CreateFontString(nil, "OVERLAY")
-	fs:SetFontObject(ns.Plate.Font(L.TEXT - 1))
+	fs:SetFontObject(ns.Plate.Font(Size()))
 	fs:SetShadowColor(0, 0, 0, 1)
 	fs:SetShadowOffset(UI.WORLD_SHADOW, -UI.WORLD_SHADOW)
 	fs:SetJustifyH("LEFT")
@@ -151,12 +150,13 @@ local function Lights(bar)
 end
 
 -- How long your stop still needs, before the spell's name (empty, it takes no room).
-local function Waits(bar)
+local Lines, Aimed   -- where the row's words stand (below)
+local function Waits(plate)
+	local bar = plate.cast
 	if bar.wait then return end
 	bar.wait = Words(bar)
-	bar.wait:SetPoint("LEFT", bar, "LEFT", L.TEXT_INSET - 1, 0)
 	bar.wait:SetTextColor(L.COLORS.silver[1], L.COLORS.silver[2], L.COLORS.silver[3])
-	bar.spell:SetPoint("LEFT", bar.wait, "RIGHT", 1, 0)
+	Lines(plate)
 	bar.waiting = C_DurationUtil.CreateDurationTextBinding()
 	bar.waiting:SetFontString(bar.wait)
 	bar.waiting:SetFormatter(Tenths())
@@ -164,13 +164,14 @@ end
 
 -- Who it is aimed at, past the row's end: one string in white, one in gold over it for when it is you. Which
 -- shows is the game's answer, which may be kept: each takes its alpha from it.
-local function Aims(bar)
-	if bar.aim then return end
+local function Aims(plate)
+	local bar = plate.cast
+	if bar.aim then return Aimed(plate) end
 	bar.aim, bar.aimMe = Words(bar), Words(bar)
 	bar.aim:SetTextColor(1, 1, 1)
-	bar.aim:SetPoint("LEFT", bar.row, "RIGHT", AIM_GAP, 1)
-	bar.aimMe:SetPoint("LEFT", bar.row, "RIGHT", AIM_GAP, 1)
 	bar.aimMe:SetTextColor(UI.colors.alert[1], UI.colors.alert[2], UI.colors.alert[3])
+	bar.aimed = nil
+	Aimed(plate)
 end
 
 local function NoAim(bar)
@@ -179,7 +180,8 @@ local function NoAim(bar)
 	bar.aimMe:Hide()
 end
 
--- The icon shown or left out (the game's Spell Icon): without it the bar starts where the icon would.
+-- The icon shown or left out (the game's Spell Icon): without it the bar starts where the icon would. In a style's
+-- own row the bar lies over the icon and stays as it is.
 local function Icon(plate)
 	local bar, icon = plate.cast, plate.castIcon
 	local shown = ns.Game.Cast("icon")
@@ -187,6 +189,13 @@ local function Icon(plate)
 	bar.iconShown = shown
 	icon:SetShown(shown)
 	bar:ClearAllPoints()
+	local own = L.CAST_ROW
+	if own then
+		bar:SetPoint("TOPLEFT", bar.row, "TOPLEFT")
+		bar:SetPoint("TOPRIGHT", bar.row, "TOPRIGHT")
+		bar:SetHeight(own.bar)
+		return
+	end
 	if shown then
 		bar:SetPoint("TOPLEFT", icon, "TOPRIGHT", L.INSET, 0)
 	else
@@ -195,11 +204,179 @@ local function Icon(plate)
 	bar:SetPoint("BOTTOMRIGHT", bar.row, "BOTTOMRIGHT", -L.INSET, 2)
 end
 
+-- Who it is aimed at stands past the row's end. In a style's own row it stands after the spell's name and ends inside
+-- the bar's right end, before the time while that shows.
+function Aimed(plate)
+	local bar, own = plate.cast, L.CAST_ROW
+	if not bar.aim then return end
+	local key = own and (bar.timed and 2 or 1) or 0
+	if bar.aimed == key then return end
+	bar.aimed = key
+	for i = 1, 2 do
+		local fs = i == 1 and bar.aim or bar.aimMe
+		fs:ClearAllPoints()
+		if own then
+			fs:SetPoint("LEFT", bar.spell, "RIGHT", own.aim[1], 0)
+			if bar.timed then
+				fs:SetPoint("RIGHT", bar.time, "LEFT", -own.aim[1], 0)
+			else
+				fs:SetPoint("RIGHT", bar.time, "RIGHT", 0, 0)
+			end
+			fs:SetJustifyH("RIGHT")
+		else
+			fs:SetPoint("LEFT", bar.row, "RIGHT", AIM_GAP, 1)
+			fs:SetJustifyH("LEFT")
+		end
+	end
+end
+
+-- Where the row's words stand: the time at the bar's right end, the spell's name from its left end to the time, the
+-- wait for your stop before the name. In a style's own row they stand under the bar, beside the icon.
+function Lines(plate)
+	local bar, own = plate.cast, L.CAST_ROW
+	local time, spell, wait = bar.time, bar.spell, bar.wait
+	time:ClearAllPoints()
+	spell:ClearAllPoints()
+	if wait then wait:ClearAllPoints() end
+	local first = wait or spell
+	if own then
+		time:SetPoint("RIGHT", bar.row, "BOTTOMRIGHT", -own.aim[2], own.icon / 2)
+		first:SetPoint("LEFT", plate.castIcon, "RIGHT", own.words, 0)
+	else
+		time:SetPoint("RIGHT", bar, "RIGHT", -L.TEXT_INSET + 1, 0)
+		first:SetPoint("LEFT", bar, "LEFT", L.TEXT_INSET - 1, 0)
+		spell:SetPoint("RIGHT", time, "LEFT", -2, 0)   -- a long name gives way to the time
+	end
+	if wait then spell:SetPoint("LEFT", wait, "RIGHT", 1, 0) end
+	bar.aimed = nil
+	Aimed(plate)
+end
+
+-- A piece of a style's art: the one drawn twice as fine where the plate is drawn that large.
+local function Piece(bar, def)
+	return (bar.dense and def.dense and Theme.StyleArt("plates", def.dense)) or Theme.StyleArt("plates", def.atlas)
+end
+local function Wear(texture, art)
+	texture:SetTexture(art[1])
+	texture:SetTexCoord(art[2], art[3], art[4], art[5])
+end
+
+-- A style's own row, in its own art. A status bar takes no rect of a file, so the bar's own fill is unseen and only
+-- carries the value: a frame clipped to that fill holds the art, laid over the whole bar.
+local function Own(plate)
+	local bar, def = plate.cast, L.CAST_ROW
+	local art = bar.art
+	if not art then
+		art = {}
+		bar.art = art
+		art.ground = bar:CreateTexture(nil, "BACKGROUND", nil, 1)
+		art.clip = CreateFrame("Frame", nil, bar)
+		art.clip:SetFrameLevel(bar:GetFrameLevel())
+		art.clip:SetClipsChildren(true)
+		art.cast = art.clip:CreateTexture(nil, "ARTWORK")
+		art.cast:SetAllPoints(bar)
+		art.locked = art.clip:CreateTexture(nil, "ARTWORK", nil, 1)
+		art.locked:SetAllPoints(bar)
+		art.locked:SetAlpha(0)
+		art.stopped = bar:CreateTexture(nil, "ARTWORK", nil, 1)
+		art.stopped:SetAllPoints()
+		art.stopped:Hide()
+		art.spark = bar:CreateTexture(nil, "OVERLAY")
+		art.spark:SetBlendMode("ADD")
+		-- (On the words' frame: the shield stays with the icon left out.)
+		art.badge = bar.over:CreateTexture(nil, "ARTWORK")
+		art.badge:SetPoint("RIGHT", plate.castIcon, "RIGHT")
+		art.badge:SetAlpha(0)
+		PixelUtil.SetRoundLayoutToNearestPixelRecursively(plate.castRow, true)
+	end
+	art.ground:ClearAllPoints()
+	art.ground:SetPoint("TOPLEFT", def.ground.inset, 0)
+	art.ground:SetPoint("BOTTOMRIGHT", -def.ground.inset, 0)
+	Wear(art.ground, Piece(bar, def.ground.art))
+	Wear(art.locked, Piece(bar, def.fills.locked))
+	Wear(art.stopped, Piece(bar, def.fills.stopped))
+	Wear(art.spark, Piece(bar, def.spark.art))
+	art.spark:SetSize(def.spark.wide, def.bar + def.spark.over)
+	Wear(art.badge, Piece(bar, def.badge))
+	art.badge:SetSize(def.shield[1], def.shield[2])
+	art.ground:Show()
+	art.clip:Show()
+	bar.trough:SetAlpha(0)
+	bar.owned = true
+	bar.clipOn, bar.castWorn = nil, nil
+end
+
+-- The row as the family draws it again.
+local function Disown(plate)
+	local bar = plate.cast
+	if not bar.owned then return end
+	bar.owned = false
+	local art = bar.art
+	art.ground:Hide()
+	art.clip:Hide()
+	art.stopped:Hide()
+	art.spark:Hide()
+	art.badge:SetAlpha(0)
+	plate.castIcon.art:SetAlpha(1)
+	bar.trough:SetAlpha(1)
+	bar:GetStatusBarTexture():SetAlpha(1)
+end
+
+-- A style's own row hangs under the health bar, and under the combo points while those are up.
+function Cast.Place(plate)
+	local own, row = L.CAST_ROW, plate.castRow
+	if not (own and row) then return end
+	local drop = plate.combo.up == true and (L.INSET - 1 + L.COMBO.row + L.KEEL.foot) or 0
+	if plate.cast.dropped == drop then return end
+	plate.cast.dropped = drop
+	row:SetPoint("TOPLEFT", plate.health, "BOTTOMLEFT", 0, -own.gap - drop)
+	row:SetPoint("TOPRIGHT", plate.health, "BOTTOMRIGHT", 0, -own.gap - drop)
+end
+
+-- Lays the row: the keel's bottom row (the icon, then the bar, each 2 in at the top and bottom), or a nameplate
+-- style's own (L.CAST_ROW): the bar under the health bar, the icon under its left end, the words beside the icon.
+local function Lay(plate)
+	local bar, icon, row = plate.cast, plate.castIcon, plate.castRow
+	local own = L.CAST_ROW or false
+	local per = plate:Pixel()
+	local dense = own and per ~= nil and math.floor(per + 0.5) > 1
+	if bar.laid == own and bar.dense == dense then return end
+	bar.laid, bar.dense = own, dense
+	bar.iconShown, bar.dropped = nil, nil
+	row:ClearAllPoints()
+	icon:ClearAllPoints()
+	icon.art:ClearAllPoints()
+	if own then
+		row:SetHeight(own.bar + own.icon)
+		Cast.Place(plate)
+		icon:SetSize(own.icon, own.icon)
+		icon:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -own.bar)
+		icon.line:Hide()
+		icon.art:SetAllPoints()
+		icon.art:SetTexCoord(0, 1, 0, 1)
+		Own(plate)
+	else
+		row:SetPoint("BOTTOMLEFT", plate.keel, "BOTTOMLEFT", 0, L.KEEL.foot)
+		row:SetPoint("BOTTOMRIGHT", plate.keel, "BOTTOMRIGHT", 0, L.KEEL.foot)
+		row:SetHeight(L.CAST)
+		icon:SetSize(L.CAST_ICON, L.CAST_ICON)
+		icon:SetPoint("TOPLEFT", L.INSET, -2)
+		icon.line:Show()
+		icon.art:SetPoint("TOPLEFT", 1, -1)
+		icon.art:SetPoint("BOTTOMRIGHT", -1, 1)
+		icon.art:SetTexCoord(unpack(UI.ICON_TRIM))   -- inside the icon's own border
+		Disown(plate)
+	end
+	Icon(plate)
+	Lines(plate)
+end
+
 function Cast.Arrange(plate)
 	local bar = plate.cast
 	if not bar then return end
+	Lay(plate)
 	Icon(plate)
-	local font = ns.Plate.Font(L.TEXT - 1)
+	local font = ns.Plate.Font(Size())
 	bar.time:SetFontObject(font)
 	bar.spell:SetFontObject(font)
 	if bar.wait then bar.wait:SetFontObject(font) end
@@ -239,7 +416,7 @@ local function Show(plate, casting)
 	local was = plate.casting
 	plate.casting = casting
 	if casting then plate.castStopped = nil end
-	bar.fill:SetAlpha(1)
+	bar.fill:SetAlpha(bar.owned and 0 or 1)
 	bar.stop:Hide()
 	if casting ~= was then
 		showing = showing + (casting and 1 or -1)
@@ -319,7 +496,42 @@ local function Dress(plate, locked, channel)
 	if channel then r, g, b = B.Ramp(0.8) else r, g, b = Theme.Accent() end
 	if stand == "wait" then r, g, b = r * WAIT, g * WAIT, b * WAIT end
 	local open = not Secret(locked) and not locked
-	if open then
+	if bar.owned then
+		-- A style's own art says it: the cast's or the channel's fill, another on one nobody can stop, and the shield
+		-- in the icon's place then. The fill the bar carries its value on is never seen.
+		local art, def, icon = bar.art, L.CAST_ROW, plate.castIcon.art
+		local fill = bar:GetStatusBarTexture()
+		if fill ~= bar.clipOn then
+			bar.clipOn = fill
+			art.clip:ClearAllPoints()
+			art.clip:SetAllPoints(fill)
+			art.spark:ClearAllPoints()
+			art.spark:SetPoint("CENTER", fill, "RIGHT", 0, 0)
+		end
+		fill:SetAlpha(0)
+		local worn = channel and def.fills.channel or def.fills.cast
+		if worn ~= bar.castWorn then
+			bar.castWorn = worn
+			Wear(art.cast, Piece(bar, worn))
+		end
+		local dim = stand == "wait" and WAIT or 1
+		art.cast:SetVertexColor(dim, dim, dim)
+		art.stopped:Hide()
+		art.clip:Show()
+		art.spark:Show()
+		shield:SetAlpha(0)
+		if open then
+			art.cast:SetAlpha(1)
+			art.locked:SetAlpha(0)
+			art.badge:SetAlpha(0)
+			icon:SetAlpha(1)
+		else
+			art.cast:SetAlphaFromBoolean(locked, 0, 1)
+			art.locked:SetAlphaFromBoolean(locked, 1, 0)
+			art.badge:SetAlphaFromBoolean(locked, 1, 0)
+			icon:SetAlphaFromBoolean(locked, 0, 1)
+		end
+	elseif open then
 		bar:SetStatusBarColor(r, g, b)
 		shield:SetAlpha(0)
 	else
@@ -341,7 +553,7 @@ local function Dress(plate, locked, channel)
 	end
 	-- The wait is written by the game from your stop's own cooldown, which may be kept: nothing here reads it.
 	if stand == "wait" then
-		Waits(bar)
+		Waits(plate)
 		if plate.sample then
 			bar.waiting:SetEnabled(false)
 			bar.wait:SetText(plate.sample.cast.wait or "")
@@ -368,7 +580,7 @@ local function Aim(plate, unit)
 	-- (The game's Flash When Targeted By Enemy off: no gold for you.)
 	local me = false
 	if ns.Game.Cast("you") then me = PlayerIsSpellTarget(unit) end
-	Aims(bar)
+	Aims(plate)
 	bar.aim:SetText(who)
 	bar.aimMe:SetText(who)
 	bar.aim:Show()
@@ -398,13 +610,14 @@ local function Sample(plate)
 	Dress(plate, cast.locked == true, false)
 	Show(plate, true)
 	bar.binding:SetEnabled(false)
-	bar.time:SetShown(ns.T.db.castTime)
+	bar.timed = Cast.Time() == true
+	bar.time:SetShown(bar.timed)
 	bar.time:SetText(cast.left or "")
 	local aimed = ns.T.db.castTarget and cast.aim ~= nil
 	if not aimed then NoAim(bar) end
 	if aimed then
 		local me = cast.me == true and ns.Game.Cast("you")
-		Aims(bar)
+		Aims(plate)
 		bar.aim:SetShown(not me)
 		bar.aimMe:SetShown(me)
 		bar.aim:SetText(cast.aim)
@@ -457,11 +670,12 @@ function Cast.Read(plate)
 	bar.spell:SetShown(ns.Game.Cast("name"))
 	plate.castIcon.art:SetTexture(texture)
 	Dress(plate, locked, channel)
+	bar.timed = timed and Cast.Time() == true
 	Aim(plate, unit)
 	Show(plate, true)
-	bar.time:SetShown(timed and ns.T.db.castTime)
+	bar.time:SetShown(bar.timed)
 	if timed then bar.binding:SetDuration(duration) end
-	bar.binding:SetEnabled(timed and ns.T.db.castTime)
+	bar.binding:SetEnabled(bar.timed)
 end
 
 function Cast.Interrupted(plate, by)
@@ -471,8 +685,18 @@ function Cast.Interrupted(plate, by)
 	bar.time:SetText("")
 	bar:SetScript("OnUpdate", nil)
 	bar.fill:SetAlpha(0)
-	bar.stop:SetVertexColor(bad[1], bad[2], bad[3])
-	bar.stop:Show()
+	if bar.owned then
+		-- (A style's own art for a cast that was stopped, over the whole bar.)
+		local art = bar.art
+		art.clip:Hide()
+		art.spark:Hide()
+		art.badge:SetAlpha(0)
+		art.stopped:Show()
+		plate.castIcon.art:SetAlpha(1)
+	else
+		bar.stop:SetVertexColor(bad[1], bad[2], bad[3])
+		bar.stop:Show()
+	end
 	plate.castIcon.shield:SetAlpha(0)
 	Plain(bar)
 	NoAim(bar)

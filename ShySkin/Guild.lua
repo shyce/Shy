@@ -1119,6 +1119,7 @@ local function Build()
 	-- A window of its own (Escape closes it by its name): the game's guild window is never its parent, nor touched.
 	local box = UI.Window({
 		id = "shyskin.guild", portrait = "Interface\\Icons\\INV_Misc_TabardPVP_01", name = "ShySkinGuildWindow", title = WORDS.title, width = L.w, height = L.h,
+		is = "guild",
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return M ~= nil and M.on == true and S.open == true end,
 		inCombat = true,
@@ -1167,7 +1168,7 @@ local function Build()
 		S.page = PAGES[i]
 		Shy.Hover.Close()
 		Refresh()
-	end, { width = L.segW, height = L.segH })
+	end, { width = L.segW, height = L.segH, pages = true })
 	own.switch:SetPoint("TOPRIGHT", band, "TOPRIGHT", -L.pad, -10)
 	own.title = Text(band, UI.TitleFont(UI.TYPE.card), C.head)
 	own.title:SetPoint("TOPLEFT", own.left, -12)
@@ -1274,6 +1275,8 @@ local function DrawBand()
 	-- (The game's own painter: the cloth's color, the emblem's picture, color and width.)
 	own.emblem:SetHeight(L.icon - 6)
 	SetLargeGuildTabardTextures("player", own.emblem, own.icon, nil)
+	-- (A look that shows the tabard in the window's portrait draws it again too.)
+	UI.WindowPortrait(own.box)
 	local facts = { { text = WORDS.online:format(sum.online), tone = sum.online > 0 and "good" or nil },
 		{ text = WORDS.members:format(sum.total) } }
 	if guild.rank ~= "" then facts[#facts + 1] = { text = WORDS.you:format(guild.rank) } end

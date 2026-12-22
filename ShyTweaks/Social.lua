@@ -5,7 +5,7 @@ local ADDON, ns = ...
 local SEPARATOR = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR
 local NEAR = { "target", "mouseover", "focus", "softfriend", "softenemy", "softinteract" }
 
--- The one rule every block here asks: friends, Battle.net friends and guildmates.
+-- Who counts as known: friends, Battle.net friends and guildmates.
 local function Known(guid)
 	if not guid or not canaccessvalue(guid) then return false end
 	return C_FriendList.IsFriend(guid) or IsGuildMember(guid) or C_BattleNet.GetAccountInfoByGUID(guid) ~= nil
@@ -15,7 +15,7 @@ local function Plain(v)
 	return v ~= nil and canaccessvalue(v) and v ~= ""
 end
 
--- A player in view who goes by this name (first name alone, or with the surname).
+-- Whether a player in view goes by this name, alone or with the surname.
 local function Called(unit, name)
 	local exists, player = UnitExists(unit), UnitIsPlayer(unit)
 	if not (canaccessvalue(exists, player) and exists and player) then return false end
@@ -40,8 +40,8 @@ local function GuidCalled(name)
 	end
 end
 
--- The same rule for a request that comes with a name only (a duel): the player in view by that name,
--- else the friends list and Battle.net friends by character name.
+-- Known, for a request that gives only a name (a duel). Checks players in view, then both friends lists
+-- by character name.
 local function KnownName(name)
 	if not Plain(name) then return false end
 	name = Ambiguate(name, "none")
@@ -55,7 +55,7 @@ local function KnownName(name)
 	return false
 end
 
--- A soulstone or Reincarnation ready: how to come back is the player's choice.
+-- With a soulstone or Reincarnation ready, how to come back is the player's choice.
 local function CanRaiseSelf()
 	for _, option in ipairs(C_DeathInfo.GetSelfResurrectOptions()) do
 		local usable = option.canUse
@@ -88,8 +88,8 @@ ns.Feature({
 	},
 })
 
--- The page of a quest someone shares: the player who shared it stands as "questnpc". An item's page
--- or an NPC's never carries a player there, so neither is ever declined.
+-- On a shared quest's page, the player who shared it is "questnpc". An item's or an NPC's page never has
+-- a player there, so those are never declined.
 local function SharedByStranger(fromItem)
 	if fromItem ~= nil and (not canaccessvalue(fromItem) or fromItem ~= 0) then return false end
 	local guid, me = UnitGUID("questnpc"), UnitGUID("player")
@@ -97,8 +97,8 @@ local function SharedByStranger(fromItem)
 	return guid:find("^Player%-") ~= nil and not Known(guid)
 end
 
--- For other addons (Shy.addons.Tweaks:TurnsShareAway()): whether the quest page open now is a
--- stranger's share this addon declines, so nothing accepts it first.
+-- For other addons. Whether the quest page open now is a stranger's share this tweak declines, so nothing
+-- accepts it first.
 function ns.T:TurnsShareAway()
 	local f = ns.Get("strangers")
 	return f ~= nil and f.running == true and f.opt.quests == true and SharedByStranger(nil)
@@ -185,7 +185,7 @@ ns.Feature({
 	default = false,
 	options = {
 		{ key = "keyword", kind = "input", label = "Keyword", default = "inv", placeholder = "inv",
-			desc = "The word to whisper you." },
+			desc = "The word people whisper you to get an invite." },
 		{ key = "knownOnly", kind = "checkbox", label = "Friends and guildmates only", default = false,
 			desc = "A whisper from anyone else gets no invite." },
 	},

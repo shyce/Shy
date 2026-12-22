@@ -1,9 +1,7 @@
--- Your shout: Battle Shout and Commanding Shout, timed. When one is down or about to run out and you have the
--- rage to shout it, Openings lights its button (the cooldown manager's or the action bar's) as it lights an
--- opening; when it stands on no button you can see, a small box shows it with its name instead.
--- Out of a fight the time is read from your buff. In one the game won't let an addon read buffs at all, so it
--- is timed from your cast: as long as it lasted for you last time it was read (talents included), else the
--- client's own duration (Data/Spells.lua's `seconds`).
+-- Your shout: times Battle Shout and Commanding Shout. When one is down or nearly out and you have the rage,
+-- Openings lights its button. When it's on no button you can see, a small box shows it instead.
+-- Out of combat the time comes from your buff. The game hides buffs from addons in combat, so then it's timed
+-- from your cast. It uses the last duration read (talents included), else Data/Spells.lua's `seconds`.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -13,7 +11,7 @@ local S = {}
 ns.Shout = S
 
 local SIZE, GAP, NOTE = 36, 10, 16
-local SOON_FIGHTING = 3      -- in a fight, light it this many seconds before it runs out
+local SOON_FIGHTING = 3      -- in combat, light it this many seconds before it runs out
 local SHOUTS = {
 	{ key = "battleShout", option = "battle" },
 	{ key = "commandingShout", option = "commanding" },
@@ -33,7 +31,7 @@ local function Fighting()
 	return InCombatLockdown() or UnitAffectingCombat("player") == true
 end
 
--- Out of a fight: the buff as it is.
+-- Reads the end time from your buff. Out of combat only.
 local function Read(key)
 	for _, id in ipairs(ns.spells[key].ranks) do
 		local aura = C_UnitAuras.GetPlayerAuraBySpellID(id)
@@ -54,7 +52,7 @@ local function ReadAll()
 	for _, s in ipairs(SHOUTS) do Read(s.key) end
 end
 
--- The shouts that want doing now, as keys.
+-- Returns the keys of the shouts due now.
 function S.Wanted()
 	local list = {}
 	if not T.db.shout.shown or UnitIsDeadOrGhost("player") then return list end
@@ -67,7 +65,7 @@ function S.Wanted()
 	return list
 end
 
--- Openings has lit what it could; `shown` holds the keys lit on a button you can see. The rest are the box's.
+-- Called after Openings lights what it can. `shown` holds the keys lit on a button you can see. The box gets the rest.
 function S.Placed(shown)
 	if not box then return end
 	local n = 0
@@ -90,7 +88,7 @@ function S.Placed(shown)
 	Shy.HUD.Update(box)
 end
 
--- A shout running out sends no event: the moment the next one comes due is waited for, and only that.
+-- A shout running out sends no event. So a timer waits for the next one to come due, and only that one.
 local due = { token = 0 }
 local Came
 local function Plan()
@@ -110,7 +108,7 @@ local function Plan()
 	end)
 end
 
--- Openings looks again only when what is wanted has changed. (Each shout wanted is a bit of one number.)
+-- Openings updates only when the wanted set changes. Each wanted shout is one bit of a number.
 local function Check()
 	local now = 0
 	local wanted = S.Wanted()

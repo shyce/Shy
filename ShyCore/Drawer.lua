@@ -560,10 +560,13 @@ local function Dress(d)
 	-- Heading the panel, the pull is the piece's header: the panel's strip and line (put away while there is
 	-- none to head), the title and the chevron on its middle as on every piece.
 	local joined = Joined(d)
-	if d.headed and joined ~= d.joined then
-		d.joined = joined
+	-- (Its header as tall as its dress says, where a look dresses a drawer's: UI.PieceDress "drawer".)
+	local dress = d.headed and UI.Dressed("drawer")
+	local headed = dress and dress.head and dress.head.tall or d.headed
+	if d.headed and (joined ~= d.joined or headed ~= d.headedAt) then
+		d.joined, d.headedAt = joined, headed
 		UI.PanelHead(d.panel, joined)
-		UI.LookZones(d.panel.shyLook, joined and d.headed or 0)
+		UI.LookZones(d.panel.shyLook, joined and headed or 0)
 	end
 	if d.fold then
 		d.fold:SetShown(joined)
@@ -1029,7 +1032,7 @@ function D.Create(def)
 	panel:Hide()
 	-- (Its make, kept: laid again with another fill as it slides over other pieces or stands in its own room, Ground.)
 	if heads then
-		d.make = { cap = true, title = UI.HEAD_STRIP, facets = false, hud = true }
+		d.make = { cap = true, title = UI.HEAD_STRIP, facets = false, hud = true, is = "drawer" }
 	else
 		d.make = { cap = true, facets = false, line = false, brackets = 10, hud = not def.over, bars = def.bars == true }
 	end

@@ -51,12 +51,16 @@ local function ShowQuality(kit, button, quality)
 end
 
 local function PaintSlots(m, kit, frame)
+	-- (A look may give the game's bags its own bag finish, and an empty slot no picture of its bag.)
+	local bag = UI.LookSays("gameBags") == "bag" or nil
+	local bare = bag and UI.LookSays("bagPicture") == false
 	for _, button in ipairs(frame.Items) do
 		-- Pooled buttons keep their skin; only new ones need it.
 		if not kit:Has(button.NormalTexture) then
 			kit:Hide(button.NormalTexture)
 			kit:Hide(button.HighlightTexture)
-			tiles[button] = kit:Tile(button, { icon = button.icon })
+			if bare and button.EmptyBagIcon then kit:Hide(button.EmptyBagIcon) end
+			tiles[button] = kit:Tile(button, { icon = button.icon, bag = bag })
 			ns.Lit(kit, button.PushedTexture, button, C.lit)
 			kit:Swipe(button.Cooldown)
 			ns.Number(kit, button.Count)

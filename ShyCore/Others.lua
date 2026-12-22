@@ -1,9 +1,9 @@
 -- Shy.Others: the addons of other people's this character runs, and those of them doing a job a Shy addon does.
--- Your addons, a window of its own, lists them. One button turns them all off for this character and reloads. Each
--- also has its own button, to turn off only some. Until you keep them (Keep these), it asks again at every login:
--- its × only puts it away till the next one.
+-- As you log in they're on the family's one card (Shy.Changes), a ticked box each: Update turns off the ticked ones
+-- and reloads. Until you keep them (unticked, or Keep mine), it asks again at every login: its × only puts it away
+-- till the next one. Your addons (/shy addons) is a window of its own that lists every one, kept or off too.
 --
--- Before a character is set up this comes first: setup isn't offered until the list is answered and the reload done
+-- Before a character is set up that window comes first: setup isn't offered until the list is answered and the reload done
 -- (Shy.Others.Clear, asked by Setup.lua). Only the core is loaded then, so a job counts as Shy's when the addon that
 -- does it is installed. Once set up, only the parts that are on count.
 --
@@ -552,6 +552,7 @@ local function Lines(parent, pad, y, list, keep, changed, width)
 			head.icon:SetPoint("LEFT", parent, "TOPLEFT", pad + 4, mid)
 			UI.Mipped(head.icon, Mark(first.by))
 			head.name = keep(UI.Text(parent, first.what or "Others", K.TEXT, true, C.head))
+			UI.HeadInk(head.name, "header")
 			head.name:SetPoint("LEFT", head.icon, "RIGHT", 8, 0)
 			head.count = keep(UI.Text(parent, tostring(#members), K.SMALL, true, C.dim))
 			head.count:SetPoint("LEFT", head.name, "RIGHT", 8, 0)
@@ -808,9 +809,45 @@ end
 function O.IsOpen() return open == true end
 function O.Window() return win, rows end
 
+-- On the card as you log in: a box each, or one for all past MANY. Found once a login, as the game loaded them.
+local ASK = { MANY = 5, title = "Two addons doing one job", words = "Shy already does what these do, and two at once can clash.",
+	off = "Turn off %s", all = "Turn off all %d", does = "%s does this.", list = "%s. Type /shy addons to pick which." }
+local due
+
+if Shy.Changes then Shy.Changes.Add({
+	id = "addons", order = 10, title = ASK.title,
+	words = function() return ASK.words end,
+	rows = function()
+		-- (A character not set up yet gets the window from setup's offer instead: O.Clear.)
+		if Starting() then return nil end
+		due = due or O.Doubled()
+		if #due == 0 then return nil end
+		if #due > ASK.MANY then
+			local titles = {}
+			for i, entry in ipairs(due) do titles[i] = entry.title end
+			return { { id = "all", reload = true, label = ASK.all:format(#due), words = ASK.list:format(table.concat(titles, ", ")) } }
+		end
+		local rows = {}
+		for i, entry in ipairs(due) do
+			rows[i] = { id = entry.name, reload = true, label = ASK.off:format(entry.title),
+				words = entry.say or ASK.does:format(entry.by) }
+		end
+		return rows
+	end,
+	apply = function(chosen)
+		for _, entry in ipairs(due or {}) do
+			if chosen.all or chosen[entry.name] then O.Switch(entry, false) else O.Keep(entry) end
+		end
+		due = {}
+		return true
+	end,
+	skip = function()
+		KeepOn(due)
+		due = {}
+	end,
+}) end
+
 -- At login, the switches as the game loaded them, and those turned off here that have left the folder forgotten.
--- Then the window in its turn (Shy.Queue), every time while one is due: out of a fight, after the send-off. (A
--- character not set up yet gets it from setup's offer instead: O.Clear.)
 Shy:On("SHY_LOGIN", function()
 	wipe(loaded)
 	wipe(touched)
@@ -826,7 +863,7 @@ Shy:On("SHY_LOGIN", function()
 		if not entry.on and book.off[entry.name] then swept = Sweep(entry, book, Me()) or swept end
 	end
 	if swept then C_AddOns.SaveAddOns() end
-	Shy.Queue.Ask("addons", 20, function() return not Starting() and O.Open() end, O.IsOpen)
+	due = nil
 end)
 
 Shy.Command("addons", "other addons doing jobs your UI already does", function()

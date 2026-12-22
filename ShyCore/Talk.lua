@@ -3167,6 +3167,8 @@ local function Render()
 	if s.make == "window" then W.PreparePaper() end
 	local kind = s.kind
 	Name(Talk.Speaker(kind))
+	-- (Who speaks on this page, in a look whose portrait shows them.)
+	if s.make == "window" and W.win then UI.WindowPortrait(W.win, Talk.Speaker(kind) or false) end
 	local words = Words(kind)
 	s.rawWords = words
 	s.pages = Pages(words)
@@ -5012,7 +5014,7 @@ end
 function W.Build()
 	if W.win then return end
 	local win = UI.Window({
-		id = "shytalk.window", name = "ShyTalkWindow", title = "", width = WIN.w, height = WIN.h,
+		id = "shytalk.window", name = "ShyTalkWindow", title = "", width = WIN.w, height = WIN.h, is = "talk",
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return s.make == "window" and (s.open or s.leaving ~= nil) end,
 		head = { size = "window", title = " " },

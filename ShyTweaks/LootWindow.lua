@@ -1,9 +1,7 @@
--- The loot record's window: what you got, who got the rest and what each stay was worth. Stays stand newest
--- first, each under its place with when it was and what yours fetched. A row is the item in its quality's
--- color, how many, who won it or what it came off, and what it fetches now. It flows down to what it shows needs:
--- every sum whole and each name's first word (Least).
--- Opened from the chest on the bags' rail, a loot notice's menu, /shy tweaks loot or the settings. Clear all in
--- its header forgets the lot, asked twice.
+-- The loot record's window: what you got, who got the rest and what each stay was worth. Stays show newest
+-- first, each under its place with when it was and what yours fetched. Its least size fits every sum whole
+-- and each name's first word (Least). Opened from the chest on the bags' rail, a loot notice's menu,
+-- /shy tweaks loot or the settings. Clear all in its header asks twice.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -19,8 +17,8 @@ ns.LootWindow = Window
 
 local L = { w = 380, h = 340, pad = 10, band = 24, foot = 24, row = 26, stay = 26, gap = 8,
 	icon = 18, said = 170, bar = 14, pick = 190, find = 170, between = 8,
-	saidLeast = 80, findLeast = 124, compact = 346, full = 460 }   -- (the widths where it shows more: Density)
--- The least its body can be, which its grip reads: what it shows needs (Least measures it).
+	saidLeast = 80, findLeast = 124, compact = 346, full = 460 }   -- the widths where it shows more (Density)
+-- The least size of its body, which its grip reads. Least measures it.
 local least = { 0, 0 }
 local worthW = 0   -- the worth column: as wide as the most a row fetches
 local FILTERS = { "all", "mine", "group" }
@@ -35,7 +33,6 @@ local items = {}
 
 local function Top() return UI.HEAD.window.line + UI.LINE + 6 end
 
--- How wide `text` is in a font string's font.
 local function Wide(fs, text)
 	local was = fs:GetText()
 	fs:SetText(text or "")
@@ -50,7 +47,7 @@ local function Width()
 	return math.floor(w) - L.pad * 2 - L.bar
 end
 
--- How much it shows follows how wide it is, so it scales from a small tracker to the whole record, with no setting:
+-- How much it shows follows its width, from a small tracker to the whole record, with no setting:
 --   mini     (under 346)  the filters, then each item: its picture, name, count and worth. No search, no who or when.
 --   compact  (to 460)     the search too, and when each stay was.
 --   full                  who got each item, and how.
@@ -60,7 +57,6 @@ local function Density(w)
 	return w < L.compact and "mini" or w < L.full and "compact" or "full"
 end
 
--- When a stay was and how long it ran.
 local function When(stay)
 	local words = UI.Ago(stay.last) or ""
 	local minutes = math.floor((stay.last - stay.first) / 60)
@@ -92,7 +88,6 @@ local function Said(row)
 	return row.from or ""
 end
 
--- A stay's worth, at its head's right.
 local function StayWorth(stay)
 	local parts = {}
 	if stay.worth > 0 then parts[#parts + 1] = UI.Money(stay.worth, true, 10) end
@@ -101,8 +96,6 @@ local function StayWorth(stay)
 end
 
 local function Place(stay) return stay.place ~= "" and stay.place or "Somewhere" end
-
--- Rows
 
 local function Tip(row)
 	local data = row.data
@@ -148,7 +141,6 @@ local function MakeRow(parent)
 		self.light:Set(false)
 		GameTooltip:Hide()
 	end)
-	-- A held key links it in chat or tries it on, as the game's own item buttons do.
 	row:SetScript("OnClick", function(self)
 		if not (self.data and IsModifiedClick()) then return end
 		local _, link = C_Item.GetItemInfo(self.data.link)
@@ -171,7 +163,7 @@ local function FillRow(row, data, width)
 	row.worth:SetWidth(worthW)
 	row.worth:SetAlpha(yours and 1 or 0.5)
 	row.said:SetText(dense == "full" and Said(data) or "")
-	-- The name has what the rest leaves, and never less than its first word: who and the worth are said whole.
+	-- The name gets what's left, never less than its first word. Who and the worth always show whole.
 	local said = dense == "full" and math.min(L.said, math.ceil(row.said:GetUnboundedStringWidth()) + 2) or 0
 	row.said:SetShown(said > 0)
 	row.said:SetWidth(math.max(1, said))
@@ -241,7 +233,7 @@ local function Release()
 	end
 end
 
--- The foot's words: how many of yours are shown, and what they fetch.
+-- The foot's text: how many of your items show, and what they fetch.
 local function Summed(stays)
 	local n, worth, coin = 0, 0, 0
 	for _, stay in ipairs(stays) do
@@ -257,16 +249,16 @@ local function Summed(stays)
 end
 
 local function EmptyWords()
-	return typed ~= "" and "Nothing fits that." or (filter == "group" and "No rolls kept yet. What your group wins shows up here."
+	return typed ~= "" and "Nothing matches." or (filter == "group" and "No rolls kept yet. What your group wins shows up here."
 		or "Nothing looted yet. What you loot shows up here as you play.")
 end
 
--- The least its body can be for what it shows, measured in its own fonts: the head's title and button, the filters
--- and the search side by side, every row's worth and who whole with its name's first word, every stay's place,
--- when and worth, the foot's sums, the empty words. The worth column takes the most a row fetches.
+-- The least size its body needs, measured in its own fonts. It fits the head's title and button, the filters
+-- and search side by side, every row's worth and who with its name's first word, every stay's heading, the
+-- foot's sums and the empty text. The worth column takes the most any row fetches.
 local R   -- hidden font strings in the rows' and heads' fonts, to measure what isn't drawn
 local function Least(stays, text, sum, short)
-	-- (Measured as the smallest it can be, the mini one: it can always be made that small.)
+	-- Measured at the mini size, which it can always shrink to.
 	worthW = 0
 	local row, stayNeed = 0, 0
 	for _, stay in ipairs(stays) do
@@ -294,7 +286,7 @@ local function Least(stays, text, sum, short)
 		named - l - r)
 	least[1] = need
 	local _, size = empty:GetFont()
-	-- (The empty words stand 60 under the band's top, 52 down the list: a stay's head and a row, or them.)
+	-- The empty text sits 52 down the list. Room for a stay's head and a row, or for the text.
 	least[2] = Top() + L.band + 8 + math.max(L.stay + L.row, 52 + math.ceil(size or 12) + 4) + 4 + L.foot
 end
 
@@ -306,13 +298,12 @@ local function Redraw()
 	local stays = Loot.Stays(filter, typed)
 	local text, sum, short = Summed(stays)
 	Least(stays, text, sum, short)
-	-- (What it shows came to need more than it has: it grows to that, and lays out again.)
 	if w < least[1] - 0.5 or h < least[2] - 0.5 then
 		Shy.HUD.Made(box, L.w, L.h)
 		w, h = UI.BodySize(box)
 		if issecretvalue(w) or issecretvalue(h) then return end
 	end
-	-- (Sized while it still holds what it held: the list places its rows as it is sized.)
+	-- Sized while it still holds the old items, because the list places its rows as it's sized.
 	local wide, tall = math.floor(w) - L.pad * 2, math.max(40, math.floor(h) - Top() - L.band - 8 - L.foot - 4)
 	-- The search box gives way to the segments as the window narrows, and goes when only they fit.
 	if dense == "mini" and typed ~= "" then
@@ -346,7 +337,7 @@ local Stale = Shy.Shop.Later(Redraw)
 local function Build()
 	box = UI.Window({
 		id = "shytweaks.loot", portrait = "Interface\\Icons\\INV_Misc_Bag_08", name = "ShyTweaksLootWindow", title = "Loot record",
-		width = L.w, height = L.h,
+		is = "loot", width = L.w, height = L.h,
 		point = { "CENTER", "CENTER", 0, 40 },
 		shown = function() return open end,
 		onClose = function()
@@ -365,7 +356,7 @@ local function Build()
 	end, "Keeps it open when your bags close. Dock it anywhere on the HUD.")
 	UI.Twice(box.head.buttons[1], function()
 		Loot.Clear()
-		if ns.LootRail then ns.LootRail() end   -- (the chest goes with the last of it)
+		if ns.LootRail then ns.LootRail() end
 	end)
 	local body = UI.Body(box)
 	pick = UI.Segmented(body, WORDS, function()
@@ -375,9 +366,9 @@ local function Build()
 	end, function(i)
 		filter = FILTERS[i]
 		Redraw()
-	end, { width = L.pick, height = 22 })
+	end, { width = L.pick, height = 22, pages = true })
 	pick:SetPoint("TOPLEFT", L.pad, -Top())
-	-- (The longest hint whole in the box: the shorter one where the longer is cut.)
+	-- The longer hint when it fits whole, else the shorter one.
 	search = UI.SearchBox(body, L.find, { placeholder = { "An item or a name", "Item or name" }, height = 22, onChange = function(text)
 		typed = text or ""
 		Stale()
@@ -386,7 +377,7 @@ local function Build()
 	list = UI.List(body, L.w - L.pad * 2, 200, { draw = Draw, onPlace = Placed })
 	list.scroll:SetPoint("TOPLEFT", L.pad, -(Top() + L.band + 8))
 	empty = UI.Text(body, "", UI.TYPE.body, false, C.dim)
-	-- (Centred in the room between the filters and the foot, so at any height it clears the foot's hairline.)
+	-- Centered between the filters and the foot, so at any height it clears the foot's hairline.
 	empty:SetPoint("TOPLEFT", body, "TOPLEFT", L.pad + 10, -(Top() + L.band + 8))
 	empty:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -(L.pad + 10), L.foot + 8)
 	empty:SetJustifyV("MIDDLE")
@@ -406,7 +397,6 @@ local function Build()
 	for _, fs in pairs(R) do fs:Hide() end
 	box:HookScript("OnShow", Stale)
 	Shy:On("SHY_LOOT_RECORD", function() if open then Stale() end end)
-	-- (An item the game had not loaded when it was drawn: its picture and price come a moment later.)
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 	events:SetScript("OnEvent", function() if open then Stale() end end)
@@ -442,7 +432,7 @@ function Window.Pick(name, words)
 	Redraw()
 end
 
--- The chest on the bags' rail: there while the record holds anything.
+-- The chest on the bags' rail, shown while the record is on.
 local railed = false
 function ns.LootRail()
 	local bags = Shy.addons.Bags

@@ -16,7 +16,7 @@ local list = {
 		words = "info bar panel place under action bars chat meter map top bottom screen edge two one layout dock stack",
 		desc = "Where your bars start out. Right-click a bar to dock that one somewhere else." },
 	{ note = "Your XP bar isn't under your action bars, so your bars are under the map.", alert = true,
-		shown = function() return B.Wanted() == "under" and not B.Under() end },
+		shown = function() return B.Wanted() == "under" and not B.RowFree() end },
 	{ key = "second", label = "Second bar", sub = true, shown = B.Pairs, apply = ns.Apply,
 		words = "info bar panel two split left chat",
 		-- (Kept in this layout's bars, made yours by the change. Its default: whether the layout's set has two.)
@@ -88,7 +88,7 @@ end)
 if Shy.Pieces and Shy.Pieces.Add then
 	local function Tile(value, title, say, glyph) return { value = value, title = title, say = say, glyph = glyph } end
 	Shy.Pieces.Add({ id = "Panel.place", group = "Your bars", addon = "Panel", key = "place", kind = "choice",
-		title = "Info bars", ask = "Where should your info bars go?", everything = "auto",
+		title = "Info bars", ask = "Where should your info bars go?",
 		choices = {
 			Tile("auto", "Wherever fits", "They go where your screen has room.", "window"),
 			Tile("own", "Under the map", "Two bars under your minimap.", "pin"),

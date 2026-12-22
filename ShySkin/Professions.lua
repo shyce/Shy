@@ -1654,7 +1654,7 @@ local PadFirst
 local function Build()
 	local f = Frame()
 	local box = UI.Window({
-		id = "shyskin.professions", portrait = "Interface\\Icons\\Trade_BlackSmithing", title = TRADE_SKILLS,
+		id = "shyskin.professions", portrait = "Interface\\Icons\\Trade_BlackSmithing", is = "professions", title = TRADE_SKILLS,
 		width = L.w, height = L.h,
 		point = { "CENTER", "CENTER", -120, 40 },
 		shown = function() return M ~= nil and M.on == true end,
@@ -2484,6 +2484,12 @@ local function Draw()
 	if craft and linked and type(whose) == "string" and not issecretvalue(whose) then title = WORDS.theirs:format(title, whose) end
 	own.box.head.title:SetText(title)
 	UI.WindowTitle(own.box, title)   -- (and the title bar's, in a look that has one)
+	-- (And the open profession's own picture, for a look whose portrait shows it.)
+	local picture = craft and prof and C_TradeSkillUI.GetTradeSkillTexture(prof.professionID) or false
+	if picture ~= own.picture then
+		own.picture = picture
+		UI.WindowPortrait(own.box, nil, picture)
+	end
 	DrawBook()
 	-- The tabs: your professions, then the profession open (yours; none for someone else's).
 	local mine = Local()

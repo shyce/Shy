@@ -443,7 +443,9 @@ end
 -- The rect a window's panel is drawn to with the edit box restyled. Its foot drops by whole units so the panel's
 -- edge stays crisp as it glides. The docked windows lift by the same amount (Shy.HUD.Lift).
 local bodies = setmetatable({}, { __mode = "k" })   -- chat frame -> its rect
-local feet = setmetatable({}, { __mode = "k" })     -- chat frame -> { at = how open (0 to 1), to, closeAt, drop }
+-- chat frame -> { at = how open (0 to 1), to, closeAt, drop = the panel's foot down by, up = the lines up by }
+local feet = setmetatable({}, { __mode = "k" })
+local rows = setmetatable({}, { __mode = "k" })     -- chat frame -> its seam and channel light
 
 local function Foot(frame)
 	local foot = feet[frame]
@@ -454,9 +456,10 @@ local function Foot(frame)
 	return foot
 end
 
-local function Band(frame, drop)
-	local set = wings[frame]
-	if set and set.look then UI.LookZones(set.look, nil, drop > SEAM_Y and drop - SEAM_Y or 0) end
+local function Band(frame)
+	local set, foot = wings[frame], Foot(frame)
+	local tall = (foot.drop or 0) + (foot.up or 0)
+	if set and set.look then UI.LookZones(set.look, nil, tall > SEAM_Y and tall - SEAM_Y or 0) end
 end
 
 local function Drop(frame, drop)
@@ -464,7 +467,41 @@ local function Drop(frame, drop)
 	body:SetPoint("BOTTOMLEFT", bg, "BOTTOMLEFT", 0, -drop)
 	body:SetPoint("BOTTOMRIGHT", bg, "BOTTOMRIGHT", 0, -drop)
 	Foot(frame).drop = drop
-	Band(frame, drop)
+	Band(frame)
+end
+
+-- The newest line's foot, `up` over the window's. The lines above hang from it.
+local function LiftLines(frame, up)
+	local first = frame.visibleLines and frame.visibleLines[1]
+	if first then first:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, up) end
+end
+
+-- The game hangs its lines anew when the window or its font is sized.
+local function Relined(frame)
+	local up = Foot(frame).up or 0
+	if up > 0 then LiftLines(frame, up) end
+end
+
+-- Makes room for the typing row inside an undocked window: its lines, its box and the row's seam go up by `up`.
+-- The window and its panel stay, so nothing docked under it moves and the game never saves another size.
+local function Raise(frame, up)
+	local foot, box = Foot(frame), frame.editBox
+	if up == (foot.up or 0) or (InCombatLockdown() and box:IsProtected()) then return end
+	if not foot.hung then
+		-- Where the game hangs the box.
+		foot.hung = {}
+		for i = 1, box:GetNumPoints() do foot.hung[i] = { box:GetPoint(i) } end
+	end
+	for _, at in ipairs(foot.hung) do box:SetPoint(at[1], at[2], at[3], at[4], at[5] + up) end
+	if not foot.heard and frame.AddOnDisplayRefreshedCallback then
+		foot.heard = true
+		frame:AddOnDisplayRefreshedCallback(Relined)
+	end
+	foot.up = up
+	if up == 0 then foot.hung = nil end
+	LiftLines(frame, up)
+	if rows[frame] then rows[frame].Stand(up) end
+	Band(frame)
 end
 
 local function Body(frame)
@@ -499,8 +536,6 @@ end
 -- The options' preview draws the row with these.
 L.Hairline, L.SEAM_SHARE = Hairline, SEAM_SHARE
 
-local rows = setmetatable({}, { __mode = "k" })   -- chat frame -> its seam and channel light
-
 local function Reach(row)
 	local frame = row.frame
 	local width = frame.Background:GetWidth()
@@ -522,7 +557,7 @@ local function Field(frame, h)
 		or issecretvalue(ks) or issecretvalue(ts) then return end
 	if not (l and r and el and er and eb and et and bb and ks and ts and ts > 0) then return end
 	local k = ks / ts   -- box units to panel units
-	return { left = el * k - l + EDIT_PAD * k, right = r - er * k + TEXT_RIGHT * k, mid = (bb - SEAM_Y - (eb + et) / 2) * k }
+	return { left = el * k - l + EDIT_PAD * k, right = r - er * k + TEXT_RIGHT * k, mid = (bb + (Foot(frame).up or 0) - SEAM_Y - (eb + et) / 2) * k }
 end
 
 local VOICES = { SAY = "say", YELL = "yell", WHISPER = "whisper", BN_WHISPER = "whisper", EMOTE = "emote" }
@@ -560,10 +595,18 @@ local function Row(frame, inset)
 		row:SetAlpha(0)
 		row:Hide()
 		row.laidAlpha, row.laidShown = 0, false
+		-- What the seam hangs under: the panel's foot, or higher while the lines are up.
+		row.base = CreateFrame("Frame", nil, row)
+		row.base:SetHeight(1)
+		function row.Stand(up)
+			row.base:SetPoint("BOTTOMLEFT", frame.Background, "BOTTOMLEFT", 0, up)
+			row.base:SetPoint("BOTTOMRIGHT", frame.Background, "BOTTOMRIGHT", 0, up)
+		end
+		row.Stand(Foot(frame).up or 0)
 		rows[frame] = row
 	end
 	row.inset = inset
-	local bg = frame.Background
+	local bg = row.base
 	local left, right = inset[1] + SEAM_IN, -inset[3] - SEAM_IN
 	for i = 1, 2 do
 		local line = i == 1 and row.dark or row.lit
@@ -588,7 +631,7 @@ local function Docked(frame)
 	return frame == DEFAULT_CHAT_FRAME or (frame.isDocked and true or false)
 end
 
--- Docked windows share the most open box, which lifts the piece. An undocked window's panel grows down instead.
+-- Docked windows share the most open box, which lifts the piece. An undocked window's lines move up inside it (Raise).
 -- The panels' feet drop inside the lift (HUD.Lift's `foot`). One step apart, the info bar docked under the panel
 -- measures a foot too low as the row closes, finds no room on screen and flips to the top.
 local laid = { docked = 0, lift = 0, lifted = nil, live = false, closing = false }
@@ -597,8 +640,10 @@ local function Feet()
 	for frame, foot in pairs(feet) do
 		local open = live and Ease(Docked(frame) and docked or foot.at) or 0
 		if bodies[frame] then
-			local drop = Docked(frame) and lift or math.floor(FOOT * open + 0.5)
+			local seated = Docked(frame)
+			local drop = seated and lift or 0
 			if drop ~= foot.drop then Drop(frame, drop) end
+			Raise(frame, seated and 0 or math.floor(FOOT * open + 0.5))
 		end
 		local row = rows[frame]
 		if row then
@@ -858,7 +903,7 @@ local function Wing(frame)
 		local mine = kept.Window(frame).wings
 		local opts = mine[key]
 		if not opts then
-			opts = { key = key, inset = Inset(side), panel = true, cap = true, title = STRIP, hud = true }
+			opts = { key = key, inset = Inset(side), panel = true, cap = true, title = STRIP, hud = true, is = "chat" }
 			mine[key] = opts
 		end
 		opts.to = editOn and Body(frame) or frame.Background
@@ -873,7 +918,7 @@ local function Wing(frame)
 	wings[frame] = set
 	drop = nil
 	TabMark(frame)
-	Band(frame, Foot(frame).drop or 0)
+	Band(frame)
 	-- The layout editor fits its sheet to the panel rather than the message frame.
 	if frame ~= DEFAULT_CHAT_FRAME then Shy.HUD.SetHousing(frame, set and kit:Outline(set) or nil) end
 	if frame == DEFAULT_CHAT_FRAME or frame.isDocked then House() end
@@ -1600,6 +1645,7 @@ local function Paint(was, wasEdit)
 			end)
 			-- An undocked window's tab is sized from a width cached under the previous font.
 			hooksecurefunc("FCFDock_RemoveChatFrame", function(_, frame)
+				Lay()   -- its typing row may be open
 				if not on then return end
 				FitTab(frame)
 				-- Undocked, it's no longer part of the piece. Its strip drags nothing and it leaves the row.
@@ -1607,6 +1653,7 @@ local function Paint(was, wasEdit)
 				-- The row drops its tab for it at the game's next pass.
 				L.Veil(frame)
 			end)
+			hooksecurefunc("FCFDock_AddChatFrame", Lay)
 			hooksecurefunc("FCFDock_UpdateTabs", function(dock, force)
 				if not on or (not force and pass.fitted == pass.n) then return end
 				pass.fitted = pass.n
@@ -1675,7 +1722,7 @@ function dress.ThemeFrame(frame)
 	ScrollBar(frame.ScrollBar)
 	if k.layoutAt ~= dress.layoutAt then
 		k.layoutAt = dress.layoutAt
-		Band(frame, Foot(frame).drop or 0)
+		Band(frame)
 		WASH.Lay(frame)
 		if not frame.isDocked then FitTab(frame) end
 	end

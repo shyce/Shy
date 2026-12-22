@@ -1,18 +1,17 @@
--- The feature registry: every tweak is an ns.Feature that switches on and off live.
+-- The tweak registry. Every tweak is an ns.Feature that switches on and off live.
 --
 -- ns.Feature{ id, category, title, desc, keywords, default, round,
 --   options = { { key, kind = "checkbox"|"slider"|"dropdown"|"input"|"button", label, desc, default, ... } },
 --   events = { EVENT = function(feature, event, ...) end },   -- registered only while on
---   units = { EVENT = "player" },   -- an event of `events` heard for that unit alone
+--   units = { EVENT = "player" },   -- that event is heard for this unit only
 --   Enable(feature), Disable(feature), OnOptionChanged(feature, key),
---   yields(),          -- true while another addon does this: the tweak stands down and its row is left out
---   leftOut(),         -- true while its row alone is left out: the tweak keeps out of the other's way itself
---   says(feature) }    -- a few words after its name in the settings: what the game does about it by itself
--- A button option says its word (`button`) and what it does (`run`); any option may say when it is `shown`.
--- `round`, on a tweak or an option: its default became a recommendation then, offered to those set up before
--- (Shy.Recommend). Round 1 was the first; raise it past the highest in use.
--- feature.opt.<key> reads an option. Disable only undoes what Enable did: it never runs for a tweak that was
--- not on.
+--   yields(),          -- true while another addon does this job. The tweak stops and its row hides.
+--   leftOut(),         -- true while only its row hides. The tweak keeps out of the other addon's way itself.
+--   says(feature) }    -- a few words after its name in settings, about what the game already does
+-- A button option has an `id`, `button` (its text) and `run`. Any option can have `shown`.
+-- `round` marks when a default became a recommendation for players set up before (Shy.Recommend).
+-- Round 1 was the first. Use a number past the highest in use.
+-- Disable only undoes Enable, so it never runs for a tweak that wasn't on.
 
 local ADDON, ns = ...
 
@@ -22,22 +21,20 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyTweaks\\Media\\ShyTweaks",
 	smallIcon = "Interface\\AddOns\\ShyTweaks\\Media\\ShyTweaksSmall",
 	savedVariables = "ShyTweaksDB",
-	-- What a code of your setup carries. `mine` stays yours: what answers, invites, deletes or spends for you, and
-	-- where you moved things.
+	-- What a setup code carries. Keys in `mine` never travel in a code. They answer, invite, delete or spend
+	-- for you, or hold where you moved things.
 	share = { settings = "features options",
 		mine = "bagOffset frames features.acceptRes features.acceptSummon features.declineDuels features.easyDelete features.lootConfirm "
 		.. "features.partyInvites features.releaseBG features.strangers features.whisperInvite options.acceptRes options.acceptSummon "
 		.. "options.declineDuels options.easyDelete options.lootConfirm options.partyInvites options.releaseBG options.strangers "
 		.. "options.whisperInvite options.autoRepair.guild" },
-	-- (frames: the windows moved when that was a tweak, read once by ShySkin, which moves them now.)
+	-- `frames` holds window places from when moving windows was a tweak. ShySkin reads it once.
 	defaults = { features = {}, options = {}, frames = {}, bagOffset = { x = 0, y = 0 } },
-	-- Off with no reload: every tweak off, each undoing what it did.
 	rest = function()
 		local out = {}
 		for _, f in ipairs(ns.features) do out["features." .. f.id] = false end
 		return out
 	end,
-	-- Each tweak and option with a round, at its default.
 	recommend = function()
 		local out = {}
 		for _, f in ipairs(ns.features) do
@@ -67,7 +64,7 @@ function FeatureMixin:Yields()
 	return self.yields ~= nil and self.yields() == true
 end
 
--- Its row isn't told for now: another addon does this, whether the tweak stands down or keeps itself away.
+-- True while another addon does this job, whether the tweak stops or keeps out of its way.
 function FeatureMixin:Away()
 	return self:Yields() or (self.leftOut ~= nil and self.leftOut() == true)
 end
@@ -113,7 +110,7 @@ function FeatureMixin:Sync()
 end
 
 function FeatureMixin:SetOption(key, value)
-	T.db.options[self.id][key] = value   -- saved; feature.opt reads through to it
+	T.db.options[self.id][key] = value   -- feature.opt reads through to this
 	if self.running and self.OnOptionChanged then self:OnOptionChanged(key) end
 end
 
@@ -133,8 +130,7 @@ end
 
 function ns.Get(id) return byId[id] end
 
--- Another addon took a job over or gave it back: the tweaks that stand down for one look again (those that
--- have started: login starts them all).
+-- Another addon took a job over or gave it back, so yielding tweaks check again. Login starts them all.
 local function Resync()
 	for _, f in ipairs(ns.features) do
 		if f.yields and f.running ~= nil then f:Sync() end
@@ -142,12 +138,10 @@ local function Resync()
 	Shy.Settings.Refresh()
 end
 for _, bus in ipairs({ "SHY_BAGS_OWNS", "SHY_SKIN_OWNS", "SHY_NAMEPLATES" }) do Shy:On(bus, Resync) end
--- (A part turned off or on with no reload: the same.)
 Shy:On("SHY_SLEPT", function(a) if a ~= T and not T.asleep then Resync() end end)
 Shy:On("SHY_JOINED", function() if not T.asleep then Resync() end end)
 
--- For addons drawing the game's aura icons (ShyBuffs): whether "Who cast that buff" wants a caster
--- shown on a debuff (harmful true) or a buff.
+-- For addons that draw the game's aura icons (ShyBuffs). Whether casters show on debuffs (harmful) or buffs.
 function T:CasterShown(harmful)
 	local f = byId.casters
 	if not f or not f.running then return false end
@@ -155,8 +149,7 @@ function T:CasterShown(harmful)
 	return f.opt.buffs == true
 end
 
--- For other addons (Shy.addons.Tweaks:IsTweakOn(id)): whether a tweak is on and at work. ShyCore's setup
--- asks it before offering a game setting a tweak switches itself.
+-- For other addons. ShyCore's setup asks it before offering a game setting a tweak already switches.
 function T:IsTweakOn(id)
 	local f = byId[id]
 	return f ~= nil and self.db ~= nil and self.db.features[id] == true and not f:Yields()
@@ -181,8 +174,7 @@ combat:SetScript("OnEvent", function()
 	end
 end)
 
--- A game setting a tweak holds while it is on. What you had is kept once, however many tweaks hold the same
--- setting, and comes back when the last of them lets go.
+-- Your own value of a game setting, saved once however many tweaks hold it. It comes back when the last lets go.
 local function Had(cvar)
 	for _, saved in pairs(T.db.options) do
 		local restore = type(saved) == "table" and saved.restore
@@ -197,9 +189,9 @@ local function Same(a, b)
 end
 
 function ns.TakeCVar(feature, cvar, value)
-	if ns.left then return end   -- (given back for good: Shy.Leave)
+	if ns.left then return end   -- given back for good by Shy.Leave
 	local now = GetCVar(cvar)
-	if now == nil then return end   -- (the game has no such setting)
+	if now == nil then return end   -- the game has no such setting
 	local saved = T.db.options[feature.id]
 	saved.restore = saved.restore or {}
 	if saved.restore[cvar] == nil then
@@ -218,8 +210,8 @@ function ns.ReturnCVar(feature, cvar)
 	if Had(cvar) == nil and not Same(GetCVar(cvar), had) then SetCVar(cvar, had) end
 end
 
--- A game setting a tweak kept, handed to another addon that holds it now (`to`, an addon whose db.cvars keeps what
--- it changes): what it was is kept there, given back when that addon lets go, and the setting is left as it is.
+-- Hands a held game setting to the addon that holds it now (`to`, which keeps values in its db.cvars).
+-- Your value moves there and comes back when that addon lets go. The setting stays as it is.
 function ns.HandCVar(feature, cvar, to)
 	local restore = T.db.options[feature.id].restore
 	local had = restore and restore[cvar]
@@ -229,12 +221,10 @@ function ns.HandCVar(feature, cvar, to)
 	if kept and kept[cvar] == nil then kept[cvar] = had end
 end
 
--- For other addons (Shy.addons.Tweaks:Holds(cvar)): whether a tweak holds this game setting right now.
 function T:Holds(cvar)
 	return self.db ~= nil and Had(cvar) ~= nil
 end
 
--- Holding Shift skips automation for one interaction.
 function ns.Paused()
 	return IsShiftKeyDown()
 end
@@ -243,12 +233,11 @@ function T:OnLoad()
 	if ns.TellSettings then ns.TellSettings() end
 end
 
--- Tweaks that are gone. Each hands back the game settings it took, and its switch is forgotten.
--- (The action buttons' numbers, red and words are ShyBars' switches now.)
+-- Retired tweaks. Each gives back the game settings it took, and its saved switch is dropped.
 local RETIRED = { "combatPlates", "declineGuild", "cooldownNumbers", "outOfRange", "barText" }
 
--- A tweak that isn't at work holds no game setting: one that is gone, or one switched off in a fight you
--- logged out of.
+-- A tweak that isn't running holds no game setting. That covers retired ones, and one turned off in a fight
+-- you logged out of.
 local function ReturnLeftovers(db)
 	for id, saved in pairs(db.options) do
 		local f = byId[id]
@@ -265,8 +254,8 @@ local function ReturnLeftovers(db)
 	end
 end
 
--- Declining strangers' invites was a switch under party invites, and accepting was a second switch under
--- the first. Declining is one of the things strangers are turned away for now, and accepting is the tweak.
+-- Old saves had decline-strangers and accept-known switches under party invites. Declining moved to
+-- Turn strangers away, and accepting is the tweak itself.
 local function MoveInvites(db)
 	local old, strangers = db.options.partyInvites, db.options.strangers
 	if type(old) ~= "table" or (old.acceptKnown == nil and old.declineStrangers == nil) then return end
@@ -290,7 +279,7 @@ function T:OnLogin()
 end
 
 function T:ResetAll()
-	-- A fight keeps some tweaks from letting go. Everything goes back together once it ends.
+	-- Some tweaks can't let go in combat, so everything resets together once it ends.
 	if InCombatLockdown() then
 		ns.OutOfCombat("reset", function()
 			T:ResetAll()
@@ -310,19 +299,18 @@ function T:ResetAll()
 end
 
 T:Command("resetwindows", "put the windows and bags you moved back", function()
-	-- (The game's windows are moved with ShySkin now: its own way back.)
 	local skin = Shy.addons.Skin
 	if skin and skin.ResetWindows then skin:ResetWindows() end
 	if ns.ResetBags then ns.ResetBags() end
 	T:Print("your windows and bags are back where the game puts them.")
 end)
 
--- (For finding faults: who cast each buff on you, and what the last buff tooltip showed. Not listed.)
+-- For debugging. Who cast each buff on you, and what the last buff tooltip showed. Not listed in help.
 T:Command("casters", nil, function()
 	if ns.CastersReport then Shy.UI.ShowCopyBox("Who cast that buff", ns.CastersReport()) end
 end)
 
--- Going back to the game's UI (Shy.Leave): every game setting a tweak holds as you had it, and left alone after.
+-- Leaving for the game's UI (Shy.Leave). Every game setting a tweak holds goes back to yours, and stays.
 if Shy.Leave then
 	local function Held()
 		for _, saved in pairs(T.db and T.db.options or {}) do

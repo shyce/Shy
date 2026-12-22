@@ -61,7 +61,7 @@ local function Whole(v) return floor(v + 0.5) end
 -- gives its windows a title bar and a mark gives the rail neither. It is one row.
 local rail = CreateFrame("Frame", nil, bar)
 rail:SetAllPoints(bar)
-UI.Panel(rail, { hud = true, slim = true, brackets = false })
+UI.Panel(rail, { hud = true, slim = true, brackets = false, is = "tool" })
 local body = UI.Body(rail)
 -- What the mode hangs from the rail (a list, a question): a small card in the look, on a hover's solid ground.
 local CARD = { hud = true, mini = true, brackets = false, line = false, fill = C.tip }

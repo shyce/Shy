@@ -6,6 +6,7 @@
 -- C_QuestLog.GetQuestDetailsTheme): the game lays that paper behind the words (SealMaterialBG) and closes them
 -- with a seal and a signature. Such a quest keeps its page: the paper shows as the game lays it, and the words
 -- stay in the ink the game writes on paper in.
+-- In a look that keeps the game's own windows it is the game's whole, in the look's frame.
 -- QuestInfo's font strings are shared between windows and dark for parchment. Blizzard only recolors most of them
 -- when the material changes, so each one's color is kept and given back when they leave this window (the quest
 -- giver's window has them next). No field is written on a Blizzard frame or table (weak tables here), and every
@@ -45,8 +46,8 @@ local function Art(frame)
 	return list
 end
 
-local function HideArt(kit, frame)
-	for _, texture in ipairs(Art(frame)) do kit:Hide(texture) end
+local function HideArt(kit, list)
+	for _, texture in ipairs(list) do kit:Hide(texture) end
 end
 
 -- Sets a font object, keeping the string's color: a font object brings its own. The color goes through the kit
@@ -144,18 +145,22 @@ end
 -- QuestInfo's words, inked for where they stand now: light on a page of ours, the game's own ink on a quest's own
 -- paper, and the game's again anywhere else (the quest giver's window).
 local function InkQuest(m, parent)
-	if m.on and parent == PageWords() then
+	if m.on and not m.native and parent == PageWords() then
 		if Paper(m.kit, QuestLogPopupDetailFrame) then Darken() else LightenPage() end
 	else
 		Darken()
 	end
 end
 
-local function PaintPage(kit)
+local function PaintPage(m, kit)
 	local page = QuestLogPopupDetailFrame
-	HideArt(kit, page)   -- the stone, the parchment, the book in the corner
-	Paper(kit, page)     -- (a quest's own paper stays)
+	local art = Art(page)
 	local set = ns.Window(kit, page, { portrait = false, game = true })
+	-- (In a look that keeps the game's windows it is the game's whole: its parchment and ink, the book in its ring.)
+	m.native = set.native == true
+	if m.native then return end
+	HideArt(kit, art)    -- the stone, the parchment, the book in the corner
+	Paper(kit, page)     -- (a quest's own paper stays)
 	kit:Hide(page.Inset.NineSlice)
 	kit:Hide(page.Inset.Bg)
 	ns.ScrollBar(kit, page.ScrollFrame.ScrollBar)
@@ -203,7 +208,7 @@ ns.Module({
 	end,
 
 	Paint = function(m, kit)
-		PaintPage(kit)
+		PaintPage(m, kit)
 		if InPage() then InkQuest(m, QuestInfoTitleHeader:GetParent()) end
 	end,
 })

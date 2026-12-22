@@ -47,6 +47,9 @@
 --                                         Finish runs it though nothing was changed; nil: it stands as planned
 --       owes(plan),                       true while something on the screen waits for its Run, its picks as
 --                                         they were (a layout worn live): Finish runs it anyway
+--       stirred(plan),                    true while what its picks put on the screen differs from what stood as the
+--                                         window opened, though the plan reads the same: Finish has it to keep
+--       whole = true,                     its Later goes after every other step's: it kept how everything stood
 --       atOpen = true,                    its Shown runs as the window opens too (the size: the first thing set,
 --                                         whatever page is opened next)
 --       Worn(),                           for a step whose picks go on as they are made: what stands now,
@@ -1427,11 +1430,13 @@ function S.WhatMoved(step, plan)
 end
 
 -- Whether Finish has anything to do for a step. all: every step runs (a first setup, or another profile). Else a
--- step with a page runs only when its picks changed, when finishing replaces what you have (its `now`), or when
--- something on the screen waits for it (its `owes`). A step with no page always runs: it puts a setting back.
+-- step with a page runs only when its picks changed, when finishing replaces what you have (its `now`), when
+-- something on the screen waits for it (its `owes`), or when what it put on differs from what stood (its `stirred`).
+-- A step with no page always runs: it puts a setting back.
 local function Due(step, plan, all)
 	if all or not step.Build or S.Moved(step, plan) then return true end
-	for _, ask in ipairs({ step.now, step.owes }) do
+	for _, name in ipairs({ "now", "owes", "stirred" }) do
+		local ask = step[name]
 		if type(ask) == "function" then
 			local ok, said = pcall(ask, plan)
 			if ok and said then return true end
@@ -1499,6 +1504,13 @@ function S.Preset()
 	local mine = Mine()
 	return mine.start
 end
+-- The start picked, kept with the character. `sure`: it is what was really picked (Core.lua's Carried.Own).
+function S.Chose(start)
+	local mine = Mine()
+	mine.start, mine.sure = start, true
+end
+-- This character's record, for the starts' own part of it (Features.lua).
+function S.Record() return Mine() end
 
 -- Said once when setup is over (after its reload, if it had one), with the send-off: in its turn (Shy.Queue),
 -- before anything else that comes up by itself.
@@ -1566,8 +1578,8 @@ function S.Run(plan, held)
 	mine.carried = true   -- (its parts are as picked here: never all switched on again as an old setup's were)
 	Stamps()[P.Character()] = mine.done
 	mine.round = ROUND   -- every recommendation was on the game step's page
-	Shy:Fire("SHY_SETUP_SAVED")   -- (and each addon's on its own: Shy.Recommend marks them current)
-	if plan.start then mine.start = plan.start end
+	if plan.start then S.Chose(plan.start) end
+	Shy:Fire("SHY_SETUP_SAVED", plan)   -- (and each addon's on its own: Shy.Recommend marks them current)
 	plan.act = nil
 	local reload = false
 	if held then Shy.HoldReload(true) end
@@ -2011,6 +2023,16 @@ S.Step({
 	lead = "Nothing here changes unless you tick the switch at the top. The recommended ones are ticked ready, and green ones are already on.",
 	brief = function(plan) return Changes(Changed(plan)) end,
 	changes = Changed,
+	-- (A start picked brings its own, whatever the switch at the top says: those still to set are Finish's to do.)
+	owes = function(plan)
+		if not plan.start then return false end
+		for _, def in ipairs((Changing(plan))) do
+			for _, key in ipairs(S.BROUGHT) do
+				if def.key == key and plan.claimed and plan.claimed[key] then return true end
+			end
+		end
+		return false
+	end,
 	-- Yours to opt into: the game's settings stay as they are until the switch at the top is ticked.
 	Plan = function(plan)
 		plan.game = { on = false, pick = {} }
@@ -2603,19 +2625,24 @@ function S.Wait(id, answers)
 	mine.pending[id] = answers
 end
 
--- After a reload: apply the answers that waited for the new profile to load.
+-- After a reload: apply the answers that waited for the new profile to load, in the steps' order. A step that kept
+-- how everything stood (its `whole`) goes last, so its word is the final one.
 local function SetPending()
 	local mine = Mine()
-	for id, answers in pairs(mine.pending or {}) do
-		if questions[id] then
-			SetAnswers(questions[id], answers)
-		else
-			for _, step in ipairs(steps) do
-				if step.id == id and step.Later then
-					local ok, err = pcall(step.Later, answers)
-					if not ok then geterrorhandler()(err) end
-				end
-			end
+	local pending = mine.pending or {}
+	local function Give(step)
+		local answers = pending[step.id]
+		if answers == nil then return end
+		if questions[step.id] then
+			SetAnswers(questions[step.id], answers)
+		elseif step.Later then
+			local ok, err = pcall(step.Later, answers)
+			if not ok then geterrorhandler()(err) end
+		end
+	end
+	for _, whole in ipairs({ false, true }) do
+		for _, step in ipairs(steps) do
+			if (step.whole == true) == whole then Give(step) end
 		end
 	end
 	mine.pending = nil
@@ -2688,9 +2715,11 @@ function S.Dirty(plan)
 	if Shy.Settings and Shy.Settings.HandMoved and Shy.Settings.HandMoved() then return true end
 	for _, step in ipairs(steps) do
 		if was[step.id] and S.Moved(step, plan) then return true end
-		if type(step.owes) == "function" then
-			local ok, owes = pcall(step.owes, plan)
-			if ok and owes then return true end
+		for _, name in ipairs({ "owes", "stirred" }) do
+			if type(step[name]) == "function" then
+				local ok, said = pcall(step[name], plan)
+				if ok and said then return true end
+			end
 		end
 	end
 	return false
@@ -3754,7 +3783,7 @@ end
 local function SmallWindow(id, width, close, title)
 	local box
 	box = UI.Window({
-		id = id, title = title or "Setup", portrait = "Interface\\Icons\\INV_Misc_Wrench_01", width = width, height = 200, point = { "CENTER", "CENTER", 0, 70 }, strata = "DIALOG",
+		id = id, title = title or "Setup", portrait = "Interface\\Icons\\INV_Misc_Wrench_01", corner = "centred", width = width, height = 200, point = { "CENTER", "CENTER", 0, 70 }, strata = "DIALOG",
 		shown = function() return box ~= nil and box.up == true end,
 		-- (A splash: no title bar, only its ×, so the fox at its top stands whole. The family's name is the fox's.)
 		close = close, head = { bare = true, panel = { glazed = true } }, grip = false,

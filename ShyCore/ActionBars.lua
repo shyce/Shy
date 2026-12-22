@@ -31,6 +31,8 @@
 --   Shy.Bars.Slot(cell)           the action slot a cell holds now
 --   Shy.Bars.On(id)               whether a bar's switch is on; one asked for counts before the game says so. A bar
 --                                 with no switch is always on.
+--   Shy.Bars.Stands(id)           whether others make room for it: on, and not in gamepad mode, where the game shows no
+--                                 keyboard bar. One hidden for a moment (a vehicle) still counts.
 --   Shy.Bars.GameOn(id)           the same for the game's own switch, whoever fills the list
 --   Shy.Bars.Switches()           { bar2 = on, ..., bar8 = on }, a new table
 --   Shy.Bars.FromSwitches(list)   the same from the game's seven switches in order ({ GetActionBarToggles() })
@@ -443,6 +445,10 @@ function Bars.On(id)
 		if on ~= nil then return on end
 	end
 	return Bars.GameOn(id)
+end
+
+function Bars.Stands(id)
+	return not InputUtil.IsGamepadUIEnabled() and Bars.On(id) == true
 end
 
 function Bars.Switches()

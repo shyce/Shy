@@ -245,6 +245,34 @@ local function Restricted()
 end
 Auras.Restricted = Restricted
 
+-- The row stands `rise` over the name. While the name is in the bar (a nameplate style's) it stands over the plate
+-- itself, and over a guild's line on it (plate.nameLift).
+-- A style's row (L.AURA_ROW) starts over the bar's left end there, on the bar's own top.
+-- True when it stands as `kept` (a table with its last `rise`, `inside`, `lift` and `own`) has it.
+local function Scale()
+	local own = L.AURA_ROW
+	return ns.T.db.auraSize * (own and own.size / L.AURA_W or 1)
+end
+Auras.Scale = Scale
+local function Stood(plate, kept, rise)
+	local inside, lift, own = plate.nameInside or false, plate.nameLift or 0, L.AURA_ROW or false
+	local scale = own and Scale() or 1
+	if kept.rise == rise and kept.inside == inside and kept.lift == lift and kept.own == own and kept.stoodAt == scale then return true end
+	kept.rise, kept.inside, kept.lift, kept.own, kept.stoodAt = rise, inside, lift, own, scale
+	return false
+end
+local function Stand(plate, row, rise)
+	local own = L.AURA_ROW
+	if plate.nameInside and own and own.left then
+		-- (An offset is in the row's own scale.)
+		row:SetPoint("BOTTOMLEFT", plate.health, "TOPLEFT", 0, (rise + (plate.nameLift or 0)) / Scale())
+	elseif plate.nameInside then
+		row:SetPoint("BOTTOM", plate.root, "TOP", 0, rise + (plate.nameLift or 0))
+	else
+		row:SetPoint("BOTTOM", plate.name, "TOP", 0, rise)
+	end
+end
+
 -- An empty container of the game's, hidden and off until the plate's row is whole.
 local function Container(plate)
 	local c = CreateFrame("AuraContainer", nil, plate.root, "CustomAuraContainerTemplate")
@@ -260,7 +288,7 @@ end
 function Auras.Side(plate)
 	local side, have, sample = plate.auraSide, plate.auraSetting, plate.auraSampleSide
 	if not side and not sample then return end
-	local x = -(plate:Reach() + L.AURA_GAP) / ns.T.db.auraSize   -- (in the row's own scale)
+	local x = -(plate:Reach() + L.AURA_GAP) / Scale()   -- (in the row's own scale)
 	if sample and sample.x ~= x then
 		sample.x = x
 		sample:ClearAllPoints()
@@ -285,8 +313,8 @@ local function Begin(plate)
 	plate.auraSetting = { lists = lists.serial, made = {}, text = ns.T.db.auraText }
 	local c = Container(plate)
 	local rise = ns.Game.Rise()
-	c:SetPoint("BOTTOM", plate.name, "TOP", 0, rise)
-	plate.auraSetting.rise = rise
+	Stand(plate, c, rise)
+	Stood(plate, plate.auraSetting, rise)
 	-- The container sizes to its contents, so a single BOTTOM anchor centers the row.
 	c:SetFlowLayoutAnchorPoint("BOTTOMLEFT")
 	c:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection.Right, AnchorUtil.FlowDirection.Up)
@@ -464,9 +492,14 @@ end
 function Auras.Arrange(plate)
 	local c, db = plate.auras, ns.T.db
 	if plate.auraSample then
-		plate.auraSample:SetScale(db.auraSize)
-		plate.auraSampleSide:SetScale(db.auraSize)
+		plate.auraSample:SetScale(Scale())
+		plate.auraSampleSide:SetScale(Scale())
 		Auras.Side(plate)
+		local row, rise = plate.auraSample, ns.Game.Rise()
+		if not Stood(plate, row, rise) then
+			row:ClearAllPoints()
+			Stand(plate, row, rise)
+		end
 	end
 	if not c then
 		-- (A row the fight refused waits for its end: Auras.CatchUp.)
@@ -507,18 +540,18 @@ function Auras.Arrange(plate)
 			if made[key] then (key == "control" and side or c):SetAuraGroupCandidateFilters(key, Filters(key)) end
 		end
 	end
-	if have.scale ~= db.auraSize then
-		c:SetScale(db.auraSize)
-		side:SetScale(db.auraSize)
-		have.scale = db.auraSize
+	local scale = Scale()
+	if have.scale ~= scale then
+		c:SetScale(scale)
+		side:SetScale(scale)
+		have.scale = scale
 	end
 	Auras.Side(plate)
 	-- The room under the row: ours and the game's Debuff Padding.
 	local rise = ns.Game.Rise()
-	if have.rise ~= rise then
+	if not Stood(plate, have, rise) then
 		c:ClearAllPoints()
-		c:SetPoint("BOTTOM", plate.name, "TOP", 0, rise)
-		have.rise = rise
+		Stand(plate, c, rise)
 	end
 	-- The number size: every button made so far takes its kit's new font (the game's ones to come take it as made).
 	-- (Crowd control's are told by their rim: no more on each button.)
@@ -545,10 +578,9 @@ local function Sample(plate)
 		plate.auraSampleSide = side
 	end
 	local rise = ns.Game.Rise()
-	if row.rise ~= rise then
+	if not Stood(plate, row, rise) then
 		row:ClearAllPoints()
-		row:SetPoint("BOTTOM", plate.name, "TOP", 0, rise)
-		row.rise = rise
+		Stand(plate, row, rise)
 	end
 	Auras.Side(plate)
 	SampleCells(row, wanted, SAMPLE_TOP)
@@ -589,7 +621,7 @@ function SampleCells(row, wanted, kinds)
 	end
 	for i = n + 1, #row.cells do row.cells[i]:Hide() end
 	row:SetSize(math.max(1, x - L.AURA_GAP), math.max(1, tall))
-	row:SetScale(db.auraSize)
+	row:SetScale(Scale())
 	row:SetShown(n > 0)
 end
 
@@ -607,7 +639,7 @@ function Auras.Attach(plate)
 		plate.auraSampleSide:Hide()
 	end
 	local db = ns.T.db
-	local wanted = unit ~= nil and plate.mode == "full" and (db.auras or db.control or db.steal or lists.any) and not plate:IsFriend()
+	local wanted = unit ~= nil and plate.mode == "full" and not plate.stripped and (db.auras or db.control or db.steal or lists.any) and not plate:IsFriend()
 	if not wanted then
 		Auras.Detach(plate)
 		return

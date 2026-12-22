@@ -1,20 +1,18 @@
--- Rooms: what other addons add to the window (Shy.MonitorPlugin, kept by ShyCore). Each plugin brings rooms,
--- a row each down a rail at the window's left, and the views they open. With none, there is no rail and the
--- window is the plain task manager. With one, the window's own pages are a room too (Addons), and Overview
--- gathers the latest of every room on one page.
+-- Rooms: what other addons add to the window (Shy.MonitorPlugin, kept by ShyCore), one row each on a rail at its
+-- left. With any plugin, the window's own pages become a room too (Addons), and Overview sums up every room.
 --
 -- A plugin (Shy.MonitorPlugin(def)):
 --   def.id, def.addon            its id; its Shy addon
 --   def.rooms = { { key, label, glyph, group, order, view, key (the view's), sub = fn -> words,
 --       flag = fn -> n, color (a palette key: "bad", "alert") , overview = { side = "left" | "right",
 --       build = fn(frame), lay = fn(w, h) -> tall, refresh = fn(), copy = fn() -> text, sum = fn() -> words,
---       fill = true (takes what is left of its column) } }, ... }
---   def.views = { name = def, ... }   views as Window.lua takes them, with `room` (the room they stand in),
---       `hide()` (another view takes the body, or the window shuts) and `quiet()` (true while the plugin draws
---       the view itself: no samples, no memory walk, no beats; it redraws with K.Redraw())
---   def.attach = fn(K)           the kit, as the monitor reads the plugin (T:AddView's, with the page's pieces)
--- A room's sub and flag are read every few seconds while the window is open, never while it is shut. An error
--- there goes to the error bag and the row says nothing.
+--       fill = true (takes the rest of its column) } }, ... }
+--   def.views = { name = def, ... }   views as Window.lua takes them, with `room` (their room), `hide()`
+--       (another view takes the body, or the window closes) and `quiet()` (true while the plugin draws the view
+--       itself: no samples, memory walk or beats; it redraws with K.Redraw())
+--   def.attach = fn(K)           gets the kit (T:AddView's, plus the page pieces) when the plugin is read
+-- A room's sub and flag are read every few seconds while the window is open, never while closed. An error there
+-- goes to the error bag and the row shows nothing.
 
 local _, ns = ...
 local T = ns.T
@@ -25,14 +23,13 @@ local format, max, floor = string.format, math.max, math.floor
 local R = { list = {}, byKey = {}, plugins = {}, any = false }
 ns.Rooms = R
 
--- The kit a plugin's views draw with: the window's own helpers and the page's pieces.
 ns.Kit = { Spark = ns.Spark, Ring = ns.Ring, Text = ns.Text, Num = ns.Num, Stale = ns.Stale, Shown = ns.Shown,
 	Height = ns.Height, Width = ns.Width, At = ns.At, Open = W.Open, IsOpen = W.IsOpen, Redraw = W.Redraw,
 	Page = Page, L = Page.L, Lead = Page.Lead, Facts = Page.Facts, Section = Page.Section, Row = Page.Row,
 	Fill = Page.Fill, Light = Page.Light, Pick = Page.Pick, Edge = Page.Edge, LegRow = Page.LegRow,
 	Split = Page.Split, Tabs = Page.Tabs, Words = Page.Words, Button = Page.Button, Time = Page.Time, Ago = Page.Ago }
 
--- The window's own rooms, there once any plugin is.
+-- Added once any plugin exists.
 local OWN = {
 	{ key = "addons", label = "Addons", glyph = "sum", order = -20, view = "addons",
 		sub = function()
@@ -70,7 +67,6 @@ local function Add(room, plugin)
 	R.byKey[room.key] = room
 end
 
--- A plugin read: its rooms on the rail, its views in the window, the kit handed over.
 function R.Read(def)
 	if type(def) ~= "table" or not def.id then return end
 	R.plugins[def.id] = def
@@ -85,14 +81,14 @@ function R.Read(def)
 	if W.RoomsChanged then W.RoomsChanged() end
 end
 
--- The room a view stands in: its own, Overview for that page, else the window's own pages (Addons).
+-- A view's room: its own, Overview for that page, else the window's own pages (Addons).
 function R.Of(def)
 	if not R.any or not def then return nil end
 	local key = def.room or OWN_VIEWS[def.name] or "addons"
 	return R.byKey[key] or R.byKey.addons
 end
 
--- A room by its key or its label, as typed.
+-- Matches a room's key or label, as typed.
 function R.Find(word)
 	word = word and strtrim(word):lower() or ""
 	if word == "" then return nil end
@@ -101,8 +97,7 @@ function R.Find(word)
 	end
 end
 
--- The rail's items: the rooms of no group first, then each group under its caption, in the order of its first
--- room.
+-- Ungrouped rooms first, then each group under its caption, in the order of its first room.
 function R.Items()
 	local items, seen = {}, {}
 	for _, room in ipairs(R.list) do
@@ -123,7 +118,6 @@ function R.Items()
 	return items
 end
 
--- Every room's words and flag read again, onto the rail.
 local subs = {}
 function R.ReadSubs(rail)
 	R.reads = (R.reads or 0) + 1
@@ -145,8 +139,7 @@ function R.Flags()
 	return n
 end
 
--- Overview ------------------------------------------------------------------------------------------------
--- The latest of every room on one page, in two columns: each room's part under its heading, which opens it.
+-- Overview: the latest of every room on one page, in two columns. Each room's heading opens it.
 local over = { sections = {} }
 
 local function Sections()
@@ -201,7 +194,6 @@ function over.lay(w, h)
 	Column("right", col + Page.L.GAP * 2, w - col - Page.L.GAP * 2, top, h)
 end
 
--- The session in a line: when it began (a plugin may say), your level, class and where you are.
 local function Session()
 	local _, class = UnitClass("player")
 	local where = GetZoneText and GetZoneText() or ""
@@ -253,8 +245,8 @@ end
 W.View("overview", over)
 R.overview = over
 
--- The plugins that came before the monitor, then each that comes after.
+-- Plugins registered before this addon loaded, then any that come later.
 for _, def in ipairs(Shy.MonitorPlugins and Shy.MonitorPlugins() or {}) do R.Read(def) end
 Shy:On("SHY_MONITOR_PLUGIN", function(def) R.Read(def) end)
 
-R.OWN = OWN   -- (for the tests)
+R.OWN = OWN   -- for tests

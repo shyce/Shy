@@ -183,8 +183,7 @@ local function ButtonSetUsable(self, on, why)
 	self.why = (not on and why) or nil
 	local was = not self.dimmed
 	self.dimmed = not on
-	local alpha = on and 1 or 0.4
-	if self:GetAlpha() ~= alpha then self:SetAlpha(alpha) end
+	KEY.Fade(self, self.shyKeyMake or UI.KeyMake(Theme.Look()))
 	if was ~= on then P.KeyLook(self, true) end
 end
 
@@ -197,6 +196,7 @@ function UI.Button(parent, text, width, onClick)
 	b:SetScript("OnLeave", ButtonLeave)
 	b:SetScript("OnClick", ButtonClick)
 	UI.ButtonFace(b, text, nil, true)
+	b.shyFades = true
 	-- Soft-disable via b.dimmed instead of calling the engine's Disable/Enable/SetEnabled or overriding IsEnabled:
 	-- SmartNavigation calls currentButton:IsEnabled() directly (so overriding IsEnabled taints SmartNavigation) and
 	-- hooks OnDisable/OnEnable (so calling SetEnabled taints PromptedBindingFooter -> InputBindingManager).
@@ -275,6 +275,64 @@ end
 -- the accent washes over the box. opts.box: the box's size (18); opts.size: the label's text size (the
 -- default). A smaller box takes a smaller check and gap, for a checkbox on a plate in a corner.
 -- (Its edge is the box's own, UI.KEY_WELL: all four sides read, where the buttons' edge has a dark foot.)
+-- In a look with a check box of its own (UI.LookCheck) the box wears that art and ours is put away: its box, the
+-- box again as light under the mouse, its tick, and its grey tick out of use. Nothing else of it changes.
+
+-- A look's check box on `box`, made once: at the art's own size on a box as large as the art's, smaller on a
+-- smaller box, never larger.
+local function CheckArt(box, art, size)
+	local own = box.shyCheck
+	if not own then
+		own = { box = box:CreateTexture(nil, "ARTWORK", nil, 2), lit = box:CreateTexture(nil, "ARTWORK", nil, 3),
+			tick = box:CreateTexture(nil, "OVERLAY", nil, 1) }
+		own.lit:SetBlendMode("ADD")
+		box.shyCheck = own
+	end
+	if own.art ~= art then
+		own.art, own.ticked = art, nil
+		local k = min(1, size / art.BOX)
+		for _, t in ipairs({ own.box, own.lit, own.tick }) do
+			t:ClearAllPoints()
+			t:SetPoint("CENTER")
+			t:SetSize(art.W * k, art.H * k)
+		end
+		art.Put(own.box, "box")
+		art.Put(own.lit, "box")
+	end
+	return own
+end
+
+-- The look's check box on any box that shows a tick, for its state: ticked (`on`), under the mouse (`hot`), out of
+-- use (`off`). True while the look has one: the box's own layers are the caller's to put away. False under a look
+-- with none, and its art is put away.
+--   UI.CheckWear(box, size, on, hot, off) -> worn
+function UI.CheckWear(box, size, on, hot, off)
+	local art = UI.LookCheck()
+	local own = art and CheckArt(box, art, size) or box.shyCheck
+	if not own then return false end
+	if not art then
+		if own.shown then
+			own.shown = false
+			own.box:Hide()
+			own.lit:Hide()
+			own.tick:Hide()
+		end
+		return false
+	end
+	if not own.shown then
+		own.shown = true
+		own.box:Show()
+	end
+	own.lit:SetShown(hot == true)
+	local piece = off and "off" or "tick"
+	if own.ticked ~= piece then
+		own.ticked = piece
+		art.Put(own.tick, piece)
+	end
+	own.tick:SetShown(on == true)
+	return true
+end
+
 function UI.Checkbox(parent, label, get, set, opts)
 	local size = opts and opts.box or 18
 	local gap = size < 18 and 6 or 8
@@ -301,10 +359,24 @@ function UI.Checkbox(parent, label, get, set, opts)
 
 	-- on: as get() last answered (made empty: it is asked from the first Refresh on).
 	local over, on = false, false
+	local worn   -- whether it wears the look's own check box now
 	local function Look(now)
 		-- (out of sight: painted as it shows, in the state it has then)
 		if now and Shy.WhenSeen(b, b, KEY.Repaint) then return end
 		local hot = over and not b.dimmed
+		local wears = UI.CheckWear(box, size, on, hot, b.dimmed)
+		if worn ~= wears then
+			worn = wears
+			box.fill:SetShown(not wears)
+			box.edge:SetShown(not wears)
+			wash:SetShown(not wears)
+			if wears then
+				box.gloss:Hide()
+				box.light:Hide()
+				check:Hide()
+			end
+		end
+		if wears then return end
 		Theme.Tint(box.fill, on and ToneFill(C.fill) or Held(C.bg), 1)
 		Theme.Tint(box.edge, (on or hot) and C.hot or ToneBorder(Theme.skin.metal))
 		box.gloss:SetAlpha(on and 0.18 or 0.08)

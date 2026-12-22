@@ -1,16 +1,10 @@
--- Follows your heals over time on each friend and says what they still have to heal.
+-- Follows your heals over time on each friend and says how much they still have to heal.
 --
--- Auras are secret in a fight, and so are health and the size of every heal, so nothing here reads them
--- there. A spell is known from its cast: UNIT_SPELLCAST_SENT names who it is for (whoever you cast on: your
--- target, a frame you clicked, yourself), UNIT_SPELLCAST_SUCCEEDED the spell, and Data/Hots.lua what the
--- client's tables say about its ticks. A heal can't miss, so from the cast on its ticks are counted off by
--- the clock: what is still to come is the ticks left times the tick.
--- Out of a fight the game lets the aura be read: its own end is taken (a longer run than the tables promise,
--- a talent's, is kept: db.spans), and one that is gone (dispelled, clicked off) is dropped. Whoever dies has
--- nothing more coming.
--- A tick's size is the tables' with your healing power, times a share learned and kept (db.shares): what
--- your talents add, read off a tick whose size shows (out of a fight) on someone still hurt enough for all
--- of it to count.
+-- Auras, health and heal sizes are secret in combat, so nothing here reads them then. UNIT_SPELLCAST_SENT names
+-- who a cast is for and UNIT_SPELLCAST_SUCCEEDED the spell. A HoT can't miss, so its ticks (Data/Hots.lua) are
+-- counted off by the clock from the cast.
+-- Out of combat the aura's end time is used, and a longer run than the tables say is kept in db.spans.
+-- A tick's size is the tables' times a learned share for talents (db.shares), read off a visible tick out of combat.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -23,16 +17,16 @@ ns.Track = K
 local SCHOOL, DURATION, PERIOD, BASE, PER_LEVEL, LEVEL, MOST, POWER, FAMILY = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
 local HOUSEKEEP = 0.25
-local LAG = 0.15             -- seconds a tick is still counted as to come after its time: the server's is a little behind
+local LAG = 0.15             -- seconds a tick still counts after its time. The server runs a little behind
 local GRACE = 1              -- seconds after a cast before a missing aura means the spell is gone
-local WINDOW = 0.45          -- seconds either side of a tick's time within which a heal can be that tick
-local LOW, HIGH = 0.5, 2.5   -- a tick this share of the tables' is believed at once; any other must come twice
-local AGREE = 0.15           -- share two ticks in a row may differ and still be the same size
+local WINDOW = 0.45          -- seconds either side of a tick's time where a heal can be that tick
+local LOW, HIGH = 0.5, 2.5   -- a tick in this share of the tables' size is believed at once. Others must repeat
+local AGREE = 0.15           -- how far two ticks in a row may differ and still count as one size
 local SENT_KEEP = 10
 local LOG = 60
 local MINE = "HELPFUL|PLAYER"
 
--- Who a cast can be for, by name: the likeliest first.
+-- Units a cast's target name is checked against, likeliest first.
 local NEAR = { "target", "mouseover", "focus", "player", "pet" }
 for i = 1, 4 do NEAR[#NEAR + 1] = "party" .. i end
 for i = 1, 4 do NEAR[#NEAR + 1] = "partypet" .. i end
@@ -41,12 +35,10 @@ for i = 1, 40 do RAID[i] = "raid" .. i end
 
 local friends = {}       -- guid -> { [spell name] = hot }
 local sent = {}          -- castGUID -> { guid, at }
-local power = 0          -- your healing power, read out of fights
+local power = 0          -- your healing power, read out of combat
 local log = {}
 local names = {}         -- spell -> name
 local ticker, events
-
--- Reading
 
 local function Now() return GetTime() end
 
@@ -71,7 +63,6 @@ local function Guid(unit)
 	return guid
 end
 
--- A token for a friend being followed, or nil when the game won't say.
 local function Unit(guid)
 	local unit = UnitTokenFromGUID(guid)
 	if unit == nil or Secret(unit) then return nil end
@@ -90,7 +81,7 @@ end
 
 function K.Power() return power end
 
--- Whether a unit is who a cast names: by its name alone, or its name with what the game adds to it.
+-- True when the unit's name is the cast's target name, alone or followed by a realm.
 local function Named(unit, target)
 	local name = UnitName(unit)
 	if name == nil or Secret(name) or name == "" then return false end
@@ -99,7 +90,7 @@ local function Named(unit, target)
 	return target:sub(1, #name) == name and (after == "-" or after == " ")
 end
 
--- Who a cast is for. The game may keep the name: then nobody is guessed at.
+-- Returns the GUID a cast is for. A secret or unknown name gives nil, so nobody is guessed at.
 local function Who(target)
 	if type(target) ~= "string" or Secret(target) or target == "" then return nil end
 	for _, unit in ipairs(NEAR) do
@@ -113,19 +104,17 @@ local function Who(target)
 	return nil
 end
 
--- The size the tables promise for a tick, with your healing power, before what your talents add.
+-- The tables' tick size with your healing power, before talents.
 local function TableTick(d)
 	local level = UnitLevel("player") or 0
 	if d[MOST] > 0 and level > d[MOST] then level = d[MOST] end
 	return math.max(1, d[BASE] + d[PER_LEVEL] * math.max(0, level - d[LEVEL]) + d[POWER] * power)
 end
 
--- What was learned of a spell's tick over the tables': this rank's, else its family's, else nothing more.
 local function Share(spell, d)
 	return T.db.shares[spell] or T.db.family[d[FAMILY]] or 1
 end
 
--- Ticks still to come: one for every tick's time not yet reached, counted back from the end.
 local function Left(hot, now)
 	local span = hot.expires + LAG - now
 	if span <= 0 then return 0 end
@@ -153,8 +142,8 @@ function K.Coming(guid)
 	return total, count
 end
 
--- Each spell's own share, oldest first: { school, coming, name }, and the total; nil when nothing is coming.
--- One list and its entries, filled again by every call (asked on every change of a friend's health).
+-- Each spell's share, oldest first, as { school, coming, name }, and the total. Nil when nothing is coming.
+-- One list and its entries are reused, because it's asked on every change of a friend's health.
 local breakdown, pool = {}, {}
 local function Older(a, b)
 	if a.at ~= b.at then return a.at < b.at end
@@ -185,8 +174,8 @@ function K.Breakdown(guid)
 	return breakdown, total
 end
 
--- What was last told on the bus: guid -> the whole still to come, and how many spells make it. A spell come or gone
--- is told even where the whole stays the same, so whoever shows the split asks again.
+-- The total and spell count last sent on the bus, by guid. A spell added or gone fires even with the same total,
+-- so whoever shows the split asks again.
 local told, toldCount = {}, {}
 local function Tell(guid)
 	local coming, count = K.Coming(guid)
@@ -197,8 +186,6 @@ local function Tell(guid)
 		Shy:Fire("SHY_HOTS", guid)
 	end
 end
-
--- Casts
 
 local function Sent(target, castGUID, spell)
 	local now = Now()
@@ -230,7 +217,6 @@ local function Cast(spell, castGUID)
 		hots = {}
 		friends[guid] = hots
 	end
-	-- Cast again, it starts again: the one before is replaced.
 	local hot = {
 		spell = spell, school = d[SCHOOL], period = period, ticks = ticks, table = TableTick(d), share = Share(spell, d),
 		applied = now, expires = now + ticks * period, left = ticks, beat = 0,
@@ -241,10 +227,8 @@ local function Cast(spell, castGUID)
 	K.Watch()
 end
 
--- Learning
-
--- One heal is told once for every token its friend has (player, party1, target), all at one time: the
--- second telling of the same size and school on the same friend is the first again.
+-- UNIT_COMBAT fires once for every token the friend has (player, party1, target), all at the same time.
+-- The same size and school on the same friend at the same moment is the same heal.
 local last = { at = -1 }
 local function ToldAlready(guid, amount, school, now)
 	if last.at == now and last.guid == guid and last.amount == amount and last.school == school then return true end
@@ -262,8 +246,8 @@ local function Learn(guid, name, hot, share)
 	Tell(guid)
 end
 
--- A heal whose size shows, on a friend with one spell of yours whose tick is due: that tick's size. Only on
--- someone hurt by at least as much, so none of it can have been wasted and gone unsaid.
+-- A visible heal on a friend with one of your ticks due is that tick. It only counts on someone missing at least
+-- that much health, so none of it can be overheal the game didn't report.
 local function Healed(unit, flag, amount, school)
 	if Secret(amount) or type(amount) ~= "number" or amount <= 0 then return end
 	if Secret(flag) or flag == "CRITICAL" then return end
@@ -280,7 +264,7 @@ local function Healed(unit, flag, amount, school)
 		if school == nil or school == hot.school then
 			local beat = math.floor((now - hot.applied) / hot.period + 0.5)
 			if beat >= 1 and beat <= hot.ticks and beat > hot.beat and math.abs(now - (hot.applied + beat * hot.period)) <= WINDOW then
-				if found then return end   -- two of yours tick together: whose it is can't be told
+				if found then return end   -- two of yours tick together, so whose it is can't be told
 				found, foundName, foundBeat = hot, name, beat
 			end
 		end
@@ -292,15 +276,13 @@ local function Healed(unit, flag, amount, school)
 		if math.abs(share - found.share) > 0.001 then Learn(guid, foundName, found, share) end
 		return
 	end
-	-- Far from the tables' size (they don't say all there is to some spells): the next tick must agree.
+	-- Far from the tables' size, since they don't cover everything for some spells. The next tick must agree.
 	local odd = found.odd
 	found.odd = { beat = foundBeat, share = share }
 	if odd and odd.beat == foundBeat - 1 and math.abs(share - odd.share) <= math.max(odd.share, share) * AGREE then
 		Learn(guid, foundName, found, share)
 	end
 end
-
--- Time passing
 
 local function Housekeep()
 	local now = Now()
@@ -323,11 +305,13 @@ local function Housekeep()
 					local ends = aura.expirationTime
 					if type(ends) == "number" and not Secret(ends) and ends > now then
 						hot.expires = ends
-						-- It runs longer than the tables promise (a talent): so will the next, in a fight too.
+						-- It runs longer than the tables say (a talent). So will the next cast, in combat too.
 						local ticks = math.floor((ends - hot.applied) / hot.period + 0.5)
 						if ticks > hot.ticks then
 							hot.ticks = ticks
+							local first = T.db.spans[hot.spell] == nil
 							T.db.spans[hot.spell] = ticks
+							if first and ns.RefreshOptions then ns.RefreshOptions() end
 						end
 					end
 				end
@@ -351,7 +335,7 @@ local function Housekeep()
 	end
 end
 
--- The clock runs, and heals are listened for (every unit's, so only then), while something is followed.
+-- The clock and UNIT_COMBAT run only while something is followed. UNIT_COMBAT fires for every unit.
 local Housekept = Shy.Clocked("hots: ticks due", Housekeep)
 function K.Watch()
 	if not ticker and next(friends) then
@@ -359,8 +343,6 @@ function K.Watch()
 		events:RegisterEvent("UNIT_COMBAT")
 	end
 end
-
--- Events
 
 local function Forget()
 	for guid in pairs(friends) do
@@ -396,7 +378,7 @@ function K.Start()
 	for event in pairs(HANDLERS) do
 		if event:sub(1, 15) == "UNIT_SPELLCAST_" then
 			events:RegisterUnitEvent(event, "player")
-		elseif event ~= "UNIT_COMBAT" then   -- K.Watch
+		elseif event ~= "UNIT_COMBAT" then   -- registered by K.Watch
 			events:RegisterEvent(event)
 		end
 	end

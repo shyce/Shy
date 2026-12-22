@@ -3,8 +3,8 @@
 ## Notes: The look, layout and setup every ShyUI addon shares |cff888888/shy|r
 ## Author: Shyce Cream
 ## Category: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffUI|r
-## Version: 6.1.9
-## X-Date: 2026-12-21
+## Version: 6.1.10
+## X-Date: 2026-12-22
 ## IconTexture: Interface\AddOns\ShyCore\Media\ShyCoreMarkColor
 ## SavedVariables: ShyCoreDB
 ## SavedVariablesPerCharacter: ShyCoreCharDB
@@ -24,6 +24,9 @@ Console.lua
 Heals.lua
 Waypoint.lua
 Data\Faces.lua
+Data\Pictures.lua
+Data\Retail.lua
+Data\RetailWindows.lua
 Theme.lua
 Brand.lua
 UI.lua
@@ -58,6 +61,8 @@ Looks\Charred.lua
 Looks\Comic.lua
 Looks\Heritage.lua
 Looks\Native.lua
+Looks\Retail.lua
+Looks\RetailPieces.lua
 Looks\Stitched.lua
 Looks\Terminal.lua
 Looks\Grove.lua
@@ -66,6 +71,7 @@ Looks\Holiday.lua
 Looks\Yule.lua
 Looks\Valentine.lua
 Looks\NewYear.lua
+Styles\Retail.lua
 Model.lua
 Head.lua
 Hover.lua

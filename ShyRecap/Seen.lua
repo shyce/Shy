@@ -1,6 +1,6 @@
 -- A bounded, session-only cache of hostile units seen (nameplate, target, mouseover).
 -- Level and guild can't be read from a GUID, so Death.lua looks attackers up here.
--- The recap may name a character by first name alone or with the surname: both are indexed.
+-- The recap may name a character by first name alone or with the surname, so both are indexed.
 
 local ADDON, ns = ...
 local Secret = issecretvalue
@@ -12,7 +12,7 @@ local MAX = 120
 local SEPARATOR = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR
 
 local byId, byName = {}, {}
-local order, at = {}, 1   -- GUIDs in a ring of MAX; `at` is the oldest's slot, the next to be taken
+local order, at = {}, 1   -- a ring of MAX GUIDs; `at` is the oldest's slot, the next to be reused
 
 -- issecretvalue must come first: comparing a secret to nil is an error.
 local function Read(value)
@@ -48,7 +48,6 @@ function S.Note(unit)
 
 	local entry = byId[id]
 	if not entry then
-		-- The oldest gives way to a new one past MAX.
 		local old = order[at]
 		if old then Forget(old) end
 		entry = {}
@@ -72,7 +71,6 @@ function S.Note(unit)
 	byName[entry.name], byName[entry.first] = entry, entry
 end
 
--- Lookup by GUID, else by name.
 function S.Find(id, name)
 	return (id and byId[id]) or (name and byName[name]) or nil
 end

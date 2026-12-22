@@ -1,6 +1,6 @@
--- The crates in a window of their own, where you fill them: anywhere, once what they take is in your bags. Each row's
--- Fill (or Open) is the game's own button, one click; the shopping list along its foot says what is still to get.
--- A secure window: it steps aside in a fight and comes back after. /shy crates, or the crate on the bags' rail.
+-- The crates window, where you fill them anywhere once what they take is in your bags. Each row's Fill (or Open) is
+-- a secure button. The shopping list along its foot says what's still to get.
+-- A secure window, so it hides in combat and comes back after. Opened by /shy crates or the bags' rail button.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -10,10 +10,10 @@ local Shop = Shy.Shop
 local Window = {}
 ns.Window = Window
 
--- foot: the shopping list's band, measured as the auction house's scan bar (Wares.lua lays it the same way).
+-- foot: the shopping list band, sized like the auction house's scan bar (Wares.lua lays both out).
 local L = { w = 640, h = 380, pad = 10, foot = 58, row = 44,
 	measures = { pad = 12, market = 200, button = 124, buttonHeight = 26 } }
--- The least its body can be, which its grip reads: what the list and the foot show need (Draw measures it).
+-- The body's minimum size, read by the grip. Draw measures it from what the list and the foot show.
 local least = { 0, 0 }
 local box, page, list, foot
 local open = false
@@ -31,12 +31,11 @@ local function Draw()
 	if issecretvalue(w) or issecretvalue(h) then return end
 	list:Draw(math.floor(w) - L.pad * 2, math.floor(h) - Top() - L.foot - L.pad)
 	foot:Draw(math.floor(w), list:Upcoming())
-	-- The least: the list's rows and the foot whole, the title clear of the head's buttons, a row's height of list.
 	local head = box.head
 	local l, _, r = UI.BodyIn(box)
 	least[1] = math.max(list:Least() + 2 * L.pad, foot:Least(), (head.x or 0) + Wide(head.title) + 10 + (head.right or 0) - l - r)
 	least[2] = Top() + L.row + L.foot + L.pad
-	-- (What it shows came to need more than it has: it grows to that, and is drawn again as it flows.)
+	-- Content outgrew the window. It grows to fit and redraws as it flows.
 	if (w < least[1] - 0.5 or h < least[2] - 0.5) and not InCombatLockdown() then Shy.HUD.Made(box, L.w, L.h) end
 end
 local Stale = Shop.Later(Draw)
@@ -59,14 +58,13 @@ local function Build()
 	page:SetPoint("TOPLEFT", L.pad, -Top())
 	page:SetPoint("BOTTOMRIGHT", -L.pad, L.foot + L.pad)
 	list = ns.List.New(page, true)
-	-- (inside the look's frame and its work round the edge, its top where the page's room ends: UI.PlaceFoot)
 	local band = CreateFrame("Frame", nil, body)
 	UI.PlaceFoot(band, box, 0, L.foot)
 	band.rule = Shop.Rule(band)
 	band.rule:SetPoint("TOPLEFT")
 	band.rule:SetPoint("TOPRIGHT")
 	foot = ns.Wares.New(band, L.measures, "fill")
-	-- A fill's countdown: the crate's button and Fill next alone, each tenth; all of it again as it ends.
+	-- During a cast, redraw only the row's button and Fill next each tenth. Redraw all as it ends.
 	ns.Cast.Watch(function()
 		if not box:IsVisible() then return end
 		if ns.Cast.Now() then
@@ -77,7 +75,7 @@ local function Build()
 		end
 	end)
 	box:HookScript("OnShow", Stale)
-	-- (Drawn again after a fight: what changed during it waited.)
+	-- Changes during combat waited, so redraw after.
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:SetScript("OnEvent", Stale)
@@ -104,7 +102,7 @@ function Window.Toggle()
 end
 
 function Window.Shown() return box ~= nil and box:IsShown() end
--- Open, even while it steps aside for a fight.
+-- True while open, even while hidden for combat.
 function Window.Up() return open end
 function Window.List() return list end
 function Window.Foot() return foot end

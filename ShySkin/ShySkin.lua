@@ -787,6 +787,434 @@ end
 -- gryphons, the micro menu's band).
 function ns.GameArt() return Shy.UI.LookGameArt() end
 
+-- A texture of the game's shown in the look's own art for the name it wears (UI.GamePiece), without changing it: the
+-- game reads its textures back (a scroll bar's thumb asks its atlas at every resize) and cuts them again. A texture
+-- of ours covers it, pinned to it, and the game's is put away by alpha with its atlas left on it. Ours keeps up as
+-- the game shows and hides its own, names another state's art on it and cuts it (ns.LookCover). A piece the look has
+-- none for in some state is drawn from the client's own name, on ours.
+-- Only where the picture is the same: a piece the size this client's is, or one its frame sizes (pinned at two
+-- points); and of a piece that repeats, only one whose tile is a texel long, since ours is stretched along its run.
+-- A frame's textures are covered together or not at all: one the look draws otherwise and can't here leaves them all
+-- the game's. One owner a piece: a texture any kit changes itself (a part that draws that control) loses its cover,
+-- and so does the rest of its frame, until a paint in which nothing but the cover holds them.
+local COVER = {
+	by = {},       -- game texture -> { over, kit, look, info, sx, sy, alpha, turn, taken }. A region lives as long as the game does.
+	ours = {},     -- our textures, never covered themselves
+	home = {},     -- game texture -> its frame, for every texture of a frame that wears covers
+	set = {},      -- frame -> its covered textures
+	pieces = {},   -- a frame's textures while it is walked
+	TAKES = { "alpha", "art", "color", "crop", "mask", "blend", "sliced", "follows" },   -- what a kit changes of a texture's picture
+	size = {},     -- atlas -> { width, height } as this client has it, false for none
+	faces = {},    -- a button's own faces while it is walked
+	named = {},    -- a face we changed -> the name the game gave it
+	FACES = { "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture", "GetCheckedTexture",
+		"GetDisabledCheckedTexture" },
+}
+-- This client's size for a name.
+function COVER.Size(atlas)
+	local size = COVER.size[atlas]
+	if size == nil then
+		local game = C_Texture.GetAtlasInfo(atlas)
+		size = game and { game.width, game.height } or false
+		COVER.size[atlas] = size
+	end
+	return size
+end
+-- The name a texture wears, nil for none.
+function COVER.Name(texture)
+	local atlas = texture:GetAtlas()
+	if issecretvalue(atlas) or type(atlas) ~= "string" or atlas == "" then return nil end
+	return atlas
+end
+-- Whether the look's piece draws the same picture in the texture's place.
+function COVER.Fits(texture, atlas, info)
+	if info.sliced or ((info.tilesHorizontally or info.tilesVertically) and info.run ~= 1) then return false end
+	local points = texture:GetNumPoints()
+	if type(points) == "number" and not issecretvalue(points) and points >= 2 then return true end
+	local size = COVER.Size(atlas)
+	return size ~= false and size[1] == info.width and size[2] == info.height
+end
+-- Ours cut as the game cut its own: the same length of the piece, where the two are not the same size.
+function COVER.Cut(c)
+	local info, l, r, top, bottom = c.info, c.l, c.r, c.t, c.b
+	if not info then return c.over:SetTexCoord(l, r, top, bottom) end
+	local sx, sy = c.sx, c.sy
+	local w, h = info.rightTexCoord - info.leftTexCoord, info.bottomTexCoord - info.topTexCoord
+	c.over:SetTexCoord(info.leftTexCoord + math.min(l * sx, 1) * w, info.leftTexCoord + math.min(r * sx, 1) * w,
+		info.topTexCoord + math.min(top * sy, 1) * h, info.topTexCoord + math.min(bottom * sy, 1) * h)
+end
+-- Ours in the art for the name the game's wears now.
+function COVER.Wear(c, texture)
+	local over = c.over
+	local atlas = COVER.Name(texture)
+	local info = atlas and Shy.UI.GamePiece(atlas, c.look) or nil
+	if info and not COVER.Fits(texture, atlas, info) then info = nil end
+	c.info = info
+	if info then
+		local size = COVER.Size(atlas)
+		c.sx, c.sy = size and size[1] / info.width or 1, size and size[2] / info.height or 1
+		over:SetTexture(info.file)
+		over:SetHorizTile(false)
+		over:SetVertTile(false)
+		COVER.Cut(c)
+	elseif atlas then
+		over:SetAtlas(atlas, false, nil, true)   -- (whole, then cut as the game's is)
+		COVER.Cut(c)
+	else
+		over:SetTexture(nil)
+	end
+	if c.turn then over:SetRotation(c.turn) end
+end
+-- A cover while it is worn: its kit still holds the game's texture and is not putting it back, and no part took it.
+function COVER.On(texture)
+	local c = COVER.by[texture]
+	if c and not c.taken and not c.kit.putting and c.kit:Has(texture) then return c end
+end
+-- (Turned as the game turns its own: a tab over a window's top.)
+function COVER.Turn(texture, radians)
+	local c = COVER.by[texture]
+	if not c or type(radians) ~= "number" or issecretvalue(radians) then return end
+	c.turn = radians ~= 0 and radians or nil
+	if COVER.On(texture) then c.over:SetRotation(radians) end
+end
+-- Whether the kit changed what a texture draws (not only where it stands).
+function COVER.Drawn(kit, texture)
+	if not kit:Has(texture) then return false end
+	for _, prop in ipairs(COVER.TAKES) do
+		if kit:Has(texture, prop) then return true end
+	end
+	return false
+end
+-- A cover let go: ours away. back: the game's own shown again (the taker may not fade it itself).
+function COVER.Free(texture, back)
+	local c = COVER.by[texture]
+	if not c or c.taken then return end
+	c.taken = true
+	c.over:Hide()
+	if back and type(c.alpha) == "number" and not issecretvalue(c.alpha) and c.kit:AlphaWas(texture) ~= nil then
+		COVER.hiding = true
+		c.kit:Fade(texture, c.alpha)
+		COVER.hiding = nil
+	end
+end
+-- Every cover on a frame let go. but: the texture a kit is fading itself.
+function COVER.FreeAll(frame, but)
+	local set = COVER.set[frame]
+	if not set then return end
+	for i = 1, #set do COVER.Free(set[i], set[i] ~= but) end
+end
+-- A kit changes what a texture of a covered frame draws (Shy.Skin.Watch): the frame is that part's now. One it only
+-- moves stays covered: ours is pinned to it.
+function COVER.Taken(_, texture, prop)
+	if COVER.hiding or prop == "points" then return end
+	local frame = COVER.home[texture]
+	if frame then COVER.FreeAll(frame, prop == "alpha" and texture or nil) end
+end
+function COVER.Shown(texture)
+	local c = COVER.On(texture)
+	if c then c.over:SetShown(texture:IsShown()) end
+end
+-- (A new name shows whole: the game's cut goes with the old one. Kept while ours is away too, for when it is back.)
+function COVER.Named(texture)
+	local c = COVER.by[texture]
+	if not c then return end
+	c.l, c.r, c.t, c.b = 0, 1, 0, 1
+	if COVER.On(texture) then COVER.Wear(c, texture) end
+end
+-- (Four numbers: a cut. Eight, a turned one, is left whole.)
+function COVER.Recut(texture, l, r, top, bottom, more)
+	local c = COVER.by[texture]
+	if not c or type(bottom) ~= "number" or more ~= nil then return end
+	c.l, c.r, c.t, c.b = l, r, top, bottom
+	if COVER.On(texture) then COVER.Cut(c) end
+end
+function COVER.Grey(texture, grey)
+	local c = COVER.On(texture)
+	if c then c.over:SetDesaturated(grey) end
+end
+function COVER.Make(parent)
+	local over = parent:CreateTexture()
+	COVER.ours[over] = true
+	Shy.Skin.Claim(over)
+	return over
+end
+
+-- False when the look draws the client's own, has no art for the name, or its piece would not draw the same picture
+-- there: the texture stays as the game has it. look: nil for the one worn.
+function ns.LookCover(kit, texture, look)
+	if type(texture) ~= "table" or not texture.GetAtlas or COVER.ours[texture] or not Shy.UI.GamePiece then return false end
+	local atlas = COVER.Name(texture)
+	local info = atlas and Shy.UI.GamePiece(atlas, look)
+	if not info or not COVER.Fits(texture, atlas, info) then return false end
+	local parent = texture:GetParent()
+	if type(parent) ~= "table" or not parent.CreateTexture then return false end
+	local c = COVER.by[texture]
+	if not c then
+		c = { l = 0, r = 1, t = 0, b = 1 }
+		COVER.by[texture] = c
+		local set = COVER.set[parent]
+		if not set then
+			set = {}
+			COVER.set[parent] = set
+		end
+		set[#set + 1] = texture
+		hooksecurefunc(texture, "SetAtlas", COVER.Named)
+		hooksecurefunc(texture, "SetTexCoord", COVER.Recut)
+		hooksecurefunc(texture, "Show", COVER.Shown)
+		hooksecurefunc(texture, "Hide", COVER.Shown)
+		hooksecurefunc(texture, "SetShown", COVER.Shown)
+		hooksecurefunc(texture, "SetDesaturated", COVER.Grey)
+		hooksecurefunc(texture, "SetRotation", COVER.Turn)
+	end
+	local over = ns.Own(kit, parent, texture, COVER.Make)
+	-- (The game's own alpha: what the kit keeps of it once it has put it away, else as it stands.)
+	c.alpha = kit:AlphaWas(texture) or texture:GetAlpha()
+	c.over, c.kit, c.look, c.taken = over, kit, look, nil
+	local turn = texture:GetRotation()
+	if type(turn) == "number" and not issecretvalue(turn) then
+		c.turn = turn ~= 0 and turn or nil
+		over:SetRotation(turn)
+	end
+	local layer, sub = texture:GetDrawLayer()
+	if layer then over:SetDrawLayer(layer, sub) end
+	over:ClearAllPoints()
+	over:SetAllPoints(texture)
+	local blend = texture:GetBlendMode()
+	if blend then over:SetBlendMode(blend) end
+	over:SetDesaturated(texture:IsDesaturated() == true)
+	local r, g, b = texture:GetVertexColor()
+	if type(r) == "number" and not issecretvalue(r) then over:SetVertexColor(r, g, b) end
+	if type(c.alpha) == "number" and not issecretvalue(c.alpha) then over:SetAlpha(c.alpha) end
+	COVER.Wear(c, texture)
+	COVER.hiding = true
+	kit:Hide(texture)
+	COVER.hiding = nil
+	over:SetShown(texture:IsShown())
+	return true
+end
+
+-- The texture of ours over one of the game's, once it has had one.
+function ns.LookCoverOf(texture)
+	local c = COVER.by[texture]
+	return c and c.over or nil
+end
+
+-- A button's faces in the look's own art: the picture changed on the game's own textures, as the engine alone shows
+-- and hides them by the button's state. Only for a button whose faces nothing of the game's reads back or names
+-- again: a window's × and its maximize pair (UIPanelCloseButton, MaximizeMinimizeButtonFrameTemplate).
+function ns.LookFaces(kit, button, look)
+	if type(button) ~= "table" or not button.GetNormalTexture or not Shy.UI.GamePiece then return end
+	for _, face in ipairs(COVER.FACES) do
+		local get = button[face]
+		local texture = get and get(button)
+		if type(texture) == "table" then
+			-- (Painted again over itself, it wears no name: the one it had is kept.)
+			local atlas = COVER.Name(texture) or COVER.named[texture]
+			local info = atlas and Shy.UI.GamePiece(atlas, look)
+			if info then
+				COVER.named[texture] = atlas
+				kit:Art(texture, info.file, info)
+			end
+		end
+	end
+end
+
+-- A tab down a window's side (LargeSideTabButtonTemplate) in the art of a look that has its own (its `sideTabs`). That
+-- art is not this client's size, so it is laid by the look's numbers on the tab's left edge, on the game's own
+-- textures: the game names them once and only shows and hides them after. A picture that fills the tab becomes the
+-- face's rect, cut by tex coords as if seen through it, and the game's mask is moved to cut its corners. The game
+-- sets the picture's place, size and cut again on a press and a pick: ours follows each.
+local SIDETAB = {
+	by = setmetatable({}, { __mode = "k" }),   -- tab -> { kit, spec, fill, base, x, y, busy }
+	ART = { { "Background", "rest" }, { "SelectedTexture", "lit" }, { "TabGlow", "lit" }, { "HighlightTexture", "over" } },
+}
+-- Whether a frame is such a tab.
+function SIDETAB.Is(tab, S)
+	if SIDETAB.by[tab] then return true end
+	if type(rawget(tab, "Icon")) ~= "table" or type(tab.GetFinalIconAnchorOffsets) ~= "function" then return false end
+	for _, part in ipairs(SIDETAB.ART) do
+		if type(rawget(tab, part[1])) ~= "table" then return false end
+	end
+	local atlas = COVER.Name(tab.Background)
+	return atlas ~= nil and atlas:lower() == S.rest
+end
+-- The tab's state while it wears the look's art: its kit still holds that art and is not putting the game's back.
+function SIDETAB.On(tab)
+	local s = SIDETAB.by[tab]
+	if s and not s.busy and not s.kit.putting and s.kit:Has(tab.Background, "art") then return s end
+end
+-- The picture in its place. x, y: where the game has it from the tab's middle now (nudged while the tab is held).
+function SIDETAB.Seat(tab, s, x, y)
+	local S, icon = s.spec, tab.Icon
+	local I, F = S.ICON, S.FACE
+	local cx = S.W / 2 + I.X + x - s.base
+	s.x, s.y, s.busy = x, y, true
+	icon:ClearAllPoints()
+	if s.fill then
+		local left, top = F[1] - (cx - I.FILL / 2), F[2] - (S.TALL / 2 - y - I.FILL / 2)
+		local per = (1 - 2 * I.TRIM) / I.FILL
+		icon:SetTexCoord(I.TRIM + left * per, I.TRIM + (left + F[3]) * per, I.TRIM + top * per, I.TRIM + (top + F[4]) * per)
+		icon:SetSize(F[3], F[4])
+		icon:SetPoint("CENTER", tab, "LEFT", F[1] + F[3] / 2, S.TALL / 2 - F[2] - F[4] / 2)
+	else
+		icon:SetPoint("CENTER", tab, "LEFT", cx, y)
+	end
+	s.busy = nil
+end
+-- (The game moved the picture: SetPoint("CENTER", x, y).)
+function SIDETAB.Moved(icon, _, x, y)
+	local tab = icon:GetParent()
+	local s = SIDETAB.On(tab)
+	if not s or type(x) ~= "number" or type(y) ~= "number" or issecretvalue(x) or issecretvalue(y) then return end
+	SIDETAB.Seat(tab, s, x, y)
+end
+-- (The game sized or cut a picture that fills the tab.)
+function SIDETAB.Cut(icon)
+	local tab = icon:GetParent()
+	local s = SIDETAB.On(tab)
+	if s and s.fill then SIDETAB.Seat(tab, s, s.x, s.y) end
+end
+function SIDETAB.Lay(kit, tab, look, S)
+	local s, icon = SIDETAB.by[tab], tab.Icon
+	if not s then
+		s = {}
+		SIDETAB.by[tab] = s
+		hooksecurefunc(icon, "SetPoint", SIDETAB.Moved)
+		hooksecurefunc(icon, "SetSize", SIDETAB.Cut)
+		hooksecurefunc(icon, "SetTexCoord", SIDETAB.Cut)
+	end
+	s.kit, s.spec, s.fill = kit, S, rawget(tab, "fillToInterior") == true
+	s.base = tab:GetIconAnchorOffsetsForTabArt()
+	local x, y = tab:GetFinalIconAnchorOffsets()
+	local middle = { "CENTER", tab, "LEFT", S.W / 2, 0 }
+	for _, part in ipairs(SIDETAB.ART) do
+		local info = Shy.UI.GamePiece(S[part[2]], look)
+		if info then
+			kit:Art(tab[part[1]], info.file, info)
+			kit:Place(tab[part[1]], info.width, info.height, middle)
+		end
+	end
+	local mask = rawget(tab, "Mask")
+	if type(mask) == "table" then kit:Place(mask, nil, nil, { "CENTER", tab, "LEFT", S.W / 2 + S.MASK, 0 }) end
+	-- (Through the kit once, so it holds the game's place and cut to put back.)
+	s.busy = true
+	kit:Place(icon, nil, nil, middle)
+	if s.fill then kit:Crop(icon, 0, 1, 0, 1) end
+	s.busy = nil
+	SIDETAB.Seat(tab, s, x, y)
+end
+
+-- A window or control of the game's in the look's own art: every texture on it, and on what it holds `depth` deep,
+-- that wears a name the look has art for (ns.LookCover). A button's faces are left (ns.LookFaces for those that may
+-- be changed: a check box's are, where the look has a check box of its own), and a list's rows: the game makes them
+-- as it scrolls. Nothing for a look that draws the client's own.
+-- A frame's textures into `pieces`. Returns how many, and whether they may be covered: none is a part's (held by the
+-- kit, and not by a cover of ours), and every one the look draws otherwise can wear it here.
+local function Weigh(kit, look, faces, pieces, ...)
+	local n, whole, any = 0, true, false
+	for i = 1, select("#", ...) do
+		local region = select(i, ...)
+		if not faces[region] and not COVER.ours[region] and region:IsObjectType("Texture") then
+			n = n + 1
+			pieces[n] = region
+			local c = COVER.by[region]
+			if (not c or c.taken) and COVER.Drawn(kit, region) then
+				whole = false
+			else
+				local atlas = COVER.Name(region)
+				local info = atlas and Shy.UI.GamePiece(atlas, look)
+				if info then
+					if COVER.Fits(region, atlas, info) then any = true else whole = false end
+				end
+			end
+		end
+	end
+	return n, whole and any
+end
+local function CoverRegions(kit, look, frame, faces)
+	local pieces = COVER.pieces
+	local n, whole = Weigh(kit, look, faces, pieces, frame:GetRegions())
+	if whole then
+		for i = 1, n do
+			local piece = pieces[i]
+			if COVER.home[piece] == nil then
+				COVER.home[piece] = frame
+				if Shy.Skin.Watch then Shy.Skin.Watch(piece, COVER.Taken) end
+			end
+			ns.LookCover(kit, piece, look)
+		end
+	else
+		COVER.FreeAll(frame)
+	end
+	wipe(pieces)
+end
+local function CoverChildren(kit, look, depth, rows, ...)
+	for i = 1, select("#", ...) do
+		local child = select(i, ...)
+		if child ~= rows then ns.LookDress(kit, child, depth, look) end
+	end
+end
+-- A list's rows: the game makes and fills them as it scrolls, so each is dressed as it is filled, and those in sight
+-- now. A list stays dressed while its kit shows the mark of ours on it: put back or painted without it, its rows
+-- are the game's again as they come.
+COVER.boxes = setmetatable({}, { __mode = "k" })   -- scroll box -> { kit, look, mark }
+COVER.ROW_DEEP = 2   -- a row, a button on it, that button's own
+function COVER.Row(s, row)
+	if s.mark:IsShown() and not s.kit.putting then ns.LookDress(s.kit, row, COVER.ROW_DEEP, s.look) end
+end
+function COVER.RowNow(row) COVER.Row(COVER.rowsOf, row) end
+function COVER.Rows(kit, box, look)
+	if type(box.ForEachFrame) ~= "function" or type(box.RegisterCallback) ~= "function" or not ScrollBoxListMixin then return end
+	local s = COVER.boxes[box]
+	if not s then
+		s = {}
+		COVER.boxes[box] = s
+		box:RegisterCallback(ScrollBoxListMixin.Event.OnInitializedFrame, COVER.Row, s)
+	end
+	s.kit, s.look, s.mark = kit, look, ns.Own(kit, box, "lookRows", COVER.Make)
+	if box:HasView() then
+		local was = COVER.rowsOf
+		COVER.rowsOf = s
+		box:ForEachFrame(COVER.RowNow)
+		COVER.rowsOf = was
+	end
+end
+function ns.LookDress(kit, frame, depth, look)
+	local UI = Shy.UI
+	if type(frame) ~= "table" or not frame.GetRegions or not (UI.GameFrameOf and UI.GameFrameOf(look).own) then return end
+	if frame.IsForbidden and frame:IsForbidden() then return end
+	local faces = COVER.faces
+	wipe(faces)
+	if frame:IsObjectType("Button") then
+		for _, face in ipairs(COVER.FACES) do
+			local get = frame[face]
+			local texture = get and get(frame)
+			if texture then faces[texture] = true end
+		end
+		-- (A check box in the box the look draws: its faces are its template's own, named once and never read back.)
+		local check = UI.LookCheck and UI.LookCheck(look)
+		local normal = check and frame:IsObjectType("CheckButton") and frame:GetNormalTexture() or nil
+		local atlas = normal and (COVER.Name(normal) or COVER.named[normal]) or nil
+		if atlas and atlas:lower() == check.PIECES.box then ns.LookFaces(kit, frame, look) end
+	end
+	local side = UI.LookSays("sideTabs", look)
+	if side and SIDETAB.Is(frame, side) then
+		SIDETAB.Lay(kit, frame, look, side)
+	else
+		CoverRegions(kit, look, frame, faces)
+	end
+	if (depth or 0) > 0 and frame.GetChildren then
+		local rows = rawget(frame, "ScrollTarget")
+		CoverChildren(kit, look, depth - 1, rows, frame:GetChildren())
+		if type(rows) == "table" then COVER.Rows(kit, frame, look) end
+	end
+end
+
+-- Whether a look draws a window's side tabs itself (ns.Window lays them): a part leaves them be. look: nil for the worn.
+function ns.LookSideTabs(look)
+	return Shy.UI.LookSays("sideTabs", look) ~= nil
+end
+
 -- Whether a part stands down for the look worn: it keeps the game's art (its `keepsGameArt`: always, or a function
 -- saying whether now) and the look keeps it too.
 function ns.KeepsGameArt(m)

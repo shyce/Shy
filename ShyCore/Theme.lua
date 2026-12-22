@@ -76,6 +76,8 @@
 --   Theme.Ink(fontString, color, alpha)    -- SetTextColor
 --   Theme.Scope(frame, r, g, b)            -- the frame's regions take the palette of that color instead (nil: the
 --                                          -- theme's again); Theme.Scoped(frame) -> its r, g, b, or nil
+--   Theme.Inks(frame, map)                 -- under the frame, a color table that `map` names wears the map's color
+--                                          -- (nil: the theme's again)
 -- color: a table above (by reference), any { r, g, b, a }, a function returning r, g, b, or plain numbers.
 -- A later direct SetVertexColor/SetTextColor is detected and wins; a direct SetColorTexture can't be.
 -- Art tinted in the accent while a ramp is worn takes it as a gradient across itself; art whose alpha an
@@ -127,7 +129,10 @@
 --                                -- own), gradient a Theme.GRADIENTS key (with accent "gradient"), nil for one color;
 --                                -- options its look's options (the rest at their defaults); house the family's
 --                                -- own, named by Shy.Brand; names: points larger unit frames draw names in it
+--                                -- frames, plates: its unit frame and nameplate styles (Unit styles, below), or none
 --   Theme.NameBoost()            -> those points for the theme worn (its preset's, else its look's)
+--   Theme.AddStyle(kind, key, def), Theme.Style(kind), Theme.StyleKey(kind), Theme.SetStyle(kind, key)
+--   Theme.StylePart(kind, part), Theme.StyleArt(kind, atlas), Theme.StyleWear(kind, root)   -- see Unit styles
 --   Theme.PresetPicks()          -> the dropdown's items: every preset, then "Your own"
 --   Theme.PresetWorn(parts)      -> the key of the preset `parts` (or what is worn now) matches, or "own"
 --   Theme.PresetParts(key)       -> a copy of that preset's parts, nil for none
@@ -1407,6 +1412,29 @@ local function ScopeOf(region)
 	return ok and scope or nil
 end
 
+-- Inks: a frame whose regions take other colors for some of the theme's (Theme.Inks). A map from a color table of
+-- the theme's (or Theme.Accent) to the color worn in its place under that frame. Nearer than a scope's palette.
+-- (by: frame -> map. count: how many have one.)
+local Inky = { by = setmetatable({}, { __mode = "k" }), count = 0 }
+function Inky.Climb(frame)
+	local by = Inky.by
+	for _ = 1, SCOPE_DEPTH do
+		local parent = frame:GetParent()
+		if not parent then return nil end
+		local map = by[parent]
+		if map then return map end
+		frame = parent
+	end
+end
+local function InksOf(region)
+	if Inky.count == 0 then return nil end
+	-- (A region's own map, over its frame's.)
+	local own = Inky.by[region]
+	if own then return own end
+	local ok, map = pcall(Inky.Climb, region)
+	return ok and map or nil
+end
+
 -- r, g, b, a, and whether the alpha is the color's own (a palette's opacity, which follows the theme).
 local function Resolve(color, alpha)
 	if type(color) == "function" then
@@ -2419,14 +2447,15 @@ end
 local function Lay(region, w, a, r0, g0, b0)
 	w.due = nil
 	local scope = w.scope
-	if grad and not scope then
+	local mine = w.inks and w.inks[w.color]
+	if grad and not scope and not mine then
 		-- (In the ramp: the accent itself, a tone made for it, or a color made from your color: Auto.)
 		local tone = w.own
 		if not (tone or w.accent) and w.kind ~= "ink" then tone = Auto(w.color) end
 		w.tone = tone
 		if w.accent or tone then return LayRamp(region, w) end
 	end
-	local r, g, b, na, own = Resolve(scope and scope.map[w.color] or w.color, w.alpha)
+	local r, g, b, na, own = Resolve(mine or (scope and scope.map[w.color]) or w.color, w.alpha)
 	w.ownA = own and na or nil   -- (the alpha a color of its own carries, for Repaint's compare)
 	if not own and type(a) == "number" and not issecretvalue(a) then na = a end
 	w.r, w.g, w.b = r, g, b
@@ -2461,8 +2490,44 @@ local function Wear(kind, region, color, g, b, a)
 	-- (Shut to us now: laid as auras are told.)
 	if w.sealed and Held.Shut(region, w) then return end
 	w.scope = ScopeOf(region)
+	w.inks = InksOf(region)
 	-- (Its art is remembered as a ramp is first laid on it, LayRamp: a tint never ramped reads nothing.)
 	Lay(region, w)
+end
+
+-- A frame's own inks: a region under it worn in one of the theme's color tables that `map` names (or in
+-- Theme.Accent) wears the map's color in its place, now and when it is worn later. nil gives them back. For a
+-- piece dressed in inks that aren't the theme's (the game's own greys and gold). What the map doesn't name keeps
+-- the theme's color, or its scope's (Theme.Scope). Nothing so inked wears the ramp.
+-- alone: `frame` is one region, and the map its own in place of its frame's.
+-- Asking again for the map it has changes nothing.
+function Inky.Lay(region, w)
+	if w.sealed and Held.Shut(region, w) then return end
+	local inks = InksOf(region)
+	if inks == w.inks then return end
+	local changed = (inks and inks[w.color]) ~= (w.inks and w.inks[w.color])
+	w.inks = inks
+	if not changed then return end
+	-- (The alpha it has now kept, as a scope's change keeps it.)
+	local reader, a = not w.ramped and READ[w.kind], nil
+	if reader then
+		local ok, _, _, _, now = pcall(region[reader], region)
+		if ok then a = now end
+	end
+	Lay(region, w, a)
+end
+function Theme.Inks(frame, map, alone)
+	local by = Inky.by
+	if by[frame] == map then return end
+	if map and not by[frame] then Inky.count = Inky.count + 1 end
+	if not map then Inky.count = Inky.count - 1 end
+	by[frame] = map
+	if alone then
+		local w = worn[frame]
+		if w then Inky.Lay(frame, w) end
+		return
+	end
+	for region, w in pairs(worn) do Inky.Lay(region, w) end
 end
 
 -- A frame's own colors: every region under it worn through the theme (Paint, Tint, Ink in a palette table or the
@@ -2611,7 +2676,7 @@ local function Repaint()
 			local kept = false
 			if not (w.due or w.ramped or w.r == nil or (ramp and not w.scope)) then
 				local scope = w.scope
-				local r, g, b, na, own = Resolve(scope and scope.map[w.color] or w.color, w.alpha)
+				local r, g, b, na, own = Resolve((w.inks and w.inks[w.color]) or (scope and scope.map[w.color]) or w.color, w.alpha)
 				-- (The theme's colors are never secret, and the same color gives the same numbers: compared exactly.)
 				kept = r == w.r and g == w.g and b == w.b and (not own or na == w.ownA)
 			end
@@ -2642,6 +2707,7 @@ function Held.Unbar()
 		local w = worn[region]
 		if w and w.due and not asleep[region] then
 			w.scope = ScopeOf(region)
+			w.inks = InksOf(region)
 			Lay(region, w)
 		end
 	end
@@ -3166,6 +3232,8 @@ Theme.CURATED = {
 	{ key = "bronze", name = "Bronze", hsl = { 42, 0.55, 0.59 } },
 	-- (And as the game's look has it in silver: greyed and lit a cool white.)
 	{ key = "silver", name = "Silver", hsl = { 210, 0.10, 0.78 } },
+	-- (The steel of retail's window frames: their line's own hue, lit.)
+	{ key = "steel", name = "Steel", hsl = { 40, 0.05, 0.66 } },
 	{ key = "hazard", name = "Hazard", hsl = { 48, 0.95, 0.55 } },
 	{ key = "phosphor", name = "Phosphor", hsl = { 128, 0.95, 0.52 } },
 }
@@ -3580,6 +3648,110 @@ function Theme.SetLookOption(look, key, value)
 	Changed()
 end
 
+-- Unit styles
+--
+-- How unit frames ("frames") and nameplates ("plates") are built in a theme, as metadata. A style is a named table.
+-- A preset names one of each kind (`frames`, `plates`). Naming none wears none: each piece builds itself as ever.
+-- The pieces ask here. They never name a look or a preset.
+--   over:  values laid over the piece's own layout tables (Theme.StyleWear)
+--   parts: what a setting left on "look" stands for (Theme.StylePart). Any other pick is the player's and stands.
+--   art:   its own art by atlas name, { file, left, right, top, bottom, width, height } (Theme.StyleArt)
+--   Hold:  a function that asks for its files (Shy.Load.Art), run as the style goes on
+do
+	Theme.STYLE_KINDS = { "frames", "plates" }
+	local STYLES = { frames = {}, plates = {} }
+	local laid = {}   -- [root] = { key, undo = { { table, key, old value } } }
+	local held = {}   -- [kind] = the style its piece laid last, false for none
+
+	function Theme.AddStyle(kind, key, def)
+		def.key = key
+		STYLES[kind][key] = def
+		return def
+	end
+
+	-- Whether this client has the style.
+	function Theme.HasStyle(kind, key)
+		return key ~= nil and STYLES[kind] ~= nil and STYLES[kind][key] ~= nil
+	end
+
+	-- The key of the style worn, or nil.
+	function Theme.StyleKey(kind)
+		local key = core.db.theme[kind]
+		return key and STYLES[kind][key] and key or nil
+	end
+
+	function Theme.Style(kind)
+		local key = Theme.StyleKey(kind)
+		return key and STYLES[kind][key] or nil
+	end
+
+	-- Saved and applied at once. nil: none.
+	function Theme.SetStyle(kind, key)
+		key = key and STYLES[kind][key] and key or nil
+		if core.db.theme[kind] == key then return end
+		core.db.theme[kind] = key
+		if batch then batch.touched = true else TellTheme() end
+	end
+
+	-- The style a piece shows: the one it laid last (Theme.StyleWear), which in a fight may not be the one worn yet.
+	local function Shown(kind)
+		local style = held[kind]
+		if style == nil then return Theme.Style(kind) end
+		return style or nil
+	end
+
+	function Theme.StylePart(kind, part)
+		local style = Shown(kind)
+		return style and style.parts and style.parts[part]
+	end
+
+	function Theme.StyleArt(kind, atlas)
+		local style = Shown(kind)
+		return style and style.art and atlas and style.art[atlas] or nil
+	end
+
+	local function Copy(v)
+		if type(v) ~= "table" then return v end
+		local out = {}
+		for k, x in pairs(v) do out[k] = Copy(x) end
+		return out
+	end
+
+	-- A table of named values goes into the table already there. A list, or a value, replaces what is there.
+	local function Lay(t, over, undo)
+		for k, v in pairs(over) do
+			local have = t[k]
+			if type(v) == "table" and type(have) == "table" and v[1] == nil then
+				Lay(have, v, undo)
+			else
+				undo[#undo + 1] = { t, k, have }
+				t[k] = Copy(v)
+			end
+		end
+	end
+
+	-- Lays the worn style's `over` on a piece's tables (`root`), in place, the last style's taken off first.
+	-- True when the tables changed. The piece then lays itself out again.
+	function Theme.StyleWear(kind, root)
+		local style = Theme.Style(kind)
+		local key = style and style.key or false
+		local was = laid[root]
+		held[kind] = style or false
+		if (was and was.key or false) == key then return false end
+		if was then
+			for i = #was.undo, 1, -1 do
+				local u = was.undo[i]
+				u[1][u[2]] = u[3]
+			end
+		end
+		local undo = {}
+		if style and style.over then Lay(root, style.over, undo) end
+		laid[root] = style and { key = key, undo = undo } or nil
+		if style and style.Hold then style.Hold() end   -- its files asked for before its pieces draw
+		return true
+	end
+end
+
 -- Presets
 
 Theme.PRESETS = {
@@ -3590,6 +3762,10 @@ Theme.PRESETS = {
 		look = "native", accent = "bronze", bar = "auto", slot = "band", health = "game", font = "friz", options = { metal = "bronze", tint = false } },
 	{ key = "silver", name = "Native Silver", desc = "The game's own frames, font and bars, in silver.",
 		look = "native", accent = "silver", bar = "auto", slot = "band", health = "game", font = "friz", options = { metal = "silver", tint = false } },
+	-- (Windows in retail's frame: the look "retail". Unit frames and nameplates in retail's art: the unit styles "retail".)
+	{ key = "retail", name = "Retail", desc = "Your windows, unit frames and nameplates the way retail draws them.",
+		look = "retail", accent = "steel", bar = "auto", slot = "band", health = "game", font = "friz",
+		frames = "retail", plates = "retail" },
 	{ key = "monster", name = "Monster", desc = "Black hide, venom veins creeping in from its corners, a scar under every title.",
 		look = "stitched", accent = "venom", bar = "auto", slot = "auto", health = "accent", options = { leather = "scaled" } },
 	{ key = "grunge", name = "Grunge", desc = "Scrap steel streaked with rust, its paint chipped to the metal.",
@@ -3699,7 +3875,7 @@ Theme.PRESETS = {
 }
 local PRESET = {}
 for _, preset in ipairs(Theme.PRESETS) do PRESET[preset.key] = preset end
-local PARTS = { "look", "accent", "bar", "slot", "ground", "health", "gradient", "font", "text", "textStrength" }
+local PARTS = { "look", "accent", "bar", "slot", "ground", "health", "gradient", "font", "text", "textStrength", "frames", "plates" }
 
 -- The Background strength and the Icon wells a look is at its best at (percents): a preset puts its look's on as it
 -- goes on (or its own, `strength` and `wells` on the preset), so a theme is seen as it was made to be seen; the
@@ -3737,6 +3913,7 @@ function Theme.PresetParts(key)
 	parts.font = parts.font or Theme.FONT   -- a preset naming no font wears the default
 	parts.text = parts.text or false        -- naming no text effect: the look's own
 	parts.textStrength = parts.textStrength or 0
+	for _, kind in ipairs(Theme.STYLE_KINDS) do parts[kind] = parts[kind] or false end   -- naming no style: none
 	parts.options = PresetOptions(preset)
 	return parts
 end
@@ -3754,7 +3931,8 @@ end
 local function Worn()
 	return { look = Theme.Look(), accent = Theme.Pick(), bar = Shy.Skin.Bar(), slot = Shy.Slot.Style(), ground = Shy.Slot.Ground(),
 		health = Shy.Skin.HealthColor(),
-		gradient = Theme.GradientPick(), font = Theme.Font(), text = Theme.TextChosen() or false, textStrength = Theme.TextStrength() }
+		gradient = Theme.GradientPick(), font = Theme.Font(), text = Theme.TextChosen() or false, textStrength = Theme.TextStrength(),
+		frames = Theme.StyleKey("frames") or false, plates = Theme.StyleKey("plates") or false }
 end
 
 -- `parts.options` (the look's option values) is matched when given; else the options worn now. So are `parts.font`,
@@ -3774,6 +3952,11 @@ function Theme.PresetWorn(parts)
 			if part == "textStrength" then have, want = have or Theme.TextStrength(), want or 0 end
 			-- (A preset naming no icon background wears its look's own.)
 			if part == "ground" then have, want = have or Shy.Slot.Ground(), want or "auto" end
+			-- (A preset naming no unit style wears none.)
+			if part == "frames" or part == "plates" then
+				if have == nil then have = Theme.StyleKey(part) or false end
+				want = want or false
+			end
 			if have ~= want then
 				all = false
 				break
@@ -3835,6 +4018,7 @@ local function Wear(preset)
 	Shy.Slot.SetGround(preset.ground or "auto")
 	Shy.Skin.SetHealthColor(preset.health)
 	Theme.SetFont(preset.font or Theme.FONT)
+	for _, kind in ipairs(Theme.STYLE_KINDS) do Theme.SetStyle(kind, preset[kind]) end
 	core.db.theme.textStrength = (preset.textStrength or 0) > 0 and preset.textStrength or nil
 	Theme.SetTextEffect(preset.text)   -- nil: the look's own
 	-- Seen as it was made to be seen: its Background and its Icon wells.
@@ -4956,6 +5140,21 @@ Shy:On("SHY_ADDON_LOADED", function(addon)
 		if type(sheet) ~= "number" then return end
 		local strength = type(db.strength) == "number" and db.strength or Theme.STRENGTH
 		db.strength = max(0, min(100, min(strength, sheet)))
+	end)
+	-- (The Retail preset wore the game's own look in bronze once. A profile left exactly as it put things wears it as
+	-- it is now: its look, its color, its Background where that was never moved. Once, every profile.)
+	core:Once("retailLook", function(db)
+		local theme = type(db.theme) == "table" and db.theme
+		local was, now = Theme.GAME_LOOK, PRESET.retail
+		if not theme or theme.look ~= was or theme.frames ~= "retail" or theme.plates ~= "retail" then return end
+		if theme.mode ~= "hue" or theme.preset ~= "bronze" or theme.gradient ~= nil or theme.font ~= "friz" then return end
+		if theme.text ~= nil or theme.textStrength ~= nil or (type(theme.looks) == "table" and theme.looks[was] ~= nil) then return end
+		if db.bar ~= nil or db.slotStyle ~= "band" or db.slotGround ~= nil or db.health ~= "game" then return end
+		local h, s, l = ToHSL(PresetColor(now.accent))
+		theme.look, theme.preset = now.look, now.accent
+		theme.hue, theme.sat, theme.light = floor(h + 0.5) % 360, InRange(s, Theme.SAT_RANGE, Theme.SATURATION), InRange(l, Theme.LIGHT_RANGE, Theme.LIGHTNESS)
+		local best = Theme.BestStrength(was)
+		if best and db.strength == best then db.strength = Theme.BestStrength(now.look) or best end
 	end)
 	Theme.Apply()
 end)

@@ -250,25 +250,8 @@ local function Divider(bar, i)
 	return d
 end
 
--- (The game's frames beside it, the menu's and the bags', wear the look's metal only through the skin: without it all
--- three stay as the game ships them, one metal. "The game's" frames picked by name: as the client draws it.)
-local PLAIN = { 1, 1, 1 }
-local function Metal(t)
-	local color, grey = Shy.Slot.GameMetal()
-	if not Shy.addons.Skin or Shy.Slot.Style() == "native" then color, grey = PLAIN, false end
-	t:SetDesaturated(grey)
-	t:SetVertexColor(color[1], color[2], color[3])
-end
-
--- Whether the game's main bar hides its art, and whether the layout in use is one of the game's (with the console
--- here; without it, every layout is).
-local function GameWay()
-	local main = rawget(_G, "MainActionBar")
-	local hidden = main and rawget(main, "hideBarArt")
-	if issecretvalue(hidden) then hidden = false end
-	local console = Shy.Console
-	return hidden and true or false, not console.Present() or console.GameLayout() == true
-end
+-- (The game's frames beside it, the menu's and the bags', wear the same metal.)
+local Metal, GameWay = Shy.Slot.BarMetal, Shy.Slot.GameWay
 
 -- Whether the bar has no bar art, as the game says it of its own bars (bar.row). On the game's layouts: every bar but
 -- the main one, and the main one too where the layout hides its art; its buttons wear the add-row art (Button.Row).
@@ -276,6 +259,11 @@ end
 function Bar.Row(bar)
 	local hidden, where = GameWay()
 	return where and not (bar.id == ART.main and not hidden)
+end
+
+-- (A look's own bar frame, in nine pieces: put away.)
+local function NineAway(bar)
+	for _, t in ipairs(bar.art and bar.art.nine or NONE) do t:Hide() end
 end
 
 -- (Out of a fight only: anchored on the secure bar.)
@@ -293,6 +281,7 @@ function Bar.Art(bar)
 		if bar.art then
 			bar.art.frame:Hide()
 			bar.art.holder:Hide()
+			NineAway(bar)
 		end
 		return
 	end
@@ -306,13 +295,23 @@ function Bar.Art(bar)
 	local k = set.size / game.button
 	local pad, out = set.padding, game.out
 	local frame = art.frame
-	frame:SetAtlas(game.frame)
-	frame:SetScale(k)
-	frame:ClearAllPoints()
-	frame:SetPoint("TOPLEFT", bar.frame, "TOPLEFT", pad / k - out[1], -pad / k + out[2])
-	frame:SetPoint("BOTTOMRIGHT", bar.frame, "BOTTOMRIGHT", -pad / k + out[3], pad / k - out[4])
-	Metal(frame)
-	frame:Show()
+	-- (The look's own frame where it has one: by its file, which the game can't cut in nine for us.)
+	local own = UI.GamePiece and UI.GamePiece(game.frame)
+	if own and own.slice then
+		frame:Hide()
+		art.nine = art.nine or {}
+		Shy.Slot.BarNine(art.nine, bar.frame, bar.frame, own, pad - out[1] * k, -pad + out[2] * k, -pad + out[3] * k,
+			pad - out[4] * k, k)
+	else
+		NineAway(bar)
+		frame:SetAtlas(game.frame)
+		frame:SetScale(k)
+		frame:ClearAllPoints()
+		frame:SetPoint("TOPLEFT", bar.frame, "TOPLEFT", pad / k - out[1], -pad / k + out[2])
+		frame:SetPoint("BOTTOMRIGHT", bar.frame, "BOTTOMRIGHT", -pad / k + out[3], pad / k - out[4])
+		Metal(frame)
+		frame:Show()
+	end
 	-- The dividers: above the buttons, under their words.
 	art.holder:SetFrameLevel(bar.frame:GetFrameLevel() + 2)
 	local d = game.divider
@@ -322,7 +321,9 @@ function Bar.Art(bar)
 	local used = 0
 	if split then
 		local width = d.width * k
-		local capTop, capBottom = C_Texture.GetAtlasInfo(d.top), C_Texture.GetAtlasInfo(d.bottom)
+		-- (Each cap as tall as its art: the look's own where it has one.)
+		local capTop = UI.GamePiece and UI.GamePiece(d.top) or C_Texture.GetAtlasInfo(d.top)
+		local capBottom = UI.GamePiece and UI.GamePiece(d.bottom) or C_Texture.GetAtlasInfo(d.bottom)
 		local topTall = (capTop and capTop.height or d.width) * k
 		local bottomTall = (capBottom and capBottom.height or d.width) * k
 		-- (Each between two buttons, at the left edge of the one further right.)
@@ -331,15 +332,15 @@ function Bar.Art(bar)
 			local button = bar.cells[right and i or i - 1].button
 			used = used + 1
 			local one = Divider(bar, used)
-			one.top:SetAtlas(d.top)
+			Shy.Slot.GameWear(one.top, d.top)
 			one.top:ClearAllPoints()
 			one.top:SetPoint("TOPRIGHT", button, "TOPLEFT", d.over * k, 0)
 			one.top:SetSize(width, topTall)
-			one.bottom:SetAtlas(d.bottom)
+			Shy.Slot.GameWear(one.bottom, d.bottom)
 			one.bottom:ClearAllPoints()
 			one.bottom:SetPoint("BOTTOMRIGHT", button, "BOTTOMLEFT", d.over * k, 0)
 			one.bottom:SetSize(width, bottomTall)
-			one.center:SetAtlas(d.center)
+			Shy.Slot.GameWear(one.center, d.center)
 			one.center:ClearAllPoints()
 			one.center:SetPoint("TOPLEFT", one.top, "BOTTOMLEFT", 0, 0)
 			one.center:SetPoint("BOTTOMRIGHT", one.bottom, "TOPRIGHT", 0, 0)

@@ -447,15 +447,8 @@ function Shop.Search(parent, hint, onText)
 	UI.Skin(box, C.bg, C.border)
 	if UI.Field then UI.Field(box) end
 	box.glass = box:CreateTexture(nil, "OVERLAY")
-	box.glass:SetSize(11, 11)
 	box.glass:SetPoint("LEFT", 6, 0)
-	if Shy.Skin and Shy.Skin.GLYPH and Shy.Skin.GLYPH.lens then
-		UI.Mipped(box.glass, Shy.Skin.GLYPH.lens)
-	else
-		box.glass:SetAtlas("common-search-magnifyingglass")
-		box.glass:SetDesaturated(true)
-	end
-	UI.Tint(box.glass, C.dim)
+	UI.FieldGlyph(box.glass, "lens", Shy.Skin.GLYPH.lens, 11)
 	box.hint = Shop.Text(box, UI.TextFont(UI.TYPE.note), C.dim)
 	box.hint:SetPoint("LEFT", 22, 0)
 	box.hint:SetText(hint)
@@ -464,12 +457,10 @@ function Shop.Search(parent, hint, onText)
 	clear:SetSize(tall, tall)
 	clear:SetPoint("RIGHT")
 	clear.glyph = clear:CreateTexture(nil, "OVERLAY")
-	if UI.CLOSE_GLYPH then UI.Mipped(clear.glyph, UI.CLOSE_GLYPH) end
-	clear.glyph:SetSize(8, 8)
 	clear.glyph:SetPoint("CENTER")
-	UI.Tint(clear.glyph, C.dim)
-	clear:SetScript("OnEnter", function(self) UI.Tint(self.glyph, C.head) end)
-	clear:SetScript("OnLeave", function(self) UI.Tint(self.glyph, C.dim) end)
+	UI.FieldGlyph(clear.glyph, "clear", UI.CLOSE_GLYPH, 8)
+	clear:SetScript("OnEnter", function(self) UI.FieldGlyphLit(self.glyph, true) end)
+	clear:SetScript("OnLeave", function(self) UI.FieldGlyphLit(self.glyph, false) end)
 	clear:SetScript("OnClick", function()
 		box:SetText("")
 		box:SetFocus()
@@ -497,7 +488,7 @@ function Shop.Search(parent, hint, onText)
 	end)
 	local function Lit(on)
 		goal = on and 1 or 0
-		UI.Tint(box.glass, on and C.head or C.dim)
+		UI.FieldGlyphLit(box.glass, on)
 		UI.SetBorder(box, on and C.hot or C.border)
 		box:SetScript("OnUpdate", Grow)
 	end
@@ -852,6 +843,7 @@ end
 --       try = function(fn) Shop.Try(M, fn) end,       -- how a draw of the module's is run
 --       glyph = "coin",                               -- the mark at the face's corner (one of Shy.Hover's)
 --       portrait = "Interface\\Icons\\...",         -- the picture in a look's round portrait
+--       is = "vendor",                                -- what it is (UI.Window's `is`): a look may show who you deal with there
 --       width, height, least = { w, h },              -- its made and least size (the talk window's, unless told)
 --       flow = function() end,                        -- dragged to another size
 --       close = function() end,                       -- closed by its ×: leave them
@@ -894,6 +886,7 @@ function Shop.Desk(def)
 	local desk = setmetatable({ def = def }, Desk)
 	local box = UI.Window({
 		id = def.id, title = def.title, width = def.width or WIN.w, height = def.height or WIN.h, portrait = def.portrait,
+		is = def.is,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return def.on() == true end,
 		-- (No way back to the talk before it: the game keeps that to itself, ReopenInteraction being refused to addons.)
@@ -1028,6 +1021,7 @@ function Desk:Begin(unit)
 		end
 	end
 	box:SetAlpha(m.fresh and 0 or 1)
+	UI.WindowPortrait(box, unit or false)   -- (who stands before it now)
 	self.shell:Head(unit)
 	self.driver:SetScript("OnUpdate", self.Tick)
 	-- In gamepad mode the navigation has the game's window this one stands in: it starts where the desk says

@@ -1,22 +1,20 @@
 -- What the game says about the threat on one mob, for everyone in your group.
 --
--- The mob: the nameplate under the mouse in a fight (db.hover), else your target, else (your target a friend, as a
--- healer's is) your target's target, else your pet's target. Each member and pet is asked UnitDetailedThreatSituation(member, mob):
---   scaled    how close they are to pulling it, 100 at the pull; the one holding it is at 100
---   raw       their threat as a share of the holder's (a melee attacker pulls at 110, a ranged one at 130)
---   status    the game's own state, 0 to 3, as its aggro display colors it (UnitThreatSituation)
--- On a boss the numbers are secret (SecretWhenUnitThreatValuesRestricted): they still go straight to the bars and
--- the words, but nothing can sort by them, so the rows stand by the game's state, then in group order. The state
--- is readable there (SecretWhenUnitThreatStateRestricted spares a group member against a boss), and so is how far
--- the holder leads in steps (UnitThreatLeadSituation), which colors the holder's row.
--- In a dungeon the mob's name and GUID may be secret too: nothing compares them. Which mob it is (Rd.key) is its
--- GUID where the game tells it, else the unit it is read through and how often that unit changed (the target, the
--- mouseover, the target's target), which the game's events say.
+-- The mob: the nameplate under the mouse in combat (db.hover), else your target, else your friendly target's target,
+-- else your pet's target. Each member and pet is asked UnitDetailedThreatSituation(member, mob):
+--   scaled    how close they are to pulling it, 100 at the pull. The holder is at 100.
+--   raw       their threat as a share of the holder's. Melee pulls at 110, ranged at 130.
+--   status    the game's state, 0 to 3 (UnitThreatSituation)
+-- On a boss the numbers are secret (SecretWhenUnitThreatValuesRestricted). They still go to the bars and the words,
+-- but nothing can sort by them. So the rows sort by status, then group order. Status stays readable for a group
+-- member (SecretWhenUnitThreatStateRestricted), and so does the holder's lead in steps (UnitThreatLeadSituation).
+-- In a dungeon the mob's name and GUID may be secret too, so nothing compares them. Rd.key is the GUID where
+-- readable. Otherwise it's the unit token plus how often that unit changed, counted from events.
 --
 --   Rd.Look()     reads the game: Rd.mob, Rd.key, Rd.name (may be secret), Rd.rows (shown order), Rd.sorted
---                 (false: in group order), Rd.margin (Shy.Threat's for you on the mob: what the header's light says)
+--                 (false: group order), Rd.margin (Shy.Threat for you on the mob, which lights the header)
 --   Rd.Key(unit)  which mob a unit is, as a plain string, or nil
---   Rd.Sample()   a made-up fight's rows, for layout mode and the settings' made-up fight
+--   Rd.Sample()   a made-up fight's rows, for layout mode and the settings' preview
 --   Rd.Report()   what the game answers, for a copy box
 
 local ADDON, ns = ...
@@ -28,7 +26,7 @@ ns.Read = Rd
 local function Secret(v) return issecretvalue(v) end
 local function Readable(v) return not issecretvalue(v) and v ~= nil end
 
--- How often each unit the mob is read through came to stand for another (Rd.Key, where the GUID is secret).
+-- Counts how often each unit changed mob, for Rd.Key when the GUID is secret.
 local turns = { target = 0, targettarget = 0, mouseover = 0, pettarget = 0 }
 local watch = CreateFrame("Frame")
 watch:RegisterEvent("PLAYER_TARGET_CHANGED")
@@ -46,7 +44,7 @@ watch:SetScript("OnEvent", function(_, event, unit)
 	end
 end)
 
--- (A unit's key where the GUID is secret: made once a turn, not once a look.)
+-- Built once per turn, not once per look.
 local keyed = {}   -- unit -> { turn, key }
 function Rd.Key(unit)
 	if not unit then return nil end
@@ -62,7 +60,7 @@ function Rd.Key(unit)
 	return k[2]
 end
 
--- A unit we can fight: it exists, is no friend and is alive. False when the game won't say.
+-- False when the game won't say.
 local function Hostile(unit)
 	if not UnitExists(unit) then return false end
 	local can = UnitCanAttack("player", unit)
@@ -71,8 +69,7 @@ local function Hostile(unit)
 	return not Secret(dead) and not dead
 end
 
--- The mob the meter reads. With no enemy of your own targeted, the one your pet is fighting (sent in with no
--- target, or at its own).
+-- With no enemy targeted, falls back to your pet's target.
 function Rd.Mob()
 	if T.db.hover and UnitAffectingCombat("player") and Hostile("mouseover") and C_NamePlate.GetNamePlateForUnit("mouseover") then
 		return "mouseover"
@@ -83,8 +80,8 @@ function Rd.Mob()
 	return nil
 end
 
--- Everyone who may be on its list, each once: the raid's units hold you and your pet too. The list is kept while
--- the group is the same size and kind (`listed`): it is asked for at every look.
+-- The raid's units include you and your pet. The list is asked for every look, so it's kept until the group's
+-- size or kind changes (`listed`).
 local kept, listed
 local function Members()
 	local raid = IsInRaid()
@@ -108,15 +105,14 @@ local function Members()
 	return list
 end
 
--- Whether a group unit is you: by GUID, where the game tells it.
 local function IsMe(unit)
 	if unit == "player" then return true end
 	local a, b = UnitGUID(unit), UnitGUID("player")
 	return Readable(a) and Readable(b) and a == b
 end
 
--- One member's standing on the mob, written into `row` (every field, so a row reused says nothing of the last
--- look), or nil when they aren't on its list.
+-- Writes every field of `row`, so a reused row keeps nothing from the last look. Returns nil when the unit isn't
+-- on the mob's list.
 local function Standing(unit, owner, mob, order, row)
 	if not UnitExists(unit) then return nil end
 	local status = UnitThreatSituation(unit, mob)
@@ -129,13 +125,13 @@ local function Standing(unit, owner, mob, order, row)
 	row.me = not owner and IsMe(unit)
 	row.astray, row.lead, row.step = nil, nil, nil
 	row.readable = Readable(raw) and Readable(scaled)
-	-- Whether they hold it: the game's word, else its state (2 and 3: it is on them).
+	-- With `tanking` secret, status 2 or 3 means they hold it.
 	if Readable(tanking) then
 		row.holder = tanking == true
 	else
 		row.holder = Readable(status) and status >= 2
 	end
-	-- Held by one who is no tank (their group role says so; yours is your view's): it has gone astray.
+	-- A holder whose role isn't tank has pulled it (`astray`). Your own role comes from T:IsTank().
 	if row.holder and not owner then
 		local tank
 		if row.me then
@@ -146,8 +142,8 @@ local function Standing(unit, owner, mob, order, row)
 		end
 		row.astray = tank == false
 	end
-	-- The holder's lead over the next player (UnitThreatPercentageOfLead: their threat as a share of the next one's);
-	-- where that is secret, how far ahead in steps (0 well ahead .. 3 level or behind).
+	-- UnitThreatPercentageOfLead is the holder's threat as a share of the next player's. Where that's secret, the lead
+	-- in steps: 0 well ahead .. 3 level or behind.
 	if row.holder then
 		local lead = UnitThreatPercentageOfLead(unit, mob)
 		if Readable(lead) then
@@ -157,7 +153,7 @@ local function Standing(unit, owner, mob, order, row)
 			if Readable(step) then row.step = step end
 		end
 	end
-	-- Where it stands: the holder first, then by share where the game tells it, else by the game's state.
+	-- The holder sorts first.
 	if row.readable then
 		row.rank = raw + (row.holder and 1000 or 0)
 	elseif Readable(status) then
@@ -173,18 +169,17 @@ local function Order(a, b)
 	return a.order < b.order
 end
 
--- Whether you fight alone: in no group, with no pet. A threat meter then has one row and nothing to say.
+-- Solo, the meter would have one row and nothing to say.
 function Rd.Alone()
 	return not IsInGroup() and not UnitExists("pet")
 end
 
--- Two tables of rows, read into by turns: a look reads into the one not shown, so the table shown last (which the
--- meter keeps while it lingers) stands as it was. Each keeps its row tables, a look's rows written over them.
+-- Two row tables swap. A look writes into the one not shown, so the shown one stays whole while it lingers.
 local EMPTY = {}
 local spare = { list = {}, pool = {} }
 local shown = { list = {}, pool = {} }
 
--- Reads the game. Returns whether there is anything to show.
+-- Returns whether there is anything to show.
 function Rd.Look()
 	local mob = Rd.Mob()
 	local rows, pool = spare.list, spare.pool
@@ -206,10 +201,8 @@ function Rd.Look()
 	end
 	for i = #rows, n + 1, -1 do rows[i] = nil end
 	if n > 1 then table.sort(rows, Order) end
-	-- Only you (and your pet) on the list, out of a group: nothing a meter says that the plate doesn't, unless asked.
+	-- Out of a group, the nameplate already says it all.
 	if T.db.when == "group" and not IsInGroup() then n = 0 end
-	-- You alone on it (no group, no pet): there is nobody to be ahead of or behind, so no table at all, unless
-	-- the meter is asked to stand always.
 	if n < 2 and T.db.when ~= "always" and Rd.Alone() then n = 0 end
 	if n > 0 then
 		spare, shown = shown, spare
@@ -224,8 +217,7 @@ function Rd.Look()
 	return n > 0
 end
 
--- The rows to draw: the first `most`, your own in the last place when it would fall out. `out`: a table to write
--- them into when they are cut (the caller's own, kept).
+-- Your row takes the last place when it would be cut. `out` is the caller's table for the cut list.
 function Rd.Shown(rows, most, out)
 	if #rows <= most then return rows end
 	out = out or {}
@@ -240,7 +232,6 @@ function Rd.Shown(rows, most, out)
 	return out
 end
 
--- A made-up fight: a warrior holds it with a good lead, a mage creeps up on the pull, you in the middle.
 local SAMPLE = {
 	{ name = "Brannoc", class = "WARRIOR", status = 3, tanking = true, scaled = 100, raw = 100, lead = 128 },
 	{ name = "Ysolde", class = "MAGE", status = 1, scaled = 86, raw = 112 },
@@ -250,7 +241,7 @@ local SAMPLE = {
 	{ name = "Merrow", class = "PRIEST", status = 0, scaled = 22, raw = 29 },
 	{ name = "Odric", class = "HUNTER", status = 0, scaled = 17, raw = 22 },
 }
--- (Made once for each way pets are set: it is painted at every look while it shows.)
+-- Built once per pets setting, because it's painted every look.
 local samples = {}
 function Rd.Sample()
 	local made = samples[T.db.pets and true or false]
@@ -259,7 +250,6 @@ function Rd.Sample()
 	local rows = {}
 	samples[T.db.pets and true or false] = rows
 	for i, s in ipairs(SAMPLE) do
-		-- (Pets switched off: none here either, so the switch shows on it.)
 		if T.db.pets or not s.pet then
 			local row = {}
 			for k, v in pairs(s) do row[k] = v end

@@ -1,27 +1,23 @@
--- One addon: its head card (the numbers the table had, the frames over 5 ms, what it holds, what it makes),
--- then sections whose headings say what they are and carry the sum: Work (its clocks by subsystem),
--- Memory (its caches with Empty, its kept tables with Weigh), Counters (what it registered), Errors.
--- A section with nothing takes no room. Rows are pooled and given a value only when it changed. A beat
--- writes the card, the lines and the clocks in sight; the sections are laid out again, and what the other
--- addons registered is asked again, every few beats.
+-- One addon: a head card, then sections with their sums in the heading. Work (clocks by subsystem), Memory
+-- (caches with Empty, kept tables with Weigh), Counters, Errors. Rows are pooled and written only in view.
 
 local _, ns = ...
 local UI, C, Theme, B = Shy.UI, Shy.UI.colors, Shy.Theme, Shy.Brand
 local S, M, W = ns.Samples, ns.Memory, ns.Window
 local format, max, floor = string.format, math.max, math.floor
 
-local SEC = 24       -- a section heading
-local GROUP = 20     -- a group heading
-local ROW = 20       -- a row
-local C0 = 300       -- where a row's numbers begin
-local CW = 70        -- a number's width
-local IN = 14        -- the card's inside margin
-local NAME_W = 280   -- the card's left: icon, name, version, tagline
-local STAT_W = 112   -- a stat's least width beside the name; narrower, the stats take a row under it
-local STAT_H = 46    -- the row of stats: label, value, caption
-local STAT_IN = 12   -- a stat's words in from its rule
+local SEC = 24       -- section heading height
+local GROUP = 20     -- group heading height
+local ROW = 20       -- row height
+local C0 = 300       -- x where a row's numbers start
+local CW = 70        -- number column width
+local IN = 14        -- card inner margin
+local NAME_W = 280   -- card's left part: icon, name, version, tagline
+local STAT_W = 112   -- least stat width beside the name; narrower, the stats wrap to a row below
+local STAT_H = 46    -- stat row height: label, value, caption
+local STAT_IN = 12   -- stat text inset from its rule
 local STATS = 5
-local LINES = 90     -- the two lines' plates
+local LINES = 90     -- sparkline plate height
 local BARS = 60
 
 local view = { memory = true }
@@ -32,14 +28,14 @@ local pools = {}
 local clocksOf, groupMs = {}, {}
 local y
 local seconds = 1              -- since the clocks were reset
-local madeKb = 0               -- what the addon's clocks made in that time
-local beat = 0                 -- goes up with every refresh: a clock's row written in this one waits for the next
-local scrollAt, sight = 0, 0   -- where the body is scrolled to, and how much of it shows
-local listed, listedN = {}, 0  -- the clocks' rows as laid out, each with its clock and its place
--- The counter sets: the rows each wrote last, and those left unasked out of sight (top, foot, ...).
+local madeKb = 0               -- KB the addon's clocks allocated in that time
+local beat = 0                 -- goes up each refresh; a clock row written in this one waits for the next
+local scrollAt, sight = 0, 0   -- scroll offset, and visible height
+local listed, listedN = {}, 0  -- clock rows as laid out, each with its clock and position
+-- Per counter set: the rows it wrote last, and the ones skipped out of view (top, foot, ...).
 local counters = { rows = {}, unread = {}, unreadN = 0, fresh = true }
 
--- A pool of rows of one make: Get(i) makes or reuses, Trim(n) hides the rest.
+-- Get(i) makes or reuses a row. Trim(n) hides the rest.
 local function Pool(make)
 	local pool = { rows = {}, used = 0 }
 	function pool:Get()
@@ -197,7 +193,6 @@ local function Ago(seconds)
 	return format("%.1f h ago", seconds / 3600)
 end
 
--- Work: the addon's clocks by group, the costliest group first, the costliest clock first in it.
 local function Costlier(a, b)
 	local ga, gb = groupMs[a.group], groupMs[b.group]
 	if ga ~= gb then return ga > gb end
@@ -224,7 +219,6 @@ local function Clocks()
 	return n
 end
 
--- A clock's numbers, on its row.
 local function Numbers(row, clock)
 	row.beat = beat
 	if clock.calls > 0 then
@@ -240,7 +234,6 @@ local function Numbers(row, clock)
 		ns.Text(row.kb, "")
 	end
 end
--- The clocks' rows in sight, but those this refresh has written already.
 local function NumbersInSight()
 	local foot = scrollAt + sight
 	for i = 1, listedN do
@@ -370,8 +363,8 @@ local function CounterRow(label, value, mark, limit)
 	Place(row, ROW)
 end
 
--- A set is asked for its rows while they are in sight: counting can be a walk of all the addon holds. Out
--- of sight its rows keep their places, and it is asked again as it scrolls in.
+-- A set is read only while its rows are visible, because counting can walk everything the addon holds.
+-- Out of view its rows keep their places, and it's read again as it scrolls in.
 local function Counters()
 	local n = 0
 	for _, set in ipairs(Shy.CounterSets()) do
@@ -441,7 +434,7 @@ function view.build(frame)
 	card.line = UI.Text(card, "", UI.TYPE.note, false, C.dim)
 	card.line:SetPoint("BOTTOMLEFT", card.icon, "BOTTOMRIGHT", 10, -2)
 	card.line:SetWordWrap(false)
-	-- Under the name, where the stats take a row of their own.
+	-- Under the name, when the stats take their own row.
 	card.rule = card:CreateTexture(nil, "ARTWORK")
 	card.rule:SetHeight(1)
 	UI.Paint(card.rule, C.border, UI.RULE.line)
@@ -471,7 +464,7 @@ function view.build(frame)
 	scroll = UI.ScrollArea(frame, 100, 100, { onScroll = function(_, at) view.scrolled(at) end })
 	scroll:SetPoint("TOPLEFT", 0, -cardHeight - 8)
 	content = scroll.content
-	-- The addon over time: its frame share the last two minutes, its memory the last ten.
+	-- Frame time over the last two minutes, memory over the last ten.
 	lines = { ms = ns.Spark(content, BARS, Theme.Accent, "Milliseconds a frame, the last two minutes"),
 		mem = ns.Spark(content, BARS, C.dim, "Memory in use, the last ten minutes") }
 	empty = UI.Text(content, "", UI.TYPE.body, false, C.dim)
@@ -485,8 +478,6 @@ function view.build(frame)
 	pools.error = Pool(MakeError)
 end
 
--- The stats stand in one row: right of the name where all five fit at STAT_W, else across the card under
--- it. Each is ruled off at its left (but the first under the name), its words in line with the rest.
 function view.lay(w, h)
 	local beside = (w - NAME_W - IN) / STATS
 	local wide = beside >= STAT_W
@@ -540,7 +531,7 @@ function view.show(name)
 		UI.Themed(card.name, function() return B.Name(suffix) end)
 		card.version:SetText(C_AddOns.GetAddOnMetadata(name, "Version") and ("v" .. C_AddOns.GetAddOnMetadata(name, "Version")) or "")
 		local s = S.by[name]
-		card.line:SetText(s and s.data and "data, loaded while you are there" or "")
+		card.line:SetText(s and s.data and "data, loaded while you're in its area" or "")
 	end
 	for _, st in ipairs(card.stats) do
 		st.v.shyKey, st.w.shyText, st.v.shyText = nil, nil, nil
@@ -585,7 +576,6 @@ local function Card()
 	end
 end
 
--- The two lines, each drawn again once its ring has a new sample.
 local function Lines()
 	local a = S.by[addon]
 	if not a then return end
@@ -595,7 +585,6 @@ local function Lines()
 	ns.Num(lines.mem.note, a.memRing:Max() / 1024, "up to %.1f MB", 10)
 end
 
--- The addon over time, at the top of the body: two lines side by side.
 local function OverTime()
 	if not S.by[addon] then return end
 	local row = pools.section:Get()
@@ -632,14 +621,14 @@ function view.refresh(fast)
 	Memory()
 	Counters()
 	Errors()
-	-- Nothing registered: say so, where the sections would be.
+	-- Nothing registered, so say so where the sections would be.
 	local none = y == before
 	ns.Shown(empty, none)
 	if none then
 		ns.At(empty, 2, y + 6)
 		local a = S.by[addon]
-		ns.Text(empty, a and a.data and "A data addon: it does no work of its own."
-			or "No clocks, counters or caches registered: its cost is the game's count above.")
+		ns.Text(empty, a and a.data and "A data addon. It does no work of its own."
+			or "It registers no clocks, counters or caches. Its cost is the game's count above.")
 		y = y + 44
 	end
 	for _, pool in pairs(pools) do pool:Trim() end
@@ -647,7 +636,6 @@ function view.refresh(fast)
 	NumbersInSight()
 end
 
--- Scrolled: the clocks that came into sight are written as they stand.
 function view.scrolled(at)
 	scrollAt = at
 	if not addon or select(4, W.Box()) ~= view then return end
@@ -666,7 +654,6 @@ function view.only()
 	return addon
 end
 
--- Its crumb's caret: the addon's clocks, by name.
 function view.kids(name)
 	local kids = {}
 	for key, clock in pairs(Shy.Clocks()) do
@@ -680,7 +667,7 @@ function view.copy()
 	return ns.Copy.Addon(addon)
 end
 
--- For the tests: the card and the row pools.
+-- For tests: the card and the row pools.
 function view.Pieces()
 	return card, pools, addon
 end

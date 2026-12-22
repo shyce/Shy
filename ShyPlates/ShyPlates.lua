@@ -25,7 +25,7 @@ local T = Shy:NewAddon(ADDON, {
 	recommend = function() return { { round = 2, key = "stack", value = "all" } } end,
 	-- What a code of your setup carries. `mine` stays yours.
 	share = { settings = "always auraMost auraSize auraText auras bar border calm castTarget castTime casts classColors combo control controlMost "
-		.. "dim doom enemyColors execute font friendNames friendPlayers health level nameSize never npc on ownPet pet pets player room scale stack "
+		.. "dim doom enemyColors execute font friendNames friendPlayers grow health level nameSize never npc on ownPet pet pets player room scale small stack "
 		.. "stackTall steal stealMost stops target threat threatText threatWarn titles wallFoes walls width",
 		mine = "revealed" },
 	-- (The game's settings are the account's: what they were before is too, whatever profile is in use.)
@@ -35,7 +35,7 @@ local T = Shy:NewAddon(ADDON, {
 		-- An enemy's plate (anything you can fight). Each other kind has its own, in a table: player (a friendly
 		-- player), npc (a friendly NPC, pet or totem) and pet (your own pet's plate).
 		scale = 1,              -- the whole plate
-		width = 124,            -- the housing
+		width = "look",         -- the housing: a number once you set one, your theme's until then (Layout's L.WIDTH)
 		stack = true,           -- the plates make everyone stack while they are on, until you pick who stacks: then
 		                        -- false, and the game's own setting (the Stacking row reads and writes it) is yours
 		room = "all",           -- what a plate keeps clear of other plates when the game stacks them: "all" (its
@@ -45,26 +45,29 @@ local T = Shy:NewAddon(ADDON, {
 		border = "look",        -- "look" | "game" | "theme" | "none"
 		bar = "look",           -- the bars' fill: "look" | "game" | "theme"
 		font = "look",          -- "look" | "shy" | "game"
-		nameSize = 11,
+		nameSize = "look",      -- a name: a number once you set one, your theme's until then (Layout's L.NAME_SIZE)
 		-- (Friends' bars as big as enemies', so the two compare at a glance; your pet's, over the rest, a little smaller.)
-		player = { scale = 1, width = 124, nameSize = 11, health = "hurt" },
-		npc = { scale = 1, width = 124, nameSize = 11, health = "hurt" },
-		pet = { scale = 0.9, width = 124, nameSize = 11, health = "hurt" },
-		level = true,           -- the level before the name of a player and of anything you can attack
+		player = { scale = 1, width = "look", nameSize = "look", health = "hurt" },
+		npc = { scale = 1, width = "look", nameSize = "look", health = "hurt" },
+		pet = { scale = 0.9, width = "look", nameSize = "look", health = "hurt" },
+		level = "look",         -- the level before the name of a player and of anything you can attack: on or off
+		                        -- once you set it, your theme's until then (Layout's L.LEVEL)
 		health = "hurt",        -- the number on the bar: "off" | "hurt" (percent once it is hurt) | "percent" | "value" |
 		                        -- "both" (the value, then the percent)
 		execute = true,         -- a line at the health your finisher needs
 		classColors = true,     -- players' names and friends' bars in their class color
 		enemyColors = false,    -- enemy players' bars in their class color too (else red, or yellow while they can't fight you)
 		threat = "auto",        -- "auto" (threat colors, read as the family reads you: Shy.ThreatRole) | "off"
-		target = "lift",        -- what marks your target's plate, the same in every look: "lift" (its own colors
-		                        -- richer and lighter) | "line" | "corners" (in your color) | "none"
+		target = "look",        -- what marks your target's plate: "look" (the nameplate style's say, else "lift") |
+		                        -- "lift" (its own colors richer and lighter) | "line" | "corners" (in your color) | "none"
+		grow = "look",          -- your target's plate grows: on or off once you set it, your theme's until then (L.GROW)
+		small = "look",         -- a minor mob's plate is small and bare until you target it: the same way (L.SMALL)
 		dim = 0.7,              -- how much of the other plates is left while you have a target
 		walls = "hide",         -- a plate behind a wall: "hide" (gone unless it's in a fight) | "fade" (a faded name
 		                        -- unless it's in a fight) | "full"; your target always shows
 		wallFoes = true,        -- a player who can attack you stays in view behind walls, as one in a fight
 		casts = true,
-		castTime = true,
+		castTime = "look",      -- the seconds left of a cast: on or off once you set it, your theme's until then
 		auras = true,           -- what you put on it
 		control = true,         -- crowd control from anyone, larger
 		steal = true,           -- its buffs you could take off it
@@ -86,8 +89,7 @@ local T = Shy:NewAddon(ADDON, {
 		friendNames = true,     -- friendly NPCs, pets and totems are a name
 		titles = true,          -- what an NPC does, under its name; whose a pet is, under its
 		pets = false,           -- friends' pets, totems and guardians get a nameplate (a small name), not the game's own name
-		ownPet = true,          -- your own pet (any: a tamed beast, a demon, a mind you took over) gets a full plate, its
-		                        -- bar colored by how well it holds what it fights
+		ownPet = true,          -- your own pet (any: a tamed beast, a demon, a mind you took over) gets a full plate
 		cvars = {},             -- game settings as they were before ShyPlates changed them
 		-- The game's settings that are plate settings too (Game.lua), the account's: each as the plates last read it,
 		-- and as it was before the plates first wrote it.
@@ -150,8 +152,27 @@ function T:OnLoad()
 	self:Once("playerWidth", function(db)
 		if type(db.player) == "table" and db.player.width == 100 then db.player.width = db.width or 124 end
 	end)
-	-- (The mark no longer goes by the theme's look, and the light once laid round the plate is its colors lifted.)
-	if self.db.target == "look" or self.db.target == "glow" then self.db.target = "lift" end
+	-- (A width follows your theme until you set one. The width that shipped was never told from one you set.)
+	self:Once("widthFollows", function(db)
+		if db.width == 124 then db.width = "look" end
+		for _, kind in ipairs({ "player", "npc", "pet" }) do
+			if type(db[kind]) == "table" and db[kind].width == 124 then db[kind].width = "look" end
+		end
+	end)
+	-- (A name's size follows your theme the same way.)
+	self:Once("nameSizeFollows", function(db)
+		if db.nameSize == 11 then db.nameSize = "look" end
+		for _, kind in ipairs({ "player", "npc", "pet" }) do
+			if type(db[kind]) == "table" and db[kind].nameSize == 11 then db[kind].nameSize = "look" end
+		end
+	end)
+	-- (The level too. On was what shipped, never told from a pick. Off was always a pick.)
+	self:Once("levelFollows", function(db) if db.level == true then db.level = "look" end end)
+	self:Once("castTimeFollows", function(db) if db.castTime == true then db.castTime = "look" end end)
+	-- (The mark follows the nameplate style until you pick one. Richer colors was what shipped, never told from a pick,
+	-- and the light once laid round the plate is those colors now.)
+	self:Once("targetFollows", function(db) if db.target == "lift" then db.target = "look" end end)
+	if self.db.target == "glow" then self.db.target = "look" end
 	-- (How you are read was the plates' own pick before the family had one: carried over once.)
 	if self.db.threat == "tank" or self.db.threat == "dps" then
 		Shy.AdoptThreatRole(self.db.threat)
@@ -189,7 +210,7 @@ end
 
 T:Command("on", "use these nameplates", function() Switch(true) end)
 T:Command("off", "go back to the default nameplates", function() Switch(false) end)
--- What your pet's plate reads, said in chat: for when its bar isn't the color you expect.
+-- What your pet's plate reads, said in chat: for when it isn't drawn as you expect.
 T:Command("pet", "say what your pet's nameplate reads", function()
 	local U, D = ns.Units, ns.Driver
 	local function Say(what, value)
@@ -219,17 +240,4 @@ T:Command("pet", "say what your pet's nameplate reads", function()
 	Say("enemies stack", C_CVar.GetCVarBitfield("nameplateStackingTypes", kinds.Enemy))
 	Say("friends stack", C_CVar.GetCVarBitfield("nameplateStackingTypes", kinds.Friendly))
 	Say("the setting", T.db.ownPet and "on" or "off")
-	Say("threat colors", T.db.threat)
-	Say("it fights something", UnitExists("pettarget"))
-	Say("a tank is there for it", U.Tanked())
-	Say("the game's standing for it", UnitThreatSituation("pet", "pettarget"))
-	Say("its lead over the next", UnitThreatPercentageOfLead("pet", "pettarget"))
-	local margin, has = Shy.Holds("pet", "pettarget", U.Tanked())
-	Say("what the bar is given", margin)
-	Say("... or whether it has what it fights", has)
-	if plate then
-		Say("what its plate reads", (select(4, U.Color(plate.unit, T.db))))
-		Say("how near the pull is", U.PetNear(plate.unit, T.db))
-		Say("... its red fill is up", plate.health.near ~= nil and plate.health.near:IsShown())
-	end
 end)

@@ -1,14 +1,12 @@
--- The numbers: pooled texts animated in lanes (anchor points; Where.lua places them).
--- A number moves by what it tells of: a hit is knocked off the plate into a row of its own and is still
--- while it is read, a critical strike slams in with a burst and trembles, a heal swells and floats up,
--- harm to you falls away, the blow that killed is struck again (S.Final), and what you gain rises
--- with a gleam.
--- Nothing here measures text: regions anchored to nameplates are restricted, so line
--- height comes from font size. Amounts may be secret: S.Add passes them to SetFormattedText unread.
+-- The numbers: pooled texts animated in lanes. A lane is an anchor point that Where.lua places.
+-- Hits fly off into rows and hold still to be read. Crits slam in with a burst. Heals and gains float up.
+-- The killing blow gets struck again (S.Final).
+-- Nothing here measures text. Regions anchored to nameplates are restricted, so line height comes from font size.
+-- Amounts may be secret. S.Add passes them to SetFormattedText unread.
 
 local ADDON, ns = ...
 local UI, B, Theme = Shy.UI, Shy.Brand, Shy.Theme
-local Burst = ns.Burst   -- the light of a hard blow (Burst.lua)
+local Burst = ns.Burst
 local max, min, floor, ceil, exp, cos, sin = math.max, math.min, math.floor, math.ceil, math.exp, math.cos, math.sin
 local TURN = 2 * math.pi
 
@@ -16,22 +14,20 @@ local S = {}
 ns.Stage = S
 
 S.SIZE = 18           -- font size of a plain hit at 100%
--- size: relative to a hit, none under 0.9 (the least is still easily read); life: seconds; pop: the scale it arrives at, sprung down to its own (`tau`:
--- seconds for the spring to die down, `hz`: its swing); flash: seconds cooling from white, with a light
--- behind it of `glow` alpha; hold: seconds still before rising; shake: how far it trembles as it lands,
--- in font sizes; slam: it lands where it stands, with a burst.
+-- size is relative to a hit, never under 0.9 so it stays readable. life is in seconds. pop is the arrival scale,
+-- sprung back to 1 (`tau` is the spring's decay in seconds, `hz` its swing). flash is seconds cooling from white,
+-- with a `glow` alpha behind. hold is seconds still before rising. shake is in font sizes. slam lands with a burst.
 S.KIND = {
 	hit    = { size = 1,    life = 1.25, pop = 1.70, tau = 0.030, hz = 6, flash = 0.12, glow = 0.30 },
 	crit   = { size = 2.0,  life = 2.00, pop = 2.60, tau = 0.040, hz = 5, flash = 0.40, glow = 0.60, hold = 0.50, shake = 0.11, slam = true },
 	glance = { size = 0.90, life = 1.00, pop = 1.30, tau = 0.028, hz = 6 },
 	word   = { size = 0.90, life = 0.95, pop = 1.25, tau = 0.028, hz = 6 },
-	-- What you gain: it swells from `pop`, lit a moment, and rises `rise` as it goes. Experience (`gain`)
-	-- and the lesser ones (`note`: coin, reputation, a skill, honor) are the least size there is, the lesser lit less;
-	-- they are seen for standing over every blow, clear of where a crit lands (S.Landing).
+	-- Gains swell from `pop` and rise `rise`. `note` is the dimmer kind for coin, reputation, skill and honor.
+	-- Both use the smallest size and sit above every hit, clear of where a crit lands (S.Landing).
 	gain   = { size = 0.90, life = 1.40, pop = 0.60, tau = 0.05, hz = 3.5, flash = 0.30, glow = 0.45, rise = 26, gain = true },
 	note   = { size = 0.90, life = 1.40, pop = 0.60, tau = 0.05, hz = 3.5, flash = 0.30, glow = 0.35, rise = 26, gain = true },
 }
--- Calm motion: crit size, and the share of the arrival pop kept.
+-- Calm motion: crit size, and the share of the arrival pop it keeps.
 local CALM = { crit = 1.55, pop = 0.35 }
 
 local LINE = 1.1      -- line height, in font sizes
@@ -44,41 +40,36 @@ local HURRY = 0.18
 local TAIL = 0.72     -- healer name size, relative to its number
 local TAIL_GAP = 4
 local THICK = 26      -- from this font size the outline is the thick one
--- A number is placed in steps of 1 / FINE of a unit (a sixth of a screen pixel): it is given a new place
--- only when it has moved one, so a number that stands, or creeps, asks nothing of the game.
+-- Positions snap to 1/FINE of a unit, about a sixth of a screen pixel.
+-- A number gets a new SetPoint only when it moves a step, so a still or creeping number costs nothing.
 local FINE = 8
 
--- A lane that fans gives each blow's number a row of its own to stand in, so no two cover each other:
--- rows a `pitch` apart (font sizes of a hit) up from the lane's foot, `out` from it by row (a centered
--- lane `mid` more), the lowest free one taken. A row is free again once its number is `free` of
--- the way through its fading. With more than `busy` numbers up in a lane the older ones leave within
--- `hurry` seconds, so a flurry stays a short ladder; with every row taken, the one a newcomer is given
--- is cleared within `bump`.
+-- A fanning lane gives each hit its own row, so numbers never overlap. Rows are `pitch` font sizes apart, set `out`
+-- from the anchor by row, plus `mid` in a centered lane. A row frees once its number is `free` through fading.
+-- With more than `busy` numbers up, the older ones leave within `hurry`, so a flurry stays short.
+-- When every row is taken, the newcomer's row is cleared within `bump`.
 local ROWS = { most = 4, pitch = 1.3, mid = 12, free = 0.8, busy = 3, hurry = 0.3, bump = 0.1,
 	out = { 24, 34, 28, 38 } }
--- A blow's number is knocked out along its row from the lane's foot (from `start` of the way), most of
--- the way in the first tenth of a second (`quick`), and is still while it is read; fading, it sinks, and
--- harm to you falls away.
-local FLY = { start = 0.3, quick = 16, sink = 6, fall = 18, there = 0.45 }   -- `there`: seconds until it has arrived
--- What doesn't strike (a heal, a gain): it fades in, swelling from under its size (`deep`: a critical
--- heal), is seen a moment longer, and floats up `rise` over its life, in a column: the newest at the
--- lane's foot, the older stepped up over it, so a later one never rises into an earlier.
--- A heal is lit `flash` seconds from white, with a light of `glow` behind it.
+-- Hits fly out along their row from `start` of the way, mostly in the first tenth of a second (`quick`).
+-- Fading, they sink. Damage to you falls instead.
+local FLY = { start = 0.3, quick = 16, sink = 6, fall = 18, there = 0.45 }   -- `there`: seconds until it arrives
+-- Heals and gains fade in, swelling up from under their size (`deep` for a crit heal), and float up `rise`.
+-- They stack in a column with the newest at the bottom, so a later one never rises into an earlier one.
+-- A heal cools from white over `flash` seconds with a `glow` behind it.
 local FLOAT = { rise = 15, pop = 0.72, deep = 0.55, tau = 0.05, hz = 3.5, fadeIn = 0.09, life = 1.25, flash = 0.35, glow = 0.45 }
--- Stacking: how far a number climbs over its life.
+-- How far a stacked number climbs over its life.
 local RISE, SLAM_RISE = 26, 18
--- The tremble of a landing: seconds to die down, its swing across and up and down, the share of it up and
--- down, the least worth drawing; harm to you trembles too (`hurt`, in font sizes), a crushing blow more.
+-- Seconds to settle, side and vertical frequency, vertical share, and the smallest shake worth drawing.
+-- Damage to you shakes too (`hurt`, in font sizes), and a crushing blow by `more`.
 local SHAKE = { tau = 0.07, hz = 19, hzUp = 27, up = 0.5, least = 0.25, hurt = 0.14, more = 1.3 }
--- The light behind a number: its size in font sizes, and how it spreads as it fades.
+-- Size in font sizes, and how far it spreads as it fades.
 local GLOW = { w = 4.4, h = 2.6, from = 0.55, grows = 0.75 }
--- The blow that killed: one that landed within `within` seconds is struck again: it leaps (`pop`) and
--- stays larger (`grow`; `slam`: one that is large already), white-hot for `flash` seconds with a light
--- of `glow`, trembling (`shake`, font sizes), and stays `stay` seconds more.
+-- A number that landed within `within` seconds before the kill is struck again. It leaps by `pop` and grows by
+-- `grow` (`slam` if it's a crit already). It's white for `flash` seconds with a `glow`, shakes, and stays `stay` more.
 local KILL = { within = 0.6, pop = 1.75, grow = 1.7, slam = 1.25, tau = 0.045, hz = 4.5, flash = 0.5, glow = 0.7, shake = 0.2, stay = 1.5 }
--- How much longer or shorter a number lives for being larger or smaller than usual.
+-- How much longer or shorter a number lives when it's bigger or smaller than usual.
 local WEIGH = { least = 0.9, most = 1.15 }
--- How far over its parent a number is drawn: what you gain over every blow, so a crit never covers it.
+-- Frame level over the parent. Gains sit above every hit, so a crit never covers them.
 local LAYER = { blow = 1, gain = 20 }
 
 local FOOT = { LEFT = "BOTTOMLEFT", RIGHT = "BOTTOMRIGHT", CENTER = "BOTTOM" }
@@ -96,8 +87,8 @@ local pool = {}
 local lanes = {}      -- lanes with live numbers
 S.lanes = lanes
 
--- The font of each size in each lettering, asked of the kit once; a text already in it is left as it is.
--- Numbers and the game's words wear the theme's lettering where that is wanted; a name a player wrote never does.
+-- Font objects cached per lettering and size. Numbers and game words use the theme's lettering when it's on.
+-- A player's name never does.
 local fonts = {}
 
 local function FontOf(size, plain)
@@ -121,7 +112,7 @@ local function FontOf(size, plain)
 	return font
 end
 
--- Sets a text in the numbers' font at a size; `plain`: never the theme's lettering.
+-- `plain` skips the theme's lettering.
 function S.Face(fontString, size, plain)
 	local font = FontOf(size, plain)
 	if fontString.shyFont == font then return end
@@ -156,13 +147,12 @@ local function Release(e)
 	pool[#pool + 1] = e
 end
 
--- Made before the first fight needs them, so its first hits make nothing: numbers waiting in the pool,
--- the lights of a few bursts, and the font of every size a number takes at each of the sizes given (each
--- kind, calm or not, and a healer's name after it).
+-- Built before the first fight so its first hits create nothing: pooled numbers, a few bursts, and the font for every
+-- size each kind takes at each scale given, calm or not, plus the healer name after it.
 local READY, BURSTS = 14, 5
 function S.Warm(...)
 	for _ = #pool + 1, READY do Release(NewEntry()) end
-	if Burst and ns.T.db.motion ~= "calm" then Burst.Warm(BURSTS) end   -- (kept calm, nothing bursts)
+	if Burst and ns.T.db.motion ~= "calm" then Burst.Warm(BURSTS) end   -- calm never bursts
 	for i = 1, select("#", ...) do
 		local grow = select(i, ...)
 		if type(grow) == "number" and grow > 0 then
@@ -177,12 +167,12 @@ function S.Warm(...)
 	end
 end
 
--- A scale sprung from `pop` to 1: over it at once, a little under, then its own.
+-- A scale sprung from `pop` back to 1. It overshoots a little, then settles.
 local function Spring(pop, tau, hz, t)
 	return 1 + (pop - 1) * exp(-t / tau) * cos(TURN * hz * t)
 end
 
--- Where a number that has a row stands from its lane's foot, `t` seconds in.
+-- Where a number with a row sits from its lane's anchor, `t` seconds in.
 local function Flight(e, t)
 	local x, y = e.sx, e.sy
 	if e.move == "fly" and t < FLY.there then x = x * (FLY.start + (1 - FLY.start) * (1 - exp(-FLY.quick * t))) end
@@ -193,8 +183,8 @@ local function Flight(e, t)
 	return x, y
 end
 
--- The lowest rows of a lane's side that are free, `need` of them together; if none are, the ones free
--- soonest. Returns the first row, the side's rows (row -> when it is free), and whether they were taken.
+-- Finds the lowest `need` free rows on a lane's side, or the ones free soonest.
+-- Returns the first row, the side's rows (row -> when it frees), and whether they were still taken.
 local function Row(lane, side, need, now)
 	local taken = side < 0 and lane.left or lane.right
 	if not taken then
@@ -214,14 +204,14 @@ local function Row(lane, side, need, now)
 	return best, taken, true
 end
 
--- A number keeps its rows until it has mostly faded (said again after its life is changed).
+-- Reserves its rows until it has mostly faded. Called again when its life changes.
 local function Hold(e)
 	if not e.rows then return end
 	local frees = e.born + e.life - e.fade * (1 - ROWS.free)
 	for k = e.row, e.row + e.need - 1 do e.rows[k] = frees end
 end
 
--- A number is made to leave within `within` seconds (the blow that killed stays its time).
+-- Makes a number leave within `within` seconds. The killing blow keeps its time.
 local function Leave(e, now, within)
 	local t = now - e.born
 	if e.final or e.life <= t + within then return end
@@ -230,7 +220,6 @@ local function Leave(e, now, within)
 	Hold(e)
 end
 
--- The light behind a number, as it is at the instant.
 local function Lit(e, bright)
 	e.lit, e.bright = true, bright
 	e.wide = e.size * e.rest
@@ -240,7 +229,7 @@ local function Lit(e, bright)
 	e.glow:Show()
 end
 
--- A number's scale, color and light while it is still arriving (or struck again as the blow that killed).
+-- Scale, color and glow while a number arrives, or while the killing blow is struck again.
 local function Arrive(e, t, now)
 	local done = t >= e.snap
 	local s = done and 1 or Spring(e.pop, e.tau, e.hz, t)
@@ -325,7 +314,7 @@ local function Step(_, dt)
 					end
 				end
 				e.ox, e.oy = x, y
-				-- Its one point is given again (which replaces it) only where it has moved, and its alpha as it changes.
+				-- SetPoint replaces the one point, so it's only called on a move. Alpha too, only on a change.
 				x, y = floor((lx + x) * FINE + 0.5) / FINE, floor((ly + y) * FINE + 0.5) / FINE
 				if e.px ~= x or e.py ~= y or e.to ~= to or e.rel ~= rel then
 					e.px, e.py, e.to, e.rel = x, y, to, rel
@@ -354,17 +343,15 @@ local function Step(_, dt)
 end
 local Stepped = Shy.Clocked("hits: the numbers, a frame", Step)
 
--- Lane fields, set by its owner at any time: to, rel, x, y (anchor); justify ("LEFT" |
--- "RIGHT" | "CENTER"); fan (-1 its rows stand to the left, 1 to the right, 0 to either side turn
--- about, nil one column stepping up; what doesn't strike is always a column); tone ("deal" | "hurt" | "heal" | "gain": what its numbers tell
--- of, default "deal"); parent (default: the stage); scale (multiplies the size setting).
+-- Lane fields, set by the owner at any time. to, rel, x, y: the anchor. justify: "LEFT", "RIGHT" or "CENTER".
+-- fan: -1 rows to the left, 1 to the right, 0 alternating, nil one stepped column. Heals and gains are always a column.
+-- tone: "deal", "hurt", "heal" or "gain", default "deal". parent defaults to the stage. scale multiplies the size.
 function S.Lane(tone)
 	return { list = {}, x = 0, y = 0, justify = "CENTER", scale = 1, turn = 0, tone = tone }
 end
 
--- Adds a number. kind: a key of S.KIND; grow: how large beside others of its kind (nil: as they
--- are); pattern and values as for string.format.
--- Returns the entry (for S.Tail), or nil when the lane has no anchor.
+-- Adds a number. kind is a key of S.KIND. grow is its size beside others of its kind (nil for 1).
+-- pattern and values work as in string.format. Returns the entry for S.Tail, or nil when the lane has no anchor.
 function S.Add(lane, kind, grow, r, g, b, pattern, ...)
 	if not lane.to then return nil end
 	local def = S.KIND[kind]
@@ -373,7 +360,7 @@ function S.Add(lane, kind, grow, r, g, b, pattern, ...)
 	local size = max(6, floor(S.SIZE * ((calm and def.slam) and CALM.crit or def.size) * scale + 0.5))
 	local rest = grow or 1
 	local tone = lane.tone or "deal"
-	local heal = tone == "heal" or tone == "gain"   -- what doesn't strike: it comes in softly and floats
+	local heal = tone == "heal" or tone == "gain"   -- these fade in and float
 	local now = GetTime()
 	local e = table.remove(pool) or NewEntry()
 	local parent = lane.parent or stage
@@ -417,7 +404,7 @@ function S.Add(lane, kind, grow, r, g, b, pattern, ...)
 		local crowded
 		e.row, e.rows, crowded = Row(lane, side, e.need, now)
 		if crowded then
-			-- Whatever still stands in its rows makes way.
+			-- Anything still in those rows makes way.
 			for _, other in ipairs(lane.list) do
 				if other.rows == e.rows and other.row < e.row + e.need and other.row + other.need > e.row then Leave(other, now, ROWS.bump) end
 			end
@@ -448,8 +435,7 @@ function S.Add(lane, kind, grow, r, g, b, pattern, ...)
 	if e.flash and not calm then
 		local mends = tone == "heal"
 		Lit(e, (mends and not def.slam) and FLOAT.glow or def.glow)
-		-- A slam bursts as it lands; a critical heal blooms, with a pillar of light; a heal as large as
-		-- your usual one or larger sends up motes.
+		-- A crit bursts as it lands. A crit heal blooms with a pillar. A heal at least your usual size sends up motes.
 		if Burst and def.slam then
 			Burst.Play(e, heal and "bloom" or "crit", r, g, b, heal and 0 or e.lands)
 			e.bursts = true
@@ -464,14 +450,14 @@ function S.Add(lane, kind, grow, r, g, b, pattern, ...)
 	e.px, e.py = floor((lane.x + e.ox) * FINE + 0.5) / FINE, floor((lane.y + e.oy) * FINE + 0.5) / FINE
 	e.to, e.rel = lane.to, lane.rel
 	e:SetPoint("CENTER", e.to, e.rel, e.px, e.py)
-	-- A blow is there the instant it lands; only what doesn't strike comes in softly.
+	-- A hit shows at once. Only heals and gains fade in.
 	e.alpha = e.fadeIn and 0 or 1
 	e:SetAlpha(e.alpha)
 	e:Show()
 
 	local list = lane.list
 	list[#list + 1] = e
-	-- Too many up: the oldest of them leaves (the blow that killed stays).
+	-- Too many up, so the oldest leaves. The killing blow stays.
 	local old = list[#list - (e.move and ROWS.busy or MOST)]
 	if old then Leave(old, now, e.move and ROWS.hurry or HURRY) end
 	if not lane.live then
@@ -482,12 +468,12 @@ function S.Add(lane, kind, grow, r, g, b, pattern, ...)
 	return e
 end
 
--- How tall the blow that killed stands where a crit lands, at a size setting: what is gained there rises over it.
+-- How tall the killing blow stands where a crit lands. Kill gains rise above it.
 function S.Landing(scale)
 	return S.SIZE * S.KIND.crit.size * KILL.slam * scale
 end
 
--- Smaller text after a number (the healer's name); before it in a right-justified lane.
+-- Smaller text after a number, like the healer's name. It goes before the number in a right-justified lane.
 function S.Tail(e, r, g, b, pattern, ...)
 	if not e or not e.lane then return end   -- already released
 	local tail = e.tail
@@ -503,16 +489,15 @@ function S.Tail(e, r, g, b, pattern, ...)
 	tail:Show()
 end
 
--- The blow that killed: of the lanes given, the newest number, if it has only just landed, is struck
--- again: it leaps and stays larger, white-hot, a cut of light through it, a shock and bits thrown from
--- it, and it stays to be seen. Returns it, or nil.
+-- Strikes the killing blow again: the newest number in the given lanes, if it only just landed.
+-- It leaps, grows, flashes white and bursts, then stays longer. Returns it, or nil.
 function S.Final(...)
 	if ns.T.db.motion == "calm" then return nil end
 	local now, e = GetTime(), nil
 	for i = 1, select("#", ...) do
 		local lane = select(i, ...)
 		local list = lane and lane.list
-		-- Its newest number that is a blow (a dodge after it is not).
+		-- The newest hit. A dodge after it doesn't count.
 		for j = list and #list or 0, 1, -1 do
 			local one = list[j]
 			if now - one.born > KILL.within or one.final then break end
@@ -542,23 +527,23 @@ function S.Final(...)
 		Burst.Play(e, e.def.slam and "slain" or "kill", e.r, e.g, e.b, 0, e.size * grow)
 		e.bursts = true
 	end
-	Arrive(e, t, now)   -- in the frame its unit died, not the next
+	Arrive(e, t, now)   -- in the frame the unit died, not the next
 	return e
 end
 
--- The lane's anchor frame is going away (a nameplate losing its unit): live numbers
--- carry on. Re-anchors to the screen if the newest number can be measured (on a
--- nameplate it usually can't), else to the fallback `to`, `rel`, x, y when given.
+-- The lane's anchor is going away, like a nameplate losing its unit. Live numbers carry on.
+-- It moves to the screen if the newest number can be measured, which on a nameplate it usually can't.
+-- Otherwise it moves to the fallback `to`, `rel`, x, y when given.
 function S.Detach(lane, to, rel, x, y)
 	local newest = lane.list[#lane.list]
 	if not newest then
-		-- Nothing up in it yet: it stands on the fallback, for what is still to come (a kill's gains).
+		-- Nothing up yet. Use the fallback for what's still to come, like a kill's gains.
 		if to then lane.to, lane.rel, lane.x, lane.y = to, rel, x, y end
 		return
 	end
 	local ok, cx, cy = pcall(newest.GetCenter, newest)
 	if ok and cx ~= nil and cy ~= nil and not issecretvalue(cx) and not issecretvalue(cy) then
-		-- The lane's anchor is the number's position less how far it has travelled.
+		-- The number's position less how far it has traveled.
 		lane.to, lane.rel, lane.x, lane.y = UIParent, "BOTTOMLEFT", cx - newest.ox, cy - newest.oy
 	elseif to then
 		lane.to, lane.rel, lane.x, lane.y = to, rel, x, y

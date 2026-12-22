@@ -104,6 +104,7 @@ end
 function T:OnLogin()
 	ns.Migrate()
 	ns.Bars.Start()
+	if ns.Row then ns.Row.Start() end
 end
 
 function T:OnSleep() ns.Apply() end

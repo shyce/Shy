@@ -19,7 +19,7 @@ T:Settings({
 		desc = "How long the line stays. Releasing or reloading doesn't close it." },
 	{ key = "creatures", piece = "shyrecap", label = "PvE deaths", sub = true, enabled = On, words = "creatures mobs falling drowning players pvp",
 		desc = "Dying to a creature, a fall or drowning brings the line up too. /shy recap shows your last death either way." },
-	{ label = "Sample death", button = "Show", enabled = On, words = "test preview example",
+	{ id = "sample", label = "Sample death", button = "Show", enabled = On, words = "test preview example",
 		run = function() ns.Test() end,
 		desc = "A made-up death comes up, so you can see how it looks." },
 	Shy.Settings.Layout("Move the line on your screen."),

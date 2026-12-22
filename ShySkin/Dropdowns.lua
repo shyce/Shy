@@ -24,6 +24,8 @@
 -- The options dropdowns (the game's settings) make their rows from a template of their own, with none of those
 -- pieces: words only, the chosen row's in gold. The housing dresses those as it watches the menu (Plain).
 -- Switched off, a menu already open keeps its look until it closes.
+-- In a look whose menus are the game's own (its `menu` says GAME) nothing of a row is dressed, and an opened menu
+-- gets the look's ground alone (Ground).
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -533,11 +535,48 @@ end
 -- their end, the rail from the edge. A frame of ours beside the menu, in its strata at its own level (its
 -- background faded) and under the rows (the game stands them 20 over it). In a menu that scrolls, the box and
 -- its bar stand a level over the menu, so they stay over the housing; the bar wears ours.
-local function House(menu)
+local House
+
+-- A look whose menus are the game's own (its `menu` says GAME): the rows stay the game's, and the look's ground stands
+-- where the menu's own did. A frame of ours beside the menu, as the housing is, round where the rows stand.
+local grounds = setmetatable({}, { __mode = "k" })   -- menu -> the look's ground under it
+local function Bare()
+	local look = UI.LookSays("menu")
+	return look and look.GAME == true or false
+end
+local function Ground(menu)
+	local ground = grounds[menu]
+	if not ground then
+		ground = CreateFrame("Frame")
+		UI.MenuHousing(ground)
+		grounds[menu] = ground
+	end
+	local parent = Known(menu:GetParent())
+	ground:SetParent(parent)
+	ground:SetFrameStrata(Known(menu:GetFrameStrata()) or "FULLSCREEN_DIALOG")
+	local seen, under = Known(menu:GetEffectiveScale()), parent and Known(parent:GetEffectiveScale()) or 1
+	ground:SetScale(seen and under and under > 0 and seen / under or Known(menu:GetScale()) or 1)
+	local level = Known(menu:GetFrameLevel())
+	if level then ground:SetFrameLevel(level) end
+	local inset, room = Inset(menu), R.edge + 1
+	ground:ClearAllPoints()
+	ground:SetPoint("TOPLEFT", menu, "TOPLEFT", inset.left - R.edge, -(inset.top - room))
+	ground:SetPoint("BOTTOMRIGHT", menu, "BOTTOMRIGHT", -(inset.right - R.edge), inset.bottom - room)
+	ground:Show()
+	for _, region in ipairs({ menu:GetRegions() }) do region:SetAlpha(0) end
+end
+
+function House(menu)
 	local house = houses[menu]
+	local ground = grounds[menu]
+	if ground then ground:Hide() end
 	if not On() then
 		if house then Shut(house) end
 		return
+	end
+	if Bare() then
+		if house then Shut(house) end
+		return Ground(menu)
 	end
 	if not house then
 		house = CreateFrame("Frame")
@@ -617,7 +656,7 @@ M = ns.Module({
 		for name, dress in pairs(PIECES) do
 			if MenuVariants[name] then
 				hooksecurefunc(MenuVariants, name, function(...)
-					if On() then
+					if On() and not Bare() then
 						-- CreateCheckbox and CreateRadio are told the row's words first; the others, the row.
 						local row
 						if name == "CreateCheckbox" or name == "CreateRadio" then
@@ -639,6 +678,8 @@ M = ns.Module({
 		EventRegistry:RegisterCallback("MenuProxy.OnHide", function(_, menu)
 			local house = houses[menu]
 			if house then Shut(house) end
+			local ground = grounds[menu]
+			if ground then ground:Hide() end
 		end, M)
 		Shy.Hover.OnCursor(Moved, function() return next(open) ~= nil end)
 		-- The game's gamepad navigation moving onto a row lights it as the mouse does (its highlight shows there).
@@ -651,6 +692,9 @@ M = ns.Module({
 	Paint = function()
 		for menu in pairs(houses) do
 			if Known(menu:IsShown()) then House(menu) end
+		end
+		for menu in pairs(grounds) do
+			if not houses[menu] and Known(menu:IsShown()) then House(menu) end
 		end
 	end,
 
@@ -667,6 +711,12 @@ M = ns.Module({
 					if piece then piece:SetAlpha(1) end
 				end
 			end
+		end
+		for menu, ground in pairs(grounds) do
+			if ground:IsShown() and Known(menu:IsShown()) then
+				for _, region in ipairs({ menu:GetRegions() }) do region:SetAlpha(1) end
+			end
+			ground:Hide()
 		end
 	end,
 })

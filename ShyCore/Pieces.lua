@@ -18,8 +18,9 @@ Pieces.LIST = {
 	-- (Your quests are the Start page's Quests row. The minimap, square or not, and every piece of the game's own in our
 	-- look or redesigned, are the Windows and bars page's table: not here.)
 	-- (The game's own look's metal, bronze or silver, is the theme's: two presets, Native Bronze and Native Silver.)
-	-- (Every piece is yours to tick: none comes ticked but with Everything, which ticks them all. The bar frame is the
-	-- theme's: every look dresses the bars, so a theme picked brings it, Chooser.lua.)
+	-- (Every piece is yours to tick: none comes ticked but with Everything, whose list says which, Features.lua. Where
+	-- a bar goes is never a start's to say. The bar frame is the theme's: every look dresses the bars, so a theme
+	-- picked brings it, Chooser.lua.)
 	-- (The gryphons are the Screen page's: on, and off with a layout of ours, one choice there. Not here as well.)
 	{ id = "Dock.swing", group = "Your bars", addon = "Dock", key = "swing", title = "Swing timer",
 		say = "A bar for each weapon while you swing.",
@@ -84,22 +85,9 @@ local function Put(piece, value)
 	return true
 end
 
--- Turn on's Everything: every piece on its own switch put on, a choice of several at its `everything` (else as it
--- is). The open setup's plan holds them too, so its Finish keeps them.
-function Pieces.Everything()
-	local waits = {}
-	local plan = Shy.Setup and Shy.Setup.Current and Shy.Setup.Current()
-	Shy.Settings.Batch(function()
-		for _, piece in ipairs(Pieces.Offered()) do
-			local value = true
-			if piece.kind == "choice" then value = piece.everything end
-			if value ~= nil then
-				if not Put(piece, value) then waits[#waits + 1] = Folder(piece) end
-				if plan and plan.pieces and not piece.mirror then plan.pieces[piece.id] = value end
-			end
-		end
-	end)
-	if #waits > 0 then Shy.Reload(("%s is ready after a quick reload."):format(waits[1]), true) end
+-- One picked by hand on a page: told to Home, whose starts leave alone what is yours (Pieces.Picked, Features.lua).
+local function Picked(piece)
+	if Pieces.Picked then Pieces.Picked(piece.id) end
 end
 
 -- Every pick worn on the screen as `picks` holds it.
@@ -164,6 +152,7 @@ function Pieces.Panel(parent, width, plan, list, captions, across)
 					if not choice.shown or choice.shown() then
 						local tile = Shy.Setup.Tile(f, width, nil, choice.title, function()
 							plan.pieces[piece.id] = choice.value
+							Picked(piece)
 							Put(piece, choice.value)
 							f:Refresh()
 							if f.changed then f.changed() end
@@ -180,6 +169,7 @@ function Pieces.Panel(parent, width, plan, list, captions, across)
 				local Get = function() return plan.pieces[piece.id] == true end
 				local Set = function(v)
 					plan.pieces[piece.id] = v and true or false
+					Picked(piece)
 					Put(piece, v)
 				end
 				if piece.mirror then Get, Set = piece.get, piece.set end

@@ -53,7 +53,6 @@ local SAMPLE = { title = "Your next step", sub = "The zone and the place", yards
 local HEADING_ALPHA = 0.85           -- the heading's mark is the accent, a little faint (as the media sheet draws it)
 local APART = math.rad(25)           -- the heading shows once the place lies this far off where the hand points
 local FADE = 8                       -- ... and fades in and out at this share a second
-local MARK = 44                      -- the emblem that fills the dial on the ground where a thing is found (its picture's 64 texel cell)
 local ARRIVED = 10                   -- yards
 local EVERY = 0.2                    -- seconds between distance updates
 
@@ -188,7 +187,7 @@ local function Away(yards, place)
 end
 
 -- What a stop is for (ns.StopSign, as the card's dial and tag have it): the emblem that fills the dial once
--- there (its painted picture: ns.SetEmblem) and its color, then the mark the card's tag is set with (its kind,
+-- there (its painted picture: ns.SeatEmblem) and its color, then the mark the card's tag is set with (its kind,
 -- an objective's tone). An objective's kind, a quest's gold
 -- mark to take or hand in, an errand's sign (a vendor's coin, a trainer's book, a flight's wing); the banner
 -- for a stop that only goes somewhere, the glass for what a search found.
@@ -325,7 +324,7 @@ end
 
 -- With nowhere more to point, what fills the dial in place of the yards: its painted picture, the dial staying
 -- steel round it, and the line under the name saying so. Returns whether that is how it stands.
---   sign: the emblem (ns.SetEmblem); nil for none. (Its color, which Here gives next, isn't needed.)
+--   sign: the emblem (ns.SeatEmblem); nil for none. (Its color, which Here gives next, isn't needed.)
 --   words, ink: what the line under the name says and its color (nil: the line is left as it is)
 local function Found(d, under, sign, _, words, ink)
 	d.mark:SetShown(sign ~= nil)
@@ -334,7 +333,7 @@ local function Found(d, under, sign, _, words, ink)
 	UI.Ink(under, ink or C.dim)
 	if sign ~= d.among then
 		d.among = sign
-		if sign then ns.SetEmblem(d.mark, sign) end
+		if sign then ns.SeatEmblem(d.mark, sign, DIAL, d.face) end
 	end
 	if sign and words then under:SetText(words) end
 	return sign ~= nil
@@ -794,9 +793,7 @@ local function Draw(f)
 	d.unit:SetText("YARDS")
 	d.unit:SetPoint("TOP", d.yards, "BOTTOM", 0, 0)
 	-- What is found here, while the player stands on its ground (Found): its painted picture.
-	d.mark = d:CreateTexture(nil, "OVERLAY")
-	d.mark:SetSize(MARK, MARK)
-	d.mark:SetPoint("CENTER")
+	d.mark = d:CreateTexture(nil, "OVERLAY")   -- (sized and placed with its picture: ns.SeatEmblem)
 	d.mark:Hide()
 	UI.Concentric(d.face, d.weave, d.beam, d.heading, d.hand, d.mark)
 	Portrait(d, d)
@@ -827,7 +824,6 @@ end
 local POINT_ART = 26                 -- ArrowPoint (the card's arrowhead, drawn for it: 52 texels) in the circle
 local TAG, TAG_AT = 18, 16           -- the stop's mark over the circle's lower right: its size, and how far right and
                                      -- down of the middle (the card's 13 at its ring of 36, at the head's 46)
-local MARK_IN = MARK                 -- what is found, in the circle: its cell's own size, as on the dial
 
 local function Headed()
 	return Shy.Notices ~= nil and Shy.Notices.Voice ~= nil
@@ -901,7 +897,8 @@ local BUSY_SAID = 0.3
 local busySince
 -- (north, west: where you stand, where already read; else asked.)
 function Busy(north, west)
-	if not target then return nil end
+	-- (Under a loading screen or in a dungeon nothing is being found: Shy.Way.Held.)
+	if not target or Shy.Way.Held() then return nil end
 	local about = target.about
 	if about and about.finding == true then return target.working or about.doing or "Finding the quickest way" end
 	if target.north == nil or target.continent == nil then return nil end
@@ -932,7 +929,7 @@ local function WriteDeed(d)
 	end
 	if told.sign ~= sign or told.hue ~= C.hot or told.faced ~= false then
 		told.sign, told.hue, told.faced = sign, C.hot, false
-		ns.SetEmblem(d.mark, sign)
+		ns.SeatEmblem(d.mark, sign, DIAL, d.face)
 		UI.Tint(d.face, C.hot)
 		Shy.Skin.WeaveTint(d.weave, C.hot)
 	end
@@ -992,7 +989,7 @@ local function WriteHead()
 	local hue = there and faced and color or target.color or C.hot
 	if told.sign ~= sign or told.hue ~= hue or told.faced ~= faced then
 		told.sign, told.hue, told.faced = sign, hue, faced
-		if there then ns.SetEmblem(d.mark, sign) end
+		if there then ns.SeatEmblem(d.mark, sign, DIAL, d.face) end
 		UI.Tint(d.face, hue)
 		Shy.Skin.WeaveTint(d.weave, faced and Theme.skin.metal or hue)
 	end
@@ -1135,9 +1132,7 @@ local function Seated(frame, over)
 	d.hand:SetSize(POINT_ART, POINT_ART)
 	d.hand:SetPoint("CENTER")
 	UI.Tint(d.hand, C.hot)
-	d.mark = frame:CreateTexture(nil, "OVERLAY", nil, 1)
-	d.mark:SetSize(MARK_IN, MARK_IN)
-	d.mark:SetPoint("CENTER")
+	d.mark = frame:CreateTexture(nil, "OVERLAY", nil, 1)   -- (sized and placed with its picture: ns.SeatEmblem)
 	d.mark:Hide()
 	UI.Concentric(d.face, d.weave, d.beam, d.heading, d.hand, d.mark)
 	Portrait(frame, d)
@@ -1380,7 +1375,7 @@ local function HeadSample(parent, widest)
 		if among then sign = ns.ToneSign(among) end
 		there = there and sign ~= nil
 		d.mark:SetShown(there)
-		if there then ns.SetEmblem(d.mark, sign) end
+		if there then ns.SeatEmblem(d.mark, sign, DIAL, d.face) end
 		UI.Tint(d.face, C.hot)
 		Shy.Skin.WeaveTint(d.weave, C.hot)
 		if mark then d.tag:Set(mark, false, nil, tone) end

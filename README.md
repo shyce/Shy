@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 6.1.9" src="https://img.shields.io/badge/version-6.1.9-29b3ff"></a>
-  <img alt="released 21 Dec 2026" src="https://img.shields.io/badge/released-21_Dec_2026-4a5568">
-  <img alt="tests 72,325 passed" src="https://img.shields.io/badge/tests-72%2C325_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 6.1.10" src="https://img.shields.io/badge/version-6.1.10-29b3ff"></a>
+  <img alt="released 22 Dec 2026" src="https://img.shields.io/badge/released-22_Dec_2026-4a5568">
+  <img alt="tests 81,990 passed" src="https://img.shields.io/badge/tests-81%2C990_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,15 +94,44 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 6.1.9
+## What's new in 6.1.10
+
+### Added
+- **Retail:** Retail theme added
+
+### Changed
+- **ShyCrates:** A crate's tooltip says any listed bundle fills it. The shopping list's unpriced items read No price, like the rest
+- **ShyDots:** The DoT setting tells you what it shows. You'll see what's left to deal and a check once it'll kill
+- **ShyGear:** Gear you can't use says so in its tooltip. The stat weights notes are easier to follow too
+- **ShyHits:** The nameplate and party heal settings say plainly where your numbers show
+- **ShyHots:** The HoT setting calls overheal by name. It's the part that wraps back over the health bar
+- **ShyMonitor:** The task manager's notes and tips read plainly. A word /shy monitor doesn't know gets a clearer answer
+- **ShyPaladin:** Your level 1 tip is clearer about when to strike. Four other paladin lines got shorter sentences
+- **ShyRecap:** The sample death's chat line says a click shows every blow. The raw death data calls hidden values secret
+- **ShyScanner:** Mark while grouped says it covers raids too. Party sharing tells you your friends need these addons
+- **ShyThreat:** The meter's Edit Mode panel has one settings button. More settings opens the meter's page and checks on unsaved moves first
+- **ShyThreat:** The meter's Read as menu names your role the way Settings does. By your role, The tank or Not the tank
+- **ShyThreat:** The pull warning says it lights orange, which it always did. Rows at first is called Starting rows
+- **ShyTweaks:** A few settings notes read plainer. The cooldown fill offers Power color, and an empty loot search says Nothing matches
+- **ShyWarrior:** The rage slider says when the light starts. A handful of level tips come in shorter bites
 
 ### Fixed
-- **Gamepad:** Gamepad whispers don't like when the game's whisper windows are undocked automatically. This work aims to make sure gamepad and mkb keep their layouts between states as well
-- **Layouts:** Layout placements was magic sometimes, finding a home based on space available. Now it's worked out ahead of time. Also enabled gamepad to click UI elements that only mouse could before
-- **Presets:** Presets for gamepad and normal layouts let you change tooltip spot if it's not on your cursor and fixes threat meter placement in all layouts
-- **Screens:** Screen names asdjusted and gamepad support added
-- **Stacked:** Stacking nameplates work now
-- **Threat Meter:** Threat meter was shifting around layouts when trying to find a good spot. This now lives in the layouts base design
+- **Quest Deck:** Quest deck position fixed since invisible gampead actionbars moved it
+- **ShyCrates:** The Open button in settings opened your crates with Waylaid Crates turned off. It greys out until you turn them on now
+- **ShyDots:** Tick sizes counted finishers once per combo count and missed some spells. It counts each spell you've learned once now
+- **ShyDots:** An open settings window missed a spell whose longer run you'd just learned. Tick sizes counts it right away now
+- **ShyGear:** Pick obvious rewards stayed live with auto turn-in off, where it does nothing. It greys out and says why now
+- **ShyHits:** Sample hits had nowhere to play with nameplates and On you both off. It greys out and tells you why now
+- **ShyHots:** Heal sizes missed a HoT whose longer run you'd just learned until you reopened it. It counts it right away now
+- **ShyHots:** Heal sizes counted some spells twice and missed others. It counts each spell you've learned once now
+- **ShyMonitor:** The copied timeline's heading counted up to two minutes but listed one. It says the minute it shows now
+- **ShyScanner:** Clear all left the map saying alerts were muted. Clearing mutes tells the map about each creature now
+- **ShyScanner:** A rare you muted kept its nameplate emblem until the plate came back. It drops off the moment you mute it now
+- **ShyThreat:** Ticking Show out of combat in Edit Mode left the Show it row beside it on the old pick. They match now
+- **ShyTweaks:** Clearing the loot record from its window left Forget it all in the settings. The row comes and goes with the record now
+- **ShyTweaks:** NPC name size stayed live with both NPC kinds off, unlike the player one. It greys out the same way now
+- **ShyTweaks:** Name font and Outline greyed out with both player kinds off, though NPC names still use them. They stay live while NPC names are restyled
+- **ShyWarrior:** Brightness stayed live with every screen light off. It greys out with them now, like Sound does
 
 [Every release](CHANGELOG.md)
 

@@ -1,7 +1,5 @@
--- All addons, the home view: three gauges (the frame, memory, the errors) and the table of every loaded
--- Shy addon under them, sorted by the lit column, with the costliest addons of all at its foot. Rows are
--- pooled and given a value only when it changed. A beat writes the rows in sight; the rest are written as
--- they scroll in. The order, the sums and the foot are made again every few beats.
+-- All addons, the home view: three gauges (frame, memory, errors) over a table of every loaded Shy addon, sorted
+-- by the lit column, with the costliest addons of all at its foot. Rows are pooled and written only in view.
 
 local _, ns = ...
 local UI, C, Theme, Skin = Shy.UI, Shy.UI.colors, Shy.Theme, Shy.Skin
@@ -9,32 +7,32 @@ local S = ns.Samples
 local W = ns.Window
 local floor, ceil, format, max, min = math.floor, math.ceil, string.format, math.max, math.min
 
-local GAUGE = 64          -- the gauges' height
+local GAUGE = 64          -- gauge height
 local GAP = 8             -- between gauges
-local ERRORS_W = 220      -- the errors gauge's width
-local IN = 12             -- a gauge's inside margin
-local TOP_Y = -10         -- its label and note, down from the top
-local VALUE_Y = -28       -- its value
-local SPARK_W = 150       -- a gauge's line, at most; the value has the rest
-local HEAD = 20           -- the table's header row
-local ROW = 22            -- a row's pitch
-local BARS = 60           -- a gauge's sparkline, in bars
-local TOP_ROWS = 8        -- the costliest addons of all
+local ERRORS_W = 220      -- errors gauge width
+local IN = 12             -- gauge inner margin
+local TOP_Y = -10         -- gauge label and note, from the top
+local VALUE_Y = -28       -- gauge value, from the top
+local SPARK_W = 150       -- most a gauge's sparkline takes; the value gets the rest
+local HEAD = 20           -- table header row
+local ROW = 22            -- row pitch
+local BARS = 60           -- bars in a gauge's sparkline
+local TOP_ROWS = 8        -- rows in the costliest list
 
-local BAR_STEPS = 128     -- a row's share bar is 64 wide: half a unit a step
-local GAUGE_STEPS = 512   -- the frame gauge's bar, the same
+local BAR_STEPS = 128     -- a row's share bar is 64 wide, so half a pixel a step
+local GAUGE_STEPS = 512   -- the frame gauge's bar, likewise
 
 local view = { memory = true }
 local gauges, header, scroll, content, sub
 local rows, tops, order, iconOf, churn = {}, {}, {}, {}, {}
 local sortKey, sortDown = "share", true
-local beat = 0                 -- goes up with every refresh: a row written in this one waits for the next
-local scrollAt, sight = 0, 0   -- where the table is scrolled to, and how much of it shows
-local placed = 0               -- the rows placed: an addon each
-local seconds = 1              -- the window open since the clocks were reset
+local beat = 0                 -- goes up each refresh; a row written in this one waits for the next
+local scrollAt, sight = 0, 0   -- scroll offset, and visible height
+local placed = 0               -- rows placed, one per addon
+local seconds = 1              -- seconds open since the clocks were reset
 local offDrawn
 
--- Columns: key, label, left, width, aligned right
+-- key, label, left, width, right-aligned
 local COLS = {
 	{ "name", "Addon", 0, 170 },
 	{ "share", "Share", 176, 112 },
@@ -46,7 +44,7 @@ local COLS = {
 	{ "errors", "Errors", 662, 44, true },
 }
 local FLAG_X = 716
--- What each column says, for its hover.
+-- Column tooltips.
 local MEANS = {
 	name = "Every " .. Shy.Brand.FAMILY .. " addon the game has loaded.",
 	share = "How much of each frame it takes right now, counted the way the game's addon list does.",
@@ -58,8 +56,6 @@ local MEANS = {
 	errors = "Errors it has caused.",
 }
 
--- A gauge: its label at the top left and a note across from it on the same line, the value under the
--- label, its line (where it has one) in the band to the value's right.
 local function Gauge(parent, name)
 	local g = CreateFrame("Button", nil, parent)
 	UI.Skin(g, C.bg, C.border)
@@ -147,7 +143,6 @@ local function Row(i)
 	row.name:SetPoint("LEFT", 22, 0)
 	row.name:SetWidth(COLS[1][4] - 22)
 	row.name:SetWordWrap(false)
-	-- The share: a short hatch bar, then the percent.
 	row.bar = CreateFrame("StatusBar", nil, row)
 	row.bar:SetSize(64, 8)
 	row.bar:SetPoint("LEFT", COLS[2][3], 0)
@@ -160,7 +155,7 @@ local function Row(i)
 	row.share:SetPoint("LEFT", COLS[2][3] + 72, 0)
 	for i2 = 3, #COLS do Cell(row, COLS[i2]) end
 	UI.Ink(row.errors, C.bad)
-	row.data = UI.Text(row, "data, loaded while you are there", UI.TYPE.note, false, C.dim)
+	row.data = UI.Text(row, "data, loaded while you're in its area", UI.TYPE.note, false, C.dim)
 	row.data:SetPoint("RIGHT", row, "LEFT", COLS[5][3] + COLS[5][4], 0)
 	row.data:Hide()
 	row.flag = UI.Text(row, "", UI.TYPE.note, false, C.alert)
@@ -201,7 +196,6 @@ local function TopRow(i)
 	return row
 end
 
--- A data addon's folder said plainly, made once.
 local shownName = {}
 local function ShownName(name)
 	local shown = shownName[name]
@@ -212,8 +206,8 @@ local function ShownName(name)
 	return shown
 end
 
--- An addon's mark: the one it registered, else its own folder's by the family's naming (<Addon>/Media/<Addon>Mark);
--- a data addon (ShyWay_Ground_1) wears the mark of the addon it belongs to.
+-- The mark the addon registered, else its folder's (<Addon>/Media/<Addon>Mark). A data addon (ShyWay_Ground_1)
+-- uses the mark of the addon it belongs to.
 function ns.IconOf(name)
 	for _, addon in ipairs(Shy.order) do
 		if addon.name == name then return addon.mark end
@@ -242,8 +236,8 @@ local function SetIcon(texture, name)
 	end
 end
 
--- What each addon's clocks made, as KB a second over the time the window has been open since the
--- clocks were reset (a lower bound: the clocks see their own runs, not everything).
+-- KB a second the addon's clocks allocated while the window was open since the last reset. It's a lower bound,
+-- because the clocks only see their own runs.
 local openSeconds, openAt = 0, nil
 local function Churn()
 	for name in pairs(churn) do churn[name] = 0 end
@@ -270,10 +264,9 @@ local function Before(x, y)
 end
 
 function view.build(frame)
-	-- The gauges.
 	gauges = { frame = Gauge(frame, "Frame"), memory = Gauge(frame, "Memory"), errors = Gauge(frame, "Errors") }
 	gauges.sparked = { gauges.frame, gauges.memory }
-	-- The addons' share of the frame: a hatch bar under the value, as long as the value's column.
+	-- The addons' share of the frame, as a hatch bar under the value.
 	gauges.frame.bar = CreateFrame("StatusBar", nil, gauges.frame)
 	gauges.frame.bar:SetSize(100, 5)
 	gauges.frame.bar:SetPoint("BOTTOMLEFT", IN, 10)
@@ -283,7 +276,7 @@ function view.build(frame)
 	gauges.frame.fill = gauges.frame.bar:GetStatusBarTexture()
 	gauges.frame.spark = ns.Spark(gauges.frame, BARS, Theme.Accent)
 	gauges.memory.spark = ns.Spark(gauges.memory, BARS, C.dim)
-	-- The errors: the bug where the others' value starts, the count after it.
+	-- The bug icon where the other gauges' values start, and the count after it.
 	gauges.errors.bug = gauges.errors:CreateTexture(nil, "ARTWORK")
 	UI.Mipped(gauges.errors.bug, Shy.MEDIA .. "GlyphBug")
 	gauges.errors.bug:SetSize(20, 20)
@@ -298,7 +291,6 @@ function view.build(frame)
 	gauges.memory:SetScript("OnEnter", function(self) UI.Tip(self, "Memory", "Memory the addons use now, with the last ten minutes beside it.", { side = "BOTTOM" }) end)
 	gauges.memory:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 
-	-- The table.
 	scroll = UI.ScrollArea(frame, 100, 100, { onScroll = function(_, at) view.scrolled(at) end })
 	scroll:SetPoint("TOPLEFT", 0, -GAUGE - 10)
 	content = scroll.content
@@ -320,8 +312,8 @@ function view.lay(w, h)
 	gauges.memory:SetPoint("TOPLEFT", g + GAP, 0)
 	gauges.errors:SetSize(ERRORS_W, GAUGE)
 	gauges.errors:SetPoint("TOPLEFT", (g + GAP) * 2, 0)
-	-- The line takes the band right of the value, at most SPARK_W; the note has the top line short of the
-	-- label; nothing runs under anything else.
+	-- The sparkline takes the band right of the value, at most SPARK_W. The note ends short of the label, so
+	-- nothing overlaps.
 	local sw = max(60, min(SPARK_W, g * 0.38))
 	local value = g - sw - IN * 3
 	for _, gauge in ipairs(gauges.sparked) do
@@ -383,8 +375,7 @@ local function Gauges()
 	ns.Text(e.note, S.errorsFresh > 0 and "click to read" or (S.errorsTotal > 0 and "none new" or "none caught"))
 end
 
--- A row written for the addon it stands for now. A row keeps what it was last given, so a number that
--- stands still costs a comparison.
+-- A row keeps what it was last given, so a number that doesn't move costs only a comparison.
 local function Write(row, name)
 	local a = S.by[name]
 	row.beat = beat
@@ -426,7 +417,6 @@ local function Write(row, name)
 	ns.Text(row.flag, ns.FlagOf and ns.FlagOf(name) or "")
 end
 
--- The rows in sight, but those this refresh has written already.
 local function WriteInSight()
 	local first = max(1, floor((scrollAt - HEAD - 2) / ROW) + 1)
 	local last = min(placed, ceil((scrollAt + sight - HEAD - 2) / ROW))
@@ -436,7 +426,6 @@ local function WriteInSight()
 	end
 end
 
--- The order, a row for each addon, the costliest of all under them and the height of it all.
 local function Place()
 	offDrawn = S.off
 	for i = #order, 1, -1 do order[i] = nil end
@@ -486,7 +475,6 @@ function view.refresh(fast)
 	WriteInSight()
 end
 
--- Scrolled: the rows that came into sight are written from what the last refresh read.
 function view.scrolled(at)
 	scrollAt = at
 	if placed > 0 and select(4, W.Box()) == view then WriteInSight() end
@@ -508,7 +496,6 @@ function view.title()
 	return "All addons"
 end
 
--- Its crumb's caret: every loaded addon, by name.
 function view.kids()
 	local kids = {}
 	for _, name in ipairs(S.names) do kids[#kids + 1] = { text = ShownName(name), view = "addon", key = name } end
@@ -516,7 +503,7 @@ function view.kids()
 	return kids
 end
 
--- For the tests: the pieces.
+-- For tests.
 function view.Pieces()
 	return gauges, rows, tops, header, scroll
 end

@@ -583,7 +583,7 @@ local function Build()
 	win:Hide()
 	-- (The dress of the mode's small windows, the panel's and the question's: the look's frame, no title band and no
 	-- round mark. Its tabs are its head.)
-	UI.Panel(win, { hud = true, brackets = false, line = false })
+	UI.Panel(win, { hud = true, brackets = false, line = false, is = "tool" })
 	local body = UI.Body(win)
 	win.body = body
 	win.side = CreateFrame("Frame", nil, body)

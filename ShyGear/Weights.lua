@@ -1,11 +1,7 @@
--- Stat weights, in the /shy window's Play room, folded under its head (the core's fold) by default. The head reads
--- as your priority: your best three stats in order, brightest first ("Strength › Crit › Hit"), and at its right
--- a mark for each of your specs, the one you're in lit. Open: tabs for each build of your class and each role: the
--- one gear is weighed for now ticked in the accent, your other talent group's ticked dim. Any of them can be looked
--- at and changed without changing talents. Under them, What matters: the stats that count for you as families,
--- best first, every bar on one scale (worth per room on an item). Every stat: each stat in its group, a slider each,
--- in points of your best main stat. On both, the tick under a groove is what it was worked out to be worth from your
--- character, the knob what counts. Moving a knob makes it yours; the arrow at its end takes it back.
+-- Stat weights, a fold in the /shy window's Play room. The folded head shows your top three stats and your specs.
+-- Open, it has a tab per build and role. What matters ranks stat families on one scale (worth per room on an item).
+-- Every stat gives each stat a slider, in points of your best main stat. The tick under a groove is the worked-out
+-- worth. Moving a knob makes it yours.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -13,22 +9,20 @@ local UI, Theme = Shy.UI, Shy.Theme
 local C = UI.colors
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 
--- WIDE: a page this wide or more holds two columns; GAP between them. ROW: a stat's row, CAP the line under a
--- capped one's name. GROUP: a group's caption and the air over it. TOOL: the find box and the pill's row. LEAD: air
--- under the tabs and the lead. RESET: its button. FIND, SHOW: the find box and the pill. UNDO: the arrow's button.
--- TICK: the worked-out mark. LEAST: a weight under this (points of your best main stat) is worth nothing.
+-- WIDE: a page this wide or wider gets two columns, GAP apart. ROW: a stat's row. CAP: the line under a capped stat's
+-- name. GROUP: a group's caption and the space above it. TOOL: the find box and pill row. LEAD: space under the tabs
+-- and the lead. RESET: its button. FIND, SHOW: the find box and the pill. UNDO: the arrow's button.
+-- TICK: the worked-out mark. LEAST: a weight under this (points of your best main stat) counts as nothing.
 -- SNAP: a knob let go this near the tick (a share of the slider) goes back to worked out.
--- FIRST: the stats the head's priority names.
+-- FIRST: how many stats the head's priority names.
 local L = {
 	WIDE = 720, GAP = 36, ROW = 24, CAP = 12, GROUP = 30, TOOL = 28, LEAD = 10, RESET = 96, FIND = 200, SHOW = 220,
 	UNDO = 18, TICK_W = 2, TICK_H = 5, LEAST = 0.02, SNAP = 0.015, NAME_AIR = 12, FOOT = 12, FIRST = 3,
 }
--- The two ways to look: the stats that matter, ranked and read as families (a rating and its percent, every kind
--- of attack or spell power), or every stat on its own slider.
 local SHOW = { "What matters", "Every stat" }
--- Stats a ranking leaves out: a weapon's damage is weighed in its own units, and the rest is on few items.
+-- Stats the ranking leaves out. Weapon damage is weighed in its own units, and the rest is on few items.
 local APART = { weapon = true, versus = true, skill = true, resist = true }
--- MATTERS: a family worth less than this share of the best one is left to Every stat.
+-- A family worth less than this share of the best one is left to Every stat.
 local MATTERS = 0.05
 
 local function FamilyCmp(a, b)
@@ -36,8 +30,8 @@ local function FamilyCmp(a, b)
 	return a.key < b.key
 end
 
--- The stats that matter, as families, best first: { key, name, room (of its first stat), auto and worth (per
--- room on an item: worked out, and what counts), own (any of it is yours), members (its rows), cap }.
+-- The stats that matter as families, best first. Returns { key, name, room (of its first stat), auto and worth
+-- (per room on an item: worked out, and what counts), own (any of it is yours), members (its rows), cap }.
 local function Families(scale)
 	local byKey, list = {}, {}
 	for _, data in ipairs(scale.rows) do
@@ -67,7 +61,6 @@ local function Families(scale)
 	return out
 end
 
--- A spec's best stats in order, each a step dimmer than the last: "Strength › Crit › Hit".
 local priInk = { 0, 0, 0 }
 local priOut = {}
 
@@ -86,7 +79,7 @@ local function Priority(scale)
 	return table.concat(priOut, UI.Wrap(C.dim, "  ›  "), 1, n)
 end
 
--- A weight's figure: two digits that mean something (4.7, 0.46, 0.033), whole from ten up.
+-- A weight's figure: two meaningful digits (4.7, 0.46, 0.033), whole from ten up.
 local function Figure(v)
 	if v >= 10 then return ("%.0f"):format(v) end
 	if v >= 1 then return ("%.1f"):format(v) end
@@ -106,16 +99,15 @@ local function Round(need)
 	return need
 end
 
--- The top of a slider: the stat's own, or more where its worth reaches past it. Kept to 1, 2 or 5 times a power
--- of ten, so the ends read plainly. Your own weight never stretches it: a knob dragged to the end stays there
--- (only a saved weight already past the top makes room for itself).
+-- A slider's top: the stat's own, or higher where twice its worked-out worth reaches past it, rounded by Round.
+-- Your own weight never stretches it, so a knob dragged to the end stays there. Only a saved weight already past
+-- the top makes room for itself.
 local function Top(entry, auto, own)
 	local need = max(entry.top, (auto or 0) * 2, own or 0)
 	if need <= entry.top then return entry.top end
 	return Round(need)
 end
 
--- The words of a target's lead: whose talents count, and what 1 is.
 local function Lead(scale, target)
 	local name = scale.name
 	local first
@@ -124,7 +116,7 @@ local function Lead(scale, target)
 	elseif target.now and target.spec then
 		first = ("Weighed for %s, the build you play."):format(name)
 	elseif target.spec then
-		first = ("%s is your other spec. Its own talents count, so you needn't switch."):format(name)
+		first = ("%s is your other spec. Its own talents count, so you don't need to switch."):format(name)
 	else
 		first = ("A look at %s with your gear and level. Talents you don't have aren't counted."):format(name)
 	end
@@ -146,12 +138,11 @@ function ns.WeightsSection(parent, width)
 	local column = wide and floor((width - L.GAP) / 2) or width
 	local nameW, sliderW = 0, column - L.UNDO - 4
 
-	-- Which build or role is open: its target, or nil for what gear is weighed for now.
+	-- The open build or role's target. nil means what gear is weighed for now.
 	f.target = nil
 	f.targets = {}
 
-	-- The head it folds under (the room's: Shy.HubFold), told the priority and your specs. Without one (made on its
-	-- own) it is always open.
+	-- Returns whether the fold is open. Without a head (Shy.HubFold) it's always open.
 	local function Head(self, asleep)
 		local head = self.head
 		if not head then return true end
@@ -161,7 +152,7 @@ function ns.WeightsSection(parent, width)
 		end
 		local scale = ns.Scale(nil, true)
 		local _, icon = ns.WeighedFor()
-		local s1 = icon or 134400   -- (a role has no tree: the game's question mark)
+		local s1 = icon or 134400   -- a role has no tree, so the game's question mark
 		local other = ns.OtherSpec()
 		local s2 = other and (other.icon or 134400) or nil
 		local count = s2 and 2 or 1
@@ -174,7 +165,7 @@ function ns.WeightsSection(parent, width)
 				t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 			end
 		end
-		-- (Lay first: marks it lays out are shown, and only then lit or faint.)
+		-- Lay first. The marks it lays out are shown, and only then lit or dimmed.
 		head:Lay(head.open, scale and Priority(scale) or "", count)
 		for i = 1, count do head:Light(i, i == 1) end
 		return head.open
@@ -183,7 +174,6 @@ function ns.WeightsSection(parent, width)
 	-- Body controls are built on first open refresh so a folded section costs no widgets when Play opens.
 	local function EnsureBody(self)
 		if self.bodyReady then return end
-		-- The widest stat name sets the names' column: none is ever cut.
 		local ruler = UI.Text(self, "", UI.TYPE.note)
 		nameW = 0
 		for _, entry in ipairs(ns.STATS) do
@@ -197,7 +187,7 @@ function ns.WeightsSection(parent, width)
 
 		self.tabs = UI.Tabs(self, { "" }, function(i)
 			local t = self.targets[i]
-			if self.laying then return end   -- (the open tab selected as the tabs are laid)
+			if self.laying then return end   -- set while Tabs selects the open tab
 			if t and t.target ~= self.target then
 				self.target = t.target
 				self:Refresh()
@@ -219,7 +209,7 @@ function ns.WeightsSection(parent, width)
 		self.show = UI.Segmented(self, SHOW, function() return self.every and 2 or 1 end, function(i)
 			self.every = i == 2
 			self:Refresh()
-		end, { width = L.SHOW })
+		end, { width = L.SHOW, pages = true })
 		Turn()
 
 		for _, group in ipairs(ns.STAT_GROUPS) do
@@ -233,7 +223,6 @@ function ns.WeightsSection(parent, width)
 		self.bodyReady = true
 	end
 
-	-- A stat's row, made when first shown and again when its slider needs a longer reach.
 	local function Row(entry, top)
 		local row = CreateFrame("Frame", nil, f)
 		row:SetSize(column, L.ROW)
@@ -249,25 +238,23 @@ function ns.WeightsSection(parent, width)
 				settle = function(v)
 					row.value = v
 					local data = row.data
-					-- Let go on the tick: worked out again.
+					-- Let go on the tick and it goes back to worked out.
 					local near = data and data.counted and abs(v - data.auto) <= max(entry.step, top * L.SNAP)
 					ns.SetScale(f:Target(), entry.key, (not near) and v or nil)
 					f:Refresh()
 				end })
 		row.slider:SetPoint("TOPLEFT", nameW, -(L.ROW - 18) / 2)
-		-- What it was worked out to be: a tick just under the groove, like a mark on a ruler.
 		row.tick = row:CreateTexture(nil, "ARTWORK")
 		row.tick:SetSize(L.TICK_W, L.TICK_H)
 		Theme.Paint(row.tick, C.text, 0.75)
 		row.undo = UI.GlyphButton(row, Shy.Skin.GLYPH.pageBack, L.UNDO, function()
 			ns.SetScale(f:Target(), entry.key, nil)
 			f:Refresh()
-		end, { tip = { "Worked out", "Back to what this is worth from your character." } })
+		end, { tip = { "Worked out", "Back to what it's worth for your character." } })
 		row.undo:SetPoint("LEFT", row.slider, "RIGHT", 4, 0)
 		return row
 	end
 
-	-- Fills a row from the scale's line for its stat.
 	local function Fill(row, data)
 		row.data = data
 		row.value = data.weight
@@ -290,8 +277,8 @@ function ns.WeightsSection(parent, width)
 		row.tick:SetPoint("TOP", groove, "LEFT", knob / 2 + min(1, max(0, data.auto) / row.top) * (room - knob), -knob / 2 - 1)
 	end
 
-	-- A family's row in What matters. Every bar is on one scale (worth per room on an item), so a longer bar is
-	-- worth more; the figure is one point's worth. Moving a knob scales every stat of the family alike.
+	-- A family's row in What matters. Every bar is on one scale (worth per room on an item), so longer is worth more.
+	-- The figure is one point's worth. Moving a knob scales every stat in the family alike.
 	local function FamilyRow(key, top)
 		local row = CreateFrame("Frame", nil, f)
 		row:SetSize(column, L.ROW)
@@ -310,7 +297,7 @@ function ns.WeightsSection(parent, width)
 					local fam = row.fam
 					if not fam then return end
 					local set = {}
-					-- Let go on the tick: worked out again.
+					-- Let go on the tick and it goes back to worked out.
 					local back = abs(v - fam.auto) <= top * L.SNAP
 					for _, data in ipairs(fam.members) do
 						if back then
@@ -333,7 +320,7 @@ function ns.WeightsSection(parent, width)
 			for _, data in ipairs(row.fam.members) do set[data.key] = false end
 			ns.SetScales(f:Target(), set)
 			f:Refresh()
-		end, { tip = { "Worked out", "Back to what this is worth from your character." } })
+		end, { tip = { "Worked out", "Back to what it's worth for your character." } })
 		row.undo:SetPoint("LEFT", row.slider, "RIGHT", 4, 0)
 		return row
 	end
@@ -360,15 +347,12 @@ function ns.WeightsSection(parent, width)
 
 	function f:Target() return self.target end
 
-	-- Whether a stat's row shows: it matches what you look for, and is worth something or yours (or every stat
-	-- is asked for).
 	local function Shows(self, data)
 		if self.query then return data.name:lower():find(self.query, 1, true) ~= nil end
-		-- (Against a kind of creature is on a rare item or two: there only with every stat asked for, or set.)
+		-- Against a kind of creature is on a rare item or two. It shows only with Every stat on, or when set.
 		return self.every or data.own ~= nil or (data.counted and data.auto >= L.LEAST and data.group ~= "versus")
 	end
 
-	-- The tabs as the targets are now, the open one selected.
 	local function Tabs(self)
 		local targets = ns.ScaleTargets()
 		self.targets = targets
@@ -412,7 +396,7 @@ function ns.WeightsSection(parent, width)
 
 	local function RunRefresh(self)
 		local asleep = Shy.Asleep(T)
-		-- Folded: the head says it all. (The room hides it then, and shows it as it opens: OnShow reads it again.)
+		-- Folded, the head says it all. The room hides the body then, and OnShow reads it again when it opens.
 		if not Head(self, asleep) then return end
 		EnsureBody(self)
 		local scale = not asleep and ns.Scale(self.target, not self.every and not self.query) or nil
@@ -427,7 +411,7 @@ function ns.WeightsSection(parent, width)
 		self.reset:ClearAllPoints()
 		self.reset:SetPoint("TOPRIGHT", 0, asleep and 0 or -(self.tabs:GetHeight() + L.LEAD - 2))
 		self.reset:SetShown(scale ~= nil)
-		self.reset:SetUsable(scale ~= nil and scale.own > 0, "Every weight here is worked out.")
+		self.reset:SetUsable(scale ~= nil and scale.own > 0, "You haven't changed any weight here.")
 		local y = (asleep and 0 or self.tabs:GetHeight() + L.LEAD) + max(self.lead:GetStringHeight() or 12, scale and self.reset:GetHeight() or 0) + L.LEAD
 		self.find:SetShown(scale ~= nil)
 		self.show:SetShown(scale ~= nil)
@@ -445,8 +429,7 @@ function ns.WeightsSection(parent, width)
 			self.show:Refresh()
 			y = y + L.TOOL + L.LEAD
 
-			-- What matters: families best first, down one column then the next. One top for every bar.
-			-- (The best can be pushed half again past what it is worked out to be.)
+			-- The best can be pushed to half again its worked-out worth.
 			local families = Families(scale)
 			self.ranked = families
 			local need = 0
@@ -470,8 +453,9 @@ function ns.WeightsSection(parent, width)
 				tops[side] = tops[side] + row:GetHeight()
 			end
 			y = max(tops[1], tops[2])
-			self.foot:SetText("Longer bars are worth more, for what an item carries of each. The figure is one point's"
-				.. " worth, the tick what it's worth from your character. Every stat sets each one on its own.")
+			self.foot:SetText("A longer bar is worth more, counting how much of it an item carries."
+				.. " The number is one point's worth. The tick is what it's worth for your character."
+				.. " Every stat sets each one on its own.")
 			self.foot:ClearAllPoints()
 			self.foot:SetPoint("TOPLEFT", 0, -(y + L.FOOT))
 			self.foot:Show()
@@ -484,7 +468,6 @@ function ns.WeightsSection(parent, width)
 			self.show:Refresh()
 			y = y + L.TOOL + L.LEAD
 
-			-- The rows each group shows, then the groups shared between the columns.
 			local groups, heights, dim = {}, {}, false
 			local byGroup = {}
 			for _, data in ipairs(scale.rows) do
@@ -539,7 +522,7 @@ function ns.WeightsSection(parent, width)
 				self.none:Show()
 				y = y + L.ROW
 			end
-			self.foot:SetText("The tick under each slider is what that stat is worth from your character. It moves as you level and gear up."
+			self.foot:SetText("The tick under each slider is what that stat is worth for your character. It moves as you level and gear up."
 				.. (dim and " Dim stats aren't worked out. They count once you set them." or ""))
 			self.foot:ClearAllPoints()
 			self.foot:SetPoint("TOPLEFT", 0, -(y + L.FOOT))
@@ -565,7 +548,6 @@ function ns.WeightsSection(parent, width)
 		self.refreshing = false
 	end
 
-	-- Your stats, gear, talents or what gear is weighed for changed: read again while it (or its head) shows.
 	Shy:On("SHY_GEAR", function()
 		if f:IsVisible() or (f.head and f.head:IsVisible()) then f:Refresh() end
 	end)
@@ -573,9 +555,8 @@ function ns.WeightsSection(parent, width)
 	return f
 end
 
--- Opened from elsewhere (the Settings row, the auction house's Upgrades): the room at this section, open (picked on
--- the rail it opens), at a target or what gear is weighed for now.
--- (asked: a target for the section the room makes next, when it isn't made yet.)
+-- Opened from the Settings row or the auction house's Upgrades. ns.asked holds the target until the room makes
+-- the section.
 function ns.OpenWeights(target)
 	local section = ns.weights
 	if section then
@@ -597,5 +578,4 @@ Shy.HubSection("play", function(page, top)
 	Turn()
 	section:Refresh()
 	return holder, function() section:Refresh() end
--- (Right under what you play, folded: its head is your priority, its weights open in place.)
 end, 6)

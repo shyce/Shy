@@ -615,10 +615,39 @@ local function SetDimmed(frame, dimmed)
 	frame.dimmed = dimmed
 end
 
+-- A rule after a heading's accent stub: from the stub's end, or from its start in a look that shows no accent lines,
+-- so the rule starts under the words. Laid again as the look changes.
+local STUBS = setmetatable({}, { __mode = "k" })
+local function AfterStub(rule, stub)
+	stub = stub or STUBS[rule]
+	STUBS[rule] = stub
+	rule:SetPoint("LEFT", stub, UI.LookSays("accentLines") == false and "LEFT" or "RIGHT", 0, 0)
+end
+-- A heading's ink: the theme's, or the color of the game's font a look names for that kind of heading (its `heads`).
+-- Worn again as the look changes.
+--   UI.HeadInk(fs, kind, ink)   kind: "lead" (a page's title) or "header" (a section's). ink: the theme's for it
+local HEADS = setmetatable({}, { __mode = "k" })
+local function HeadInk(fs)
+	local of = HEADS[fs]
+	local heads = UI.LookSays("heads")
+	local font = heads and heads[of.kind] and _G[heads[of.kind]]
+	if font then return Theme.Ink(fs, font:GetTextColor()) end
+	Theme.Ink(fs, of.ink)
+end
+function UI.HeadInk(fs, kind, ink)
+	HEADS[fs] = { kind = kind, ink = ink or C.head }
+	HeadInk(fs)
+end
+Shy:On("SHY_THEME", function()
+	for rule in pairs(STUBS) do AfterStub(rule) end
+	for fs in pairs(HEADS) do HeadInk(fs) end
+end)
+
 function UI.Header(parent, text, width)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width or 260, 22)
 	local fs = UI.Text(f, text, UI.TYPE.lead, true, C.head)
+	UI.HeadInk(fs, "header")
 	fs:SetPoint("TOPLEFT")
 	local accent = UI.HeadLine(f)
 	accent:SetWidth(36)
@@ -626,7 +655,7 @@ function UI.Header(parent, text, width)
 	local rule = f:CreateTexture(nil, "ARTWORK")
 	Theme.Paint(rule, C.border, UI.RULE.faint)
 	rule:SetHeight(1)
-	rule:SetPoint("LEFT", accent, "RIGHT", 0, 0)
+	AfterStub(rule, accent)
 	rule:SetPoint("RIGHT", f, "RIGHT")
 	return f
 end
@@ -648,15 +677,17 @@ function UI.Lead(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, UI.LeadTall(width))
 	f.ask = UI.Text(f, "", UI.TYPE.card, true, C.head)
+	UI.HeadInk(f.ask, "lead")
 	f.ask:SetPoint("TOPLEFT")
 	local accent = B.CreateLine(f, 36, 2, 12, true)
 	accent:SetPoint("TOPLEFT", f.ask, "BOTTOMLEFT", 0, -3)
 	local rule = f:CreateTexture(nil, "ARTWORK")
 	Theme.Paint(rule, C.border, UI.RULE.faint)
 	rule:SetHeight(1)
-	rule:SetPoint("LEFT", accent, "RIGHT", 0, 0)
+	AfterStub(rule, accent)
 	rule:SetPoint("RIGHT", f, "RIGHT", 0, 0)
 	rule:SetPoint("TOP", accent, "TOP", 0, 0)
+	f.rule = rule
 	f.words = UI.Text(f, "", UI.TYPE.body, false, C.dim)
 	f.words:SetPoint("TOPLEFT", f.ask, "BOTTOMLEFT", 0, -12)
 	f.words:SetWidth(width)

@@ -371,7 +371,11 @@ end
 --   maximize  true: a glyph in the header fills the screen with the window and puts it back (UI.Maximize)
 --   portrait  false: no round portrait in a look that shows one (the native look); its content starts under the bar.
 --             A picture (a game icon's path or file): what that portrait shows.
---   fold      true: a window that stays up while you play (the map, its quests). A click on its header folds it to the
+--   is        what the window is, in a word ("vendor", "mail", "bags"...): a look that fills portraits by that shows
+--             what the game shows there (who you deal with, the game's own picture). UI.WindowPortrait reads it again.
+--   corner    what stands at its top left, for a look with two sizes of portrait: "beside", something of its own
+--             beside the portrait; "centred", its content in the middle, clear of it. Unsaid: content under it.
+--   fold     true: a window that stays up while you play (the map, its quests). A click on its header folds it to the
 --             header and opens it again, and it turns over its header where there's no room under it (UI.WindowFold)
 -- Returns the box, with .head.
 
@@ -562,6 +566,23 @@ function UI.WindowTitle(box, text)
 	if UI.OnWindowTitle then UI.OnWindowTitle(box) end
 end
 
+-- A window's portrait read again, for a look that fills it by what the window is (its `is`): someone new stands
+-- before it (who: their unit, false for no one), or it shows another picture of its own (picture: a profession's as
+-- it opens, false for none).
+function UI.WindowPortrait(box, who, picture)
+	if who ~= nil then box.shyWho = who end
+	if picture ~= nil then box.shyPicture = picture or nil end
+	if UI.OnWindowTitle then UI.OnWindowTitle(box) end
+end
+
+-- What a window is now (UI.Window's `is`), where one window is two things by turns: a vendor's goods, then what you
+-- can buy back.
+function UI.WindowIs(box, is)
+	if box.shyIs == is then return end
+	box.shyIs = is
+	if UI.OnWindowTitle then UI.OnWindowTitle(box) end
+end
+
 -- A window's head holding more than its words now (what it is doing, its steps), or not: a look's title bar stands
 -- its words at its left then, and the rest after them (UI.HeadBand's `after`).
 function UI.HeadBusy(box, on)
@@ -661,6 +682,9 @@ function UI.Window(opts)
 	-- (`portrait = false`: no round portrait where a look would show one, the native look's. Before it is dressed.)
 	box.shyPortraitless = opts.portrait == false or nil
 	if opts.portrait then box.shyPortraitIcon = opts.portrait end
+	box.shyCorner = opts.corner
+	-- (`is`: what the window is, in a word: a look that fills portraits by that shows what the game does there.)
+	box.shyIs = opts.is
 	box.head = UI.Head(box, head)
 	PAD.Window(box, head.close)
 	box.shyIcon = head.icon   -- (its mark, for a look that shows it large: the native look's portrait)

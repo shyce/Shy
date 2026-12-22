@@ -4,6 +4,8 @@
 -- Only what the skin isn't dressing already: the stance and pet buttons while the bars part is off, the ring while the
 -- minimap isn't. Another look: all of
 -- it as the game has it. The action bars are ShyBars', or the game's as it ships.
+-- A look that draws no frame round the menu and the bags (its `barFrames` false) has the game's two put away. One with
+-- a bar frame of its own puts that round both where the main bar wears it (its `ownBarFrames`).
 -- A part of the skin switched (the game restyled, the minimap) lets go of what this holds first and looks again after
 -- (ns.Silver), so the two never take each other's colors for the game's.
 
@@ -152,7 +154,53 @@ end
 -- The metal the bars and the bag bar wear now, nil while they keep the game's (another look).
 local function BarsMetal() return Metal() end
 
+-- A look with no frame round the game's menu or its bags (its `barFrames` false): theirs put away, and the bag bar's
+-- dividers with it. Only the look: the buttons are the game's.
+local function Frameless()
+	return not T.asleep and Shy.UI.LookSays("barFrames") == false
+end
+local function Unruled(frame)
+	for _, key in ipairs({ "HorizontalDividersPool", "VerticalDividersPool" }) do
+		local pool = rawget(frame, key)
+		if pool and pool.EnumerateActive then
+			for divider in pool:EnumerateActive() do kit:HideRegions(divider) end
+		end
+	end
+end
+-- The look's own bar frame round both instead (its `ownBarFrames`), where the main bar wears it too: on the game's own
+-- layouts, while they show their bar art. Where the game's stood, so it follows them as they grow or turn.
+local nines = {}   -- the menu's and the bags' frame, by the game's name for them: nine textures of ours
+local function Reframe(release)
+	local game = not release and Frameless() and Shy.UI.LookSays("ownBarFrames") and Shy.Slot.GameBar()
+	local own = game and Shy.UI.GamePiece and Shy.UI.GamePiece(game.frame)
+	local hidden, where = Shy.Slot.GameWay()
+	local on = own and own.slice and where and not hidden
+	for _, name in ipairs({ "MicroMenu", "BagsBar" }) do
+		local frame = rawget(_G, name)
+		local border = frame and rawget(frame, "BorderArt")
+		if on and border then
+			nines[name] = nines[name] or {}
+			Shy.Slot.BarNine(nines[name], frame, border, own, 0, 0, 0, 0, 1)
+		else
+			for _, t in ipairs(nines[name] or NONE) do t:Hide() end
+		end
+	end
+end
+local function Unframe()
+	local menu = rawget(_G, "MicroMenu")
+	if menu then
+		kit:Hide(rawget(menu, "BorderArt"))
+		kit:Hide(rawget(menu, "BackgroundArt"))
+	end
+	local bags = rawget(_G, "BagsBar")
+	if bags then
+		kit:Hide(rawget(bags, "BorderArt"))
+		Unruled(bags)
+	end
+end
+
 local function Dress()
+	if Frameless() then Unframe() end
 	local color = Metal()
 	if not color then return end
 	local UI = Shy.UI
@@ -166,6 +214,7 @@ end
 -- over: repaint in place without releasing first.
 -- Skips allocating kits when neither silver nor any prior silver state is active.
 function ns.Silver(release, over)
+	Reframe(release)
 	if release then
 		if kit then kit:Restore() end
 		if dialogs then
@@ -173,7 +222,7 @@ function ns.Silver(release, over)
 		end
 		return
 	end
-	if not Metal() and not kit and not dialogs then return end
+	if not Metal() and not Frameless() and not kit and not dialogs then return end
 	if not kit then kit = Shy.Skin.NewKit() end
 	if over then
 		kit:Repaint(Dress)
@@ -190,12 +239,17 @@ end
 local function Relaid(frame)
 	local color = kit and BarsMetal()
 	if color then Dividers(frame, color) end
+	if kit and frame == rawget(_G, "BagsBar") and Frameless() then Unruled(frame) end
 end
 local function Retextured(button)
 	local color = kit and BarsMetal()
 	if not color then return end
 	kit:Tint(button:GetNormalTexture(), color)
 	kit:Tint(button:GetPushedTexture(), color)
+end
+-- (The main bar's art comes and goes with the layout: the menu's and the bags' frame with it.)
+for _, name in ipairs({ "SHY_LAYOUTS", "SHY_CONSOLE", "SHY_HUD_THEIRS", "SHY_SLOT_STYLE" }) do
+	Shy:On(name, Shy.Clocked("ShySkin: the menu's and the bags' frame", function() Reframe() end))
 end
 Shy:On("SHY_LOGIN", function()
 	ns.Silver()

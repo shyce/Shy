@@ -50,6 +50,13 @@ local C = setmetatable({}, { __index = function(_, key)
 	return (palette and palette[key]) or SKIN[key]
 end })
 
+-- What the look worn says of the map (its `minimap`): the zone's name in the game's color (`zone`), the time's color
+-- (`clock`), no line round the map (`line`), art of its own for the calendar and tracking. nil: ours.
+local function Says(what)
+	local says = Shy.UI.LookSays("minimap")
+	return says and says[what]
+end
+
 local SQUARE = "Interface\\Buttons\\WHITE8X8"
 local ROUND = "ui-hud-minimap-frame-generic-mask"   -- from Blizzard_Minimap/Camelot/Skin.lua
 local CLEAR = { 0, 0, 0, 0 }
@@ -195,7 +202,7 @@ local LabelFont = UI.TitleFont
 local CACHE = {
 	holdGround = { 0, 0, 0, 0 },
 	holdBody = { 0, 0, 0, 0 },
-	ground = { key = "ground", panel = true, cap = true, title = STRIP, hud = true },
+	ground = { key = "ground", panel = true, cap = true, title = STRIP, hud = true, is = "minimap" },
 	body = { key = "body", panel = true, cap = true, hud = true },
 	line = { key = "line", over = true, fill = CLEAR, inset = MAP_LINE, sunk = true },
 	roundHeader = { hover = true },
@@ -211,11 +218,24 @@ end
 
 -- Ours: the header color every Shy title is written in. Else Blizzard's territory color, back with the skin off.
 local function InkZone(ours)
-	if ours then
+	if ours and Says("zone") ~= "game" then
 		MinimapZoneText:SetTextColor(C.text[1], C.text[2], C.text[3])
 	else
 		MinimapZoneText:SetTextColor(zone[1], zone[2], zone[3], zone[4])
 	end
+end
+
+-- The hairline round the square map: none where the look says the map has no line.
+local function MapLine()
+	if Says("line") == false then return CLEAR end
+	return C.edge
+end
+
+-- The zone's name on our header: the game's color for the territory where the look says so, else the header's.
+local function ZoneInk()
+	if zone and Says("zone") == "game" then return zone[1], zone[2], zone[3] end
+	local text = UI.colors.text
+	return text[1], text[2], text[3]
 end
 
 local function HideArt(kit, button)
@@ -1383,7 +1403,7 @@ local function MakeFold(cluster)
 	fold.ignoreInLayout = true   -- (never part of the cluster's size)
 	fold:EnableMouse(true)
 	fold:RegisterForClicks("LeftButtonUp")
-	head = UI.PieceHead(house, { button = fold, title = GetMinimapZoneText() })
+	head = UI.PieceHead(house, { button = fold, title = GetMinimapZoneText(), ink = ZoneInk })
 	fold:SetScript("OnClick", function()
 		if carried and Shy.HUD.WasDragged(carried) then return end
 		ns.T.db.mapShut = not ns.T.db.mapShut
@@ -1536,7 +1556,7 @@ local function PaintGround(kit, cluster)
 	-- MinimapBackdrop is above the map and under the buttons.
 	-- (The map sinks under the look's shadow at its edges, inside the line: UI.LookSunk.)
 	CACHE.line.to = Minimap
-	CACHE.line.border = C.edge
+	CACHE.line.border = MapLine()
 	kit:Plate(MinimapBackdrop, CACHE.line)
 	if Shy.Chrome then
 		local mapBox = Shy.HUD.Adopted(cluster) or "game.MinimapCluster"
@@ -1618,6 +1638,17 @@ local function PaintTracking(kit, tracking)
 		lenses[button] = lens
 		function lens.Ink()
 			local lit = lens.over or button:IsMenuOpen()
+			-- (The look's own glass: a texture of its own, so our lens keeps its file.)
+			local art = Says("tracking")
+			if art then
+				local own = lens.art or holder:CreateTexture(nil, "OVERLAY")
+				lens.art = own
+				own:SetAtlas(lit and art.over or art.up, false, nil, true)
+				own:SetSize(art.w, art.h)
+				own:SetPoint("CENTER")
+			end
+			if lens.art then lens.art:SetShown(art ~= nil) end
+			mark:SetShown(art == nil)
 			UI.Tint(mark, lit and C.lit or C.glyph)
 			mark:SetAlpha(lit and 1 or LENS_REST)
 		end
@@ -1643,6 +1674,17 @@ local function PaintCalendar(kit)
 		mark:SetPoint("CENTER")
 		page = { holder = holder, mark = mark, over = false }
 		function page.Ink()
+			-- (The look's own page, the day on it: a texture of its own, so our glyph keeps its file.)
+			local art = Says("calendar")
+			if art then
+				local own = page.art or holder:CreateTexture(nil, "OVERLAY")
+				page.art = own
+				own:SetAtlas((page.over and art.over or art.up):format(C_DateAndTime.GetCurrentCalendarTime().monthDay), false, nil, true)
+				own:SetSize(art.w, art.h)
+				own:SetPoint("CENTER")
+			end
+			if page.art then page.art:SetShown(art ~= nil) end
+			mark:SetShown(art == nil)
 			UI.Tint(mark, page.over and C.lit or C.glyph)
 			mark:SetAlpha(page.over and 1 or LENS_REST)
 		end
@@ -1664,7 +1706,7 @@ end
 -- glyph to the next (the game centres it in a wider button).
 local function PaintClock(kit, colors)
 	if not colors then kit:FontObject(TimeManagerClockTicker, LabelFont(11)) end
-	kit:Text(TimeManagerClockTicker, C.text)
+	kit:Text(TimeManagerClockTicker, Says("clock") or C.text)
 	if squared and not colors then
 		CACHE.clockPt[2] = TimeManagerClockButton
 		kit:Place(TimeManagerClockTicker, nil, nil, CACHE.clockPt)
@@ -1692,7 +1734,7 @@ local function Dress(m, kit, colors)
 		PaintRing(kit)
 		if squared then
 			CACHE.line.to = Minimap
-			CACHE.line.border = C.edge
+			CACHE.line.border = MapLine()
 			kit:Plate(MinimapBackdrop, CACHE.line)
 		else
 			PaintHeader(kit, cluster, false)
@@ -1700,6 +1742,10 @@ local function Dress(m, kit, colors)
 		-- Tracking/calendar/zoom/sky glyphs already follow SHY_THEME via UI.Tint; only kit-owned plates and dial re-tint.
 		CACHE.track.to = cluster.Tracking
 		kit:Plate(cluster.Tracking.Button, CACHE.track)
+		-- (The calendar's page and tracking's glass may be another look's art now.)
+		if page then page.Ink() end
+		local lens = lenses[cluster.Tracking.Button]
+		if lens then lens.Ink() end
 		if clock then PaintClock(kit, true) end
 		PaintDial(kit, cluster.DielFrame)
 		if sky then sky.ring.look:Plain(true) end
@@ -1778,6 +1824,7 @@ ns.Module({
 			-- (A longer name may ask a tool to give way; a shorter one may bring it back.)
 			if m.on and head then
 				head:SetTitle(GetMinimapZoneText())
+				if not head.hot then UI.Ink(head.title, ZoneInk) end   -- (the territory may be another's now)
 				FIT.Again()
 			end
 		end)

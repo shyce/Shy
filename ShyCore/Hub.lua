@@ -420,6 +420,7 @@ function Hub.Caption(parent, width, text)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, 14)
 	local words = UI.Text(f, text:upper(), UI.TYPE.note, true, C.dim)
+	UI.HeadInk(words, "header", C.dim)   -- (a look may give a section's header its own ink)
 	words:SetPoint("LEFT")
 	local rule = f:CreateTexture(nil, "ARTWORK")
 	Theme.Paint(rule, C.border, UI.RULE.faint)
@@ -1792,6 +1793,7 @@ end
 local function Create()
 	local box = UI.Window({
 		id = "shyhub", portrait = "Interface\\Icons\\INV_Misc_Gear_01", name = "ShyHubWindow", title = B.FAMILY, width = W.WIDTH, height = W.HEIGHT,
+		is = "settings",   -- (what it is: a look may give an options window its own ground)
 		grip = { flow = Lay, min = W.LEAST, max = W.MOST_W },
 		-- (lent, the guest may keep it out of sight a while, open still: a fight while setting up)
 		point = { "CENTER", "CENTER", 0, 30 }, strata = "HIGH", maximize = true,

@@ -1,7 +1,6 @@
--- Core Head alerts (Shy.Notices.Voice + Shy.Head.Portrait + Shy.Notices.Post):
---   speaks in the head's circle with the spotted creature's live round 3D portrait and rim badge
---   overlays a detached SecureActionButtonTemplate on the head's plate out of combat for 1-click target & raid mark
---   keeps recent sightings on the head's notice rail and drawer with full 3D Shy.Hover cards, loot and wayfinding
+-- Sightings in the head. A sighting speaks in the head's circle with the creature's live round portrait.
+-- Out of combat a secure button over the head's plate targets and marks it in one click.
+-- Recent sightings stay on the notice rail, with hover cards, loot and a way to lead there.
 
 local _, ns = ...
 local T, D = ns.T, ns.Data
@@ -13,7 +12,7 @@ ns.Head = HeadAlert
 
 local VOICE_ID = "scanner"
 local NOTICE_ID = "scanner"
-local VOICE_PRIORITY = 60        -- above the quest arrow (10), below life-safety alarms (100)
+local VOICE_PRIORITY = 60        -- above the quest arrow (10), below safety alarms (100)
 local RAID_ICON = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_"
 local RARE_TONE = { 1.0, 0.62, 0.18 }
 local WHITE = { 1, 1, 1 }
@@ -24,14 +23,14 @@ local SOUNDS = {
 	ready = SOUNDKIT and SOUNDKIT.READY_CHECK or 8960,
 }
 
-local current                    -- active sighting speaking in the head
+local current                    -- the sighting in the head now
 local endsAt = 0
-local seatFace                   -- Dial bezel inside the head's circle
-local seatWeave                  -- circle weave background behind portrait / emblem
-local seatBeam                   -- warm inner beam light
-local seatPortrait               -- Shy.Head.Portrait inside the head's circle
-local seatEmblem                 -- fallback emblem inside the circle while portrait loads
-local headClick                  -- detached SecureActionButtonTemplate mirroring Shy.Notices.Plate()
+local seatFace
+local seatWeave
+local seatBeam
+local seatPortrait
+local seatEmblem                 -- shown while the portrait loads
+local headClick                  -- secure button laid over Shy.Notices.Plate()
 local headState = {}             -- last values written to headClick, to skip no-op writes
 local clickDirty = false
 
@@ -99,7 +98,7 @@ local function QualityColor(q)
 	return C.text
 end
 
--- Builds a rich 3D Shy.Hover card for a sighting or rare creature.
+-- Returns a Shy.Hover card for a sighting or rare creature.
 function HeadAlert.HoverContent(s)
 	if not s then return nil end
 	local isQuest = s.kind == "quest" or s.kind == "starter"
@@ -133,7 +132,7 @@ function HeadAlert.HoverContent(s)
 		body[#body + 1] = { rows = infoRows }
 	end
 
-	-- Notable drops, enriched by ShyGear (upgrade check) and ShyFarm / Shy.Price (coin value) when loaded.
+	-- ShyGear adds an upgrade note and ShyFarm a coin value, when they're loaded.
 	local drops = s.drops or (D.Creature(s.id) and D.Creature(s.id).drops)
 	if drops and #drops > 0 then
 		local lootRows = {}
@@ -220,11 +219,13 @@ local function UpdateSeatVisuals()
 	seatEmblem:SetShown(not ready)
 	if not ready then
 		if current.kind == "rare" and Shy.Art and Shy.Art.Set and Shy.Art.File("rare") then
-			seatEmblem:SetSize(40, 40)
 			Shy.Art.Set(seatEmblem, "rare")
+			Shy.Art.Seat(seatEmblem, Shy.Art.File("rare"), 46, seatFace)
 			UI.Tint(seatEmblem, light)
 		else
 			seatEmblem:SetSize(24, 24)
+			seatEmblem:ClearAllPoints()
+			seatEmblem:SetPoint("CENTER", seatFace, "CENTER")
 			Theme.Icon(seatEmblem, T.icon)
 			UI.Tint(seatEmblem, light)
 		end
@@ -329,7 +330,7 @@ local function SyncHeadSecure()
 		headState.level = level
 		headClick:SetFrameLevel(level)
 	end
-	-- Expand left by 23 units to cover the Head's 46px circle as well as the plate.
+	-- 23 more to the left covers the head's 46px circle as well as the plate.
 	local k = scale / headClick:GetScale()
 	local px, py = (left - 23) * k, (top + 3) * k
 	if headState.px ~= px or headState.py ~= py then
@@ -348,8 +349,7 @@ end
 local function RefreshNoticeBadge()
 	if not (Shy.Notices and Shy.Notices.Post) then return end
 	local total = #ns.sightings
-	-- While a sighting is actively speaking in the head, don't repeat it on the notice rail beside itself;
-	-- show the rail count only for earlier sightings, then tuck the full count onto the rail on dismiss.
+	-- While a sighting speaks in the head, the rail counts only the earlier ones. It gets the full count on dismiss.
 	local railCount = current and (total - 1) or total
 	if T.asleep or railCount <= 0 then
 		Shy.Notices.Clear(NOTICE_ID)
@@ -525,7 +525,7 @@ events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_REGEN_ENABLED" then
 		if clickDirty or current then SyncHeadSecure() end
 	elseif headClick and headClick:IsShown() then
-		-- Leave headClick as pre-armed if already up; if dirty, wait for combat end.
+		-- In combat a shown headClick stays as it is. A dirty one waits for combat to end.
 	end
 end)
 

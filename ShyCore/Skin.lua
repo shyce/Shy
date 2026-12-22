@@ -552,20 +552,33 @@ local function Mark(kit, e, prop)
 	e.at = sweep
 end
 
+-- Skin.Watch(region, fn): fn(kit, region, prop) runs before any kit changes `prop` on the region. nil: no longer.
+local watched = setmetatable({}, { __mode = "k" })
+function Skin.Watch(region, fn) watched[region] = fn end
+
 local function Entry(kit, region, prop)
 	local e = kit.seen[region]
 	if not e then
 		e = {}
 		kit.seen[region] = e
 	end
-	if prop then Mark(kit, e, prop) end
+	if prop then
+		Mark(kit, e, prop)
+		local told = watched[region]
+		if told then told(kit, region, prop) end
+	end
 	return e
 end
 
--- Whether the kit changed `region`; while it paints over itself, whether this paint has yet.
-function Kit:Has(region)
+-- Whether the kit changed `region`; while it paints over itself, whether this paint has yet. prop: that one thing
+-- of it ("alpha", "art", "color", "points"...).
+function Kit:Has(region, prop)
 	local e = self.seen[region]
 	if not e then return false end
+	if prop then
+		if not e[prop] then return false end   -- (false: one it could not read, and left)
+		return not self.sweep or (e.marks ~= nil and e.marks[prop] == self.sweep)
+	end
 	return not self.sweep or e.at == self.sweep
 end
 
@@ -668,6 +681,12 @@ end
 
 function Kit:Hide(region)
 	self:Fade(region, 0)
+end
+
+-- The alpha the game had on a region before the kit faded it. nil: the kit doesn't hold it, or couldn't read it.
+function Kit:AlphaWas(region)
+	local e = self.seen[region]
+	return e and e.alpha or nil
 end
 
 -- Every texture of Blizzard's directly on the frame; a kit's own art (Own) is left alone, so a repaint
@@ -1317,17 +1336,40 @@ local function GameWell(slot)
 	local ground = slot.ground and GROUNDS[slot.ground]
 	if ground and ground.native then
 		if slot.button then return slot.empty and GAME.atlas.empty or GAME.atlas.full end
-		return slot.empty and slot.bagFile ~= nil and GAME.item.empty or GAME.item.full
+		return slot.empty and slot.bagFile ~= nil and GAME.Pictures(slot.look) and GAME.item.empty or GAME.item.full
 	end
-	if slot.bag then return slot.empty and GAME.bagEmpty or GAME.bagFull end
+	if slot.bag then return slot.empty and GAME.Pictures(slot.look) and GAME.bagEmpty or GAME.bagFull end
 	return slot.empty and GAME.empty or GAME.full
 end
 
+-- Whether a look shows a bag's picture in its empty slots (its `bagPicture`).
+function GAME.Pictures(look)
+	return Shy.UI.LookSays("bagPicture", look) ~= false
+end
+
+-- The game's art by its name on a texture, whole. `look`: the look's own art for that name where it has one
+-- (UI.GamePiece), by its file and rect.
+function GAME.Wear(texture, atlas, look)
+	local own = look and Shy.UI.GamePiece and Shy.UI.GamePiece(atlas, look)
+	if own then
+		texture:SetTexture(own.file)
+		texture:SetTexCoord(own.leftTexCoord, own.rightTexCoord, own.topTexCoord, own.bottomTexCoord)
+		return own
+	end
+	-- (A piece the look wears under another of the client's names: its `gameNames`.)
+	local names = look and Shy.UI.LookSays and Shy.UI.LookSays("gameNames", look)
+	texture:SetAtlas(names and names[atlas] or atlas, false, nil, true)   -- (whole: a crop set before it would stay)
+end
+-- The same on a texture of any addon's, in the look worn unless told. Answers the look's own piece where it wears one:
+-- its file and rect, `per` texels a unit, `slice` its nine-slice margins (left, top, right, bottom) in units.
+function Slot.GameWear(texture, atlas, look)
+	return GAME.Wear(texture, atlas, look or Shy.Theme.Look())
+end
 -- The game's art on a slot's texture: its atlas over the slot's region (inset x, y).
-local function GameLay(texture, atlas, to, x, y)
+local function GameLay(texture, atlas, to, x, y, look)
 	Slot.Unlaid(texture)
 	texture:ClearTextureSlice()
-	texture:SetAtlas(atlas)
+	GAME.Wear(texture, atlas, look)
 	if not to then return end
 	texture:ClearAllPoints()
 	texture:SetPoint("TOPLEFT", to, "TOPLEFT", x, -y)
@@ -1335,11 +1377,11 @@ local function GameLay(texture, atlas, to, x, y)
 end
 
 -- The game's button art as its template lays it: at the slot's top left (inset x, y), `wide` times the slot's width
--- and its height (`size` units square).
-function GAME.Top(texture, atlas, to, x, y, size, wide)
+-- and its height (`size` units square). `look`: the look's own art for that name where it has one.
+function GAME.Top(texture, atlas, to, x, y, size, wide, look)
 	Slot.Unlaid(texture)
 	texture:ClearTextureSlice()
-	texture:SetAtlas(atlas)
+	GAME.Wear(texture, atlas, look)
 	if not to then return end
 	texture:ClearAllPoints()
 	texture:SetPoint("TOPLEFT", to, "TOPLEFT", x, -y)
@@ -1347,10 +1389,10 @@ function GAME.Top(texture, atlas, to, x, y, size, wide)
 end
 -- One piece of the game's button art (`name`, a key of `art`) laid as its template lays it: square where the art says
 -- (GAME.row's frame), else `wide` by one.
-function GAME.Piece(texture, art, name, to, x, y, size)
+function GAME.Piece(texture, art, name, to, x, y, size, look)
 	local square = art.square and art.square[name]
-	if square then return GAME.Top(texture, art[name], to, x, y, size * square) end
-	GAME.Top(texture, art[name], to, x, y, size, art.wide)
+	if square then return GAME.Top(texture, art[name], to, x, y, size * square, nil, look) end
+	GAME.Top(texture, art[name], to, x, y, size, art.wide, look)
 end
 -- A slot wearing the game's button art, by the region it covers (its followers wear it too); and the art a follower
 -- piece wears there, else on any other slot.
@@ -1463,7 +1505,7 @@ local function LayGameWell(slot, to, x, y)
 	local art = GameWell(slot)
 	slot.wellArt = art
 	local ground = slot.ground and GROUNDS[slot.ground]
-	if slot.bag or (ground and ground.native) then return GameLay(slot.well, art, to, x, y) end
+	if slot.bag or (ground and ground.native) then return GameLay(slot.well, art, to, x, y, slot.look) end
 	Lay(slot.well, art, to, x, y)
 end
 
@@ -1481,7 +1523,7 @@ local function LayFollower(texture, f)
 	if art and game.gameArt.kind == "item" then
 		GAME.Over(texture, art, f.to, f.x, f.y)
 	elseif art then
-		GAME.Piece(texture, game.gameArt, name, f.to, f.x, f.y, game.size)
+		GAME.Piece(texture, game.gameArt, name, f.to, f.x, f.y, game.size, game.look)
 	elseif f.piece == "iconMask" then
 		-- (The game's mask on a slot wearing its button art; elsewhere the icon is shown whole, so it is never put on.)
 		if not (game and game.gameArt.mask) then return end
@@ -1946,7 +1988,7 @@ local function Colors(slot, tones)
 	-- can't be read).
 	local bagIcon = slot.bagIcon
 	if bagIcon then
-		local show = slot.bag and slot.empty and slot.bagFile ~= nil and not off
+		local show = slot.bag and slot.empty and slot.bagFile ~= nil and not off and GAME.Pictures(slot.look)
 		if show then
 			local c = rawget(_G, "EMPTY_BAG_SLOT_EFFECT_COLOR")
 			local alpha = c and c.GetRGBA and select(4, c:GetRGBA()) or BAG_ICON[4]
@@ -2164,6 +2206,38 @@ function GAME.QualityColor(quality)
 	end
 	return color
 end
+-- The mask a look's item button wears (its `slotMask`, a file), over the slot whole: on the slot's frame and on the
+-- icon it was told (slot:Icon), while the slot wears that button's art. Off with the art.
+function GAME.IconMask(slot, to, x, y)
+	local art = slot.gameArt
+	local file = art and art.kind == "item" and Shy.UI.LookSays("slotMask", slot.look) or nil
+	local mask = slot.iconMask
+	if not file then
+		if slot.masked then
+			slot.frame:RemoveMaskTexture(mask)
+			if slot.maskedIcon then slot.maskedIcon:RemoveMaskTexture(mask) end
+			Shy.Load.Unmask(mask)
+			slot.masked, slot.maskedIcon = nil, nil
+		end
+		return
+	end
+	if not mask then
+		mask = slot.owner:CreateMaskTexture()
+		slot.iconMask = mask
+	end
+	if slot.masked ~= file then
+		Shy.Load.Mask(mask, file, "CLAMPTOBLACKADDITIVE")
+		if not slot.masked then slot.frame:AddMaskTexture(mask) end
+		slot.masked = file
+	end
+	Over(mask, to, x, y)
+	local icon = slot.icon
+	if slot.maskedIcon ~= icon then
+		if slot.maskedIcon then slot.maskedIcon:RemoveMaskTexture(mask) end
+		if icon then icon:AddMaskTexture(mask) end
+		slot.maskedIcon = icon
+	end
+end
 
 -- `look`: the one it wears, when the caller has it.
 local function Dress(slot, look)
@@ -2194,7 +2268,7 @@ local function Dress(slot, look)
 		-- (The game's action button: its slot art over its background, both under the icon; on a bar with no bar art,
 		-- its background alone.)
 		if ground.native and slot.button and not slot.row then
-			GameLay(WellKey(slot), GAME.atlas.slot, to, x, y)
+			GameLay(WellKey(slot), GAME.atlas.slot, to, x, y, look)
 			GAME.Blend(slot.wellKey, "BLEND")
 		end
 	else
@@ -2211,7 +2285,7 @@ local function Dress(slot, look)
 	if piece and gameArt and gameArt.kind == "item" then
 		GAME.Item(slot.frame, gameArt.frame, to, size, gameArt)
 	elseif piece and gameArt then
-		GAME.Piece(slot.frame, gameArt, "frame", to, x, y, size)
+		GAME.Piece(slot.frame, gameArt, "frame", to, x, y, size, look)
 	elseif piece == GAME.frame and slot.bag then
 		-- (A bag's: the white frame the game colors by quality, a file and not an atlas, over the slot whole.)
 		laid[slot.frame] = nil
@@ -2222,6 +2296,7 @@ local function Dress(slot, look)
 	elseif piece then
 		Lay(slot.frame, piece, to, x, y)
 	end
+	GAME.IconMask(slot, to, x, y)
 	slot.frameKeyed = piece ~= nil and piece == style.piece and (style.frameKey ~= nil or style.frameTone ~= nil)
 	if slot.frameKeyed then
 		Lay(FrameKey(slot), piece .. "Key", to, x, y)
@@ -2235,7 +2310,7 @@ local function Dress(slot, look)
 	if gameArt and gameArt.kind == "item" then
 		GAME.Over(slot.hover, gameArt.lit, to, x, y)
 	elseif gameArt then
-		GAME.Top(slot.hover, gameArt.lit, to, x, y, size, gameArt.wide)
+		GAME.Top(slot.hover, gameArt.lit, to, x, y, size, gameArt.wide, look)
 	else
 		Lay(slot.hover, "glow", to, x, y)
 	end
@@ -2369,6 +2444,48 @@ function Slot.GameBar(look)
 	local _, art = GAME.StyleOf(GAME.button, look or Look())
 	return art and GAME.bar or nil
 end
+-- Whether the game's main bar hides its art, and whether the layout in use is one of the game's (with the console here;
+-- without it, every layout is).
+function Slot.GameWay()
+	local main = rawget(_G, "MainActionBar")
+	local hidden = main and rawget(main, "hideBarArt")
+	if issecretvalue(hidden) then hidden = false end
+	local console = Shy.Console
+	return hidden and true or false, not console.Present() or console.GameLayout() == true
+end
+-- The game's bar frames in the look's metal. (Without the skin, or in "The game's" frames picked by name: as the client
+-- draws them.)
+function Slot.BarMetal(texture)
+	local color, grey = Slot.GameMetal()
+	if not Shy.addons.Skin or Slot.Style() == "native" then color, grey = WHITE, false end
+	texture:SetDesaturated(grey)
+	texture:SetVertexColor(color[1], color[2], color[3])
+end
+-- A look's own bar frame (`own`: its piece, with its margins), cut in nine from x0, y0 to x1, y1 off the corners of
+-- `to`. The corners keep their size, times k; the sides and the middle stretch. `nine`: a list to keep the textures in,
+-- made on `frame` the first time.
+GAME.nine = { xs = { {}, {}, {}, {} }, ys = { {}, {}, {}, {} }, us = {}, vs = {} }
+function Slot.BarNine(nine, frame, to, own, x0, y0, x1, y1, k)
+	for i = #nine + 1, 9 do nine[i] = frame:CreateTexture(nil, "BACKGROUND", nil, -3) end
+	local s, xs, ys, us, vs = own.slice, GAME.nine.xs, GAME.nine.ys, GAME.nine.us, GAME.nine.vs
+	local u0, u1, v0, v1 = own.leftTexCoord, own.rightTexCoord, own.topTexCoord, own.bottomTexCoord
+	us[1], us[2], us[3], us[4] = u0, u0 + (u1 - u0) * s[1] / own.width, u1 - (u1 - u0) * s[3] / own.width, u1
+	vs[1], vs[2], vs[3], vs[4] = v0, v0 + (v1 - v0) * s[2] / own.height, v1 - (v1 - v0) * s[4] / own.height, v1
+	xs[1][1], xs[1][2], xs[2][1], xs[2][2] = "LEFT", x0, "LEFT", x0 + s[1] * k
+	xs[3][1], xs[3][2], xs[4][1], xs[4][2] = "RIGHT", x1 - s[3] * k, "RIGHT", x1
+	ys[1][1], ys[1][2], ys[2][1], ys[2][2] = "TOP", y0, "TOP", y0 - s[2] * k
+	ys[3][1], ys[3][2], ys[4][1], ys[4][2] = "BOTTOM", y1 + s[4] * k, "BOTTOM", y1
+	for i, t in ipairs(nine) do
+		local row, col = math.floor((i - 1) / 3) + 1, (i - 1) % 3 + 1
+		t:SetTexture(own.file)
+		t:SetTexCoord(us[col], us[col + 1], vs[row], vs[row + 1])
+		t:ClearAllPoints()
+		t:SetPoint("TOPLEFT", to, ys[row][1] .. xs[col][1], xs[col][2], ys[row][2])
+		t:SetPoint("BOTTOMRIGHT", to, ys[row + 1][1] .. xs[col + 1][1], xs[col + 1][2], ys[row + 1][2])
+		Slot.BarMetal(t)
+		t:Show()
+	end
+end
 
 -- The bag a slot of your bags is in, by its icon (a file id or path; nil for none): an empty one shows it greyed and lit
 -- in your accent, in any look, as the game's own combined bags show it.
@@ -2384,6 +2501,13 @@ function SlotMixin:BagIcon(file)
 	end
 	if self.bagIcon and file then self.bagIcon:SetTexture(file) end
 	Colors(self)
+end
+
+-- The icon it frames, a texture of the caller's own: it wears the mask the look's item button puts on its icon.
+function SlotMixin:Icon(texture)
+	if self.icon == texture then return end
+	self.icon = texture
+	if self.dressed and not self.owesDress then GAME.IconMask(self, self.to, self.x, self.y) end
 end
 
 function SlotMixin:Mark(r, g, b)
@@ -3927,6 +4051,9 @@ function Plating.Build()
 		s.look.cap = (opts.cap and opts.hud) and true or nil
 		s.look.mini = opts.mini == true   -- the look's mini border (its own simpler, smaller make: h.mini)
 		s.look.read = opts.read == true   -- read at a glance over the world (UI.Panel's `read`)
+		-- (What the piece is, and whether it asked for the tooltip's fill: UI.Panel's `is` and its notice.)
+		s.look.is = opts.is
+		s.look.notice = opts.fill ~= nil and opts.fill == UI.colors.tip
 		-- (`fill`: the fill's own inset in the plate's rect, when it stops short of the edge's: under a head.)
 		if fit then s.look.fitTo, s.look.fitInset = to, fit.fill or inset end
 		-- Its head (the zones, UI.LOOK_ZONES): its strip down to its line's foot (a console piece's `title` is
@@ -3940,6 +4067,11 @@ function Plating.Build()
 			UI.LookLay(s.look, s.edge, 0)
 		end
 		if s.strip then
+			-- (A piece of a kind, as made: a header its kind's dress makes taller grows from here, UI.HeadFit.)
+			if opts.is then
+				s.look.headStripTop, s.look.headStripH0 = s.headStripTop, s.headStripH
+				s.look.headLip = opts.lip or ((opts.cap or opts.hud) and UI.HEAD.piece.lip or UI.HEAD.window.lip)
+			end
 			UI.HeadParts(s.look, { strip = s.strip, to = to, inset = inset, rim = rim, height = s.headStripH, under = true })
 			-- The head's own ground under the strip, at the fill's sublevel: as solid as at full Background
 			-- (UI.Panel's). Made last, so the places in the set stay as they were.
@@ -4746,7 +4878,8 @@ function PUT.shaded(_, region) Slot.Unswipe(region) end
 function PUT.sliced(_, region) region:ClearTextureSlice() end
 function PUT.art(_, region, e)
 	if e.art.atlas then
-		region:SetAtlas(e.art.atlas)
+		-- (Told to drop our crop: an atlas keeps the one set before it, and would show a piece of itself.)
+		region:SetAtlas(e.art.atlas, false, nil, true)
 	else
 		region:SetTexture(e.art.file)
 		region:SetTexCoord(unpack(e.art.coords))
@@ -4826,12 +4959,15 @@ local function LetGo(set)
 	if set.Undress then set:Undress() end   -- a slot
 end
 
+-- kit.putting: true while it puts the game's own back, for what follows a region it dressed (a hook on its art).
 function Kit:Restore()
+	self.putting = true
 	for region, e in pairs(self.seen) do
 		for _, prop in ipairs(PUT_ORDER) do
 			if e[prop] then PUT[prop](self, region, e) end
 		end
 	end
+	self.putting = nil
 	wipe(self.seen)
 	for set in pairs(self.own) do LetGo(set) end
 	wipe(self.own)
@@ -4862,6 +4998,7 @@ function Kit:Finish()
 	if not sweep then return end
 	self.sweep = nil
 	local seen = self.seen
+	self.putting = true
 	for region, e in pairs(seen) do
 		local marks, kept = e.marks, false
 		for _, prop in ipairs(PUT_ORDER) do
@@ -4878,6 +5015,7 @@ function Kit:Finish()
 		end
 		if not kept then seen[region] = nil end
 	end
+	self.putting = nil
 	for set in pairs(self.held) do
 		if not self.own[set] then LetGo(set) end
 	end

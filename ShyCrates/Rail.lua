@@ -1,6 +1,5 @@
--- The crate on the bags' rail, above the bag slots' switch, while you hold crates: it opens the crates window, and
--- glimmers while one can be filled from your bags (what you bought, taken from the mail). Every answer it gives is the
--- plan's, kept until your bags or a price change.
+-- The crate button on the bags' rail while you hold crates. It opens the crates window and glimmers while one can
+-- be filled from your bags.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -13,7 +12,7 @@ local function Bags()
 	return bags and bags.RegisterRailButton and bags or nil
 end
 
--- (Only this button: the bags' own rail is theirs to check.)
+-- Only this button. The bags' own rail buttons are theirs to refresh.
 function Rail.Refresh()
 	local bags = Bags()
 	if bags then bags:RefreshRail("crates") end
@@ -29,7 +28,7 @@ local function Tip(button)
 	else
 		says = "Nothing to fill yet."
 	end
-	-- (Who holds them, once more than you do.)
+	-- Who holds them, once someone besides you does.
 	local holders = T:Holders()
 	local sections = #holders > 1 and { { title = "By character", rows = ns.PeopleRows(holders) } } or nil
 	Shy.UI.Tip(button, "Waylaid Crates", says, { side = "TOP", sections = sections,
@@ -53,7 +52,7 @@ function Rail.Start()
 			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 			ns.Window.Toggle()
 		end,
-		-- Opened from your bags, it closes with them and comes back when they open.
+		-- Opened from your bags, it closes and reopens with them.
 		close = ns.Window.Close, open = ns.Window.Open,
 	})
 	Shy:On("SHY_CRATES", Rail.Refresh)

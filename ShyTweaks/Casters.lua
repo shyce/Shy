@@ -1,20 +1,12 @@
 -- Adds the caster's name, level and class or type to buff and debuff tooltips.
 --
--- A caster's level and type need a unit token, and a creature's name is only
--- available while it is nearby, so units seen (nameplate, target, mouseover)
--- and the caster of each aura on the player are cached as they appear.
--- Aura data is secret in combat: cached data still shows, and auras are
--- re-scanned at PLAYER_REGEN_ENABLED. Check issecretvalue before anything else.
--- Blizzard rebuilds an aura tooltip every frame it is hovered, so the
--- post-call must stay a cache lookup.
---
--- An icon the game draws itself (ShyBuffs' aura containers) has a forbidden
--- tooltip that takes no lines, and the post-call never comes for it. Out of a
--- fight ShyBuffs shows the game's ordinary tooltip for the icon under the mouse
--- instead, which comes through here like any other.
---
--- The game shows no Lua errors: anything that fails here is said once in chat,
--- and /shy tweaks casters tells where the last aura tooltip got to.
+-- A caster's level and type need a unit token, and a creature's name is only there while it's nearby. So units
+-- seen (nameplate, target, mouseover) and the caster of each aura on you are cached as they appear.
+-- Aura data is secret in combat. Cached data still shows, and auras are scanned again at PLAYER_REGEN_ENABLED.
+-- Blizzard rebuilds an aura tooltip every frame it's hovered, so the post-call must stay a cache lookup.
+-- An icon the game draws itself (ShyBuffs' aura containers) has a forbidden tooltip, and no post-call comes.
+-- Out of combat ShyBuffs shows the game's ordinary tooltip for it instead, which comes through here.
+-- The game shows no Lua errors, so a failure here is said once in chat. /shy tweaks casters shows the rest.
 
 local ADDON, ns = ...
 local Secret = issecretvalue
@@ -32,8 +24,8 @@ local RANK_ICON = {
 	elite = "nameplates-icon-elite-gold", worldboss = "nameplates-icon-elite-gold",
 	rareelite = "nameplates-icon-elite-silver", rare = "UI-HUD-UnitFrame-Target-PortraitOn-Boss-Rare-Star",
 }
--- Tooltip getter -> how to find the aura: by instance id, or by index through
--- the C_UnitAuras function named in `ask`. `harmful` where the getter implies it.
+-- Tooltip getter -> how to find the aura: by instance id, or by index through the C_UnitAuras function in
+-- `ask`. `harmful` is set where the getter implies it.
 local GETTERS = {
 	GetUnitAura = { ask = "GetAuraDataByIndex" },
 	GetUnitBuff = { ask = "GetBuffDataByIndex", harmful = false },
@@ -45,7 +37,7 @@ local GETTERS = {
 
 local casters
 local seen, order = {}, {}    -- guid -> who; guids, oldest first
-local spare = {}              -- records let go that nothing holds: a busy street reads a new unit every moment
+local spare = {}              -- records nothing holds, to reuse. A busy street reads a new unit every moment.
 local kept = {}               -- aura instance id on the player -> { guid, who, own, harmful, asked }
 local other = {}              -- { unit, id, entry }: the last aura looked up on another unit
 local stale = true            -- `kept` may be incomplete: scan again
@@ -64,7 +56,6 @@ local function Text(value)
 	if type(value) == "string" and value ~= "" and value ~= UNKNOWNOBJECT then return value end
 end
 
--- A failure is said once in chat (the game shows no Lua errors) and kept for the report.
 local function Report(where, err)
 	err = tostring(err)
 	last.error = where .. ": " .. err
@@ -73,10 +64,8 @@ local function Report(where, err)
 	ns.T:Print(casters.title .. ", " .. where .. ": " .. err)
 end
 
--- Resolving a caster
-
--- `whole`: read from a unit, so nothing more can be learned. `into`: the record kept of the same unit, read
--- again in place (a target, a mouseover and each nameplate are read as they come: no new table each time).
+-- `whole` means read from a unit, so nothing more can be learned. `into` is the record already kept for this
+-- unit, filled again in place, so targets, mouseovers and nameplates make no new tables.
 local function FromUnit(unit, into)
 	local exists = UnitExists(unit)
 	if Secret(exists) or not exists then return nil end
@@ -127,7 +116,7 @@ local function FromGUID(guid)
 	return who
 end
 
--- Whether an aura's entry still names this record (then it isn't one to fill again for someone else).
+-- Whether an aura's entry still points at this record, so it can't be reused for someone else.
 local function Held(who)
 	if other.entry and other.entry.who == who then return true end
 	for _, entry in pairs(kept) do
@@ -185,8 +174,6 @@ local function Resolve(guid, source)
 	if guid then return seen[guid] or FromGUID(guid) end
 end
 
--- An aura's caster
-
 -- Can error (aura gone, or restricted), so Make calls it under pcall.
 local function Ask(unit, id, aura)
 	if not Secret(aura) and aura == nil then aura = C_UnitAuras.GetAuraDataByAuraInstanceID(unit, id) end
@@ -203,7 +190,7 @@ local function Settled(entry)
 	return entry.own or (entry.who and entry.who.whole) or false
 end
 
--- `aura`: its AuraData when at hand. `old`: the previous entry for this aura.
+-- `aura` is its AuraData when at hand. `old` is the previous entry for this aura.
 local function Make(unit, id, aura, old)
 	local entry = { asked = GetTime() }
 	local ok, guid, source, harmful, name, icon = pcall(Ask, unit, id, aura)
@@ -303,8 +290,6 @@ local function Entry(unit, id)
 	return other.entry
 end
 
--- The line
-
 local function Color(who, harmful)
 	if who.player then
 		local color = who.class and Shy.ClassColor(who.class)
@@ -315,7 +300,7 @@ local function Color(who, harmful)
 	if who.reaction then
 		c = (who.reaction <= 3 and HOSTILE) or (who.reaction == 4 and NEUTRAL) or FRIENDLY
 	else
-		-- Never seen as a unit: a debuff's caster counts as hostile.
+		-- Never seen as a unit, so a debuff's caster counts as hostile.
 		c = (who.foe or harmful) and HOSTILE or FRIENDLY
 	end
 	return c[1], c[2], c[3]
@@ -364,7 +349,7 @@ function ns.CasterLine(who, harmful, detail)
 	return Icon(who) .. who.name, detail and Detail(who) or nil, Color(who, harmful)
 end
 
--- Why an entry gets no line: a reason for the report, or nil when it does.
+-- Why an entry gets no line, as a reason for the report. Nil when it gets one.
 local function Silent(entry, harmful)
 	if entry.own then return "cast by you" end
 	if not entry.who then
@@ -378,11 +363,9 @@ local function Silent(entry, harmful)
 	if harmful == nil and not (opt.buffs and opt.debuffs) then return "buffs or debuffs are switched off" end
 end
 
--- The tooltip
-
 local function Handle(tip, data)
 	last.at, last.error, last.line, last.why = GetTime(), nil, nil, nil
-	-- The game's own aura icon: its tooltip may be asked nothing and given nothing. ShyBuffs names the caster there.
+	-- The game's own aura icon. Its tooltip can't be read or added to. ShyBuffs names the caster there.
 	if tip:IsForbidden() then
 		last.forbidden, last.getter = true, nil
 		return
@@ -424,15 +407,15 @@ local function Handle(tip, data)
 	end
 end
 
--- Runs inside the game's tooltip refresh, where an error would vanish unseen: it is said in chat instead.
+-- Runs inside the game's tooltip refresh, where an error would vanish. So it's said in chat instead.
 local function OnTooltip(tip, data)
 	if not casters.running then return end
 	local ok, err = pcall(Handle, tip, data)
 	if not ok then Report("tooltip", err) end
 end
 
--- For ShyBuffs (Shy.addons.Tweaks:AuraCasters()): the auras on you that someone else cast, buffs first, by name:
--- { id (the aura's instance), name, icon, harmful, guid, who = { name, player, foe, class, ... } }.
+-- For ShyBuffs (Shy.addons.Tweaks:AuraCasters()). The auras on you that someone else cast, buffs first, by
+-- name: { id (aura instance), name, icon, harmful, guid, who = { name, player, foe, class, ... } }.
 -- Nil while the tweak is off or auras are secret.
 function ns.T:AuraCasters()
 	if not casters.running or C_Secrets.ShouldAurasBeSecret() then return nil end
@@ -452,7 +435,7 @@ function ns.T:AuraCasters()
 	return list
 end
 
--- The report: /shy tweaks casters
+-- The report for /shy tweaks casters, as text for the copy box.
 
 local function Ago(at)
 	local s = GetTime() - at
@@ -460,7 +443,6 @@ local function Ago(at)
 	return ("%d min ago"):format(s / 60)
 end
 
--- As text, for the copy box.
 function ns.CastersReport()
 	local lines = {}
 	local function Say(text) lines[#lines + 1] = text end
@@ -517,7 +499,7 @@ casters = ns.Feature({
 	},
 	events = {
 		PLAYER_ENTERING_WORLD = Scan,
-		-- Auras applied in combat are readable now; retry once while the caster's corpse can still be named.
+		-- Auras put on in combat can be read now. Retry once while the caster's corpse can still be named.
 		PLAYER_REGEN_ENABLED = function()
 			Scan()
 			if stale then C_Timer.After(RETRY, function()

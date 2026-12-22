@@ -387,6 +387,7 @@ local planned = { seats = {}, spots = {}, at = {} }
 
 local function SeatAt(seat, width, height)
 	local shape, rise, gap = laid.shape, laid.rise, laid.gap
+	height = height + (laid.foot or 0)   -- a pet's frame under each cell (Plate's PetFoot)
 	if shape == "column" then return 0, rise + (seat - 1) * (rise + height + gap) end
 	if shape == "grid" then
 		local across = laid.across
@@ -402,6 +403,7 @@ end
 
 local function Span(width, height)
 	local shape, cells, rise, gap = laid.shape, laid.cells, laid.rise, laid.gap
+	height = height + (laid.foot or 0)
 	if shape == "column" then return width, cells * (rise + height) + (cells - 1) * gap end
 	if shape == "grid" then
 		local across = math.min(laid.across, cells)
@@ -444,6 +446,7 @@ local function Plan(def)
 	laid.shape, laid.total, laid.roomShape, laid.roomWide, laid.roomed = shape, total, room.shape, room.wide, true
 	laid.across = total > 2 * L.SQUARE and L.SQUARE + 1 or L.SQUARE
 	laid.rise, laid.gap, laid.count = ns.CellRise(), gap, count
+	laid.foot = grid and 0 or ns.Plate.PetFoot()
 	laid.cells = grid and math.max(1, count) or total
 	laid.middle = shape == "row" and not grid and count > 0
 	wipe(laid.seats)
@@ -523,7 +526,7 @@ end
 local function Level(homes)
 	if homes.game then return homes end
 	local k = T.db.size * L.LAYOUTS.main.height / L.GAME_ROWS.main.art
-	local mine, its = L.GameSink("Player") * k, L.GameSink("Target") * k
+	local mine, its = L.GameSink(L.GAME_SHAPES.main) * k, L.GameSink(L.GAME_SHAPES.target) * k
 	local key = mine < its and "player" or "target"
 	local at = homes[key]
 	if not at or math.abs(mine - its) < 0.01 then return homes end
@@ -676,6 +679,9 @@ local function Fit(def, all)
 	-- Inside its box a frame already inherits the box's scale.
 	local wears = housed and size * small or scale
 	local pad = def.party and L.Of("party").pad
+	-- A party pet's frame under its owner's cell, where the party's art has one. Else a bar at the cell's end.
+	local petX, petY, petW, petH
+	if def.party then petX, petY, petW, petH = ns.Plate.PetFrame() end
 	for _, key in ipairs(def.keys) do
 		local frame = F.byKey[key]
 		local button, spot = frame.button, spots[key]
@@ -685,6 +691,7 @@ local function Fit(def, all)
 		end
 		local bw, bh
 		if def.party then bw, bh = L.Size(frame.kind) else bw, bh = w * s / scale, h * s / scale end
+		if petX and frame.kind == "partypet" then bw, bh = petW, petH end
 		if all or frame.fitW ~= bw or frame.fitH ~= bh or frame.fitE ~= scale then
 			frame.fitW, frame.fitH, frame.fitE, frame.owed, told = bw, bh, scale, true, true
 			button:SetSize(bw, bh)
@@ -692,20 +699,23 @@ local function Fit(def, all)
 		-- Offsets are in the button's own scale, so in layout units.
 		local owner = not spot and F.byKey["party" .. frame.index]
 		local to, x, y = box, spot and spot[1], spot and spot[2]
+		local corner = "TOPLEFT"
 		if owner then
 			owner.pet = frame
 			to, x, y = owner.button, -pad.side, -pad.top
+			if petX then x, y = petX, -petY else corner = "TOPRIGHT" end
 		end
-		if all or frame.fitTo ~= to or frame.fitX ~= x or frame.fitY ~= y then
-			frame.fitTo, frame.fitX, frame.fitY, told = to, x, y, true
+		if all or frame.fitTo ~= to or frame.fitX ~= x or frame.fitY ~= y or frame.fitP ~= corner then
+			frame.fitTo, frame.fitX, frame.fitY, frame.fitP, told = to, x, y, corner, true
 			button:ClearAllPoints()
-			if owner then button:SetPoint("TOPRIGHT", to, "TOPRIGHT", x, y) else button:SetPoint("TOPLEFT", box, "TOPLEFT", x, -y) end
+			if owner then button:SetPoint(corner, to, corner, x, y) else button:SetPoint("TOPLEFT", box, "TOPLEFT", x, -y) end
 		end
 		F.Watch(frame)
 	end
 	if told then
 		HUD.Update(box)
 		if ns.Portrait then ns.Portrait.Refocus() end
+		if ns.Totems then ns.Totems.Fit() end
 	end
 	return told
 end
@@ -746,6 +756,7 @@ local function House(on)
 		for _, key in ipairs(def.keys) do F.House(F.byKey[key], on and box or UIParent) end
 		Fit(def)
 	end
+	if ns.Totems then ns.Totems.Fit() end
 end
 
 -- Takes every frame out of its box as combat starts (ShyFrames.lua), whatever Edit Mode says. Out of combat only.
@@ -824,6 +835,29 @@ local function Follows()
 	local on = not RoleHomes() and Shy.Console.Housing() ~= nil
 	local bars = on and HUD.Docks and HUD.Docks.Piece("bar1") or nil
 	for kind, box in pairs(P.boxes) do HUD.GoesWith(box, kind ~= "party" and bars or nil) end
+	stood.wedged = on
+end
+
+-- A box's left, bottom, right and top in UIParent units, or nil before it has a place.
+function P.Edges(box)
+	local l, b, w, h = box:GetRect()
+	if not h then return nil end
+	local k = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	return l * k, b * k, (l + w) * k, (b + h) * k
+end
+
+-- The side of your pet's frame its hawks stand on (Totems.lua), `reach` UIParent units past it. Its top in a classic
+-- layout, where chat is at its outer end. Its inner end if there's room in line with your frame there and not at the
+-- outer one, or if the screen ends. Else its outer end.
+function P.HawkSide(reach)
+	local pet = P.boxes.pet
+	if stood.wedged and not HUD.IsPlaced(pet) then return "top" end
+	local l, b, r, t = P.Edges(pet)
+	local left, bottom, right, top = P.Edges(P.boxes.player)
+	if not (l and left) then return "outer" end
+	if l < reach then return "inner" end
+	local stacked = t <= bottom + HUD.SEAM or b >= top - HUD.SEAM
+	return stacked and l - reach < left - HUD.SEAM and r + reach <= right + HUD.SEAM and "inner" or "outer"
 end
 
 -- Puts each box at its home. Standing in for the game's frames, boxes take their size (the party keeps its size). A
@@ -862,6 +896,7 @@ function P.Home(later)
 		if not later then Owed() end
 	end
 	GiveWay(homes)
+	if ns.Totems then ns.Totems.Fit() end
 end
 
 -- The cockpit came, went or moved. It reports this every time a row opens or shuts in combat. The game's own places
@@ -986,6 +1021,8 @@ end
 local function Flow(s, width, height)
 	L.Cell(width, height)
 	local box = P.boxes.party
+	local petX, petY, petW, petH = ns.Plate.PetFrame()
+	if (laid.foot or 0) > 0 then laid.foot = ns.Plate.PetFoot() end
 	local w, h = Span(width, height)
 	box:SetSize(Boxed(w, h, s.size, s.scale, s.per))
 	local sliver = L.LAYOUTS.sliver
@@ -1005,7 +1042,19 @@ local function Flow(s, width, height)
 		local plate = F.Built(frame)
 		if plate then plate:Flow() end
 		local pet = plate and plate.trim and frame.pet   -- while it has one (Plate:PetTrim)
-		if pet and pet.fitH ~= sliver.height then
+		if pet and petX then
+			-- The art's pet frame keeps its place and size in the cell.
+			if pet.fitW ~= petW or pet.fitH ~= petH then
+				pet.fitW, pet.fitH = petW, petH
+				pet.button:SetSize(petW, petH)
+			end
+			if pet.fitX ~= petX or pet.fitY ~= -petY then
+				pet.fitX, pet.fitY = petX, -petY
+				pet.button:SetPoint("TOPLEFT", button, "TOPLEFT", petX, -petY)
+			end
+			local bar = F.Built(pet)
+			if bar then bar:Arrange() end
+		elseif pet and pet.fitH ~= sliver.height then
 			pet.fitH = sliver.height
 			pet.button:SetHeight(sliver.height)
 		end

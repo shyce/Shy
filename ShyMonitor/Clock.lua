@@ -1,14 +1,13 @@
--- One clock: the number as a sentence, its last minute as two lines (ms a second, KB a second), and
--- Measure: its next twenty runs through the game's own exact measure (time, bytes made and freed per run,
--- a clean-up inside a run can't fool it). Then what the game charged the addon with, beside it.
+-- One clock: its number as a sentence, its last minute as two sparklines, and Measure. Measure runs the next
+-- twenty calls through the game's exact measure, which a clean-up inside a run can't skew.
 
 local _, ns = ...
 local UI, C, Theme = Shy.UI, Shy.UI.colors, Shy.Theme
 local S, W, Ring = ns.Samples, ns.Window, ns.Ring
 local format, max, min = string.format, math.max, math.min
 
-local RUNS = 20     -- runs a measure takes
-local BARS = 60     -- a line's bars: the last minute, a second each
+local RUNS = 20     -- runs one measure takes
+local BARS = 60     -- sparkline bars: the last minute, one a second
 local FACTS = 6
 
 local view = {}
@@ -97,7 +96,7 @@ function view.build(frame)
 	end)
 	measured.button:SetHeight(22)
 	measured.button:SetPoint("TOPRIGHT", 0, -1)
-	UI.Help(measured.button, "Measure", "Times its next twenty runs exactly with the game's own profiler: time, memory made and freed.")
+	UI.Help(measured.button, "Measure", "Times its next twenty runs with the game's exact profiler. Shows time, memory made and freed.")
 	measured.head = {}
 	for j, k in ipairs({ "LEAST", "MEAN", "WORST" }) do
 		local fs = UI.Text(measured, k, UI.TYPE.small, false, C.dim)
@@ -159,7 +158,7 @@ local function Stats(key)
 	return least, sum / n, most
 end
 
--- The runs measured, summed once: they stand until the next measure.
+-- Summed once per measure.
 local sums = { n = -1 }
 local function Sums()
 	local n = #results
@@ -199,12 +198,12 @@ local function Measured()
 	local perSecond = calls / seconds
 	if ns.Stale(measured.note, math.floor(e) * 1000 + math.floor(perSecond)) then
 		if e < 64 then
-			measured.note:SetText("A run makes next to nothing: whatever it builds is reused.")
+			measured.note:SetText("A run makes next to nothing. Everything it builds gets reused.")
 		elseif d == f and d > 0 then
-			measured.note:SetText(format("Every run makes the same %.0f bytes: something is built new each time, not reused. At %.0f runs a second that is %.1f MB a minute for the game's clean-up to take back.",
+			measured.note:SetText(format("Every run makes the same %.0f bytes, so something is built new each time. At %.0f runs a second, that's %.1f MB a minute for the game to clean up.",
 				d, perSecond, d * perSecond * 60 / 1048576))
 		else
-			measured.note:SetText(format("A run makes about %.0f bytes. At %.0f runs a second that is %.1f MB a minute for the game's clean-up to take back.",
+			measured.note:SetText(format("A run makes about %.0f bytes. At %.0f runs a second, that's %.1f MB a minute for the game to clean up.",
 				e, perSecond, e * perSecond * 60 / 1048576))
 		end
 	end
@@ -240,7 +239,7 @@ function view.refresh()
 	local fps = GetFramerate and GetFramerate() or 60
 	local perFrame = fps > 0 and (clock.ms / seconds) / fps or 0
 	if ns.Stale(charged.text, math.floor(perFrame * 1000) * 1000 + math.floor((a and a.now or 0) * 100)) then
-		charged.text:SetText(a and not a.data and format("%s, a frame now: %.2f ms. This clock is %.3f ms of every frame.", clock.addon, a.now, perFrame)
+		charged.text:SetText(a and not a.data and format("%s now: %.2f ms a frame. This clock is %.3f ms of every frame.", clock.addon, a.now, perFrame)
 			or format("This clock is %.3f ms of every frame.", perFrame))
 	end
 end
@@ -262,7 +261,7 @@ function view.copy()
 	return ns.Copy.Clock(name, results)
 end
 
--- For the tests.
+-- For tests.
 function view.Pieces()
 	return facts, measured, results, charged, lines
 end

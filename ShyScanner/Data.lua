@@ -1,5 +1,5 @@
--- Reads the generated rare records in Data/Creatures.lua lazily on demand, and caches parsed creatures in
--- Shy.Memory.Cache so untouched zones cost zero tables.
+-- Reads rare creature records from Data/Creatures.lua on demand. Parsed creatures are cached in Shy.Memory.Cache,
+-- so zones you never visit cost no tables.
 
 local _, ns = ...
 
@@ -9,7 +9,7 @@ ns.Data = D
 local data = ns.data or {}
 local chunks = data.creatures or {}
 local firstIds                    -- first creature ID of each string chunk
-local cache = {}                  -- npcID -> parsed creature
+local cache = {}                  -- npcID -> parsed creature, or false when there's no record
 local byMap = {}                  -- uiMapID -> list of parsed creatures
 local byName = {}                 -- uiMapID -> { [lowerName] = creature }
 
@@ -130,7 +130,7 @@ function D.Creature(id)
 	return c
 end
 
--- Whether the player may attack or wants this creature (friendly rare town NPCs of your own side are skipped).
+-- Returns false for a creature friendly to your faction, like a rare town NPC.
 function D.HostileToPlayer(c)
 	if not c or not c.side then return true end
 	local faction = UnitFactionGroup and UnitFactionGroup("player")

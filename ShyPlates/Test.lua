@@ -69,8 +69,8 @@ function R.Exists(unit) return samples[unit] ~= nil end
 function R.Name(unit) return samples[unit].name, false end
 function R.Guid() return nil end
 function R.Guild() return nil, false, false end
-R.IsPlayer, R.Tapped, R.Threatens, R.Bystander, R.BuildsCombo, R.Simplified = No, No, No, No, No, No
-R.Minion, R.Crest, R.Title, R.Owner, R.ClassColor, R.Breakdown, R.PetHold = None, None, None, None, None, None, None
+R.IsPlayer, R.Tapped, R.Threatens, R.Bystander, R.BuildsCombo, R.Simplified, R.Minor = No, No, No, No, No, No, No
+R.Minion, R.Crest, R.Title, R.Owner, R.ClassColor, R.Breakdown = None, None, None, None, None, None
 function R.CanAttack() return true end
 function R.Fighting() return true end
 function R.Stance() return "hostile" end

@@ -817,14 +817,24 @@ function Gryphons()
 	-- (Standing in for the game's after you went back to its UI: the game's own colors.)
 	local color = (UI.LookGameArt() and (UI.NativeMetal and UI.NativeMetal() or WHITE)) or (ns.Left() and WHITE)
 		or Shy.Theme.Accent
+	-- A look with bar ends of its own (its `ends`): its art, your faction's, at its own size and as far in over the
+	-- bar's end as it stands them. Their feet stay where ours stand.
+	local ends = UI.LookSays("ends")
+	local side = UnitFactionGroup("player")
+	local faction = ends and not issecretvalue(side) and ends[side or ""]
+	if ends then into = ends.into * k end
 	for key, s in pairs(gryphons.sides) do
 		local t, def = s.t, s.def
 		-- (Moved off its end as Edit Mode left it: out past it, and up.)
 		local out, up = H.EndOffsets(key)
 		local cap = game and Cap(caps, def)
+		Shy.Slot.GameWear(t, faction and faction[key] or def.atlas)
 		t:ClearAllPoints()
-		t:SetSize(GRYPHON.w * k, GRYPHON.h * k)
-		if cap and out == 0 and up == 0 then
+		t:SetSize((ends or GRYPHON).w * k, (ends or GRYPHON).h * k)
+		if cap and ends then
+			-- (The game's own end cap is its own art's size: ours by its inner foot, as far out as the look stands it.)
+			t:SetPoint("BOTTOM" .. def.point, cap, "BOTTOM" .. def.point, -def.x * (out + (GRYPHON.toes - ends.into) * k), up)
+		elseif cap and out == 0 and up == 0 then
 			t:SetAllPoints(cap)
 		elseif cap then
 			t:SetPoint("TOPLEFT", cap, "TOPLEFT", -def.x * out, up)

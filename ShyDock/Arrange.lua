@@ -97,9 +97,9 @@ local function StripAt(g, now)
 		if r then return "BOTTOMLEFT", "BOTTOM", r[1], r[2] end
 		return nil
 	end
-	local plate = c.rects.box
-	if c.barsSide == "right" then return "BOTTOMRIGHT", "BOTTOM", plate[1] - ns.Console.SEAM, plate[2] end
-	return "BOTTOMLEFT", "BOTTOM", plate[3] + ns.Console.SEAM, plate[2]
+	local plate, foot = c.rects.box, ns.Parts.PlateFoot(c)
+	if c.barsSide == "right" then return "BOTTOMRIGHT", "BOTTOM", plate[1] - ns.Console.SEAM, foot end
+	return "BOTTOMLEFT", "BOTTOM", plate[3] + ns.Console.SEAM, foot
 end
 
 -- The minimap column: the deck under the panel (and the rows under it: the micro
@@ -1066,6 +1066,15 @@ local function ChatEnd(g)
 	return left - middle - (reach and reach[1] or 0) - rack
 end
 
+-- How far the column stands over the deck's base with `boxes` in it (in the base's units), and their height on screen.
+local function Tall(boxes, base)
+	local rise = 0
+	for _, box in ipairs(boxes) do
+		if box:IsShown() then rise = rise + box:GetHeight() * box:GetScale() end
+	end
+	return rise / base:GetScale() + ns.Deck.Head(rise > 0), rise
+end
+
 -- One of its boxes sized by a handle, the deck where you put it: it moves by as much as the side the handle doesn't
 -- move drifted, so that side stays where it was, as a window standing alone keeps it (HUD.SetDocked's hold). The
 -- boxes go with it at once. Its place is kept at each step, so nothing standing it again puts it back where it was.
@@ -1075,11 +1084,12 @@ local function Held(_, dx, dy, done)
 	if not base or not HUD.IsPlaced(base) then return end
 	local left, bottom = base:GetLeft(), base:GetBottom()
 	if not left then return end
-	if math.abs(dx) > 0.01 or math.abs(dy) > 0.01 then
-		local s = base:GetEffectiveScale() / UIParent:GetEffectiveScale()
-		local kept = HUD.Act.Keep(base)
-		kept.x, kept.y = left + dx / s, bottom + dy / s
-		HUD.Apply(base)
+	-- (The column as tall as the box makes it now: its top stays, so its foot may have moved already.)
+	HUD.SetOver(base, Tall(Boxes(DECK, lists.deck, true), base))
+	local s = base:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	left, bottom = left + dx / s, bottom + dy / s
+	if math.abs(left - base:GetLeft()) > 0.01 or math.abs(bottom - base:GetBottom()) > 0.01 then
+		HUD.SetSpot(base, { x = left, y = bottom, scale = HUD.Act.Keep(base).scale, over = base.over })
 	end
 	if done then HUD.Act.Remember(base) end
 	A.Apply("deck sized")
@@ -1100,30 +1110,17 @@ local function Deck(x, y, right, under)
 	local towing = HUD.IsDragging(base)
 	-- (Docked, under the map as the console docks it or where you docked it, its host holds it: never placed here.)
 	local host = HUD.HostOf(base)
+	-- (Where you placed it, the column's top stays as it grows: HUD.SetOver.)
+	local over, rise = Tall(boxes, base)
+	HUD.SetOver(base, over)
 	if towing or host or not Home(base, nil, "BOTTOMLEFT", "BOTTOM", x, y) then
 		free = y
 		right, under = nil, nil
-		if not towing then
-			-- base is a 1px anchor at the deck's foot while its column and header rise above it. When content
-			-- height changes while placed or docked, keep the header pinned instead of growing upward
-			-- over the minimap or off the top of the screen.
-			local rise = 0
-			for _, box in ipairs(boxes) do
-				if box:IsShown() then rise = rise + box:GetHeight() * box:GetScale() end
-			end
-			local oldOver = ns.Deck.Over and ns.Deck.Over()
-			local newOver = rise / scale + ns.Deck.Head(rise > 0)
-			if host then
-				-- (Its column's top stays on its host: the base under it moves by what the column grew.)
-				ns.Deck.Stand(rise)
-				if not oldOver or math.abs(newOver - oldOver) > 0.01 then HUD.Apply(base) end
-			elseif oldOver and math.abs(newOver - oldOver) > 0.5 and HUD.IsPlaced(base) then
-				local kept = HUD.Act.Keep(base)
-				if kept and kept.y then
-					kept.y = math.max(0, kept.y - (newOver - oldOver) * scale)
-					HUD.Apply(base)
-				end
-			end
+		if host and not towing then
+			-- (Its column's top stays on its host: the base under it moves by what the column grew.)
+			local was = ns.Deck.Over()
+			ns.Deck.Stand(rise)
+			if not was or math.abs(over - was) > 0.01 then HUD.Apply(base) end
 		end
 		x, y = base:GetLeft() * scale - UIParent:GetWidth() / 2, base:GetBottom() * scale
 	end

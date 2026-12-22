@@ -1,7 +1,6 @@
 -- The on-screen recap line (a Shy.HUD box) and the ledger a click on it opens.
--- The line is a row in the drawer under the head at the top's middle (Shy.Top's tray), with the bars and the
--- messages. The ledger opens downward from the drawer's foot.
--- The ledger never opens unasked: a click opens it, another closes it, Shift-click shares.
+-- The line is a row in the drawer under the head at the top middle (Shy.Top's tray).
+-- The ledger never opens unasked. A click opens it, another closes it, Shift-click shares.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -12,21 +11,19 @@ local GAP = 5    -- between the line and the ledger
 local HOME = { "TOP", "TOP", 0, -4 }   -- until the column places it
 
 local box, line, ledger
-local tray             -- the line's tray: in the head's drawer, or by itself
-local hold             -- the ledger's own box, hung from the line: sized apart from it
+local tray             -- the line's tray: in the head's drawer, or alone
+local hold             -- the ledger's own box, hung from the line but sized apart from it
 local test             -- the sample view shown by "/shy recap test"
 local viewing          -- an earlier death shown in the ledger instead of the line's
 
--- The view the line shows, or nil when it should be hidden.
 local function Current()
 	if test then return test end
 	local up = ns.char.up
 	local death = up and T:IsOn() and ns.Latest() or nil
-	-- "/shy recap" (up == "asked") shows any death; otherwise the "creatures" filter applies.
+	-- "/shy recap" sets up = "asked" and shows any death. Otherwise the "creatures" filter applies.
 	if death and (up == "asked" or ns.Wanted(death)) then return ns.View(death) end
 end
 
--- The line lit while the ledger is closed (LineLight).
 local function Opened(open)
 	line.open = open
 	if line.view then line:Light() end
@@ -39,10 +36,8 @@ local function Fold()
 	HUD.Update(hold)
 end
 
--- The ledger's box is as large as the ledger and hangs from the drawer the line is in (from the line by
--- itself): below it, or above it when there is no room below (each measured at its own size), or when the
--- column grows up from the head (under the drawer it would lie on the head). Its grip scales it about the
--- point it hangs by.
+-- The ledger hangs from the line's drawer, or from the line when it's alone. It opens above when there's no room
+-- below, or when the column grows up (below would cover the head). Its grip scales it about where it hangs.
 local function Hang()
 	if not ledger:IsShown() then return end
 	HUD.Resize(hold, ledger:GetWidth(), ledger:GetHeight())
@@ -67,8 +62,6 @@ local function Unfold(view)
 	Tell(view)
 end
 
--- The line in its tray: as wide as the column's rows, from the drawer's inner face to its inner face (by
--- itself, inside its own border).
 local function Lay()
 	if not (box and tray) then return end
 	local width, left, top = tray:Fit(line:Need(), box:IsShown() and LINE.h or 0)
@@ -86,7 +79,7 @@ function ns.Refresh()
 	if view then
 		line:Set(view)
 	elseif HUD.Sampling(box) then
-		line:Set(ns.Death.Sample())   -- a death to place it by
+		line:Set(ns.Death.Sample())   -- a death to lay it out by
 	end
 	HUD.Update(box)
 	Lay()
@@ -97,7 +90,7 @@ function ns.Refresh()
 	end
 end
 
--- stay == "alive": hide the line once alive, unless it was opened by command.
+-- With stay == "alive", hides the line once you're alive, unless a command opened it.
 local function Rise()
 	if ns.char.up ~= true or T.db.stay ~= "alive" then return end
 	local dead = UnitIsDeadOrGhost("player")
@@ -106,7 +99,6 @@ local function Rise()
 	ns.Refresh()
 end
 
--- Shows the last death's line again. False when there is none.
 function ns.Open()
 	if not (box and T:IsOn() and ns.Latest()) then return false end
 	test = nil
@@ -124,10 +116,9 @@ function ns.Test()
 	Fold()
 	test = ns.Death.Sample()
 	ns.Refresh()
-	T:Print("sample death shown. Click the line for the recap, x to close.")
+	T:Print("showing a sample death. Click the line to see every blow, or the x to close it.")
 end
 
--- Returns the box, the line, the ledger and the ledger's own box.
 function ns.Parts()
 	return box, line, ledger, hold
 end
@@ -139,18 +130,17 @@ local function CloseLine()
 end
 
 local function Menu(root)
-	-- Not the sample: it is nobody's death.
+	-- Not for the sample: it's nobody's death.
 	local death = not test and line.view and line.view.death
 	if death then
 		Shy.UI.TellMenu(root, ns.Killer(death) and "Tell who killed you" or "Tell where you died",
 			function() return ns.ShareText(death) end, function() return ns.Where(death) end, { tag = true })
 	end
-	-- (Settings is the piece's own tool, written by the core.)
+	-- The core adds the Settings entry.
 	root:CreateButton("Close", CloseLine):SetIcon(Shy.UI.MenuGlyph("hide"))
 end
 
--- The line as a picture, for a drawing of the screen: a made-up death in a tray by itself, and nothing on it
--- takes the mouse.
+-- The line as a picture for a drawing of the screen: a made-up death in a tray alone, not taking the mouse.
 local function Picture(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:EnableMouse(false)
@@ -166,18 +156,13 @@ function ns.SetupLine()
 		group = "alerts",
 		width = LINE.w, height = LINE.h, point = HOME,
 		shown = function() return Current() ~= nil end,
-		-- (Arranging the screen: the line alone, its ledger shut.)
 		sample = function(on)
 			if on then Fold() end
 			ns.Refresh()
 		end,
-		-- Its setting, "Death recap". ns.Apply tells the settings it changed.
 		switch = {
 			get = function() return T.db.on ~= false end,
-			set = function(on)
-				T.db.on = on
-				ns.Apply()
-			end,
+			set = function(on) Shy.Settings.Change("Recap", "on", on) end,
 			hint = "What killed you, when you die",
 		},
 		-- A row in the drawer under the head, after breath and fatigue.
@@ -188,8 +173,7 @@ function ns.SetupLine()
 	line.onClose = CloseLine
 	tray = Shy.Top.Tray(box, { lay = Lay })
 
-	-- The ledger stands in a box of its own, so its corners and sides size it apart from the line and
-	-- the size is kept. The box is carried: where it stands is the line's to say (Hang), never kept.
+	-- The ledger's own box is carried. Hang places it on the line, and only its size is saved.
 	hold = HUD.Create({
 		id = "shyrecap.ledger", title = "Death recap",
 		width = ns.LEDGER.w, height = 100, point = HOME, window = true,
@@ -208,7 +192,6 @@ function ns.SetupLine()
 		viewing = death
 		Tell(ns.View(death))
 	end
-	-- Sized, or placed again by the core: back on the line.
 	local function Rehang(which)
 		if which == hold then Hang() end
 	end
@@ -232,8 +215,6 @@ function ns.SetupLine()
 	end)
 	HUD.Manage(box, line, Menu)
 
-	-- (The column's width, who hangs and the look are its tray's to tell: Lay. Shown or hidden, it takes its room or
-	-- gives it back.)
 	box:HookScript("OnShow", Lay)
 	box:HookScript("OnHide", Lay)
 
@@ -263,11 +244,10 @@ function ns.SetupLine()
 	end
 	Shy:On("SHY_THEME", OnTheme)
 	ns.OnApply(function()
-		if not T:IsOn() then test = nil end   -- switched off, a sample goes too
+		if not T:IsOn() then test = nil end   -- switching off drops the sample too
 		Rise()
 		ns.Refresh()
 	end)
-	-- Keeps "12 min ago" current, only while the line is up.
 	local clock
 	local Ago = Shy.Clocked("recap: how long ago", function()
 		line:Tick()

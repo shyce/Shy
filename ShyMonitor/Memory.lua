@@ -1,17 +1,14 @@
--- Memory, the costly questions, each asked on purpose: a full clean-up (what each addon holds once the
--- game has taken the rest back), the same every so often while Watch is on, what each cache frees, what a
--- kept table weighs, and what the addons make in ten seconds with the clean-up held off. And the
--- judgement: memory held that keeps growing while the player stands still, a cache that does, a counter
--- that moves while nothing should.
+-- Memory: the costly reads, each run on purpose (clean-ups, cache sizes, table weights, churn). Then the judgement:
+-- memory or a cache that keeps growing while you stand still, or a counter that moves when nothing should.
 --
 --   M.Collect(now)            a full clean-up now: M.heapKept, M.kept[addon], the rings, then the judgement
 --   M.SetWatch(on)            a clean-up every T.db.watch seconds while the window is open
---   M.WatchDue(now)           the next of them is due
+--   M.WatchDue(now)           true when the next one is due
 --   M.Empty(cache)            empties one cache; M.freed[cache] = KB it freed
---   M.Weigh(root, seen)       entries and tables under a table (each once; frames are the game's and not walked)
+--   M.Weigh(root, seen)       entries and tables under a table (each once; frames aren't walked)
 --   M.WeighAddon(name)        weighs what the addon registered to keep: M.weighed[name] = { { name, entries, tables } }
---   M.StartChurn(seconds)     the clean-up held off that long; M.churnBy[addon] = KB a second once it ends
---   M.Tick(now)               the refresh's share: stillness, and the idle check every few seconds
+--   M.StartChurn(seconds)     pauses the clean-up that long; M.churnBy[addon] = KB a second once it ends
+--   M.Tick(now)               the refresh's part: stillness, and the idle check every few seconds
 --   M.flags[addon] -> a few words; M.cacheFlags[cache]; ns.Flags the sentences for Copy; ns.FlagOf(name)
 
 local _, ns = ...
@@ -21,14 +18,14 @@ ns.Memory = M
 local S, Ring = ns.Samples, ns.Ring
 local format, max = string.format, math.max
 
-local KEPT = 40             -- samples of what is held after a clean-up (20 min at 30 s)
+local KEPT = 40             -- samples kept after clean-ups (20 min at 30 s)
 local LEAST = 6             -- samples before growth is judged
 local FIT = 0.8             -- how steady the growth must be (r squared of a line through the samples)
 local ADDON_GROWTH = 1024   -- KB over the window, for an addon
 local CACHE_GROWTH = 0.25   -- a share of its first size, for a cache
-local STILL = 10            -- seconds standing still before a counter that moves is flagged
-local IDLE_EVERY = 5        -- seconds between looks at the counters marked idle
-local CHURN = 10            -- seconds the clean-up is held off
+local STILL = 10            -- seconds standing still before a moving counter is flagged
+local IDLE_EVERY = 5        -- seconds between idle-counter checks
+local CHURN = 10            -- seconds the clean-up is paused
 
 M.kept = {}
 M.keptRings = {}
@@ -48,7 +45,7 @@ local lastIdle = 0
 local idleState = {}  -- set -> { last = {}, flagged = {} };  clock -> last calls
 local flagsDirty = false
 
--- Standing still: no moving, no fight. Moving ends the window every judgement is made over.
+-- Still means not moving and not in combat. Moving clears the samples every judgement uses.
 local function Still(now)
 	local still = not IsPlayerMoving() and not InCombatLockdown()
 	if still then
@@ -66,7 +63,7 @@ local function Still(now)
 	end
 end
 
--- A line through the samples: its slope a sample, and how well it fits.
+-- A least-squares line through the samples. Returns its slope per sample and how well it fits.
 local function Fit(ring)
 	local n = ring.count
 	local sx, sy, sxx, sxy, syy = 0, 0, 0, 0, 0
@@ -125,7 +122,7 @@ end
 function M.Collect(now)
 	now = now or GetTime()
 	M.heapBefore = collectgarbage("count")
-	if Shy.Excuse then Shy.Excuse() end   -- (a clean-up asked for: no hitch of the game's)
+	if Shy.Excuse then Shy.Excuse() end   -- asked for, so not one of the game's hitches
 	collectgarbage("collect")
 	collectgarbage("collect")
 	M.heapKept, M.keptAt = collectgarbage("count"), now
@@ -140,7 +137,7 @@ function M.Collect(now)
 		end
 		ring:Push(kb)
 	end
-	S.Walked(now)   -- (the one walk tells what is in use too)
+	S.Walked(now)   -- the same walk gives memory in use
 	for _, cache in ipairs(Shy.Memory.Caches()) do
 		if cache.size then
 			local ring = M.cacheRings[cache]
@@ -170,8 +167,8 @@ function M.Empty(cache)
 	return M.freed[cache]
 end
 
--- How many entries a table holds, and how many tables lie under it (each once). A frame is the game's,
--- whoever holds it: its table is not walked, nor the game's tables under it.
+-- Counts a table's entries and the tables under it (each once). Frames belong to the game, so their tables
+-- and the game's tables under them aren't walked.
 function M.Weigh(root, seen)
 	local entries, tables = 0, 0
 	local stack, top = { root }, 1
@@ -216,8 +213,8 @@ function M.WeighAddon(name)
 	return list
 end
 
--- The churn: the game's clean-up held off, memory counted by addon as it climbs. Ends on the game's own
--- timer, so a closed window never leaves the clean-up off.
+-- Churn: the game's clean-up is paused while memory by addon climbs. A C_Timer ends it, so closing the window
+-- never leaves the clean-up off.
 local function EndChurn()
 	local c = M.churn
 	if not c.running then return end
@@ -261,8 +258,7 @@ function M.ChurnLeft(now)
 	return max(0, c.seconds - (now - c.at))
 end
 
--- Counters marked idle, and clocks marked idle: one that moves after STILL seconds standing still is
--- flagged until Reset.
+-- Counters and clocks marked idle. One that moves after STILL seconds standing still is flagged until Reset.
 local idleNow, idleSet, idleAddon, stillFor
 local function IdleRow(label, value, mark)
 	if mark ~= "idle" then return end
@@ -306,7 +302,7 @@ local function IdleCheck(now)
 	if flagsDirty then Judge() end
 end
 
--- Watch's next clean-up is due. The window makes it, on the memory walk's clock.
+-- The window runs Watch's clean-up on the memory walk's clock.
 function M.WatchDue(now)
 	return M.watch and (not M.keptAt or now - M.keptAt >= (T.db and T.db.watch or 30)) and not InCombatLockdown()
 end
@@ -342,5 +338,5 @@ function ns.FlagOf(name)
 	return M.flags[name]
 end
 
--- For the tests: the judgement and the idle check, on demand.
+-- For tests: the judgement and the idle check, on demand.
 M.Judge, M.IdleCheck = Judge, IdleCheck

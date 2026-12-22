@@ -610,15 +610,343 @@ function UI.LookFillInset(look)
 	return kind and kind.fillIn or LOOK.FILL_IN
 end
 
+-- A piece's dress: what a look says one kind of piece on screen wears inside its housing, as the game it follows
+-- draws that piece. Its header's lettering and fold button, its rows, its bars. Each kind is told on its own, so one
+-- can be worn without the rest. A piece asks for its dress and, with none, keeps its own make.
+--   UI.PieceDress(look, part, def)   `look` dresses `part` ("tracker", "xp", "cast"...) so. def.look is set to it.
+--     def.head   its header (UI.PieceHead lays it): { tall, x, right, title, words, fold }
+--                  tall: the header's height, its words and controls on its middle
+--                  x, right: where its words start, and what its own parts keep clear of at the right
+--                  title: a global string's name, said in place of the piece's own title
+--                  words: its lettering (UI.DressWords)        fold: its fold button (UI.DressKey), at its right
+--   UI.Dressed(part) -> def, or nil in a look that says none
+--   UI.DressArt(texture, dress, name, sized) -> width, height   one of its pictures by the name the game gives it,
+--                  whole; sized: at the size it was drawn for
+--   UI.DressCut(texture, dress, name, x0, x1) -> width, height   the same cut across, from x0 to x1 of its width
+--   UI.DressThree(owner, layer, sublevel) -> three   a long picture whose ends keep their shape at any length:
+--                  three:Wear(dress, name, capL, capR, from, to), three:Stand(to, x, y, tall, k),
+--                  three:SetWidth(w), three:SetShown(on). three.squeeze = true: narrower than its two ends,
+--                  they shrink together
+--   UI.DressWords(fs, words)   a string lettered so: { font = a font object's name, color = { r, g, b } }. nil: the
+--                  font it had before it was first dressed (its owner inks it again). own = true: that font's
+--                  face at the string's own size
+--     def.type   how the piece's strings are lettered, by role: { all = words, [role] = words }. A role's words
+--                may say inks of their own over the piece's (`inks`, as def.inks)
+--     def.inks   the inks its words and marks wear in place of the theme's, by the theme's name for each
+--                (UI.colors' keys, and "accent"): { text = { r, g, b }, dim = ... }
+--   UI.DressPiece(frame, part)        a frame that holds such a piece: everything under it wears the dress's inks
+--   UI.DressLetter(fs, part, role)    a string of the piece: lettered as its role's words, or `all`
+--   UI.DressSweep(frame, part)        every string under `frame` not yet told, as `all`
+--   UI.DressKeep(fs)                  a string a sweep leaves alone: its owner letters it
+--   UI.DressKey(owner, dress, key, state) -> art   a button's pictures on `owner`, made once: key = { w, h, light,
+--                  [state] = { up, down } }. art.up, art.down, art.light: only `up` shows until its owner says
+--                  (art:Press(on), art:Light(on)). key nil: put away
+do
+	local DRESS = {}
+	function UI.PieceDress(look, part, def)
+		DRESS[look] = DRESS[look] or {}
+		DRESS[look][part] = def
+		def.look = look
+		return def
+	end
+	function UI.Dressed(part)
+		local by = DRESS[Theme.Look()]
+		return by and by[part] or nil
+	end
+	function UI.DressArt(t, dress, name, sized)
+		local own = Shy.Slot.GameWear(t, name, dress.look)
+		local w, tall
+		if own then
+			w, tall = own.width, own.height
+		else
+			local info = C_Texture.GetAtlasInfo(name)
+			if info then w, tall = info.width, info.height end
+		end
+		if sized and w then t:SetSize(w, tall) end
+		return w, tall
+	end
+	-- One of its pictures cut across: from `x0` to `x1` of its width, in its units.
+	function UI.DressCut(t, dress, name, x0, x1)
+		local info = Shy.Slot.GameWear(t, name, dress.look) or C_Texture.GetAtlasInfo(name)
+		if not info then return nil end
+		local u0, u1, w = info.leftTexCoord, info.rightTexCoord, info.width
+		t:SetTexCoord(u0 + (u1 - u0) * x0 / w, u0 + (u1 - u0) * x1 / w, info.topTexCoord, info.bottomTexCoord)
+		return w, info.height
+	end
+	-- A long picture in three: its ends as they are drawn, the run between them stretched.
+	local Three = {}
+	Three.__index = Three
+	function UI.DressThree(owner, layer, sublevel)
+		local self = setmetatable({ k = 1, capL = 0, capR = 0 }, Three)
+		self.left = owner:CreateTexture(nil, layer, nil, sublevel)
+		self.run = owner:CreateTexture(nil, layer, nil, sublevel)
+		self.right = owner:CreateTexture(nil, layer, nil, sublevel)
+		self.run:SetPoint("TOPLEFT", self.left, "TOPRIGHT")
+		self.run:SetPoint("BOTTOMLEFT", self.left, "BOTTOMRIGHT")
+		self.right:SetPoint("TOPLEFT", self.run, "TOPRIGHT")
+		self.right:SetPoint("BOTTOMLEFT", self.run, "BOTTOMRIGHT")
+		return self
+	end
+	-- Its art: `capL` and `capR` units of its ends kept, the run cut from `from` to `to` of it (nil: all between).
+	function Three:Wear(dress, name, capL, capR, from, to)
+		local w = UI.DressCut(self.left, dress, name, 0, capL)
+		if not w then return end
+		UI.DressCut(self.run, dress, name, from or capL, to or (w - capR))
+		UI.DressCut(self.right, dress, name, w - capR, w)
+		if self.capL == capL and self.capR == capR then return end
+		-- (Its ends sized again if it was stood before it had its art: a width of 0 draws the whole sheet's.)
+		self.capL, self.capR = capL, capR
+		self.w, self.tight = nil, nil
+		self.left:SetWidth(capL * self.k)
+		self.right:SetWidth(capR * self.k)
+	end
+	-- Stood on `to`: its left `x` in from to's left, its top `y` under to's top, `tall` high, its ends `k` times
+	-- their size.
+	function Three:Stand(to, x, y, tall, k)
+		self.k, self.w, self.tight = k, nil, nil
+		self.left:ClearAllPoints()
+		self.left:SetPoint("TOPLEFT", to, "TOPLEFT", x, -y)
+		self.left:SetSize(self.capL * k, tall)
+		self.right:SetWidth(self.capR * k)
+	end
+	-- As wide as `w` in all. Narrower than its two ends: they shrink together where it says `squeeze`, as the game
+	-- draws a bar's fill; else nothing of it shows, and this answers false.
+	local SLIVER = 0.01
+	function Three:SetWidth(w)
+		if w == self.w then return self.fits end
+		self.w = w
+		local ends = self.capL + self.capR
+		local run = w - ends * self.k
+		local fits = run > 0 or (self.squeeze == true and w > 0)
+		if run > 0 then
+			self.run:SetWidth(run)
+			if self.tight then
+				self.tight = nil
+				self.left:SetWidth(self.capL * self.k)
+				self.right:SetWidth(self.capR * self.k)
+			end
+		elseif fits then
+			self.tight = true
+			self.run:SetWidth(SLIVER)
+			self.left:SetWidth(w * self.capL / ends)
+			self.right:SetWidth(w * self.capR / ends)
+		end
+		if fits ~= self.fits then
+			self.fits = fits
+			self:SetShown(self.shown ~= false)
+		end
+		return fits
+	end
+	function Three:SetShown(on)
+		self.shown = on and true or false
+		on = self.shown and self.fits ~= false
+		self.left:SetShown(on)
+		self.run:SetShown(on)
+		self.right:SetShown(on)
+	end
+	-- (What a string had before its first dress: a title's size and flags, or its font as it was set.)
+	local had = setmetatable({}, { __mode = "k" })
+	function UI.DressWords(fs, words)
+		local was = had[fs]
+		if not words then
+			if not was then return end
+			had[fs] = nil
+			if was.title then
+				Theme.Face(fs, was.title.size, was.title.flags)
+			elseif was.file then
+				fs:SetFont(was.file, was.size, was.flags)
+			end
+			return
+		end
+		local object = _G[words.font]
+		if not object then return end
+		if not was then
+			local file, size, flags = fs:GetFont()
+			was = { title = UI.TitleFontMade(fs:GetFontObject()), file = file, size = size, flags = flags }
+			had[fs] = was
+		end
+		if words.own then
+			-- (The font's face at the size the string was made in.)
+			local file = object:GetFont()
+			local size = was.title and was.title.size or was.size
+			-- (Set again when something else has lettered the string since: the theme, for another font.)
+			if file and size and (was.put ~= file or was.putSize ~= size or fs:GetFont() ~= was.putSaid) then
+				was.put, was.putSize = file, size
+				fs:SetFont(file, size, "")
+				was.putSaid = fs:GetFont()
+			end
+		elseif fs:GetFontObject() ~= object then
+			was.put = nil
+			local across = fs:GetJustifyH()
+			fs:SetFontObject(object)
+			if type(across) == "string" then fs:SetJustifyH(across) end
+		end
+		if words.color then UI.Ink(fs, words.color) end
+	end
+	-- A piece's strings and inks by its dress: each lettered again as another look is worn.
+	local lettered = setmetatable({}, { __mode = "k" })   -- string -> { part, role }
+	local pieces = setmetatable({}, { __mode = "k" })     -- frame -> its part
+	local maps = setmetatable({}, { __mode = "k" })       -- dress -> its inks as the theme takes them
+	-- (The color tables the theme knows by the names a dress uses: UI.colors', and "accent".)
+	local function Named(map, inks)
+		for name, ink in pairs(inks) do
+			local of = name == "accent" and Theme.Accent or C[name]
+			if of then map[of] = { ink[1], ink[2], ink[3], type(of) == "table" and of[4] or nil } end
+		end
+		return map
+	end
+	local function Inks(dress)
+		if not (dress and dress.inks) then return nil end
+		local map = maps[dress]
+		if not map then
+			map = Named({}, dress.inks)
+			maps[dress] = map
+		end
+		return map
+	end
+	-- (A role's own inks over the piece's: one map a role, kept.)
+	local function RoleInks(dress, words)
+		if not (words and words.inks) then return nil end
+		local map = maps[words]
+		if not map then
+			map = Named(dress.inks and Named({}, dress.inks) or {}, words.inks)
+			maps[words] = map
+		end
+		return map
+	end
+	local function Letter(fs, l)
+		local dress = UI.Dressed(l.part)
+		local type_ = dress and dress.type
+		local words = type_ and (type_[l.role] or type_.all) or nil
+		UI.DressWords(fs, words)
+		Theme.Inks(fs, RoleInks(dress, words), true)
+	end
+	-- (A string someone else letters, a header's title: a sweep passes it by.)
+	function UI.DressKeep(fs) lettered[fs] = false end
+	function UI.DressLetter(fs, part, role)
+		local l = lettered[fs]
+		if not l then
+			l = {}
+			lettered[fs] = l
+		end
+		l.part, l.role = part, role or "all"
+		Letter(fs, l)
+		return fs
+	end
+	function UI.DressPiece(frame, part)
+		pieces[frame] = part
+		Theme.Inks(frame, Inks(UI.Dressed(part)))
+	end
+	local function Strings(part, ...)
+		for i = 1, select("#", ...) do
+			local region = select(i, ...)
+			if lettered[region] == nil and region.IsObjectType and region:IsObjectType("FontString") then
+				UI.DressLetter(region, part)
+			end
+		end
+	end
+	local function Sweep(part, ...)
+		for i = 1, select("#", ...) do
+			local frame = select(i, ...)
+			if not (frame.IsForbidden and frame:IsForbidden()) then
+				Strings(part, frame:GetRegions())
+				Sweep(part, frame:GetChildren())
+			end
+		end
+	end
+	function UI.DressSweep(frame, part) Sweep(part, frame) end
+	Shy:On("SHY_THEME", function()
+		for frame, part in pairs(pieces) do Theme.Inks(frame, Inks(UI.Dressed(part))) end
+		for fs, l in pairs(lettered) do
+			if l then Letter(fs, l) end
+		end
+	end)
+	-- (Another font: the theme may have set its own on a string of ours again.)
+	Shy:On("SHY_FONT", function()
+		for fs, l in pairs(lettered) do
+			local was = l and had[fs]
+			if was then was.put = nil end
+			if l then Letter(fs, l) end
+		end
+	end)
+	local Key = {}
+	Key.__index = Key
+	function Key:Press(on)
+		self.down:SetShown(on and true or false)
+		self.up:SetShown(not on)
+	end
+	function Key:Light(on) self.light:SetShown(on and true or false) end
+	function Key:SetShown(on)
+		self.shown = on
+		self.up:SetShown(on)
+		if not on then
+			self.down:Hide()
+			self.light:Hide()
+		end
+	end
+	function UI.DressKey(owner, dress, key, state)
+		local art = owner.shyDressKey
+		if not key then
+			if art then art:SetShown(false) end
+			return nil
+		end
+		if not art then
+			art = setmetatable({}, Key)
+			owner.shyDressKey = art
+			art.up = owner:CreateTexture(nil, "ARTWORK", nil, 2)
+			art.down = owner:CreateTexture(nil, "ARTWORK", nil, 2)
+			art.light = owner:CreateTexture(nil, "OVERLAY", nil, 2)
+			art.light:SetBlendMode("ADD")
+			art.down:SetAllPoints(art.up)
+			art.light:SetAllPoints(art.up)
+			art.down:Hide()
+			art.light:Hide()
+		end
+		local pictures = key[state]
+		art.up:SetSize(key.w, key.h)
+		UI.DressArt(art.up, dress, pictures.up)
+		UI.DressArt(art.down, dress, pictures.down)
+		UI.DressArt(art.light, dress, key.light)
+		if not art.shown then
+			art.shown = true
+			art.up:Show()
+		end
+		return art
+	end
+	-- A dressed header as a head's band (UI.HeadBand): one table a dress, kept.
+	-- (Only on a housing whose header can be made that tall: a panel's.)
+	-- (Two a header: with its fold button's room at the right where the button shows, and without.)
+	function Kin.DressBand(h)
+		local dress = h.is and h.headStripH0 and UI.Dressed(h.is)
+		local head = dress and dress.head
+		if not head then return nil end
+		local keyed = UI.PieceKeyed ~= nil and UI.PieceKeyed(h)
+		local key = keyed and "band" or "bare"
+		local band = head[key]
+		if not band then
+			band = { height = head.tall, mid = head.tall / 2, left = head.x, right = keyed and head.right or head.x }
+			head[key] = band
+		end
+		return band
+	end
+end
+-- The housing a header's owner wears: a panel's, a kit plate's, or the housing itself.
+function Kin.HeadHouse(house)
+	return house.shyLook or (type(house.look) == "table" and house.look) or house
+end
+
 -- The bar a look lays a window's head on, its own title bar (the native look's), or nil: the head is its size's.
+-- A piece whose dress says its header (UI.PieceDress) stands on that one.
 --   .height  the bar's height (the head's, laid on it)    .mid      its middle, down from the top
 --   .left    where its words start (past a portrait)      .right    what its controls keep clear of at the right
 --   .after   where what follows the words starts (tabs)  .control  a button's height on it
 --   .text    the size of words standing on it (tabs)       .font     its title's font object, for words after it
 function UI.HeadBand(house)
 	if type(house) ~= "table" then return nil end
-	local h = house.shyLook or house
+	local h = Kin.HeadHouse(house)
 	if h.owed then P.Due(h) end
+	local dressed = Kin.DressBand(h)
+	if dressed then return dressed end
 	local kind = type(h.look) == "string" and KINDS[h.look]
 	if not (kind and kind.band) then return nil end
 	return kind.band(h)
@@ -697,6 +1025,9 @@ end
 -- them. 0 where they fit (they stand evenly between the two: UI.HeadMid), on a look's own title bar (UI.HeadBand),
 -- and on any header that isn't a window's (a console piece keeps UI.HeadDrop's).
 function UI.HeadGrow(house)
+	-- (A piece whose dress says how tall its header is: its strip and line end there.)
+	local dressed = house and Kin.DressBand(house)
+	if dressed then return dressed.height - (house.zoneHead0 or house.zoneHead or 0) end
 	if not (house and house.headGrows and house.headStripH0 and house.headSize) then return 0 end
 	if UI.HeadBand(house) then return 0 end
 	local top = UI.LookHeadTop(HeadLook(house))
@@ -762,12 +1093,13 @@ function UI.HeadFit(house)
 	local f = house and house.owner
 	if not (f and house.headStripH0) then return end
 	local grow = UI.HeadGrow(house)
-	if house.headGrow == grow then return end
-	house.headGrow = grow
+	local dressed = Kin.DressBand(house) or nil
+	if house.headGrow == grow and house.headDressed == dressed then return end
+	local redressed = house.headDressed ~= dressed
+	house.headGrow, house.headDressed = grow, dressed
 	local top, strip = house.headStripTop, house.headStripH0 + grow
 	house.headStripH, house.headLine = strip, top + strip
-	house.headY = UI.HeadMiddle(top, strip, house.headLip)
-	f.shyHeadMid = house.headY
+	house.headY = dressed and dressed.mid or UI.HeadMiddle(top, strip, house.headLip)
 	local parts = house.headParts
 	if parts then
 		parts.height = strip
@@ -775,8 +1107,23 @@ function UI.HeadFit(house)
 	end
 	if house.zoneHead0 == nil then house.zoneHead0 = house.zoneHead or 0 end
 	house.zoneHead = house.zoneHead0 + grow
-	if f.head and f.head.Place then f.head:Place() end
-	if f.shyBody then UI.PlaceBody(f) end
+	-- (A kit plate's numbers are its set's: its owner is a frame of the game's, never written on.)
+	local set = house.plateSet
+	if set then
+		set.headStripH, set.headLine = strip, top + strip
+		if set.headY0 == nil then set.headY0 = set.headY end
+		-- (Its middle counts from what it is fitted to: its own top stands its inset under that.)
+		set.headY = dressed and ((parts and parts.inset and parts.inset[2] or 0) + house.headY) or set.headY0
+	else
+		f.shyHeadMid = house.headY
+		if f.head and f.head.Place then f.head:Place() end
+	end
+	-- (A piece's header standing on it, on its new middle.)
+	local head = UI.PieceHeadOn and UI.PieceHeadOn(set or f)
+	if head then head:Place() end
+	if not set and f.shyBody then UI.PlaceBody(f) end
+	-- (A dress come or gone: what the look lays along the head is fitted to its new height.)
+	if redressed then UI.LookFit(house) end
 end
 
 -- How far a console piece's words and controls stand under its strip's own middle (UI.HEAD_MID) in the look it wears.
@@ -785,6 +1132,7 @@ end
 -- A housing not yet dressed in the look worn (its words placed before it is painted again) goes by that look.
 function UI.HeadDrop(house)
 	local x = house and HeadLook(house)
+	if type(x) == "table" and Kin.DressBand(x) then return 0 end
 	local worn = Theme.Look()
 	if not (type(x) == "table" and x.look == worn) then x = worn end
 	local top = UI.LookHeadTop(x)
@@ -1388,9 +1736,11 @@ function UI.LookDress(h, look, p)
 	h.dressing = true
 	Kin.Need(h, zone)
 	-- A look of its own file: its regions made the first time, every other kind's put away.
+	-- (A kind that wears another's regions, its `kin`, is kept under that one's key: one set for the two.)
 	local kind = KINDS[h.look]
-	if kind then Kin.Kindled(h, h.look, kind) end
-	Kin.Unkindle(h, kind and h.look or nil)
+	local kept = kind and (kind.kin or h.look) or nil
+	if kind then Kin.Kindled(h, kept, kind) end
+	Kin.Unkindle(h, kept, kind and h.look or nil)
 	-- The core's shared regions, as the look's `parts` show them; the forged make's own, where it wears that make.
 	-- (One it hides is hidden only if it was ever made.)
 	for _, region in ipairs(p.forged) do region:SetShown(UI.LookSays("forged", h.look) == true) end
@@ -1425,7 +1775,7 @@ function UI.LookDress(h, look, p)
 	if brushed then Theme.Tint(brushed, Kin.Tones(h).brushed) end
 	if plateSheen then Theme.Tint(plateSheen, Kin.Tones(h).sheen) end
 	if lit then Theme.Tint(lit, Kin.Tones(h).lit) end
-	h.dressing = nil
+	h.dressing = false   -- (false, not nil: a key that comes and goes has the table laid out again)
 	-- Restore art on shown parts and the active look's regions before kind.dress and LookFit lay coordinates on them.
 	Kin.AgainWorn(h)
 	-- The title strip: its gloss where the look has one (UI.LookStrip); its line by look (UI.LookLine).
@@ -1464,7 +1814,7 @@ do
 		"wellFill", "footFill", "calm" }
 	local BORDER_PARTS = { "edge", "pane", "metalEdge", "light", "well", "footWell",
 		"rimTop", "rimBottom", "rimLeft", "rimRight" }
-	local NATIVE_BG = { "nativeBg", "nativeStreaks", "nativeTipBg", "nativeTipTop", "nativeRock", "nativeHud" }
+	local NATIVE_BG = { "nativeBg", "nativeStreaks", "nativeTipBg", "nativeTipTop", "nativeRock", "nativeHud", "nativeHouseBg" }
 	local NATIVE_TOP = { "nativeRockTop", "nativeHudTop" }
 	local NATIVE_EDGE = { "nativeTL", "nativeTR", "nativeBL", "nativeBR", "nativeTop", "nativeBottom", "nativeLeft", "nativeRight" }
 
@@ -1590,12 +1940,16 @@ do
 		Scale(rawget(h, "over"), borderM)
 
 		local look = h.look
-		if look == "native" then
+		local kin = KINDS[look] and KINDS[look].kin
+		if look == "native" or kin == "native" then
 			for _, key in ipairs(NATIVE_BG) do Scale(rawget(h, key), bgM) end
 			local topM = headed and headBgM or bgM
 			for _, key in ipairs(NATIVE_TOP) do Scale(rawget(h, key), topM) end
 			Scale(rawget(h, "nativeHudBand"), headBgM)
-			for _, key in ipairs(NATIVE_EDGE) do Scale(rawget(h, key), borderM) end
+			Scale(rawget(h, "nativeHouseBand"), headBgM)
+			-- (A frame that is its ground's own edge goes with the ground.)
+			local edgeM = rawget(h, "nativeRim") and bgM or borderM
+			for _, key in ipairs(NATIVE_EDGE) do Scale(rawget(h, key), edgeM) end
 		elseif type(look) == "string" then
 			local kind = KINDS[look]
 			if kind then

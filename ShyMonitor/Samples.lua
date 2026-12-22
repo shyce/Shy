@@ -1,26 +1,23 @@
--- What the window reads, sampled while it is open: the game's profiler, the heap, each addon's memory
--- and errors. Every ring is made once and never grows; closed, nothing here runs.
+-- What the window reads while it's open: the game's profiler, the heap, each addon's memory and errors.
 --
 --   S.names                 the loaded Shy addons, in the game's order (S.Names() reads them again)
 --   S.by[name]              { data, share, now, avg, peak, over5, over10, over50, over100, inUse, errors,
---                             msRing, memRing }: the profiler's numbers, memory in use (KB), the last two
---                             minutes of its time a second apart and its memory walk by walk; `data` for an
---                             addon that is only data (a world's ground), which the profiler never times
+--                             msRing, memRing }: profiler numbers, memory in use (KB), two minutes of time a
+--                             second apart, memory per walk. `data` marks a data-only addon the profiler never times.
 --   S.frame.game / .addons  the game's and all addons' ms a frame, a second apart, two minutes
 --   S.heap                  the heap in KB, a second apart, ten minutes
---   S.game, S.all, S.heapNow, S.top (the costliest addons of all, S.topShare beside it), S.off (the
---                           profiler is off), S.errorsFresh, S.errorsTotal
---   S.Fast(now[, only])     a beat: what moves (each addon's time now and its share, the heap), the rings
---                           once a second, and a few addons' average and worst frame, each in its turn;
---                           only: the one addon a view shows, the rest read with the rings
---   S.Slow(now)             every few beats: the errors, and the costliest addons when they are due
---   S.Tick(now)             all of it at once, the slow frames counted too: opening, a click, Copy
---   S.Counts(name)          one addon's slow frames (over5 ... over100), for the view that shows them
---   S.MemoryDue(now)        the walk of every addon's memory is due;  S.Walk(now) makes it
---   S.Walked(now)           reads each addon's memory after a walk someone else made
---   S.Mark(label)           a moment while the window is open (combat, loot), seconds since Reset
+--   S.game, S.all, S.heapNow, S.top (the costliest addons, S.topShare beside it), S.off (profiler off),
+--                           S.errorsFresh, S.errorsTotal
+--   S.Fast(now[, only])     one beat: current times and shares, the heap, the rings once a second, and a few
+--                           addons' average and worst frame in turn. `only` reads just the addon a view shows.
+--   S.Slow(now)             every few beats: the errors, and the costliest addons when due
+--   S.Tick(now)             everything at once, slow-frame counts too: on open, a click, Copy
+--   S.Counts(name)          one addon's slow-frame counts (over5 ... over100)
+--   S.MemoryDue(now)        true when the memory walk is due; S.Walk(now) runs it
+--   S.Walked(now)           reads each addon's memory after a walk someone else ran
+--   S.Mark(label)           marks a moment while open (combat, loot), seconds since Reset
 --   S.marks                   { t, label }, for Copy's timeline
---   S.Reset()               the rings emptied
+--   S.Reset()               empties the rings
 
 local _, ns = ...
 local S = {}
@@ -28,13 +25,11 @@ ns.Samples = S
 local Ring = ns.Ring
 local ceil = math.ceil
 
--- Seconds between UpdateAddOnMemoryUsage: it walks every addon's memory, some 45 ms of one frame with the family
--- loaded, a hitch of the window's own making that the profiler then charges to whoever's frame it ran in (it is
--- kept out of the hitches written down, Shy.Excuse, and out of fights). The costliest addons are listed every
--- TOP_EVERY.
+-- UpdateAddOnMemoryUsage walks every addon's memory, about 45 ms in one frame with the family loaded. The profiler
+-- charges that hitch to whoever's frame it ran in, so it's rare and excused (Shy.Excuse) and skipped in combat.
 local MEMORY_EVERY, TOP_EVERY = 60, 5
-local TOP = 8            -- the costliest addons of all, listed
-local ROUND = 4          -- beats in which every addon's average and worst frame are read once
+local TOP = 8            -- how many costliest addons to list
+local ROUND = 4          -- beats to read every addon's average and worst frame once
 
 S.frame = { game = Ring.New(120), addons = Ring.New(120) }
 S.heap = Ring.New(600)
@@ -53,8 +48,7 @@ function S.Mark(label)
 	S.marks[#S.marks + 1] = { t = GetTime() - Shy.ClocksSince(), label = label }
 end
 
--- An addon that is only data (a world's ground): registered nothing, clocks nothing, counts nothing.
--- (Every addon that did, read in one pass.)
+-- Data-only addons register nothing with ShyCore, so the profiler never times them.
 local registered = {}
 local function Registered()
 	for name in pairs(registered) do registered[name] = nil end
@@ -82,8 +76,8 @@ function S.Names()
 	end
 end
 
--- What moves: the game's frame, and each addon's time now and its share of it (`only`: that addon's
--- alone). A call an addon, and nothing allocated: every value lands in a field that exists.
+-- Reads the game's frame and each addon's current time and share (`only`: just that addon).
+-- Allocates nothing. Every value goes into a field that already exists.
 local function Moving(only)
 	local P, M = C_AddOnProfiler, Enum.AddOnProfilerMetric
 	if not (P and P.IsEnabled()) then
@@ -116,14 +110,13 @@ local function Moving(only)
 	end
 end
 
--- What hardly moves: the average since login and the worst frame.
 local function Seldom(name, a)
 	local P, M = C_AddOnProfiler, Enum.AddOnProfilerMetric
 	a.avg = P.GetAddOnMetric(name, M.SessionAverageTime)
 	a.peak = P.GetAddOnMetric(name, M.PeakTime)
 end
 
--- A few addons a beat, each in its turn: all of them once in ROUND beats.
+-- Reads a few addons each beat, so all of them are read once in ROUND beats.
 local function Turn()
 	local names = S.names
 	local n = #names
@@ -145,7 +138,7 @@ function S.Counts(name)
 	a.over100 = P.GetAddOnMetric(name, M.CountTimeOver100Ms)
 end
 
--- Memory in use, by addon: the game's walk of every addon, so seldom, and never on the refresh's own clock.
+-- The memory walk covers every addon, so it runs seldom and never on the refresh's clock.
 function S.MemoryDue(now)
 	return now - lastMemory >= MEMORY_EVERY and not InCombatLockdown()
 end
@@ -158,14 +151,13 @@ function S.Walked(now)
 	end
 end
 function S.Walk(now)
-	-- (The window's own doing: not written down among the game's hitches.)
+	-- Keeps this walk out of the game's recorded hitches.
 	if Shy.Excuse then Shy.Excuse() end
 	UpdateAddOnMemoryUsage()
 	S.Walked(now)
 end
 
--- The share of the frame an addon takes, as the game's addon list counts it: its time against the game's
--- own with every other addon's taken out.
+-- An addon's share of the frame, as the game's addon list counts it. Other addons' time is left out of the whole.
 function S.Share(name)
 	local P, M = C_AddOnProfiler, Enum.AddOnProfilerMetric
 	local own = P.GetAddOnMetric(name, M.RecentAverageTime)
@@ -173,8 +165,7 @@ function S.Share(name)
 	return whole > 0 and own / whole * 100 or 0
 end
 
--- The costliest addons of all: a list the game makes new each time, so every few seconds, each with its
--- share as it stood then.
+-- GetTopKAddOnsForMetric makes a new table each call, so it's read every few seconds. Each keeps its share then.
 local function Top(now)
 	lastTop = now
 	if S.off then return end
@@ -184,7 +175,6 @@ local function Top(now)
 	for i, result in ipairs(S.top) do share[i] = S.Share(result.addOnName) end
 end
 
--- Errors by addon, from the bag.
 local function Errors()
 	for _, name in ipairs(S.names) do S.by[name].errors = 0 end
 	S.errorsFresh, S.errorsTotal = 0, 0
@@ -211,7 +201,7 @@ local function Rings(now)
 	end
 end
 
--- (only: the one addon the view shows. The rest are read when the rings are due, once a second.)
+-- With `only`, the other addons are read with the rings, once a second.
 function S.Fast(now, only)
 	Moving(now - lastSecond < 1 and only or nil)
 	if not S.off then

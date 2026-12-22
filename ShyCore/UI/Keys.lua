@@ -153,7 +153,7 @@ end
 -- DARK and WHITE: an edge worn black or white; SHEEN the brushed sheen at rest; GLYPH_LC the contrast a glyph on a
 -- button keeps with its face (between a mark's and a label's); HOVER a make's hover when it names none; TONE a
 -- button in a meaning color: how deep its face is at rest, under the mouse and held, and how pale its lit edge.
-local KEY = { HALO = 6, HALO_SLICE = 12, BRACKET = 4, FACE_IN = 1.5,
+local KEY = { HALO = 6, HALO_SLICE = 12, BRACKET = 4, FACE_IN = 1.5, FADED = 0.4,   -- FADED: a button out of use
 	DARK = { 0, 0, 0 }, WHITE = { 1, 1, 1 }, SHEEN = 0.35, GLYPH_LC = 45,
 	-- (Theme.Letter's two asks for a button's words: read at once, never kept.)
 	LETTER = { [true] = { least = "shadow" }, [false] = { least = false } },
@@ -1388,11 +1388,12 @@ end
 -- runs, nothing while it is out.
 --   UI.StatusPulse(t, color, strength)          t lit in color ({ r, g, b }) at strength (STATUS.strength) and
 --                                               pulsing; nil puts it out
---   UI.StatusHalo(f, color)                     round housing f, past its frame and never over it: the halo
+--   UI.StatusHalo(f, color, steady)             round housing f, past its frame and never over it: the halo
 --                                               (Media\Halo) laid its reach past the frame's outer edge
 --                                               (UI.LookOut), under the housing's face, laid again with it
---   UI.StatusCircle(f, at, size, color)         on f too, round a circle `size` across on `at`'s middle (a round
+--   UI.StatusCircle(f, at, size, color, steady) on f too, round a circle `size` across on `at`'s middle (a round
 --                                               portrait): Media\RingHalo, STATUS.halo of the circle past it
+-- steady: a second light in the same place that doesn't pulse (your pet's threat). Each is put out by itself.
 UI.STATUS = { span = 0.5, low = 55 / 255, strength = 0.85, halo = 0.2 }
 
 function UI.StatusPulse(t, color, strength)
@@ -1430,9 +1431,16 @@ do
 		return t
 	end
 
-	function UI.StatusHalo(f, color)
-		if not (color or f.shyStatusHalo) then return end
-		local t = StatusRegion(f, "shyStatusHalo")
+	local function StatusLit(t, color, steady)
+		if not steady then return UI.StatusPulse(t, color) end
+		if color then t:SetVertexColor(color[1], color[2], color[3], UI.STATUS.strength) end
+		t:SetShown(color ~= nil)
+	end
+
+	function UI.StatusHalo(f, color, steady)
+		local key = steady and "shySteadyHalo" or "shyStatusHalo"
+		if not (color or f[key]) then return end
+		local t = StatusRegion(f, key)
 		if color then
 			if not t.shyHalo then
 				t.shyHalo = true
@@ -1448,12 +1456,13 @@ do
 				t:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", out, -out)
 			end
 		end
-		UI.StatusPulse(t, color)
+		StatusLit(t, color, steady)
 	end
 
-	function UI.StatusCircle(f, at, size, color)
-		if not (color or f.shyStatusCircle) then return end
-		local t = StatusRegion(f, "shyStatusCircle")
+	function UI.StatusCircle(f, at, size, color, steady)
+		local key = steady and "shySteadyCircle" or "shyStatusCircle"
+		if not (color or f[key]) then return end
+		local t = StatusRegion(f, key)
 		if color then
 			if not t.shyRing then
 				t.shyRing = true
@@ -1466,7 +1475,7 @@ do
 			t:ClearAllPoints()
 			t:SetPoint("CENTER", at, "CENTER")
 		end
-		UI.StatusPulse(t, color)
+		StatusLit(t, color, steady)
 	end
 end
 
@@ -2285,6 +2294,12 @@ function UI.KeyFaceOf(s, make, c, primary, down) return KeyFacePress(s, make, c,
 UI.KeySeenOf = KEY.SeenOf
 UI.KeyFloorOf = KEY.FloorOf
 
+-- A button out of use fades (b.shyFades), but not in a make that shows that itself, by its art and its ink.
+function KEY.Fade(b, make)
+	local alpha = (not b.dimmed or (make.inks and make.inks.off)) and 1 or KEY.FADED
+	if b:GetAlpha() ~= alpha then b:SetAlpha(alpha) end
+end
+
 -- A plated button's whole state, painted. Lit: under the mouse (its own hover, or a hot edge someone's hover
 -- gave it) or on. The ink: the fill's on the primary, the tone's in a tone, the head's lit; at rest the
 -- words keep the text ink (or anyone's own) and a glyph the dim one.
@@ -2301,12 +2316,15 @@ function P.KeyLook(b, now, easing)
 	if KEY.ahead then s.unseen = true end
 	local make = KeyDress(b)
 	local live = b:IsEnabled() and not b.dimmed
+	if b.shyFades then KEY.Fade(b, make) end
 	local over = live and (s.over or s.rim == C.hot)
 	-- (s.held: held down by its open menu, MENU.Hold.)
 	local lit, down = over or s.on, live and (s.down or s.held)
 	local primary, tone = s.fill == C.fill, s.tone
 	-- Bare: the plate only while lit or held.
 	local plate = not s.bare or lit or down or false
+	-- (shyUnplated: its owner draws the look's own control in the plate's place, a chooser's holder.)
+	if b.shyUnplated then plate = false end
 	-- (A button in a meaning color lifts and sinks as any other: its face stays in its color.)
 	local hovTarget = (plate and not make.own and over and not down and not s.on) and 1 or 0
 	local pressTarget = (plate and down and not make.own) and 1 or 0
@@ -2397,8 +2415,11 @@ function P.KeyLook(b, now, easing)
 	local polar = UI.KeyPolar(KEY.SeenOf(s, b, still, prime == "light" and 0.4 or 0))
 	local dyed = prime and prime ~= "fill" and KEY.FloorOf(s, C.head, face, Theme.LC_LABEL, polar) or nil
 	local ink = (primary and (dyed or C.onFill)) or tone or s.mark or (lit and C.head) or nil
+	-- (A make that letters its buttons itself, as the game's templates do: its ink at rest, under the mouse and out
+	-- of use, on a plate with no meaning's color and no mark of its owner's.)
+	local said = make.inks and plate and not (tone or s.mark) and ((not live and make.inks.off) or (over and make.inks.lit) or make.inks.rest) or nil
 	if s.words and Ours(s.words, s.ink) then
-		s.ink = plate and KEY.FloorOf(s, ink or C.text, seen, Theme.LC_LABEL, polar) or (ink or C.text)
+		s.ink = said or (plate and KEY.FloorOf(s, ink or C.text, seen, Theme.LC_LABEL, polar)) or (ink or C.text)
 		Theme.Ink(s.words, s.ink)
 	end
 	-- Its words in the theme's text effect, at least a shadow where the look lifts what stands on its buttons
@@ -2408,9 +2429,11 @@ function P.KeyLook(b, now, easing)
 		Theme.Letter(s.words, KEY.LETTER[UI.KeyLift(make) > 0])
 	end
 	-- (A bare piece at rest shows no face: its glyphs stand on what is behind them, in the ink their owner gave.)
+	-- (Beside such words a glyph wears their ink, or its owner's at rest.)
+	local beside = said and s.words and ((over or not live or not s.rest) and said or s.rest) or nil
 	for _, glyph in ipairs(s.glyphs) do
 		local mark = ink or s.rest or C.dim
-		Theme.Tint(glyph, plate and KEY.FloorOf(s, mark, seen, KEY.GLYPH_LC, polar) or mark)
+		Theme.Tint(glyph, beside or (plate and KEY.FloorOf(s, mark, seen, KEY.GLYPH_LC, polar)) or mark)
 	end
 	UI.KeyLifted(make, s.glyphs, plate or not s.bare)
 	Sink(s, down)

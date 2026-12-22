@@ -1,9 +1,8 @@
--- The crates you hold, a row a label (or a crate still to open): its bundles, the gold to finish every crate of it in a
--- column of its own, and, where you fill them, Fill or Open: the game's own secure button, so a click is the game's.
--- Those stand only in a secure window (Window.lua), which steps aside in a fight; nothing about them is touched then.
--- On the auction house's Crates page it has no buttons: what you buy there comes by mail.
+-- The crates you hold, a row per label (or per crate still to open): its bundles, the gold to finish them, and Fill
+-- or Open. Those are secure buttons that live only in a secure window (Window.lua), which hides in combat.
+-- The auction house's Crates page has no buttons, since what you buy there comes by mail.
 --   local list = ns.List.New(parent, fills)    fills: rows with Fill and Open
---   list:Draw(width, height)                   lays it for that room
+--   list:Draw(width, height)                   lays it out for that space
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -13,12 +12,9 @@ local Shop = Shy.Shop
 local Slot = Shy.Slot
 local Plan = ns.Plan
 
--- row: a crate's; money: its column of gold; act: its button's.
--- The columns, the same on every row: the crate, its name (name), its bundles from one place, the status (status: the
--- headline over the detail), and Fill (act). name and status are the least those columns take: each is as wide as
--- the most any row says in it (Meta:Draw measures), so nothing is cut.
+-- name and status are minimum widths. Meta:Columns widens each to the longest text any row shows, so nothing is cut.
 local L = { row = 44, pad = 8, gap = 6, name = 176, status = 76, act = 58, actHeight = 22, between = 12,
-	pin = 20, pinIn = 2 }   -- (a crate's turn: the family's numbered pin on its picture's top left corner)
+	pin = 20, pinIn = 2 }   -- the numbered turn pin on the icon's top left corner
 local DOT = " \194\183 "
 
 local List = {}
@@ -37,7 +33,7 @@ local function Name(item)
 	return name or ""
 end
 
--- A label's own words: what comes after the crate's name ("Apprentice Herbs").
+-- The part after the crate's name ("Apprentice Herbs").
 local function Label(crate)
 	local name = Name(crate)
 	return name:match("^[^:]+:%s*(.+)$") or name
@@ -47,8 +43,8 @@ local function Money(copper, at)
 	return UI.Money(math.floor(copper + 0.5), true, nil, at)
 end
 
--- A secure button's attributes: kept while they say the same, so the button isn't set afresh each draw.
--- crate and bundle: what the draw saw in those slots, checked again on the click.
+-- Cached while they're the same, so the secure button isn't set again each draw.
+-- crate and bundle are what the draw saw in those slots. The click checks them again.
 local function Attrs(holder, kind, crate, bag, slot, bundle, onBag, onSlot)
 	local key = ("%s %d %d %d %s %s %s"):format(kind, crate, bag, slot, tostring(bundle), tostring(onBag), tostring(onSlot))
 	if holder.attrsKey ~= key then
@@ -59,15 +55,15 @@ local function Attrs(holder, kind, crate, bag, slot, bundle, onBag, onSlot)
 	return holder.attrs
 end
 
--- Whether a slot still holds that item. (One the game keeps secret passes: it can't be told.)
+-- A secret item ID passes, since it can't be checked.
 local function Holds(bag, slot, item)
 	local id = C_Container.GetContainerItemID(bag, slot)
 	if issecretvalue(id) then return true end
 	return id == item
 end
 
--- Bags can change between a draw and a click. A click on a slot that changed does nothing: the button
--- is cleared and the bags are read again.
+-- Bags can change between a draw and a click. A click on a slot that changed does nothing.
+-- The button is cleared and the bags are read again.
 function List.Guard(button)
 	button:HookScript("PreClick", function(self)
 		local attrs = self.attrs
@@ -81,7 +77,6 @@ function List.Guard(button)
 	end)
 end
 
--- An item's slot with a count on it and its tooltip under the mouse.
 local function Ware(parent, size)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(size, size)
@@ -104,7 +99,6 @@ local function Ware(parent, size)
 	return b
 end
 
--- A bundle in a row's strip: lit when you hold enough for a crate, marked when it's the one picked.
 local function Bundle(row)
 	local b = Ware(row, Slot.SIZES.small)
 	b.light = b:CreateTexture(nil, "ARTWORK", nil, 5)
@@ -147,9 +141,8 @@ local function Row(list, fills)
 	row.slot = Slot.New(row, { to = row.icon, icon = row.icon, size = size, hover = false })
 	row.count = Shop.Text(row, UI.NameFont(UI.TYPE.small), C.text)
 	row.slot:Count(row.count)
-	-- The columns from the right: the button where you fill them, then the gold (its figures to one edge, a word under).
 	if fills then
-		-- The game's own button, in the make of the family's gold one: a click uses the crate, aimed at the stack.
+		-- A click uses the crate on the bundle's stack.
 		local act = CreateFrame("Button", nil, row, "SecureActionButtonTemplate")
 		act:RegisterForClicks("AnyUp", "AnyDown")
 		act:SetSize(L.act, L.actHeight)
@@ -195,8 +188,7 @@ local function Row(list, fills)
 	return row
 end
 
--- A row's button: shown with its words, or not at all; attrs: what the game does on a click (nil: nothing, dimmed).
--- Set again only when they change, and never in a fight.
+-- attrs nil means a dimmed button that does nothing. Set again only when they change, and never in combat.
 local KEYS = { "type", "item", "target-bag", "target-slot" }
 local function RowAct(row, words, attrs)
 	local act = row.act
@@ -211,7 +203,6 @@ local function RowAct(row, words, attrs)
 	act:SetAlpha(attrs and 1 or 0.4)
 end
 
--- The crate being filled (or opened): its button greyed, counting the cast down.
 local function Countdown(left) return ("%.1f"):format(left) end
 local function Act(row, words, attrs)
 	row.next = words and attrs or nil
@@ -220,7 +211,6 @@ local function Act(row, words, attrs)
 	RowAct(row, words, attrs)
 end
 
--- The status column: a headline alone on the row's middle line (level with Fill), or over its detail.
 local function Column(row, head, color, detail)
 	local lines = detail and 2 or 1
 	if row.lines ~= lines then
@@ -246,7 +236,6 @@ local function FillUnread(row, at)
 	Act(row, "Open", Attrs(row, "read", at.item, at.bag, at.slot))
 end
 
--- Under the name: the bundle used (lit in the strip), and where else you have some of it.
 local function Says(pick)
 	local said = ("%d %s a crate"):format(pick.need, Name(pick.item))
 	if pick.mailed > 0 then said = said .. DOT .. ("%d in the mail"):format(pick.mailed) end
@@ -254,8 +243,8 @@ local function Says(pick)
 	return said
 end
 
--- The status says what Fill can't: the gold for what is still short, over how many. Where nothing is short, the
--- Fill button says it all; on the auction house's page, which has none, Ready (or Bought: on its way by mail).
+-- The gold for what's still short, over how many. With nothing short the Fill button says it all.
+-- The auction house's page has no Fill, so it says Ready, or Bought while it's on its way by mail.
 local function Status(row, pick, count)
 	if pick.short > 0 then
 		local head = pick.finish and Money(pick.finish, row.money) or "No price"
@@ -303,7 +292,7 @@ function List.New(parent, fills)
 end
 
 function Meta:Draw(width, height)
-	-- (Rows with the game's buttons are laid out of a fight only: their window is away in one.)
+	-- Secure rows are laid out only out of combat. Their window hides in combat anyway.
 	if self.fills and InCombatLockdown() then return end
 	self.width, self.height = width, height
 	local held = Plan.Held()
@@ -313,7 +302,7 @@ function Meta:Draw(width, height)
 	for _, at in ipairs(held.labels) do entries[#entries + 1] = at end
 
 	self.scroll:SetSize(width, height)
-	self.content:SetWidth(width - 10)   -- (room for its bar)
+	self.content:SetWidth(width - 10)   -- room for the scroll bar
 	for i, at in ipairs(entries) do
 		local row = self.rows[i] or Row(self, self.fills)
 		self.rows[i] = row
@@ -325,8 +314,7 @@ function Meta:Draw(width, height)
 	end
 	for i = #entries + 1, #self.rows do self.rows[i]:Hide() end
 	self:Columns(#entries)
-	-- Where you fill them, each crate's turn in the order Fill next takes them (the ones ready to fill, then the ones
-	-- to open): the family's numbered pin on its picture's corner, the next one lit in your color.
+	-- Each crate's turn in Fill next's order (ready to fill, then to open), as a numbered pin. The next one is lit.
 	local turn = 0
 	for i = 1, #entries do
 		local row = self.rows[i]
@@ -361,8 +349,6 @@ function Meta:Draw(width, height)
 	self.empty:SetShown(#entries == 0)
 end
 
--- The name and status columns as wide as the most a row says in them, and the bundles' strip after the names, from
--- one place on every row, in the plan's order: the first bundle under the first.
 local function Wide(fs)
 	local w = fs:GetUnboundedStringWidth()
 	return (w and not issecretvalue(w)) and math.ceil(w) or 0
@@ -391,8 +377,7 @@ function Meta:Columns(n)
 	end
 end
 
--- The least width the list takes for what it shows: every row's name, bundles, status and button whole, side by
--- side, and its bar; the empty words where it shows none.
+-- Minimum width: every row's parts side by side plus the scroll bar, or the empty text.
 function Meta:Least()
 	local step = Slot.SIZES.small + L.gap
 	local most = 0
@@ -402,10 +387,9 @@ function Meta:Least()
 	local strip = most > 0 and (most * step - L.gap + L.between) or 0
 	local rows = L.pad + Slot.SIZES.medium + 8 + (self.name or L.name) + L.between + strip + (self.status or L.status)
 		+ (self.fills and (L.between + L.act) or 0) + L.pad
-	return math.max(rows + 10, self.empty:IsShown() and Wide(self.empty) or 0)   -- (10: its bar)
+	return math.max(rows + 10, self.empty:IsShown() and Wide(self.empty) or 0)   -- 10 for the scroll bar
 end
 
--- A cast's every tenth: only the crate being filled is drawn again, its countdown.
 function Meta:Tick()
 	if InCombatLockdown() then return end
 	local crate, left = ns.Cast.Now()
@@ -415,7 +399,7 @@ function Meta:Tick()
 	end
 end
 
--- The footer's: the first crate ready to fill, else the first to open. { words, attrs, crate } or nil.
+-- For the foot: the first row ready to fill, else the first to open, or nil.
 function Meta:Upcoming()
 	local opening
 	for _, row in ipairs(self.rows) do

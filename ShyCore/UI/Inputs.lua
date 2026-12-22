@@ -182,12 +182,10 @@ function UI.Typeahead(parent, get, set, opts)
 	cross:SetWidth(TYPEAHEAD.cross)
 	cross:SetFrameLevel(box:GetFrameLevel() + 2)
 	cross.glyph = cross:CreateTexture(nil, "ARTWORK")
-	UI.Mipped(cross.glyph, Shy.MEDIA .. "FieldClear")
 	cross.glyph:SetPoint("CENTER")
-	UI.GlyphFit(cross.glyph, TYPEAHEAD.art)
-	Theme.Tint(cross.glyph, C.dim)
-	cross:SetScript("OnEnter", function(self) Theme.Tint(self.glyph, C.head) end)
-	cross:SetScript("OnLeave", function(self) Theme.Tint(self.glyph, C.dim) end)
+	UI.FieldGlyph(cross.glyph, "clear", Shy.MEDIA .. "FieldClear", TYPEAHEAD.art, true)
+	cross:SetScript("OnEnter", function(self) UI.FieldGlyphLit(self.glyph, true) end)
+	cross:SetScript("OnLeave", function(self) UI.FieldGlyphLit(self.glyph, false) end)
 	f.cross = cross
 	-- The cross only while something is written; the words stop short of it.
 	local function Crossed()
@@ -307,7 +305,12 @@ end
 -- The choices share the width evenly while every word fits with room either side. A longer word takes what it
 -- needs and the rest stay even. Where even that is short, the whole pill grows: words never touch an edge.
 -- It measures them again when the font changes.
+-- In a look with art of its own for one, the choices wear it and the groove, the rim and the pill go, the words in
+-- the look's inks. A value picked in a row wears its `picks`: a small button a choice, edge to edge, the picked
+-- one lit. Choices that each open a page under the row (opts.pages) wear its `tabs`: a tab a choice, standing on
+-- the pill's foot at the art's own size. The same widths and clicks either way. Worn again as the look changes.
 --   UI.Segmented(parent, labels, get, set, opts) -> frame
+--   opts.pages = true: each choice opens a page that stands under the row
 --   get() -> the lit choice's index (false: none lit, the pill put away); set(index) when another is clicked;
 --   f:Refresh() reads get again
 --   opts.width (120: the least it takes), opts.height (22), opts.tips = { [index] = "hover text" }
@@ -339,6 +342,76 @@ do
 		return #labels * (math.ceil(widest) + S.air * 2) + S.inset * 2
 	end
 	Shy:On("SHY_FONT", function() wipe(words) end)
+
+	-- A choice's tab art: three states (STATES), each a left end, a middle and a right end.
+	local S = UI.SEGMENTED
+	S.all = setmetatable({}, { __mode = "k" })
+	S.STATES = { { "rest", "BACKGROUND" }, { "lit", "BACKGROUND" }, { "over", "HIGHLIGHT" } }
+	function S.Art(b)
+		local art = {}
+		for _, state in ipairs(S.STATES) do
+			local parts = {}
+			for i = 1, 3 do parts[i] = b:CreateTexture(nil, state[2]) end
+			art[state[1]] = parts
+		end
+		return art
+	end
+	-- One state's parts over a tab `w` wide that starts `x` from its choice's left edge, as `spec` lays them (the look's
+	-- `rest` or `lit`). Ends that would cross are each cut back to where they meet.
+	function S.LayTab(b, parts, spec, T, x, w)
+		local from, to = x + spec.LEFT, x + w + spec.RIGHT
+		local lw, rw = spec.ends[1], spec.ends[2]
+		local cross = math.max(0, lw + rw - (to - from))
+		local cl = math.ceil(cross / 2)
+		local cr = cross - cl
+		local tall = spec.tall * T.KEEP
+		T.Put(parts[1], spec.left, 0, (lw - cl) / lw)
+		T.Put(parts[2], spec.mid, 0, 1)
+		T.Put(parts[3], spec.right, cr / rw, 1)
+		parts[1]:ClearAllPoints()
+		parts[1]:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", from, 0)
+		parts[1]:SetSize(lw - cl, tall)
+		parts[3]:ClearAllPoints()
+		parts[3]:SetPoint("BOTTOMRIGHT", b, "BOTTOMLEFT", to, 0)
+		parts[3]:SetSize(rw - cr, tall)
+		parts[2]:ClearAllPoints()
+		parts[2]:SetPoint("BOTTOMLEFT", parts[1], "BOTTOMRIGHT")
+		parts[2]:SetPoint("BOTTOMRIGHT", parts[3], "BOTTOMLEFT")
+		parts[2]:SetHeight(tall)
+	end
+	-- A choice `w` wide in the look's small button (its `picks`) for a state: three parts over the whole choice, the
+	-- ends as wide as the art has them, half the choice at most. Set again only for another state or width.
+	function S.Pick(b, P, state, w)
+		local parts = b.shyPick
+		if not parts then
+			parts = {}
+			for i = 1, 3 do parts[i] = b:CreateTexture(nil, "BACKGROUND") end
+			parts[1]:SetPoint("TOPLEFT")
+			parts[1]:SetPoint("BOTTOMLEFT")
+			parts[3]:SetPoint("TOPRIGHT")
+			parts[3]:SetPoint("BOTTOMRIGHT")
+			parts[2]:SetPoint("TOPLEFT", parts[1], "TOPRIGHT")
+			parts[2]:SetPoint("BOTTOMRIGHT", parts[3], "BOTTOMLEFT")
+			b.shyPick = parts
+		end
+		if parts.state == state and parts.w == w then return end
+		if not parts.state then
+			for i = 1, 3 do parts[i]:Show() end
+		end
+		parts.state, parts.w = state, w
+		local l, r = P.Put(parts, state)
+		parts[1]:SetWidth(math.min(l, w / 2))
+		parts[3]:SetWidth(math.min(r, w / 2))
+	end
+	-- That button put away.
+	function S.Unpick(b)
+		local parts = b.shyPick
+		if not (parts and parts.state) then return end
+		parts.state = nil
+		for i = 1, 3 do parts[i]:Hide() end
+	end
+	function S.Wear(f) f:Wear() end
+	Shy:On("SHY_THEME", function() Shy.EachSeen(S.all, S.Wear) end)
 end
 
 function UI.Segmented(parent, labels, get, set, opts)
@@ -360,6 +433,9 @@ function UI.Segmented(parent, labels, get, set, opts)
 	f.at = nil                                -- where the pill stands now, in choices from the first (nil: not placed)
 	local over = nil                          -- the choice under the mouse
 	local left, wide = {}, {}                 -- each choice's left edge in the pill, and its width (Lay)
+	local held = nil                          -- the choice held down
+	local wears = opts.pages and "tabs" or "picks"   -- which of a look's art the choices wear
+	local tabs, picks = nil, nil              -- that art, while the look worn has it
 
 	-- Between two choices the lit pill takes the width of each in turn, as it glides.
 	local function Place(at)
@@ -389,8 +465,45 @@ function UI.Segmented(parent, labels, get, set, opts)
 	local buttons = {}
 	local function Inks()
 		local lit = Lit()
+		local art = tabs or picks
+		local inks = art and art.inks
 		for i, b in ipairs(buttons) do
-			Theme.Ink(b.text, i == lit and C.onAccent or (over == i and C.text) or C.dim)
+			if inks then
+				Theme.Ink(b.text, (over == i and inks.over) or (i == lit and inks.lit) or inks.rest)
+			else
+				Theme.Ink(b.text, i == lit and C.onAccent or (over == i and C.text) or C.dim)
+			end
+		end
+	end
+	-- Each choice as the tab it is now: the picked tab's art on the lit one, its words where that tab holds them.
+	local function Tabs()
+		local lit = Lit()
+		for i, b in ipairs(buttons) do
+			local art, on = b.shyTab, i == lit
+			for k = 1, 3 do
+				art.rest[k]:SetShown(not on)
+				art.lit[k]:SetShown(on)
+				art.over[k]:SetShown(not on)
+			end
+			b.text:ClearAllPoints()
+			b.text:SetPoint("CENTER", b, "BOTTOM", 0, (on and tabs.lit or tabs.rest).WORDS)
+		end
+	end
+	-- Every choice's tab laid over its width, less the room between two tabs.
+	local function LayTabs()
+		local S = UI.SEGMENTED
+		for i, b in ipairs(buttons) do
+			local art, x, w = b.shyTab, tabs.APART / 2, wide[i] - tabs.APART
+			S.LayTab(b, art.rest, tabs.rest, tabs, x, w)
+			S.LayTab(b, art.lit, tabs.lit, tabs, x, w)
+			S.LayTab(b, art.over, tabs.rest, tabs, x, w)
+		end
+	end
+	-- Each choice in the look's button for its state: picked, held, under the mouse or at rest.
+	local function Picks()
+		local lit = Lit()
+		for i, b in ipairs(buttons) do
+			UI.SEGMENTED.Pick(b, picks, (i == lit and "lit") or (held == i and "down") or (over == i and "over") or "rest", wide[i])
 		end
 	end
 	for i, label in ipairs(labels) do
@@ -402,12 +515,22 @@ function UI.Segmented(parent, labels, get, set, opts)
 		b:SetScript("OnEnter", function()
 			over = i
 			Inks()
+			if picks then Picks() end
 			if opts.tips and opts.tips[i] then UI.Tip(b, label, opts.tips[i]) end
 		end)
 		b:SetScript("OnLeave", function()
 			over = nil
 			Inks()
+			if picks then Picks() end
 			UI.TipHide(b)
+		end)
+		b:SetScript("OnMouseDown", function()
+			held = i
+			if picks then Picks() end
+		end)
+		b:SetScript("OnMouseUp", function()
+			held = nil
+			if picks then Picks() end
 		end)
 		b:SetScript("OnClick", function()
 			if Lit() == i and not (opts.again and opts.again(i)) then return end
@@ -449,9 +572,40 @@ function UI.Segmented(parent, labels, get, set, opts)
 		end
 		f:SetWidth(room + inset * 2)
 		if f.at then Place(f.at) end
+		if tabs then LayTabs() end
+		if picks then Picks() end
 	end
 	Lay()
 	UI.KeyWords(f, Lay)
+	-- The look's art on the choices, or the groove, the rim and the pill back.
+	function f:Wear()
+		local T = UI.LookSays(wears) or nil
+		local was = tabs or picks
+		tabs, picks = opts.pages and T or nil, not opts.pages and T or nil
+		self.groove:SetShown(not T)
+		self.shyBg:SetShown(not T)
+		for _, e in ipairs(self.shyEdges) do e:SetShown(not T) end
+		for _, b in ipairs(buttons) do
+			if tabs and not b.shyTab then b.shyTab = UI.SEGMENTED.Art(b) end
+			local art = b.shyTab
+			if art and not tabs then
+				for _, parts in pairs(art) do
+					for k = 1, 3 do parts[k]:Hide() end
+				end
+				b.text:ClearAllPoints()
+				b.text:SetPoint("CENTER")
+			elseif art then
+				for k = 1, 3 do
+					art.over[k]:SetBlendMode("ADD")
+					art.over[k]:SetAlpha(T.OVER)
+				end
+			end
+			if not picks then UI.SEGMENTED.Unpick(b) end
+		end
+		if tabs then LayTabs() end
+		if T or was then self:Refresh() end
+	end
+	UI.SEGMENTED.all[f] = true
 	-- (Another least width: the choices share it again. A narrow card's switch takes its whole row.)
 	function f:SetLeast(w)
 		if math.abs(w - width) < 0.5 then return end
@@ -463,9 +617,11 @@ function UI.Segmented(parent, labels, get, set, opts)
 		local lit = Lit()
 		local goal = (lit or 1) - 1
 		-- (None lit: the pill goes, and comes back at the one picked next without gliding from where it stood.)
-		self.pill:SetShown(lit ~= nil)
+		self.pill:SetShown(lit ~= nil and not (tabs or picks))
+		if tabs then Tabs() end
+		if picks then Picks() end
 		if not lit then self.at = nil end
-		if not self.at or not self:IsVisible() then
+		if not self.at or tabs or picks or not self:IsVisible() then
 			Place(goal)
 			self:SetScript("OnUpdate", nil)
 		elseif self.at ~= goal then
@@ -474,6 +630,7 @@ function UI.Segmented(parent, labels, get, set, opts)
 		Inks()
 	end
 	f:Refresh()
+	if UI.LookSays(wears) then f:Wear() end
 	return f
 end
 

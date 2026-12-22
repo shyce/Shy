@@ -271,6 +271,7 @@ local function Strip(parent, width, state)
 	Theme.Paint(edge, Theme.Accent, 1)
 
 	local name = UI.Text(panel, "Size", UI.TYPE.lead, true, C.head)
+	UI.HeadInk(name, "header")
 	name:SetPoint("TOPLEFT", PAD + EDGE, -13)
 	local screen = UI.Text(panel, "", UI.TYPE.note, false, C.dim)
 	screen:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -3)

@@ -38,6 +38,62 @@ local MENU_ROOM = {
 -- each end, the glyph, glyph (or words) to caret, the caret, and the caret's place against the words' middle.
 UI.MENU_BUTTON = { pad = MENU_ROOM.pad, glyph = MENU_ROOM.icon, gap = MENU_ROOM.gap, caret = 10, caretY = -1 }
 
+-- A chooser in a look's own art (the look's `drop`, D): the holder on three textures OUT past the button, cut by
+-- D.Put, and the arrow button on its right end, D.Arrow's by state. They stand in the plate's place: the key shows
+-- none, and the caret is away. Words in the look's ink, D.ROOM short of the right end.
+MENU_ROOM.drops = setmetatable({}, { __mode = "k" })
+function MENU_ROOM.Drop(b)
+	local D = UI.LookSays("drop") or nil
+	if b.shyDrop == D then return end
+	b.shyDrop, b.shyDropState = D, nil
+	local art = b.shyDropArt
+	if D and not art then
+		art = { b:CreateTexture(nil, "BACKGROUND"), b:CreateTexture(nil, "BACKGROUND"), b:CreateTexture(nil, "BACKGROUND") }
+		art.arrow = b:CreateTexture(nil, "OVERLAY")
+		b.shyDropArt = art
+	end
+	if D then
+		local left, right = D.Put(art)
+		local out = D.OUT
+		art[1]:ClearAllPoints()
+		art[1]:SetPoint("TOPLEFT", b, "TOPLEFT", -out[1], out[2])
+		art[1]:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", -out[1], -out[4])
+		art[1]:SetWidth(left)
+		art[3]:ClearAllPoints()
+		art[3]:SetPoint("TOPRIGHT", b, "TOPRIGHT", out[3], out[2])
+		art[3]:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", out[3], -out[4])
+		art[3]:SetWidth(right)
+		art[2]:ClearAllPoints()
+		art[2]:SetPoint("TOPLEFT", b, "TOPLEFT", left - out[1], out[2])
+		art[2]:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", out[3] - right, -out[4])
+		art.arrow:ClearAllPoints()
+		art.arrow:SetPoint("RIGHT", b, "RIGHT", D.AT[1], D.AT[2])
+		b.text:SetWidth(b:GetWidth() - D.TEXT - D.ROOM)
+	else
+		b.text:SetWidth(b.shyDropWidth)
+	end
+	if art then
+		for _, t in ipairs(art) do t:SetShown(D ~= nil) end
+		art.arrow:SetShown(D ~= nil)
+	end
+	b.caret:SetShown(D == nil and b.shyChoices ~= false)
+	b.shyUnplated = D ~= nil or nil
+	P.KeyLook(b, true)
+end
+-- The arrow for the button's state, and the words' ink: the look's, or its grey out of use. A meaning's color stays.
+function MENU_ROOM.DropLook(b, state)
+	local D = b.shyDrop
+	local live = b:IsEnabled() and not b.dimmed
+	local key = (not live and "off") or (state.down and state.over and "downOver") or (state.over and "over")
+		or (state.down and "down") or ((state.on or state.held) and "open") or "rest"
+	if key ~= b.shyDropState then
+		b.shyDropState = key
+		D.Arrow(b.shyDropArt.arrow, key)
+	end
+	if not state.mark then Theme.Ink(b.text, live and D.inks.rest or D.inks.off) end
+end
+Shy:On("SHY_THEME", function() Shy.EachSeen(MENU_ROOM.drops, MENU_ROOM.Drop) end)
+
 function UI.MenuButton(parent, opts)
 	opts = opts or {}
 	local inset = opts.inset or 9
@@ -70,8 +126,15 @@ function UI.MenuButton(parent, opts)
 		Theme.Tint(self.caret, (state.over or state.on) and C.text or C.dim)
 		-- Open: the caret flips.
 		if state.on then self.caret:SetTexCoord(0, 1, 1, 0) else self.caret:SetTexCoord(0, 1, 0, 1) end
+		if self.shyDrop then MENU_ROOM.DropLook(self, state) end
 	end
 	b:OnLook(b.shyPress)
+	-- A chooser of a set width wears a look's own (the look's `drop`), where it has one.
+	if opts.drop and opts.plate and opts.width then
+		b.shyDropWidth = opts.width - 27 - gap
+		MENU_ROOM.drops[b] = true
+		MENU_ROOM.Drop(b)
+	end
 
 	local menuOpts = {}
 	for key, value in pairs(opts.menu or {}) do menuOpts[key] = value end
@@ -155,7 +218,8 @@ function UI.MenuButton(parent, opts)
 		if not opts.width then self:SetLabel(self.text:GetText(), nil, most) end
 	end
 	function b:SetChoices(any)
-		self.caret:SetShown(any)
+		self.shyChoices = any and true or false
+		self.caret:SetShown(any and not self.shyDrop)
 		self:EnableMouse(any)
 	end
 	-- A glyph and its caret without words (a settings cog): the same room each side of the pair, a little
@@ -285,7 +349,7 @@ function UI.Dropdown(parent, label, items, get, set, opts)
 
 	local preview = opts.preview
 	local btn = UI.MenuButton(f, {
-		plate = true, width = width, height = tall, font = font,
+		plate = true, width = width, height = tall, font = font, drop = not opts.bare,
 		menu = { fit = true, font = font, side = opts.side, align = opts.align, foot = opts.foot, onHide = preview and function() preview(nil) end },
 		items = function()
 			local current, list = get(), {}

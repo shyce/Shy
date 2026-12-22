@@ -1,23 +1,22 @@
--- Settings: every tweak a switch under its kind, with its own settings under it while it is on. A tweak
--- another addon does for now is left out, and so are its settings.
+-- Settings. Every tweak is a switch under its category, with its options under it while it runs.
+-- A tweak another addon does for now hides, and so do its options.
 
 local ADDON, ns = ...
 local T = ns.T
 
 ns.RefreshOptions = Shy.Settings.Refresh
 
-
 local function AtWork(feature)
 	return feature:IsOn() and not feature:Away()
 end
 
--- One of a tweak's own settings: in the list while the tweak is at work, stood in under it.
+-- A tweak's own option, indented under it and shown while the tweak runs.
 local function Option(feature, o)
 	local entry = { sub = true, label = o.label, desc = o.desc, words = feature.title, settle = o.settle,
 		shown = function() return AtWork(feature) and (not o.shown or o.shown(feature)) and true or false end,
 		enabled = o.enabled and function() return o.enabled(feature) end or nil }
 	if o.kind == "button" then
-		entry.button, entry.confirm = o.button, o.confirm
+		entry.id, entry.button, entry.confirm = o.id, o.button, o.confirm
 		entry.run = function()
 			o.run(feature)
 			Shy.Settings.Refresh()
@@ -36,7 +35,7 @@ local function Option(feature, o)
 	return entry
 end
 
--- Told once every tweak has registered: the files that hold them load before this is called.
+-- Called at load, after every tweak file has registered.
 function ns.TellSettings()
 	local list = {
 		apply = function() end,

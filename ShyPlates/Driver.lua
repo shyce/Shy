@@ -1048,14 +1048,6 @@ local HANDLERS = {
 	-- A pet come or gone (yours: the only one listened for): the game's setting for minions' nameplates goes with
 	-- it (out of a fight).
 	UNIT_PET = function() Settings() end,
-	-- How your pet stands with what it fights moves with that unit's threat list and with your own standing: no
-	-- event of the pet's plate says so. Its bar is looked at again whenever anyone's does: once a frame, however
-	-- many lists moved in it. (Listened for only while something of yours has a plate: Mine.)
-	UNIT_THREAT_LIST_UPDATE = function()
-		for plate in pairs(P.mine) do
-			if active[plate.nameplate] == plate then plate:ColorSoon() end
-		end
-	end,
 	PLAYER_ROLES_ASSIGNED = function() Each("ColorSoon") end,
 	-- A fight begins: the store grows toward what is on screen, a plate a frame.
 	PLAYER_REGEN_DISABLED = function()
@@ -1095,7 +1087,6 @@ local HANDLERS = {
 		Settings()
 	end,
 }
-HANDLERS.UNIT_THREAT_SITUATION_UPDATE = HANDLERS.UNIT_THREAT_LIST_UPDATE
 
 -- The game's events by what they are about, each lot under its own clock. Your pet's (`player`) are yours alone.
 local HEARD = {
@@ -1108,20 +1099,6 @@ local HEARD = {
 	{ clock = "plates: your pet comes or goes", player = true, "UNIT_PET" },
 }
 local function Heard(_, event, ...) HANDLERS[event](...) end
-
--- The plates of what is yours came or went (Plate.lua): anyone's threat is listened to only while there is one.
-local threats, minding
-local function Mine()
-	local want = next(P.mine) ~= nil
-	if not threats or want == minding then return end
-	minding = want
-	if want then
-		threats:RegisterEvent("UNIT_THREAT_LIST_UPDATE")
-		threats:RegisterEvent("UNIT_THREAT_SITUATION_UPDATE")
-	else
-		threats:UnregisterAllEvents()
-	end
-end
 
 function D.Start()
 	if started then return end
@@ -1141,13 +1118,9 @@ function D.Start()
 		end
 		events:SetScript("OnEvent", Shy.Clocked(lot.clock, Heard))
 	end
-	-- Registered only while they are read: your combo points (Watch), your own minions' threat (Mine).
+	-- Your combo points: registered only while they are read (Watch).
 	combos = CreateFrame("Frame")
 	combos:SetScript("OnEvent", Shy.Clocked("plates: combo points", Heard))
-	threats = CreateFrame("Frame")
-	threats:SetScript("OnEvent", Shy.Clocked("plates: your pet's threat", Heard))
-	P.Mine = Mine
-	Mine()
 
 	-- A new scale for the screen: every plate laid on its new whole pixels (its bar, its look's frame).
 	local rescaled = CreateFrame("Frame")

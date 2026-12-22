@@ -1,12 +1,8 @@
--- Invisible keybindable secure scan button and nearby quest mob auto-marker ("ShyScannerScan").
---
--- Zero floating HUD boxes: ShyScanner never puts anything on screen until a creature is actually spotted (in the
--- Core Head). Out of combat, ShyScannerScan stays silently armed with conditional nameplate raid-markers (~) for
--- visible unmarked quest mobs and rares plus /targetexact for watched elusive quest spawns in your current pocket,
--- and exposes Arm.MarkLines(limit) so ShyQuest's target buttons can auto-mark nearby quest mobs on any click too.
---
--- Never calls /cleartarget and never runs /tm without an explicit [@unit,exists,nodead] conditional, so pressing
--- your target or sweep key when nothing is around leaves your target alone and never triggers error spam.
+-- The hidden, bindable sweep button (ShyScannerScan). Out of combat its macro marks unmarked quest mobs and rares
+-- on visible nameplates, and targets the watched spawns in your pocket by exact name.
+-- Arm.MarkLines(limit) hands the same mark lines to other target buttons.
+-- It never uses /cleartarget, and every /tm has an [@unit,exists,nodead] conditional. So pressing it with nothing
+-- around keeps your target and shows no errors.
 
 local _, ns = ...
 local T, Grid, Detect = ns.T, ns.Grid, ns.Detect
@@ -17,10 +13,10 @@ ns.Arm = Arm
 BINDING_HEADER_SHYSCANNER = "ShyScanner"
 _G["BINDING_NAME_CLICK ShyScannerScan:LeftButton"] = "Sweep nearby spawns and mark quest mobs"
 
-local MACRO_LIMIT = 245          -- safe margin below WoW's 255-byte button macro cap where enforced
+local MACRO_LIMIT = 245          -- under the 255-byte button macro cap, with a margin
 local QUEST_MARKERS = { 8, 7, 6, 4, 3, 2, 1 }
 
-local scanBtn                    -- global SecureActionButtonTemplate ("ShyScannerScan")
+local scanBtn
 local dirty = false
 local lastMacro = ""
 
@@ -49,7 +45,7 @@ local function IsUnmarkedPlate(unit)
 	return idx == nil
 end
 
--- Conditional `/tm [@nameplateN,exists,nodead] ~M` lines for visible unmarked quest mobs and rares within `limit` bytes.
+-- Returns `/tm [@nameplateN,exists,nodead] ~M` lines for unmarked quest mobs and rares, within `limit` bytes.
 function Arm.MarkLines(limit, reserveMarker)
 	if not CanAutoMark() then return nil end
 	local budget = limit or 140
@@ -77,7 +73,6 @@ function Arm.MarkLines(limit, reserveMarker)
 	return #out > 0 and table.concat(out, "\n") or nil
 end
 
--- Compiles the proximity sweep + nearby nameplate auto-mark macro within budget.
 local function BuildMacro()
 	if T.asleep then return "" end
 	local lines = {}
@@ -109,7 +104,7 @@ local function BuildMacro()
 		end
 	end
 
-	-- Only mark [@target] when we started with no live target, so an existing fight target is never mis-marked.
+	-- Mark [@target] only if you had no live target. A target you're already fighting never gets the wrong mark.
 	if marking and noTarget and markFound and #pocket > 0 then
 		TryAdd(("/tm [@target,exists,nodead] !%d"):format(markFound))
 	end

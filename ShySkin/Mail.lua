@@ -832,7 +832,7 @@ end
 local function Build()
 	local f = Frame()
 	local box = UI.Window({
-		id = "shyskin.mail", portrait = "Interface\\Icons\\INV_Letter_02", title = WORDS.title, width = L.w, height = L.h,
+		id = "shyskin.mail", portrait = "Interface\\Icons\\INV_Letter_02", is = "mail", title = WORDS.title, width = L.w, height = L.h,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return M ~= nil and M.on == true end,
 		-- The ×: the game's own close, pressed securely, so the mailbox closes as the game closes it (the gamepad's B
@@ -879,7 +879,7 @@ local function Build()
 		page = i == 2 and "send" or "inbox"
 		if page == "send" then draft.reply = nil end
 		Refresh()
-	end, { width = L.segW, height = L.segH })
+	end, { width = L.segW, height = L.segH, pages = true })
 	own.switch:SetPoint("TOPRIGHT", band, "TOPRIGHT", -L.pad, -10)
 	own.title = Text(band, UI.TitleFont(UI.TYPE.card), C.head)
 	own.title:SetPoint("TOPLEFT", own.left, -12)

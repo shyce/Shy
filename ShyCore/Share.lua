@@ -405,6 +405,8 @@ function Look.Of(db)
 		bar = db.bar or "auto", slot = db.slotStyle or "auto", ground = db.slotGround or "auto", health = db.health or "class",
 		strength = type(db.strength) == "number" and db.strength or Theme.STRENGTH, wells = type(db.wellArt) == "number" and db.wellArt or 100 }
 	parts.opt = type(t.looks) == "table" and type(t.looks[parts.look]) == "table" and Shy.CopyTable(t.looks[parts.look]) or {}
+	-- The unit frame and nameplate styles, false for none.
+	for _, kind in ipairs(Theme.STYLE_KINDS) do parts[kind] = type(t[kind]) == "string" and t[kind] or false end
 	local ramp = Theme.Grad.Clean(t.gradient)
 	if ramp then
 		parts.accent, parts.ramp = "gradient", ramp
@@ -473,6 +475,10 @@ function Look.Fit(raw)
 	parts.ts = Held(raw.ts, { 0, 1 }, 0)
 	parts.strength = floor(Held(raw.strength, { 0, 100 }, Theme.STRENGTH) + 0.5)
 	parts.wells = floor(Held(raw.wells, { 0, 100 }, 100) + 0.5)
+	-- A unit style this client lacks is left off.
+	for _, kind in ipairs(Theme.STYLE_KINDS) do
+		parts[kind] = type(raw[kind]) == "string" and Theme.HasStyle(kind, raw[kind]) and raw[kind] or false
+	end
 	return parts, lacking
 end
 
@@ -527,6 +533,7 @@ function Look.Wear(parts)
 		Theme.SetTextEffect(parts.text or nil)
 		Theme.SetStrength(parts.strength)
 		if Slot.SetWellArt then Slot.SetWellArt(parts.wells) end
+		for _, kind in ipairs(Theme.STYLE_KINDS) do Theme.SetStyle(kind, parts[kind] or nil) end
 	end)
 end
 
@@ -559,7 +566,7 @@ function Look.Lines(from, to)
 		lines[#lines + 1] = ("Lettering: %s to %s"):format(fonts[from.font] and fonts[from.font].name or from.font, fonts[to.font] and fonts[to.font].name or to.font)
 	end
 	local more = 0
-	for _, key in ipairs({ "bar", "slot", "ground", "health", "text", "ts", "strength", "wells", "hhsl" }) do
+	for _, key in ipairs({ "bar", "slot", "ground", "health", "text", "ts", "strength", "wells", "hhsl", "frames", "plates" }) do
 		if not Alike(from[key], to[key]) then more = more + 1 end
 	end
 	if from.look == to.look and not Alike(from.opt, to.opt) then more = more + 1 end
@@ -852,7 +859,7 @@ local function Clean(raw)
 
 	if clean.has.look and type(raw.look) == "table" then
 		local from, look = raw.look, {}
-		for _, key in ipairs({ "look", "accent", "bar", "slot", "ground", "health", "font" }) do
+		for _, key in ipairs({ "look", "accent", "bar", "slot", "ground", "health", "font", "frames", "plates" }) do
 			if Word(from[key]) then look[key] = from[key] end
 		end
 		if Word(from.text) then look.text = from.text else look.text = false end

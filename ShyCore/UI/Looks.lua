@@ -412,7 +412,13 @@ end
 --                          whatever finish the other slots wear ("The game's" picked by name wins). The "native"
 --                          finish is the game's own button art in the look's metal, and with it the game's main
 --                          bar frame behind the main bar (Shy.Slot.GameBar)
---   bagSlot                the same for a slot of your bags: "native" is the game's item button, untinted
+--   bagSlot                the same for a slot of your bags: "native" is the game's item button, untinted, its slot
+--                          art the look's own where it has one (UI.GamePiece)
+--   bagPicture             false: an empty slot of your bags shows the slot's art alone, never its bag's picture
+--   slotMask               a file: the mask its item button puts on its frame and icon (a slot wearing the "native"
+--                          item art; the icon told with slot:Icon)
+--   gameBags               "bag": the slots of the game's own bag windows wear its bag finish too (bagSlot)
+--   bankSlot               "bag": the bank's slots wear its bag finish, not the bank's own gold
 --   gilt                 how far a gilt slot follows your color (Theme.Gilt's lean: 1 unless told, 0 keeps the gold)
 --   strength, wells       the Background strength and the Icon wells (percents) it is at its best at: a preset in
 --                          it puts them on as it goes on (Theme.BestStrength, Theme.BestWells)
@@ -490,6 +496,8 @@ end
 --                          said, a fill stops at its inside (UI.LookBed)
 --   out                   how far past the piece's edge the frame is drawn (UI.LookOut: a number, or
 --                          function(housing)); none said, it keeps inside the edge
+--   kin                    another kind's key whose regions it wears as its own: one set on a housing for the two,
+--                          never built twice (the retail look on the native look's)
 --   gameArt                the game's own art stays where the game draws it while it is worn (UI.LookGameArt): the
 --                          gryphons and the bands behind the action bars and the micro menu
 --   metal                  { r, g, b } or function() -> it: the metal our rings, dials and frames wear in it (UI.LookMetal,
@@ -513,6 +521,8 @@ end
 --   flare                  its header line flares from its middle; rivets: rivets along its seams
 --   keyShade               the shade under a key in it (UI.LookMaterial), where it isn't its `shade`
 --   accentLines            false: no accent lines of ours in it (a header's line, a tab's mark, the brand's lines)
+--   heads                  { lead, header }: the game's font whose color a page's title (UI.Lead) and a section's
+--                          header (UI.Header) wear in it, by its name. None: the theme's heading ink
 --   foot                   { fill, fillA, rule, ruleA }: a window's foot band its own way (UI.PaintFoot)
 --   names                  how many points larger unit frames draw names in it (Theme.NameBoost; none: 1)
 --   titleBar               its windows say their name in a title bar and hold the family's mark in a portrait: a
@@ -527,6 +537,9 @@ end
 --                          None: the forged look's
 --   divider                the line between two things side by side on one line, its own way (UI.Divider: lines,
 --                          tall, fade, dash). None: the family's groove
+--   check                  its check box in art of its own (UI.LookCheck): { W, H, BOX, PIECES, Put(t, piece) }, the art
+--                          W by H with the box BOX a side inside it. Put draws a piece on a texture: "box", "tick",
+--                          and "off", the tick out of use. PIECES: the name the game gives each. None: the family's box
 function UI.LookKind(key, def)
 	KINDS[key] = def
 	UI.LOOK_NAMES[key], UI.LOOK_WORDS[key], UI.LOOK_SHORT[key] = def.name, def.words or "", def.short or def.name
@@ -544,11 +557,27 @@ function UI.LookGameArt(look)
 	return kind ~= nil and kind.gameArt == true
 end
 
+-- A look's own check box (its kind's `check`), or nil where it wears the family's: the worn one when none is named.
+function UI.LookCheck(look)
+	local kind = KINDS[look or Theme.Look()]
+	return kind and kind.check or nil
+end
+
 -- A part kept as Forever's or ours (a plate's border, a frame's bars) as it is worn: "look" follows the look, the
 -- game's ("game") while it wears the game's art, else ours (`ours`, "theme" unless told). Any other pick stands.
 function UI.LookPart(value, ours)
 	if value ~= "look" then return value end
 	return UI.LookGameArt() and "game" or ours or "theme"
+end
+
+-- The same for a unit frame's or a nameplate's part (`kind`: "frames" or "plates"). On "look", the unit style worn
+-- says first (Theme.StylePart), then the look. Any other pick is the player's own and stands.
+function UI.StylePart(kind, part, value, ours)
+	if value == "look" then
+		local says = Theme.StylePart(kind, part)
+		if says ~= nil then return says end
+	end
+	return UI.LookPart(value, ours)
 end
 
 -- Whether a look lights nothing of ours in your color (its kind's `unlit`): the worn one when none is named.
@@ -1155,7 +1184,8 @@ function Kin.AgainWorn(h)
 	for _, t in ipairs(h.rivets) do
 		if t:IsShown() then Kin.Again(t) end
 	end
-	local kindList = h.kinds[h.look]
+	local kind = KINDS[h.look]
+	local kindList = h.kinds[kind and kind.kin or h.look]
 	if kindList then
 		for _, t in ipairs(kindList) do Kin.Again(t) end
 	end
@@ -1323,9 +1353,10 @@ end
 -- Every region of every look kind on a housing but `but` hidden and put away (Theme.Sleep: no theme change paints
 -- it meanwhile); the kind `but`'s woken, in the theme's colors now.
 -- (A kind put away stays so until it is worn again: h.slept[key]. Only what a dress or a fit of it shows it.)
-function Kin.Unkindle(h, but)
+function Kin.Unkindle(h, but, worn)
 	-- (A housing no look kind has made anything on has nothing to put away.)
 	if next(h.kinds) == nil and next(h.pools) == nil then return end
+	worn = worn or but   -- (a pool is its look's own, whoever's regions the look wears)
 	local slept = h.slept
 	if not slept then
 		slept = {}
@@ -1344,11 +1375,11 @@ function Kin.Unkindle(h, but)
 		end
 	end
 	for _, pool in pairs(h.pools) do
-		if pool.kind ~= but and not pool.slept then
+		if pool.kind ~= worn and not pool.slept then
 			pool.slept = true
 			pool:Done(0)
 			for _, t in ipairs(pool.list) do Theme.Sleep(t) end
-		elseif pool.kind == but then
+		elseif pool.kind == worn then
 			pool.slept = nil
 		end
 	end

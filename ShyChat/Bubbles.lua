@@ -255,7 +255,7 @@ local function Build(child)
 	local box = CreateFrame("Frame", nil, child)
 	p.box = box
 	-- The hover's housing in the look's mini make. Solid, since nothing should show through a bubble.
-	UI.Panel(box, { mini = true, brackets = false, line = false, fill = C.panel, looks = true })
+	UI.Panel(box, { mini = true, brackets = false, line = false, fill = C.panel, looks = true, is = "bubble" })
 	box.shyEdge:SetTexture(CORE .. "HoverEdge")
 	box.shyEdge:SetTextureSliceMargins(8, 8, 8, 8)
 	p.shade = box:CreateTexture(nil, "BACKGROUND", nil, -8)

@@ -8,6 +8,11 @@ ns.RefreshOptions = Shy.Settings.Refresh
 local function On() return T.db.on end
 local function Plates() return T.db.on and T.db.plates end
 local function You() return T.db.on and T.db.you end
+-- With nameplates and On you both off, the sample has nowhere to play.
+local function Somewhere()
+	if not T.db.on then return false end
+	return T.db.plates or T.db.you, "Turn on nameplates or On you first."
+end
 local function Percent(v) return math.floor(v * 100 + 0.5) .. "%" end
 
 local WHOSE = {
@@ -18,7 +23,7 @@ local WHOSE = {
 
 T:Settings({
 	apply = function() ns.Apply() end,
-	-- What the game's settings were before the numbers took them stays through a reset.
+	-- The saved game CVars and the one-time fix survive a reset.
 	reset = function()
 		local cvars, mended = T.db.cvars, T.db.mended
 		T:ResetDB()
@@ -28,24 +33,25 @@ T:Settings({
 
 	{ key = "on", label = "Damage and healing numbers", words = "combat text floating scrolling hits",
 		desc = "Hits and heals show as numbers by nameplates and by you. Turn it off to get the game's combat text back." },
-	{ label = "Sample hits", button = "Play", words = "test preview try", enabled = On, run = function() T:Test() end,
+	{ id = "sample", label = "Sample hits", button = "Play", words = "test preview try", enabled = Somewhere,
+		run = function() T:Test() end,
 		desc = "Plays a short fight on your target and on you. Drag this window aside to see it." },
 
 	{ section = "Where they show" },
 	{ key = "plates", label = "On nameplates", enabled = On,
-		desc = "Damage and healing beside the nameplate of whatever takes it. With this off, nameplates get the game's numbers." },
+		desc = "Damage and healing show by the nameplate of whatever got hit. With this off, nameplates get the game's numbers." },
 	{ key = "place", label = "Nameplate position", sub = true, needs = "Plates", enabled = Plates,
 		items = {
 			{ value = "beside", text = "Beside the health bar" },
 			{ value = "above", text = "Above the name" },
 		},
-		desc = "Beside keeps the name, your debuffs and combo points clear. Nameplates with only a name get them above." },
+		desc = "Beside keeps the name, your debuffs and combo points clear. Name-only nameplates show them above." },
 	{ key = "you", label = "On you", enabled = On,
 		desc = "Damage you take on one side of your character, healing on the other." },
 	{ key = "healer", piece = "shyhits-you", label = "Healer names", sub = true, enabled = You,
 		desc = "A heal on you ends with the healer's name in their class color." },
 	{ key = "friends", label = "Heals on your party", enabled = On,
-		desc = "Heals on your party still show when they have no nameplate, on their frame or by you." },
+		desc = "Party heals go on their frame when they have no nameplate. With no frame in sight, they show by you." },
 	Shy.Settings.Layout("Move the numbers that show by you."),
 
 	{ section = "How they look" },

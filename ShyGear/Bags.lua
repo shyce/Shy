@@ -1,4 +1,4 @@
--- Marks upgrades in the default bags. Marks are textures added to slot buttons; no hooks, no writes to Blizzard's frames.
+-- Marks upgrades in the default bags. Marks are textures on slot buttons. No hooks, no writes to Blizzard's frames.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -37,7 +37,7 @@ local function Update()
 	end
 end
 
--- Bag events arrive in bursts: update once, next frame.
+-- Bag events come in bursts, so this updates once, next frame.
 local function Soon()
 	if pending then return end
 	pending = true
@@ -47,7 +47,7 @@ end
 function ns.SetupBags()
 	EventRegistry:RegisterCallback("ContainerFrame.OpenBag", Soon, ns)
 	local events = CreateFrame("Frame")
-	-- An item still loading is asked again through the refreshers when it arrives (ShyGear.lua).
+	-- An item still loading gets marked by the refreshers once it arrives (ShyGear.lua).
 	events:RegisterEvent("BAG_UPDATE_DELAYED")
 	events:SetScript("OnEvent", Soon)
 	ns.refreshers[#ns.refreshers + 1] = Update   -- refreshers already run once a frame

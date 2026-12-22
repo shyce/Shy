@@ -1,5 +1,5 @@
--- ShyScanner: spots rare creatures and elusive quest spawns nearby, announces them in the head with a live
--- round portrait, and arms one button to sweep stealth pockets and mark nearby quest mobs without error spam.
+-- Spots rare creatures and elusive quest spawns nearby and announces them in the head. One bindable button sweeps
+-- for hidden spawns and marks nearby quest mobs.
 --
 -- Public (Shy.addons.Scanner):
 --   T:Watch(owner, list)          register elusive creatures to watch ({ { id, name, map, points, display, kind,
@@ -11,7 +11,7 @@
 --   T:Seen(id)                    last sighting of creature `id`: { id, name, at, wall, map, x, y, source, dead }
 --   T:Sightings([map])            recent sightings, newest first
 --   T:Muted(id) / T:SetMuted(id, on)   whether alerts for creature `id` are muted on this account
---   T:Pocket()                    watched quest spawns whose pocket you stand in right now, nearest first
+--   T:Pocket()                    watched spawns and rares around you right now, quest spawns first, then nearest
 --   T:ScanButton()                the secure scan and auto-mark button ("ShyScannerScan")
 --   T:MarkMacroLines([limit])     conditional /tm [@nameplateN,exists,nodead] ~M lines for nearby unmarked quest mobs
 --   T:Test([id])                  play a sample sighting in the head
@@ -33,17 +33,17 @@ local T = Shy:NewAddon(ADDON, {
 		items = { sound = { "raid", "ping", "ready", "none" } },
 	},
 	defaults = {
-		rares = true,          -- alert on rare and rare-elite creatures
-		quests = true,         -- alert on elusive quest spawns registered by ShyQuest
+		rares = true,
+		quests = true,         -- spawns other addons register through T:Watch
 		sound = "raid",        -- "raid" | "ping" | "ready" | "none"
-		flash = true,          -- flash the taskbar icon on a sighting
-		hold = 14,             -- seconds a sighting speaks in the head
+		flash = true,
+		hold = 14,             -- seconds a sighting stays in the head
 		cooldown = 120,        -- seconds before the same creature alerts again
 		range = 110,           -- yards around a spawn point that count as standing in its pocket
-		autoMark = true,       -- weave raid markers onto nearby quest mobs and rares when scanning
-		markInGroup = false,   -- also auto-mark while in a party or raid
-		share = true,          -- share sightings with party members running ShyUI
-		plates = true,         -- show rare emblems on nameplates
+		autoMark = true,
+		markInGroup = false,
+		share = true,
+		plates = true,
 		muted = {},            -- [npcID] = true
 		seen = {},             -- [npcID] = { wall, map, x, y, name, dead }
 	},
@@ -64,11 +64,11 @@ ns.appliers = {}
 ns.sleepers = {}
 ns.wakers = {}
 ns.watched = {}        -- owner -> list of watched creature defs
-ns.watchedById = {}    -- npcID -> merged watched def
+ns.watchedById = {}    -- npcID -> watched def
 ns.watchedByMap = {}   -- uiMapID -> list of watched defs
 ns.watchedByName = {}  -- lower name -> watched def
 ns.markOwners = {}     -- owner -> { [npcID or lowerName] = marker }
-ns.sightings = {}      -- recent session sightings, newest first (capped)
+ns.sightings = {}      -- this session's sightings, newest first, at most MAX_RECENT
 
 local MAX_RECENT = 20
 
@@ -188,6 +188,7 @@ function T:SetMuted(id, on)
 	if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
 	if ns.GridChanged then ns.GridChanged() end
 	if ns.ArmDirty then ns.ArmDirty() end
+	if ns.RefreshPlates then ns.RefreshPlates() end
 	Shy:Fire("SHY_SCANNER_MUTED", id, on and true or false)
 end
 
@@ -249,7 +250,6 @@ function ns.RecordSighting(entry)
 	end
 end
 
--- Party sighting sync across ShyUI players
 function ns.BroadcastSighting(entry)
 	if T.asleep or not (T.db and T.db.share) or entry.remote then return end
 	if not IsInGroup or not IsInGroup() then return end

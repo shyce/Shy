@@ -7,6 +7,8 @@
 --                                   -- opts: to = region to fit instead of the frame
 --                                   --       portrait = false (none) or "own" (room kept for the caller's 16 px icon)
 --                                   --       picture = a game icon: what the native look's small ring shows
+--                                   --       is, said = what the window is and who it is about: a look may show its
+--                                   --         own picture in its portrait (ns.LookPortrait)
 --                                   --       right = title's inset from the right edge (26)
 --                                   --       close = { l, t, r, b } inset of the close plate in its button
 --                                   --       leading = { ... } packed beside the × (UI.HeadRail)
@@ -142,17 +144,78 @@ local function SmallPortrait(kit, frame, metal, opts)
 	kit:Hide(portrait)
 end
 
+-- A look's own picture in a game window's portrait, where the look shows another in such a window than this client
+-- does (UI.GamePortrait: by what the window is, and `said` of who it is about). A texture of ours pinned over the
+-- game's portrait and cut round as the look cuts it; the game's is put away, never changed. True when ours shows.
+local WHOLE = { 0, 0, 0, 0 }
+function ns.LookPortrait(kit, frame, look, is, said)
+	local UI = Shy.UI
+	local holder = rawget(frame, "PortraitContainer")
+	local portrait = type(holder) == "table" and rawget(holder, "portrait") or nil
+	if type(portrait) ~= "table" or not UI.GamePortrait then return false end
+	local G = UI.GameFrameOf(look)
+	-- (A look with the small ring puts its own there: SmallPortrait.)
+	if G.small ~= false then return false end
+	-- (Asked with no texture: whether the look has one for it at all. None is made for a window it leaves alone.)
+	if not UI.GamePortrait(nil, G.key, is, said) and not kit:AlphaWas(portrait) then return false end
+	local own = ns.Own(kit, holder, "lookPortrait", function(o)
+		local t = o:CreateTexture(nil, "OVERLAY", nil, 1)
+		t:SetAllPoints(portrait)
+		t.mask = o:CreateMaskTexture()
+		t.mask:SetTexture(UI.NATIVE.PORTRAIT.MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		t:AddMaskTexture(t.mask)
+		return t
+	end)
+	local cut = G.PORTRAIT.MASK_IN or WHOLE
+	if own.cut ~= cut then
+		own.cut = cut
+		own.mask:ClearAllPoints()
+		own.mask:SetPoint("TOPLEFT", own, "TOPLEFT", cut[1], -cut[2])
+		own.mask:SetPoint("BOTTOMRIGHT", own, "BOTTOMRIGHT", -cut[3], cut[4])
+	end
+	if UI.GamePortrait(own, G.key, is, said) then
+		kit:Hide(portrait)
+		return true
+	end
+	-- (Nothing of the look's for this window now: the game's own back, as it was.)
+	own:Hide()
+	local was = kit:AlphaWas(portrait)
+	if was then kit:Fade(portrait, was) end
+	return false
+end
+
 -- opts.game: one of the game's own windows (not one made new). In the game's own look it keeps the game's chrome, its
 -- frame, rock, portrait and × as it ships them (the very frame our own windows wear there), in silver when the look's
--- metal is; the set returned says so (`native`) and names the title's words (`titleText`).
+-- metal is; the set returned says so (`native`), names the game look whose frame it wears (`gameLook`) and the title's
+-- words (`titleText`).
 -- opts.read: a window read at a glance over the world (the loot window): its ground no clearer than UI.GROUND.read.
+local GAME_DEEP = 5   -- how deep in a game window its controls are looked for: a page, its scroll bar, the thumb's art
+local PAIRS = { "MaxMinButtonFrame", "MaximizeMinimizeButton" }   -- where a window keeps its maximize and restore pair
+local NO_FRAME = {}   -- the frame a game look lays, while none is loaded to say
 function ns.Window(kit, frame, opts)
 	opts = opts or {}
 	-- (native: in the game's own look whatever the theme's, a window kept out of your theme: its Standard switch.)
 	if opts.game and (opts.native or ns.GameArt() or Shy.UI.LookSays("chrome")) then
 		local UI = Shy.UI
-		local metal = UI.NativeMetal and UI.NativeMetal()
-		if metal and frame.NineSlice then
+		-- The frame the look worn lays on a window (a window kept out of your theme: the game's own look's).
+		local G = UI.GameFrameOf and UI.GameFrameOf(opts.native and Shy.Theme.GAME_LOOK or nil) or UI.NATIVE or NO_FRAME
+		local metal = G.plain ~= true and UI.NativeMetal and UI.NativeMetal() or nil
+		-- (A look whose frame is not this client's art: laid on a frame of ours over the game's, the game's put away.)
+		local nine = rawget(frame, "NineSlice")
+		local laid, over = false, nil
+		if G.own and type(nine) == "table" then
+			over = ns.Own(kit, frame, "lookFrame", function(o)
+				local f = CreateFrame("Frame", nil, o)
+				f:SetAllPoints(o)
+				return f
+			end)
+			over:SetFrameLevel(nine:GetFrameLevel())
+			local holder = rawget(frame, "PortraitContainer")
+			laid = UI.GameFrameLay(over, { look = G.key, like = nine, portrait = opts.portrait ~= false and type(holder) == "table",
+				maximize = type(rawget(frame, "MaxMinButtonFrame")) == "table" or type(rawget(frame, "MaximizeMinimizeFrame")) == "table" })
+			if laid then kit:Hide(nine) else over:Hide() end
+		end
+		if metal and frame.NineSlice and not laid then
 			for _, region in ipairs({ frame.NineSlice:GetRegions() }) do kit:Tint(region, metal) end
 		end
 		-- (Its ×: the whole red button in that color too, as our own windows' are; their size, on the bar's middle with the
@@ -162,16 +225,46 @@ function ns.Window(kit, frame, opts)
 		if metal and close then
 			for _, t in ipairs({ close:GetNormalTexture(), close:GetPushedTexture(), close:GetDisabledTexture() }) do kit:Tint(t, metal) end
 		end
-		local seat = UI.NATIVE and UI.NATIVE.CLOSE
+		-- (What it holds in the look's own art too, where it has its own: tabs, scroll bars, fields, on textures of ours
+		-- over the game's. Its red buttons' faces are the game's own, changed: nothing reads those back.)
+		if G.own then
+			ns.LookDress(kit, frame, GAME_DEEP, G.key)
+			ns.LookFaces(kit, close, G.key)
+			for _, key in ipairs(PAIRS) do
+				local pair = rawget(frame, key)
+				if type(pair) == "table" then
+					ns.LookFaces(kit, rawget(pair, "MaximizeButton"), G.key)
+					ns.LookFaces(kit, rawget(pair, "MinimizeButton"), G.key)
+				end
+			end
+		end
+		local seat = G.CLOSE
 		if close and seat and not (close:IsProtected() and InCombatLockdown()) then
 			kit:Place(close, seat.SIZE, seat.SIZE, { "TOPRIGHT", frame, "TOPRIGHT", seat.X, seat.Y })
 		end
-		if opts.portrait ~= false then SmallPortrait(kit, frame, metal, opts) end
-		-- (Under all of it, the rock our windows lay: a page whose own ground the skin put away shows it, not the world.)
-		local ground = ns.Own(kit, frame, "nativeGround", function(o) return o:CreateTexture(nil, "BACKGROUND", nil, -8) end)
-		UI.NativeGround(ground, opts.to or frame)
+		-- (The small portrait where the look wears it. Else the window keeps its own, at the size the frame is made for,
+		-- under the look's picture where the look shows another in such a window: opts.is, opts.said.)
+		if opts.portrait ~= false and G.small ~= false then
+			SmallPortrait(kit, frame, metal, opts)
+		elseif opts.is then
+			local pictured = ns.LookPortrait(kit, frame, G.key, opts.is, opts.said)
+			-- (opts.stands: a piece of the game's that stands in the ring. Away under the look's picture, else as it was.)
+			local piece = opts.stands
+			if piece and pictured then
+				kit:Hide(piece)
+			elseif piece and kit:AlphaWas(piece) then
+				kit:Fade(piece, kit:AlphaWas(piece))
+			end
+		end
+		-- (Under all of it, the rock our windows lay: a page whose own ground the skin put away shows it, not the world.
+		-- One on the game's flat ground, its bags and its loot, keeps that.)
+		if not (UI.GameFlat and UI.GameFlat(frame)) then
+			local ground = ns.Own(kit, frame, "nativeGround", function(o) return o:CreateTexture(nil, "BACKGROUND", nil, -8) end)
+			-- (Inside the frame's metal, wherever this window's stands: the look's own frame, else the game's.)
+			UI.NativeGround(ground, opts.to or frame, nine, laid and over or nil)
+		end
 		local container = frame.TitleContainer
-		return { owner = frame, native = true, titleText = type(container) == "table" and container.TitleText or nil }
+		return { owner = frame, native = true, gameLook = G.key, titleText = type(container) == "table" and container.TitleText or nil }
 	end
 	local to = opts.to or frame
 	kit:Hide(frame.NineSlice)

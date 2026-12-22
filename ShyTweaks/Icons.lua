@@ -1,10 +1,9 @@
--- The cooldown manager's icons: a gold frame on an ability that's on, and a fill for one you lack the power for.
--- They wear the kit's art (Skin.Armed, Skin.Afford), the same the action buttons wear (ShyBars).
+-- Cooldown manager icons. A gold frame on an ability that's active, and a fill for one you lack power for.
+-- They use the kit's art (Skin.Armed, Skin.Afford), the same as the action buttons (ShyBars).
 --
--- Only textures (and one status bar an icon) are added to the game's icons; nothing of theirs is moved, sized,
--- shown or hidden, so it is safe in combat.
--- UnitPower can be secret, so `afford` never does arithmetic with it: the value goes straight to a status bar, and the
--- shade and line anchor to the end of its fill.
+-- Only textures and one status bar are added to the game's icons. Nothing of theirs is moved, sized, shown
+-- or hidden, so it's safe in combat. UnitPower can be secret, so `afford` never does math with it. The value
+-- goes straight to a status bar, and the shade and line anchor to the end of its fill.
 
 local ADDON, ns = ...
 local Skin = Shy.Skin
@@ -43,9 +42,9 @@ local function Later(key, fn)
 	C_Timer.After(0, run)
 end
 
-local Judge   -- (afford's, below)
+local Judge   -- defined with afford, below
 
--- An icon's state, followed once: the game recolors it as it changes.
+-- An icon's state. RefreshIconColor is hooked once, so afford hears every time the game recolors it.
 local function Holder(item, size)
 	local h = holders[item]
 	if not h then
@@ -94,10 +93,8 @@ local function Spell(h)
 	return item:GetBaseSpellID()
 end
 
--- Armed (active abilities)
-
--- Lit icons are looked at again every RECHECK seconds: the game says when an attack is queued, but no event is sure
--- to come for the swing that uses it.
+-- Lit icons are checked again every RECHECK seconds. The game says when an attack is queued, but no event
+-- is sure to come for the swing that uses it.
 local lit = {}   -- holders lit now
 local watch = CreateFrame("Frame")
 watch:Hide()
@@ -133,7 +130,7 @@ end))
 local function ArmedItems()
 	EachItem(SyncArmed)
 end
--- (The game says these several times a frame: the icons are looked at once, the frame after.)
+-- The game fires these several times a frame, so the icons are checked once, the frame after.
 local function ArmedLater()
 	if armed.running then ArmedItems() end
 end
@@ -162,17 +159,15 @@ armed = ns.Feature({
 	end,
 })
 
--- Afford (power cost)
-
 local costed = {}   -- holders whose spell costs power
 
 local function Lacking(h)
-	if h.frame.spellOutOfRange then return false end   -- (the game tints it red itself)
+	if h.frame.spellOutOfRange then return false end   -- the game tints it red itself
 	local _, lacking = C_Spell.IsSpellUsable(h.spell)
 	return Yes(lacking)
 end
 
--- The game's "not enough power" blue is taken off the icon while it fills, and given back after.
+-- The game's "not enough power" blue comes off the icon while it fills, and goes back after.
 local function Tint(h, clear)
 	if clear then
 		h.cleared = true
@@ -203,14 +198,14 @@ local function PaintAfford(h)
 	Tint(h, short and afford.opt.style ~= "bar")
 end
 
--- lacking: the game's answer when a hook has just had one, else nil.
+-- lacking is the game's answer when a hook just had one, else nil.
 function Judge(h, lacking)
 	local short = false
 	if h.cost then
 		if lacking == nil then lacking = Lacking(h) else lacking = Yes(lacking) end
 		short = lacking
 		if short then
-			-- Lacking, yet your power covers the cost read here: the cost is something else, so the game's look stays.
+			-- Lacking, yet your power covers the cost read here. The cost is something else, so the game's look stays.
 			local power = UnitPower("player", h.power)
 			if not issecretvalue(power) and power >= h.cost then short = false end
 		end
@@ -270,7 +265,7 @@ afford = ns.Feature({
 		{ key = "color", kind = "dropdown", label = "Color", default = "theme",
 			items = {
 				{ value = "theme", text = "Your color" },
-				{ value = "power", text = "The power's" },
+				{ value = "power", text = "Power color" },
 			},
 			desc = "The fill takes your color, or the color of the power it waits for." },
 	},
@@ -303,7 +298,7 @@ late:SetScript("OnEvent", function(self, _, name)
 	Later("items", SyncItems)
 end)
 
--- The fill's colors follow the theme. (The gold is the theme's alert: the kit's art follows it by itself.)
+-- The fill's colors follow the theme. The gold is the theme's alert, which the kit's art follows itself.
 Shy:On("SHY_THEME", function()
 	if afford.running then Redress() end
 end)

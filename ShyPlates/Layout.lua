@@ -17,8 +17,37 @@ L.GLYPH = { skull = 0, star = 1, shield = 2, wings = 3 }
 L.HOUSING = 14       -- our housing, with nothing but health in it
 L.HEALTH = L.HOUSING -- the housing now: ours, or round the game's bar at its own height (Plate's P.Measure)
 L.INSET = 2          -- the edge: from the housing's outline to what it holds
+L.WIDTH = 124        -- the housing's width while a kind's is left on "look" (Plate's P.Width)
 L.NAME_GAP = 3       -- from the housing's top to the foot of the name
-L.TEXT = 9           -- the number on the bar, and what the cast row and a tag say
+-- A nameplate style may lay more here (Theme.AddStyle's `over`). None is set without one.
+--   L.NAME_AT = { point, the plate's point, x, y }: where a full plate's name stands
+--   L.NAME_IN = { left, right, threat, click = { x, y }, tapped }: a full plate's name stands in the bar, from `left` inside its
+--     left end to `right` short of the health text, cut short there, with no level before it. Your threat's number
+--     stands `threat` before the health text, and the name stops short of it. A click lands on the bar and `x` past
+--     its ends and `y` over and under it. The name is white there, a player's too; `tapped` is its color on a mob
+--     someone else has tapped
+--   L.BESIDE = { mark, seal, gap }: the raid mark (that size), a rank's seal (at that scale) and a PvP flag's crest
+--     stand in a row left of the bar, `gap` between two (Plate:Beside)
+--   L.HEALTH_TEXT: the size of the number on the bar (else L.TEXT)
+--   L.ART: art of its own round the bar (Plate's LayArt)
+--   L.CAST_ROW: a cast row of its own under the health bar, in place of the keel's (Cast.lua): gap (under the health
+--     bar), bar (its height), icon (its size, under the bar's left end), shield = { w, h } (in the icon's place on a
+--     cast nobody can stop), text (the words' size), words (from the icon to the spell's name), aim = { gap, right }
+--     (who it is aimed at: after the name, ending `right` inside the bar), ground = { art, inset }, fills = { cast,
+--     channel, locked, stopped }, spark = { art, wide, over }, badge (the shield's art). An art is { atlas, dense }
+--   L.AURA_ROW = { size, left }: the debuff row's icons are `size` across at the usual Buff/Debuff Scale, and with
+--     `left` the row starts over the bar's left end, on the bar's top, while the name is in the bar (Auras.lua)
+L.NAME_SIZE = 11    -- a name's size while a kind's is left on "look" (Plate's P.NameSize)
+L.LEVEL = true       -- the level before a name while Level is left on "look" (Plate's P.Level)
+L.CAST_TIME = true   -- the seconds left of a cast while Cast time left is left on "look" (Cast.Time)
+L.GROW = false       -- your target's plate grows while that is left on "look" (Plate's P.Grows)
+L.SMALL = false      -- a minor mob's plate is small and bare until you target it, the same way (P.Small)
+-- How much, where the game's own setting says nothing of use (Game.Selected, Game.Simple), and the seconds it takes.
+L.SWELL = { target = 1.2, small = 0.6, glide = 0.12 }
+-- A plate's states in its own colors (Theme.Lift) and art (UI.Shine): under the mouse part way, your target's or
+-- focus's all the way while it is marked by "lift".
+L.STATE = { hover = { lift = 0.55, shine = 0.25 }, active = { lift = 1, shine = 0.45 } }
+L.TEXT = 9          -- the number on the bar, and what the cast row and a tag say
 L.TEXT_INSET = 3
 L.RANK = 11          -- the glyph after the name: elite, rare, a boss
 L.CELL_GAP = 2       -- a tag's compartment: the housing reaches on past the bar by the tag's width and this (its edge)
@@ -162,9 +191,17 @@ function L.Fill(span, per)
 	return span - 2 * L.Px(L.INSET, per)
 end
 
--- The threat color at a margin from 0 (lost) through 0.5 (slipping) to 1 (held).
+-- The threat color at a margin from 0 (lost) through 0.5 (slipping) to 1 (held), by the colors a plate wears now.
 function L.ThreatColor(margin)
-	return Shy.Theme.Threat(margin)
+	local c = L.COLORS
+	local lo, hi, t
+	if margin < 0.5 then
+		lo, hi, t = c.lost, c.slipping, margin * 2
+	else
+		lo, hi, t = c.slipping, c.held, (margin - 0.5) * 2
+	end
+	if t < 0 then t = 0 elseif t > 1 then t = 1 end
+	return lo[1] + (hi[1] - lo[1]) * t, lo[2] + (hi[2] - lo[2]) * t, lo[3] + (hi[3] - lo[3]) * t
 end
 
 -- What your damage over time still has to deal (ShyDots), on the health bar: one segment a spell in its

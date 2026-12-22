@@ -1,19 +1,19 @@
--- Filling a crate (or opening one) is a cast. While it lasts, which crate and the time left: told to the lists every
--- tenth of a second, and not at all otherwise (its clock runs only during the cast).
+-- Filling a crate (or opening one) is a cast. While it lasts, watchers hear which crate and the time left every
+-- tenth of a second. The clock runs only during the cast.
 --   Cast.Now()      crate, seconds left; or nil
 --   Cast.Watch(fn)  fn() as a cast begins, at every tenth, and as it ends
---   Cast.Pressed(crate)   a button of ours was pressed for it: a cast of a crate's spell we don't know by number
---                   that begins soon after (one the server casts in its place) is that crate's
+--   Cast.Pressed(crate)   one of our buttons was pressed for it. A crate spell cast soon after that we don't know
+--                   by ID (the server casts a stand-in) counts as that crate's.
 
 local ADDON, ns = ...
 
 local Cast = {}
 ns.Cast = Cast
 
-local GUESS = 1.5   -- a fill's cast, in seconds, should the game not say
-local SOON = 3      -- seconds after a press a cast of a crate's spell is taken for it
+local GUESS = 1.5   -- a fill's cast in seconds, when the game doesn't say
+local SOON = 3      -- seconds after a press that a crate spell's cast is taken for it
 local pressed       -- { crate, at }
-local names         -- the crates' spells' names (Stock Crate, Read Label), read once
+local names         -- the crates' spell names (Stock Crate, Read Label), read once
 local now        -- { crate, ends, cast }
 local watchers = {}
 local tenth
@@ -28,7 +28,7 @@ function Cast.Pressed(crate)
 	pressed = crate and { crate = crate, at = GetTime() } or nil
 end
 
--- A crate's by its number; else, by its name, the crate pressed for a moment ago.
+-- By spell ID, else by name for the crate pressed a moment ago.
 local function Crate(spell)
 	local crate = ns.fills[spell]
 	if crate or not (pressed and GetTime() - pressed.at < SOON) then return crate end
@@ -73,7 +73,7 @@ function Cast.Start()
 	end
 	events:SetScript("OnEvent", Shy.Clocked("crates: casts", function(_, event, _, cast, spell)
 		if issecretvalue(spell) or issecretvalue(cast) then return end
-		-- A cast ends as the one that began: by its own id.
+		-- A cast ends by the same cast GUID that began it.
 		if event ~= "UNIT_SPELLCAST_START" then
 			if now and cast == now.cast then Stop() end
 			return

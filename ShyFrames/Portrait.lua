@@ -27,16 +27,30 @@ local FADE, TIME = 0.52, 0.36   -- the cover's bottom shade and its time text, a
 local CLEAR = 0.25              -- how far inside the ring's outer edge a round head's strip stops, in units
 local Light = Shy.Head.Light
 
+-- What "look" stands for when the unit style worn says nothing.
+local OURS = ns.PORTRAIT_OURS
+
+-- What "look" gives a portrait setting now: the unit style's say (Theme.StylePart), then OURS.
+function P.Look(key)
+	return Theme.StylePart("frames", "portrait." .. key) or OURS[key]
+end
+
+-- A portrait setting as it is worn. A pick stands.
+function P.Pick(key)
+	local db = T.db.portrait
+	local value = db and db[key]
+	if value ~= "look" then return value end
+	return P.Look(key)
+end
+
 -- Returns "none", "class", "face" or "head" for a kind of frame.
 function P.Mode(kind)
 	local key = L.PORTRAITS[kind]
-	local db = T.db.portrait
-	return key and db and db[key] or "none"
+	return key and P.Pick(key) or "none"
 end
 
 function P.Ringed()
-	local db = T.db.portrait
-	return db ~= nil and db.style == "blizzard"
+	return P.Pick("style") == "blizzard"
 end
 
 -- Whether a frame has a portrait, and what it takes from the bars (L.Bars). Returns on, the width given up, whether
@@ -376,8 +390,9 @@ function P.Framed(plate)
 		-- Never mirrored with mirrored art. A mirrored mask cuts away everything it covers in game, and a circle is
 		-- symmetric anyway.
 		local mask = pic.mask
-		mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-		mask:SetAtlas(p[4])
+		-- A style's own file goes on in L.SetAtlas, once it is loaded.
+		if not L.OwnArt(p[4]) then mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE") end
+		L.SetAtlas(mask, p[4], false, "CLAMPTOBLACKADDITIVE")
 		local inset = p.inset or { 0, 0, 0, 0 }
 		mask:ClearAllPoints()
 		mask:SetPoint("TOPLEFT", pic, "TOPLEFT", inset[1] * k, -inset[2] * k)
@@ -647,9 +662,41 @@ local function Badge(plate, box)
 	return badge
 end
 
+-- The level as words, where a unit frame style's art writes it (`levelText`). Returns whether it shows there.
+local function Words(plate)
+	local art = plate.gameFramed and plate.gameDef
+	local at = art and art.levelText
+	local word = plate.levelWord
+	if not (at and T.db.portrait.level and plate.unit ~= nil) then
+		if word and word:IsShown() then word:Hide() end
+		return false
+	end
+	local k = plate.gameK or 1
+	if not word then
+		word = UI.Words(plate.overlay, ns.Plate.BandFont(at.size), UI.colors.text, { world = true })
+		word:SetWordWrap(false)
+		plate.levelWord = word
+	end
+	local key = at.point .. ":" .. at.x .. ":" .. at.y .. ":" .. k
+	if word.at ~= key then
+		word.at = key
+		word:SetFontObject(ns.Plate.BandFont(math.max(6, math.floor(at.size * k + 0.5))))
+		word:ClearAllPoints()
+		plate:At(word, at.point, (at.x - art.at[1]) * k, -(at.y - art.at[2]) * k)
+	end
+	local level, red, green, blue = ns.Units.Level(plate.unit)
+	word:SetText(level)
+	-- Your own level is gold, as the game writes it. Another's is in its difficulty's color.
+	if plate.unit == "player" then red, green, blue = 1, 0.82, 0 end
+	word:SetTextColor(red, green, blue)
+	if not word:IsShown() then word:Show() end
+	return true
+end
+
 function P.Level(plate)
 	local box = plate.portrait
-	local on = box ~= nil and box.ringed and box.col:IsShown() and plate.layout.texts.class ~= nil
+	local worded = Words(plate)
+	local on = not worded and box ~= nil and box.ringed and box.col:IsShown() and plate.layout.texts.class ~= nil
 		and T.db.portrait.level and plate.unit ~= nil
 	on = on and true or false
 	-- The cover's time text moves to clear the badge (Fit).
@@ -675,7 +722,7 @@ function P.Level(plate)
 			badge.game = badge:CreateTexture(nil, "ARTWORK")
 			badge.game:SetAllPoints()
 		end
-		badge.game:SetAtlas(L.GAME_LEVEL.atlas)
+		L.SetAtlas(badge.game, L.GAME_LEVEL.atlas)
 		local metal = UI.ForeverMetal and UI.ForeverMetal()
 		badge.game:SetDesaturated(metal ~= nil)
 		if metal then badge.game:SetVertexColor(metal[1], metal[2], metal[3])

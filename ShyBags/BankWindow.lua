@@ -440,6 +440,14 @@ Shy:On("SHY_BODY", function(f)
 	if f == win then BankWindow.Refresh() end
 end)
 
+-- The bank's slots are gold, unless the look gives them its bag finish (its `bankSlot`).
+local function Gilded() return UI.LookSays("bankSlot") ~= "bag" end
+Shy:On("SHY_THEME", function()
+	if not P.live then return end
+	P.live:Gild(Gilded())
+	P.mem:Gild(Gilded())
+end)
+
 function BankWindow.Refresh()
 	if not win or building then return end
 	building = true
@@ -541,7 +549,7 @@ local function Build()
 	P.mem = Grid.New(win, false)
 	for _, grid in ipairs({ P.live, P.mem }) do
 		grid:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", EDGE, -TOP)
-		grid:Gild(true)
+		grid:Gild(Gilded())
 		grid.onChange = function()
 			if not building then BankWindow.Refresh() end
 		end

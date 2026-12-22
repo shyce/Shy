@@ -4314,7 +4314,9 @@ local function WithJourneys(route, s, over)
 	s = s or {}
 	if not s.out then
 		R.journeysOpen = nil
-		if not W.Known() or UnitOnTaxi("player") then
+		-- (Under a loading screen or in a dungeon no way is worked out, Shy.Way.Held: none is asked for, and the
+		-- head finds nothing.)
+		if not W.Known() or UnitOnTaxi("player") or Shy.Way.Held() then
 			journeys = {}
 			for _, stop in ipairs(route) do stop.finding, stop.doing = nil, nil end
 			return route

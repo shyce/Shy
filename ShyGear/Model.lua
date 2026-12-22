@@ -1,33 +1,25 @@
--- Scores a gear change as percent on each thing a way of playing cares about (axes), weighed for the
--- character's talent build. Stat conversions are asked of the client as the character sheet does: strength
--- and agility to attack power and crit, ratings to percent at the character's level, intellect to mana and
--- spell crit, spirit to regen, armor to damage taken. Hand-set numbers are marked. You may set your own weight
--- for any stat of any build or role, kept for each character (ShyGearCharDB.scales): it counts in place of what the
--- stat was worked out to be worth.
--- A build in your other talent group (dual spec) is weighed with that group's talents.
---
--- Axes: damage (melee), shoot (ranged), spell (spell damage), heal, tough (effective health from health,
---   armor, dodge, parry and block), mana (the pool), regen (mana between pulls; health for those without
---   mana), wand. Hunters and casters without a wand count their melee too (STAB).
+-- Scores a gear change as a percent on each axis a way of playing cares about, weighed for your talent build.
+-- Stat conversions come from the client, as on the character sheet. Hand-set numbers are marked. Your own weight
+-- for a stat (ShyGearCharDB.scales, per character) counts in place of the worked-out one. A build in your other
+-- talent group is weighed with that group's talents.
+-- Axes: damage (melee), shoot (ranged), spell, heal, tough (effective health), mana (the pool), regen (mana between
+--   pulls, or health without mana), wand. Hunters, and casters without a wand, count melee too (STAB).
 -- Verdict: { kind = "upgrade" | "later" | "same" | "worse" | "cant", score (weighted percent),
---   axes = { damage =, tough =, ... }, d (stat changes), item, over (replaced item; nil for an empty slot),
+--   axes = { damage =, tough =, ... }, d (stat changes), item, over (replaced item, nil for an empty slot),
 --   slot, later (required level), soon (within SOON levels), extra (an effect that isn't scored),
---   why (for "cant"), light (lighter armor than the character's own), heavier (the character's own armor
---   over lighter), keep (score used when choosing between items; halved for light armor) }
+--   why (for "cant"), light (lighter armor than your own), heavier (your own armor over lighter),
+--   keep (score used when choosing between items, halved for light armor) }
 
 local ADDON, ns = ...
 local T = ns.T
 
--- Hand-set: what one percent on each axis is worth to a way of playing; its main axis is 1.
---   hand     where its weapon damage comes from: "melee" or "ranged" (nil: spells)
---   armored  wants the heaviest armor it can wear (casters take their stats from any)
---   shield   keeps a shield in the off hand: a weapon is never weighed for it
---   twin     fights with a weapon in each hand once it can dual wield: a two-hander is never weighed for it
---   keeps    what it keeps up (ns.KEPT: a form, "cat", "bear", "moonkin", or an armor, "mage armor"): weighed as
---            with it up, whatever form you are in, with what it and your talents for it add (Mods)
---   poison   the share of its damage from poisons, near flat (weapons and attack power don't raise it)
---   resting  the share of mana regen that comes outside casting (drinking, between pulls); the rest is regen
---            kept while casting (talents, armors). nil: all of it counts as resting
+-- Hand-set. What one percent on each axis is worth to a way of playing. Its main axis is 1.
+--   hand     where its weapon damage comes from: "melee" or "ranged" (nil for spells)
+--   armored  wants the heaviest armor it can wear
+--   shield   keeps a shield in the off hand. twin: a weapon in each hand once it can dual wield.
+--   keeps    the form or armor it keeps up (ns.KEPT). Weighed as if it's up, whatever form you're in (Mods).
+--   poison   the share of its damage from poisons, which weapons and attack power don't raise
+--   resting  the share of mana regen outside casting. nil means all of it.
 ns.ROLES = {
 	melee  = { hand = "melee", armored = true, damage = 1, shoot = 0.05, tough = 0.3, regen = 0.08 },
 	ranged = { hand = "ranged", armored = true, shoot = 1, tough = 0.25, mana = 0.2, regen = 0.2 },
@@ -37,10 +29,10 @@ ns.ROLES = {
 }
 local R = ns.ROLES
 
--- Hand-set: the same for each leveling talent build (ShyCore's), by class and build id.
+-- Hand-set. The same for each leveling talent build (ShyCore's), by class and build id.
 ns.BUILDS = {
 	WARRIOR = {
-		-- (Stamina is 15 health a point since 1 Dec: survival weighs less than before, strength leads.)
+		-- Stamina gives 15 health a point, so survival weighs less here and strength leads.
 		protsolo = { hand = "melee", armored = true, shield = true, damage = 1, tough = 0.4, shoot = 0.05, regen = 0.05 },
 		arms     = { hand = "melee", armored = true, damage = 1, shoot = 0.05, tough = 0.2, regen = 0.08 },
 		fury     = { hand = "melee", armored = true, twin = true, damage = 1, shoot = 0.05, tough = 0.25, regen = 0.07 },
@@ -61,7 +53,7 @@ ns.BUILDS = {
 		bmpvp    = { hand = "ranged", armored = true, shoot = 1, tough = 0.7, mana = 0.2, regen = 0.1 },
 	},
 	PALADIN = {
-		-- Ret's seals, judgements and Holy Strike gain 0.29 to 0.43 of your spell damage a hit, so it counts for ret.
+		-- Ret's seals, judgements and Holy Strike gain 0.29 to 0.43 of your spell damage a hit, so spell counts for ret.
 		ret    = { hand = "melee", armored = true, damage = 1, spell = 0.5, heal = 0.1, tough = 0.3, mana = 0.15, regen = 0.1, schools = { holy = 1 } },
 		holy   = { heal = 1, damage = 0.2, spell = 0.1, tough = 0.3, mana = 0.3, regen = 0.2, schools = { holy = 1 } },
 		prot   = { hand = "melee", armored = true, shield = true, tough = 1, damage = 0.3, spell = 0.5, heal = 0.05, mana = 0.3, regen = 0.1, schools = { holy = 1 } },
@@ -97,7 +89,7 @@ ns.BUILDS = {
 		demopvp = { spell = 1, tough = 0.9, mana = 0.3, regen = 0.2, wand = 0.05, schools = { shadow = 0.9, fire = 0.1 } },
 	},
 	PRIEST = {
-		-- (Shadowform halves shadow spells' mana cost: its record scales mana and regen down once you have it.)
+		-- Shadowform halves shadow spells' mana cost. Its record scales mana and regen down once you have it.
 		shadow    = { resting = 0.6, spell = 1, heal = 0.05, tough = 0.3, mana = 0.45, regen = 0.45, wand = 0.45, schools = { shadow = 1 } },
 		wand      = { resting = 0.8, wand = 1, spell = 0.5, heal = 0.1, tough = 0.4, mana = 0.4, regen = 0.45, schools = { shadow = 0.5, holy = 0.5 } },
 		disc      = { resting = 0.3, heal = 1, spell = 0.25, tough = 0.3, mana = 0.6, regen = 0.45, wand = 0.3, schools = { holy = 0.5, shadow = 0.5 } },
@@ -112,7 +104,7 @@ local CLASS_SCHOOLS = {
 }
 local EMPTY = {}
 
--- Multiplier on survival for the player's lean setting.
+-- Survival multiplier for the Damage or survival setting.
 local LEAN = { damage = 0.5, balanced = 1, tough = 2 }
 
 local ARMOR_PER_AGILITY = 2   -- a local in Blizzard's PaperDollFrameStats.lua
@@ -125,12 +117,11 @@ local DODGED = 5              -- BASE_ENEMY_DODGE_CHANCE[0] in Blizzard's PaperD
 local CRIT_SPELL = 0.5        -- a spell crit adds 50%, a weapon crit 100%
 local CAN_BLOCK = { WARRIOR = true, PALADIN = true, SHAMAN = true }
 local BLOCK_BASE = 5          -- block chance a shield brings, before skill
--- Hand-set: share of a blocked hit a block stops; share of physical damage that comes from swings and
--- shots (what haste speeds up).
+-- Hand-set. The share of a blocked hit a block stops, and the share of physical damage from swings and shots
+-- (what haste speeds up).
 local BLOCKED, HASTED = 0.3, 0.7
--- A top-rank spell's base damage in points of spell damage, by level: the client's top Frostbolt and Fireball
--- at each level, base over coefficient. A point of spell damage is worth one point of that; each you have
--- already makes the next worth a little less. Hand-set for healing: percent a point adds, times your level.
+-- A top-rank spell's base damage in points of spell damage, by level: the client's top Frostbolt and Fireball, base
+-- over coefficient. Each point you have makes the next worth a little less. HEAL_SHARE is hand-set for healing.
 local SPELL_BASE = { { 0, 0 }, { 10, 60 }, { 20, 95 }, { 30, 143 }, { 40, 211 }, { 50, 341 }, { 60, 533 } }
 local HEAL_SHARE = 7
 local function SpellBase(level)
@@ -145,26 +136,24 @@ end
 local SCHOOL_INDEX = { holy = 2, fire = 3, nature = 4, frost = 5, shadow = 6, arcane = 7 }
 local HEAL_AS_SPELL = 1 / 3   -- healing on an item also adds a third as much spell damage
 
--- Talents (Data/Talents.lua) count at the ranks you have. Hand-set: the share of physical damage from
--- abilities, which crit damage talents touch; the share of the time Spirit Tap is up while leveling; spell
--- damage per Intellect from Arcane Blast (12% a charge on the client's 400573, two charges on average); the
--- share of your healing a heal over time running out stands for (Bloom: about one in three of a druid's heals
--- ends that way); the share of an arcane mage's damage from Arcane Wrath (its spell damage from your mana).
+-- Talents (Data/Talents.lua) count at your ranks. Hand-set: the share of physical damage from abilities (crit
+-- talents touch only those). Spirit Tap's uptime while leveling. Arcane Blast's spell damage per Intellect (12% a
+-- charge on the client's 400573, two charges on average). The share of healing from heals over time running out
+-- (Bloom: about one in three of a druid's heals). The share of an arcane mage's damage from Arcane Wrath.
 local ABILITY_SHARE, TAPPED, BLAST, EXPIRED, WRATHED = 0.5, 0.5, 0.24, 0.3, 0.4
 
 -- Armor proficiency spells, heaviest first: { weight, spellID } (Plate Mail, Mail, Leather, Cloth).
 local TRAINED = { { 4, 750 }, { 3, 8737 }, { 2, 9077 }, { 1, 9078 } }
--- Hand-set: between two upgrades, lighter armor than the character's own counts for this much.
+-- Hand-set. Between two upgrades, lighter armor than your own counts for this much.
 local STOPGAP = 0.5
 
--- Hand-set: what melee damage counts for those who don't fight in melee, while leveling. A caster who can use
--- a wand but has none yet stabs when its mana runs low; a hunter swings when something gets close. (Casters
--- without wands weigh melee in their build's own damage weight.)
+-- Hand-set. What melee counts for those who don't fight in melee, while leveling. A caster without a wand stabs
+-- when mana runs low, and a hunter swings when something gets close.
 local STAB = { caster = 0.2, ranged = 0.15 }
 local SHOOT = 5019   -- the wand's Shoot (the game's targeting bar gives it for the Wand subclass)
 
--- Hand-set: a weapon skill point's hit and crit with that kind of weapon, against a target of your level; the
--- share of your fights against any one kind of creature while leveling (attack power against undead).
+-- Hand-set. SKILL_EACH is a weapon skill point's hit and crit with that kind of weapon, against your level.
+-- VERSUS is the share of your fights against any one kind of creature while leveling (attack power against undead).
 local SKILL_EACH, VERSUS = 0.04, 0.15
 
 local POISONS = 20  -- the level rogues learn poisons
@@ -176,7 +165,6 @@ local STALE = 5     -- seconds a snapshot of the character is kept (buffs change
 local AXES = { "damage", "shoot", "spell", "heal", "tough", "mana", "regen", "wand" }
 local AXIS_NAME = { spell = "spell damage", heal = "healing", tough = "survival", mana = "mana", wand = "wand damage" }
 local DPS_OF = { [INVSLOT_MAINHAND] = "mainDps", [INVSLOT_OFFHAND] = "offDps", [INVSLOT_RANGED] = "rangedDps" }
--- Ratings and the combat rating each is read as, by what it counts for.
 local RATINGS = {
 	hit = CR_HIT_MELEE, hitRanged = CR_HIT_RANGED, spellHit = CR_HIT_SPELL,
 	crit = CR_CRIT_MELEE, critRanged = CR_CRIT_RANGED, spellCrit = CR_CRIT_SPELL,
@@ -192,7 +180,7 @@ local STAT_KEYS = { "str", "agi", "sta", "int", "spi" }
 local STAT_ID = { str = LE_UNIT_STAT_STRENGTH, agi = LE_UNIT_STAT_AGILITY, sta = LE_UNIT_STAT_STAMINA,
 	int = LE_UNIT_STAT_INTELLECT, spi = LE_UNIT_STAT_SPIRIT }
 
--- Shared scratch tables and lookup constants kept in one table to stay within Lua 5.1 upvalue limits.
+-- Shared scratch tables and lookup constants, kept in one table to stay within Lua 5.1's upvalue limit.
 local SCRATCH = {
 	SCHOOL_STAT = {
 		holy = "school_holy", fire = "school_fire", nature = "school_nature",
@@ -227,14 +215,12 @@ local function Plain(...)
 	return true
 end
 
--- Value of one more point of a stat, from the client's function of the whole stat.
 local function Slope(fn, stat, at)
 	local here, there = fn(stat, at), fn(stat, at + 10)
 	if not Plain(here, there) then return end
 	return (there - here) / 10
 end
 
--- A rating's percent per point at the character's level.
 local function Rate(rating)
 	local n = GetCombatRatingBonusForCombatRatingValue(rating, 100)
 	if not Plain(n) then return 0 end
@@ -249,10 +235,9 @@ local function Dps(item)
 	return item and item.stats.dps or 0
 end
 
--- Everything that changes what a stat is worth, in one shape: the talents of a talent group at your ranks, and
--- what a build keeps up (a form or an armor: the latest of that family you know). All come from the client's
--- records (Data/Talents.lua, whose head says what each kind means); a record tagged with a family counts only
--- while it is kept. In percent:
+-- Everything that changes what a stat is worth: a talent group's talents at your ranks, and the form or armor a
+-- build keeps up. All come from the client's records (Data/Talents.lua). A record tagged with a family counts only
+-- while it's kept. In percent:
 --   stat, apOf, rapOf, spellOf, healOf, armorOf, expiry   by stat ({ int = 10 })
 --   cost   by school ({ shadow = -50 })
 --   armor, crit, critHeal, critEcho, offhand, apFlat, health, levelAp, manaAsSpell, casting, tap   one number each
@@ -264,7 +249,7 @@ local function NewMods()
 end
 local NO_MODS = NewMods()
 
--- `kept`: the family kept up; `form`: whether it is a form (a "*" record holds in any form).
+-- `kept` is the family kept up. `form` is whether it's a form (a "*" record holds in any form).
 local function AddRecord(t, record, rank, kept, form)
 	local kind, stats, amounts, only = record[1], record[2], record[3], record[4]
 	if only and not (kept and (only == kept or (only == "*" and form))) then return end
@@ -278,7 +263,6 @@ local function AddRecord(t, record, rank, kept, form)
 	end
 end
 
--- The latest of a family you know: its entry ({ spell, name, form id, records... }), or nil.
 local function KeptKnown(family)
 	for _, known in ipairs(ns.KEPT and ns.KEPT[family] or EMPTY) do
 		if C_SpellBook.IsSpellKnown(known[1]) then return known end
@@ -296,8 +280,8 @@ local function FormNow()
 	end
 end
 
--- `group`: a talent group, or nil for none. `kept`: a family in ns.KEPT, or nil. nil while the game hasn't the
--- tree yet.
+-- `group` is a talent group, or nil for none. `kept` is a family in ns.KEPT, or nil.
+-- Returns nil while the game doesn't have the tree yet.
 local function Mods(group, kept)
 	local key = tostring(group) .. "/" .. tostring(kept)
 	if mods[key] then return mods[key] end
@@ -336,9 +320,8 @@ function ns.ForgetTalents()
 	wipe(mods)
 end
 
--- Your own stat weights are kept for each character, by what gear is weighed for: a build ("build:arms") or a role
--- ("role:tank"). ShyGearCharDB.scales[key][stat] = weight, in points of your best main stat. (`class` is kept in
--- the calls: a character's class never changes.)
+-- Your weights are kept per character by what gear is weighed for: "build:arms" or "role:tank".
+-- ShyGearCharDB.scales[key][stat] = weight, in points of your best main stat.
 local function WeightKey(focus, id)
 	return (focus == "build" and "build:" or "role:") .. tostring(id or focus)
 end
@@ -350,14 +333,12 @@ local function Scales(class, make)
 	return db.scales
 end
 
--- Your weights for a key, or nil when you set none.
 local function Yours(class, key)
 	local mine = Scales(class)
 	local scale = mine and mine[key]
 	return scale and next(scale) ~= nil and scale or nil
 end
 
--- What each axis counts for: the build's weights, survival by your lean, melee for those who stab.
 local function Weigh(profile, stab)
 	local weigh = {}
 	for _, axis in ipairs(AXES) do weigh[axis] = profile[axis] end
@@ -366,7 +347,7 @@ local function Weigh(profile, stab)
 	return weigh
 end
 
--- Your talent group a target is: "spec:2", or the build one of them fits. nil: none of yours.
+-- Returns "spec:2", or the build one of your talent groups fits, or nil.
 local function SpecOf(target)
 	local specs = Shy.Build and Shy.Build.Specs and Shy.Build.Specs()
 	if not specs or not target then return nil end
@@ -377,9 +358,7 @@ local function SpecOf(target)
 end
 ns.SpecOf = SpecOf
 
--- What gear is weighed for: the weights, and the build's name when it is a build.
--- `target` (optional): a build id ("arms", "frost"), a talent group ("spec:2"), "followed" (Shy.Build.Followed),
--- or a role ("tank", "healer").
+-- `target` is optional: a build id ("arms"), a talent group ("spec:2"), "followed" (Shy.Build.Followed), or a role.
 local function Profile(class, target)
 	if target then
 		if target == "followed" and Shy.Build and Shy.Build.Followed then
@@ -425,7 +404,6 @@ local function SkillOf(slot)
 	return SKILL_OF[subClassID]
 end
 
--- Snapshot of the character; nil while any stat is secret (SecretWhenUnitStatsRestricted).
 local function Build(target)
 	local class = ns.Class()
 	local level, health = UnitLevel("player"), UnitHealthMax("player")
@@ -442,7 +420,6 @@ local function Build(target)
 	local _, sta = UnitStat("player", LE_UNIT_STAT_STAMINA)
 	if not Plain(sta) then return end
 	local statOf = { str = str, agi = agi, sta = sta, int = int, spi = spi }
-	-- Attack power a point of each stat gives, melee and ranged, as the client works it out.
 	local apPer, rapPer = {}, {}
 	for _, stat in ipairs(STAT_KEYS) do
 		apPer[stat] = Slope(GetAttackPowerForStat, STAT_ID[stat], statOf[stat])
@@ -489,8 +466,7 @@ local function Build(target)
 	local rate = {}
 	for key, rating in pairs(RATINGS) do rate[key] = Rate(rating) end
 
-	-- Talents and form (Mods): a stat worth more of itself, or of another. The talents are those of the group the
-	-- build is yours in: the one you're in, or your other spec. A build in neither is weighed without talents.
+	-- The talents come from the group the build is yours in. A build in neither group is weighed without talents.
 	local played = ns.Build()
 	local group
 	if not target or (played and played.id == buildID) then
@@ -502,8 +478,8 @@ local function Build(target)
 	local tal = Mods(group, profile.keeps) or Mods(nil, profile.keeps) or NO_MODS
 	local times = {}
 	for _, stat in ipairs(STAT_KEYS) do times[stat] = 1 + (tal.stat[stat] or 0) / 100 end
-	-- The sheet shows the form you're in now (was). Weighed for a build's form, what that form adds is put in, and
-	-- what the one you're in adds taken out.
+	-- The sheet reflects the form you're in now (was). For a build's form, its gains go in and the current form's
+	-- come out.
 	local now = FormNow()
 	local was = now == profile.keeps and tal or Mods(group, now) or Mods(nil, now) or NO_MODS
 	-- Attack power from a stat is the client's where it says so, else the talent's or form's.
@@ -524,7 +500,7 @@ local function Build(target)
 		armor = (armor - fromAgi) * (1 + tal.armor / 100) / (1 + was.armor / 100) + fromAgi
 	end
 
-	-- Spell power in the build's main school; spells that cost less make mana worth less (Shadowform).
+	-- Spell power in the build's main school. Spells that cost less make mana worth less (Shadowform).
 	local schools = profile.schools or CLASS_SCHOOLS[class] or EMPTY
 	local mainSchool, most, cheaper = nil, 0, 1
 	for school, share in pairs(schools) do
@@ -539,7 +515,6 @@ local function Build(target)
 	local mainAxis = (profile.hand == "melee" and "damage") or (profile.hand == "ranged" and "shoot")
 		or ((profile.heal or 0) > (profile.spell or 0) and "heal") or "spell"
 
-	-- Your own stat weights for this build, kept apart from the saved ones while the snapshot lasts.
 	local scale
 	for key, n in pairs(Yours(class, weighKey) or EMPTY) do
 		if type(n) == "number" and ns.STAT_BY[key] then
@@ -571,7 +546,6 @@ local function Build(target)
 		manaPerSpi = Per(manaFromSpi, spi), hpPerSpi = Per(hpFromSpi, spi),
 		rate = rate,
 		talents = tal, times = times, mainAxis = mainAxis,
-		-- (Talents raise what the off hand hits for: Dual Wield Specialization, Predator's Edge.)
 		offHand = OFF_HAND * (1 + tal.offhand / 100),
 		mainDps = Dps(main), offDps = Dps(off), rangedDps = Dps(ranged),
 		twoHand = main ~= nil and main.equipLoc == "INVTYPE_2HWEAPON",
@@ -587,7 +561,6 @@ local function Build(target)
 	}
 end
 
--- Checks whether live character stats match a cached snapshot without allocating.
 local function SnapUnchanged(snap)
 	if ns.Class() ~= snap.class then return false end
 	local level, health = UnitLevel("player"), UnitHealthMax("player")
@@ -675,24 +648,23 @@ local function Me(target)
 	return snap
 end
 
--- Percent more that lands: misses (or dodges) at `now`, under `cap`, after `delta` more.
+-- Percent more hits that land: misses (or dodges) at `now`, under `cap`, after `delta` more.
 local function Lands(now, delta, cap)
 	local before, after = math.max(0, cap - now), math.max(0, cap - now - delta)
 	return (before - after) / (100 - before) * 100
 end
 
--- Percent more from a crit chance `delta` higher than `now`, a crit adding `bonus` of a hit.
+-- Percent more from a crit chance `delta` higher than `now`, where a crit adds `bonus` of a hit.
 local function Crits(now, delta, bonus)
 	return delta * bonus / (1 + now * bonus / 100)
 end
 
--- Effective health: what it takes to bring you down against an attacker of your level.
 local function Tough(health, armor, avoid)
 	local through = 1 - C_PaperDollInfo.GetArmorEffectiveness(math.max(armor, 0), me.level)
 	return health / math.max(through * (1 - math.min(avoid, 95) / 100), 0.05)
 end
 
--- Hoisted stat-delta helpers used by Axes to avoid allocating closures per call.
+-- Stat-delta helpers hoisted out of Axes so it doesn't allocate closures per call.
 local function StatVal(d, times, key)
 	return (d[key] or 0) * (times[key] or 1)
 end
@@ -709,12 +681,9 @@ local function SumEach(d, times, per)
 	return n
 end
 
--- Stat and weapon deltas as percent on each axis. Writes into `out` when provided.
 local function Axes(d, out)
-	-- A primary stat counts with what your talents add to it.
 	local times, tal = me.times, me.talents
-	-- Talents' extra crit damage counts on your main kind of damage: on melee abilities, not white swings; on every
-	-- shot (Mortal Shots' spells include Auto Shot).
+	-- Crit talents count on your main kind of damage: melee abilities but not white swings, or every shot.
 	-- A crit that echoes (Ignite's burn, Divine Aegis's shield) adds a share of the whole crit again.
 	local more, echo = tal.crit / 100, tal.critEcho / 100
 	local critMelee = 1 + (me.mainAxis == "damage" and more * ABILITY_SHARE or 0)
@@ -725,21 +694,16 @@ local function Axes(d, out)
 	if me.mainAxis == "heal" then critHeal = critHeal + (1 + critHeal) * echo end
 	local a = out or {}
 	local magic, rate = ATTACK_POWER_MAGIC_NUMBER, me.rate
-	-- Against one kind of creature: its share of your fights.
 	local apVersus, spellVersus = 0, 0
 	for key, n in pairs(d) do
 		local entry = ns.STAT_BY[key]
 		if entry and entry.versus == "ap" then apVersus = apVersus + n * VERSUS end
 		if entry and entry.versus == "spell" then spellVersus = spellVersus + n * VERSUS end
 	end
-	-- Weapon skill with the weapon you hold: hit and crit with it.
 	local meleeSkill = me.mainSkill and StatVal(d, times, me.mainSkill) * SKILL_EACH or 0
 	local rangedSkill = me.rangedSkill and StatVal(d, times, me.rangedSkill) * SKILL_EACH or 0
 
-	-- Melee: weapon damage and attack power, then crit, hit, expertise and haste.
-	-- Attack power adds to each hand's hits, the off hand's at its share. Poisons are near flat damage: their
-	-- share of a build's damage (from level 20, when they're learned) gains nothing from weapons or power.
-	-- (A two-hander for two weapons loses the off hand's share; a second weapon gains it.)
+	-- Poisons are near flat damage. Their share of a build's damage (from level 20) gains nothing from weapons or power.
 	local hands = 1 + (me.dualWielding and me.offHand or 0)
 	local handsThen = 1 + (me.offDps + StatVal(d, times, "offDps") > 0 and me.offHand or 0)
 	local base = me.mainDps + me.offDps * me.offHand + me.ap / magic * hands
@@ -752,7 +716,6 @@ local function Axes(d, out)
 		+ Lands(me.expertise, StatVal(d, times, "expertise") * rate.expertise + StatVal(d, times, "expertisePct"), DODGED)
 		+ (StatVal(d, times, "haste") * rate.haste + StatVal(d, times, "hastePct")) / (1 + me.haste / 100) * HASTED
 
-	-- Ranged: the same for the ranged weapon; nothing without one.
 	if me.rangedDps > 0 or StatVal(d, times, "rangedDps") > 0 then
 		base = me.rangedDps + me.rap / magic
 		gain = StatVal(d, times, "rangedDps") + (StatVal(d, times, "rap") + StatVal(d, times, "ap") + apVersus + SumEach(d, times, me.rapPer)) / magic
@@ -764,7 +727,6 @@ local function Axes(d, out)
 		a.shoot = 0
 	end
 
-	-- Spells: power against a spell's base amount, crit, hit and haste. Healing never misses.
 	local spellCrit = StatVal(d, times, "int") * me.spellCritPerInt + (StatVal(d, times, "crit") + StatVal(d, times, "spellCrit")) * rate.spellCrit + StatVal(d, times, "critPct")
 	local quicker = (StatVal(d, times, "haste") * rate.spellHaste + StatVal(d, times, "hastePct")) / (1 + me.spellHaste / 100)
 	local schoolPower = 0
@@ -781,7 +743,6 @@ local function Axes(d, out)
 	a.heal = (StatVal(d, times, "power") + StatVal(d, times, "heal") + SumOf(d, times, tal.healOf) + SumOf(d, times, tal.expiry) * EXPIRED) / (me.level * 100 / HEAL_SHARE + me.healing) * 100
 		+ Crits(me.spellCrit, spellCrit, critHeal) + quicker
 
-	-- Survival: health, armor, and the hits that never land (dodge, parry, block, a defense point's share of each).
 	local defense = StatVal(d, times, "defense") * rate.defense * DEFENSE_EACH
 	local parry = me.parry > 0 and 1 or 0
 	local blockNow = me.block
@@ -799,9 +760,7 @@ local function Axes(d, out)
 
 	a.mana = me.mana > 0 and (StatVal(d, times, "int") * me.manaPerInt + StatVal(d, times, "mana")) / me.mana * 100 or 0
 
-	-- Regen: mana for those with mana (mana per 5 sec counts in full), health for the rest. Spirit counts in full
-	-- for the build's resting share; while casting, only for what talents and armors keep going.
-	-- Spirit Tap's extra spirit after a kill counts for the share of the time it is up.
+	-- Spirit counts in full for the build's resting share. While casting, only for what talents and armors keep going.
 	local spirit = StatVal(d, times, "spi") * (1 + tal.tap / 100 * TAPPED)
 	if me.mana > 0 then
 		local resting = me.profile.resting or 1
@@ -817,7 +776,6 @@ local function Axes(d, out)
 	else
 		a.wand = wand > 0 and 100 or 0
 	end
-	-- Wand skill: its hit and its crit.
 	if me.rangedSkill == "skill_wands" then a.wand = a.wand + rangedSkill * 2 end
 	a.own = 0
 	return a
@@ -829,10 +787,9 @@ local function Score(axes)
 	return score
 end
 
--- Your stat weights are in points of your best main stat: what a point of it is worth to the build as worked out
--- (weighted percent), and which it is. Main stats weighed at nothing fall back on the best stat of all.
+-- Your weights are in points of your best main stat. If every main stat weighs nothing, the best stat of all is used.
 local UNIT_STATS = { "str", "agi", "sta", "int", "spi" }
-local WORTH_STEP = 10    -- points weighed at once: one alone is lost in rounding for armor
+local WORTH_STEP = 10    -- points weighed at once, since one alone is lost in rounding for armor
 local function Worked(key)
 	local cache = me.worked
 	if not cache then
@@ -871,8 +828,7 @@ local function Unit()
 	return me.unit, me.unitKey
 end
 
--- A change as percent on each axis, your own weights in place of what the stats they're for were worked out to
--- be worth: those count on their own axis ("own"), at your weight in points of your best main stat.
+-- Your own weights replace the worked-out ones. Those stats count on their own axis ("own").
 local function Weighed(d, out)
 	local scale = me.scale
 	if not scale then return Axes(d, out) end
@@ -888,12 +844,10 @@ local function Weighed(d, out)
 	return axes
 end
 
--- Slots the item could go in, with the slots it would empty, written into SCRATCH.places to avoid allocating.
 local function Places(item)
 	local places, n = SCRATCH.places, 0
 	local loc = item.equipLoc
 	if loc == "INVTYPE_2HWEAPON" then
-		-- A shield build keeps its shield; a dual-wield build keeps a one-hander in each hand.
 		if not (me.shield or (me.twin and me.dual)) then
 			n = 1
 			places[1] = SCRATCH.twoHand
@@ -903,8 +857,7 @@ local function Places(item)
 	local bySlot = SCRATCH.placeBySlot
 	for _, slot in ipairs(item.slots) do
 		if slot == INVSLOT_OFFHAND then
-			-- Nothing beside a two-hander; an off-hand weapon needs dual wield, and a build that keeps a
-			-- shield there never puts one in.
+			-- An off-hand weapon needs dual wield. A build that keeps a shield there never puts one in.
 			local weapon = loc == "INVTYPE_WEAPON" or loc == "INVTYPE_WEAPONOFFHAND"
 			if not me.twoHand and (not weapon or (me.dual and not me.shield)) then
 				n = n + 1
@@ -918,7 +871,7 @@ local function Places(item)
 	return places, n
 end
 
--- Stat deltas with the item in that place; nil while an equipped item isn't loaded.
+-- Returns nil while an equipped item isn't loaded.
 local function Change(item, place)
 	local d = {}
 	for key, n in pairs(item.stats) do
@@ -942,13 +895,11 @@ local function Change(item, place)
 			if wornHand then d[wornHand] = (d[wornHand] or 0) - Dps(worn) end
 		end
 	end
-	-- Blocking goes and comes with a shield.
 	local mine = item.equipLoc == "INVTYPE_SHIELD"
 	if shield and not mine then d.shieldOff = true elseif mine and not shield then d.shieldOn = true end
 	return d, over
 end
 
--- Returns whether any weighted axis gains, and whether any loses.
 local function Sided(axes)
 	local gains, loses = false, false
 	for axis, w in pairs(me.weigh) do
@@ -992,10 +943,10 @@ local function EvalItem(item)
 		best.light = item.weight ~= nil and me.own ~= nil and item.weight < me.own or nil
 		best.heavier = item.weight ~= nil and item.weight == me.own and over ~= nil and over.weight ~= nil
 			and over.weight < item.weight or nil
-		-- Lighter armor in place of heavier must clear more than a margin.
+		-- Lighter armor in place of heavier must clear a bigger margin.
 		local down = best.light and over ~= nil and over.weight ~= nil and over.weight > item.weight
-		-- MARGIN applies to trades only: a pure gain or anything in an empty slot is an upgrade, a pure loss is
-		-- worse. Your own armor over lighter is an upgrade whenever it gains something and costs nothing overall.
+		-- MARGIN applies to trades only. A pure gain, or anything in an empty slot, is an upgrade. A pure loss is worse.
+		-- Your own armor over lighter is an upgrade whenever it gains something and costs nothing overall.
 		local gains, loses = Sided(best.axes)
 		if best.score >= (down and DOWN or MARGIN) or (not down and best.score > 0 and (not loses or not over))
 			or (best.heavier and gains and best.score >= 0) then
@@ -1015,11 +966,11 @@ local function EvalItem(item)
 	return best
 end
 
--- origin: what to ask again with while the game still loads what it needs (a link, or an item key's table).
+-- `origin` is what to ask again with while the game loads what it needs (a link, or an item key's table).
 local function JudgeItem(item, cacheKey, target, origin)
 	if not item or not item.slots then return end
 	local snap = Me(target)
-	-- (Your stats kept back: every verdict waits on them, not this item.)
+	-- Your stats are hidden, so every verdict waits on them, not on this item.
 	if not snap then return ns.Later(nil) end
 	local store = verdicts
 	if target then
@@ -1086,7 +1037,6 @@ local function RankCmp(a, b)
 	return a.weight > b.weight
 end
 
--- The weighted axes of a change, largest weighted first, written into SCRATCH.rankList.
 local function Ranked(axes)
 	local list, pool, n = SCRATCH.rankList, SCRATCH.rankPool, 0
 	for i = 1, #AXES + 1 do
@@ -1104,7 +1054,7 @@ local function Ranked(axes)
 	return list, n
 end
 
--- The whole of a verdict in one figure: what it comes to weighed for the build ("+6%", "-2.5%").
+-- A verdict in one figure, weighed for the build ("+6%", "-2.5%").
 function ns.Overall(v)
 	if not v or type(v.score) ~= "number" then return "" end
 	local cached = v._overall
@@ -1118,7 +1068,7 @@ local function WordsInner(v, loss)
 	local parts, count = Ranked(v.axes)
 	local words = SCRATCH.wordsBuf
 	local shown = 0
-	-- Up to three; the first is always shown, however small.
+	-- Up to three. The first always shows, however small.
 	for i = 1, math.min(3, count) do
 		local p = parts[i]
 		if i > 1 and p.weight < 0.25 then break end
@@ -1135,7 +1085,7 @@ local function WordsInner(v, loss)
 	return out
 end
 
--- "+4.2% damage, -1% survival", largest weighted change first. loss: a color what it takes away is written in.
+-- "+4.2% damage, -1% survival", largest first. `loss` is the color for what it takes away.
 function ns.Words(v, loss)
 	local snap = (v and v.snap) or Me()
 	if not v or not v.axes or not snap then return "" end
@@ -1153,7 +1103,7 @@ function ns.Words(v, loss)
 	return out
 end
 
--- What each stat changed is worth to you, most first:
+-- What each changed stat is worth to you, most first:
 -- { { key, n, name, worth (weighted percent), says ("+1.4% damage", "very little", "no use to you") } }.
 local SAME_AS = { mainDps = "dps", offDps = "dps", rangedDps = "dps" }
 local function PartsCmp(a, b)
@@ -1214,8 +1164,8 @@ function ns.Trade(link, worn)
 	return d and Parts(d)
 end
 
--- Whether `link` is weighed in place of the worn item `wornLink`: false when your build would never put
--- it there (a one-hander against a tank's shield), nil when that can't be said.
+-- Whether `link` is weighed in place of the worn item `wornLink`. False when your build would never put it there
+-- (a one-hander against a tank's shield). nil when that can't be told.
 function ns.Weighs(link, wornLink)
 	local item = ns.Read(link)
 	if not item or not item.slots or not Me() then return nil end
@@ -1228,20 +1178,18 @@ function ns.Weighs(link, wornLink)
 	return false
 end
 
--- For light armor: its type and the character's own type, localized.
+-- For light armor, returns its type and your own type, localized.
 function ns.Stopgap(v)
 	if not v or not v.light or not me then return end
 	return v.item.kind, ns.ArmorName(me.own)
 end
 
--- The talent build gear is weighed for, as the player knows it ("Arms"), or nil.
 function ns.ForName(target)
 	local m = Me(target)
 	return m and m.buildName or nil
 end
 
--- What gear is weighed for, as a tooltip's row says it: its name ("Arms", or a role's "Tanking") and its talent
--- tree's icon (nil for a role). Kept on the snapshot.
+-- Returns the name gear is weighed for ("Arms", or a role's "Tanking") and its tree's icon (nil for a role).
 function ns.WeighedFor(target)
 	local m = Me(target)
 	if not m then return nil end
@@ -1252,7 +1200,6 @@ function ns.WeighedFor(target)
 	return m.buildName or ns.FOCUS_NAME[m.focus], m.icon or nil
 end
 
--- Summary of what a build/focus gears for, for other addons (ShyAuction's Upgrades finder).
 function ns.TargetInfo(target)
 	local m = Me(target)
 	if not m then
@@ -1262,7 +1209,6 @@ function ns.TargetInfo(target)
 			name = buildName or ns.FOCUS_NAME[focus], hand = profile.hand, shield = profile.shield, twin = profile.twin,
 			armored = profile.armored, lean = T.db.lean }
 	end
-	-- weights: how many stat weights are yours; spec: the talent group it is yours in (dual spec), or nil.
 	local spec = m.buildID and SpecOf(m.buildID)
 	local weights = 0
 	for _ in pairs(m.scale or EMPTY) do weights = weights + 1 end
@@ -1272,7 +1218,6 @@ function ns.TargetInfo(target)
 		dual = m.dual, canBlock = m.canBlock, lean = T.db.lean, weights = weights, spec = spec and spec.group or nil }
 end
 
--- Paperdoll slots in natural gearing order, and the Auction House filters that fill each for the target build.
 local GEAR_SLOTS = {
 	{ key = "main", slot = INVSLOT_MAINHAND, global = "MAINHANDSLOT", fallback = "Main Hand" },
 	{ key = "off", slot = INVSLOT_OFFHAND, global = "SECONDARYHANDSLOT", fallback = "Off Hand" },
@@ -1302,7 +1247,6 @@ function ns.SlotSummary(target)
 		if not skip then
 			local w1 = ns.Worn(def.slot)
 			local w2 = def.slot2 and ns.Worn(def.slot2) or nil
-			-- For two-slot rings/trinkets, report the weaker worn piece (or nil if either is empty).
 			local worn = w1
 			local empty = w1 == nil or (def.slot2 ~= nil and w2 == nil)
 			if w1 and w2 and (w2.ilvl or 0) < (w1.ilvl or 0) then worn = w2 end
@@ -1378,7 +1322,7 @@ function ns.SlotFilters(slotKey, target)
 			elseif def.cloth then
 				return { { classID = IC.Armor, subClassID = AS.Cloth, inventoryType = inv } }
 			end
-			-- Body armor: the character's heaviest trained armor (and one step lighter while leveling), or all up to trained for casters.
+			-- Your heaviest trained armor, and one step lighter while leveling. Casters get anything up to trained.
 			local subs = { AS.Cloth, AS.Leather, AS.Mail, AS.Plate }
 			local list = {}
 			local top = info.own or 4
@@ -1397,7 +1341,6 @@ function ns.SlotFilters(slotKey, target)
 	return { { classID = IC.Armor }, { classID = IC.Weapon } }
 end
 
--- What one point of each stat gives, a line each.
 function ns.Rates()
 	local m = Me()
 	if not m then return end
@@ -1424,15 +1367,14 @@ function ns.Rates()
 	return lines
 end
 
--- A build's stat weights, to show and change (Weights.lua), nil while your stats are hidden:
---   { target, name, class, unitKey, unitName, own (how many are yours), group (your talent group it is, or nil),
---     rows = { { key, group, name, auto (what it was worked out to be worth, in points of your best main stat),
---                own (yours, or nil), weight (yours, else auto), counted (worked out from your character), cap,
---                top, step } } }
--- cap = { now, most }: hit and expertise you have, and where more stops counting.
+-- A build's stat weights for Weights.lua. nil while your stats are hidden:
+--   { target, name, class, unitKey, unitName, own (how many are yours), group (your talent group, or nil),
+--     rows = { { key, group, name, auto (worked-out worth), own (yours, or nil), weight (yours, else auto),
+--                counted (worked out from your character), cap, top, step } } }
+-- cap = { now, most }: the hit or expertise you have, and where more stops counting.
 local function Capped(m, key)
 	local axis = m.mainAxis
-	-- (Said once a kind: under its first row, not again under its percent's.)
+	-- Said once per kind, under its first row and not again under its percent's.
 	if key == "expertise" then
 		return axis == "damage" and { now = m.expertise, most = DODGED } or nil
 	end
@@ -1479,7 +1421,7 @@ function ns.Scale(target, mattersOnly)
 	return result
 end
 
--- Your weights for some stats of a build, at once: { key = n, or false for back to what it is worked out to be }.
+-- weights is { key = n, or false to go back to worked out }.
 function ns.SetScales(target, weights)
 	local m = Me(target)
 	if not m then return end
@@ -1505,12 +1447,11 @@ function ns.SetScales(target, weights)
 	ns.Refresh()
 end
 
--- Your weight for one stat of a build (nil: back to what it is worked out to be).
+-- Your weight for one stat of a build. nil goes back to worked out.
 function ns.SetScale(target, key, n)
 	ns.SetScales(target, { [key] = n or false })
 end
 
--- Every weight of a build back to what it is worked out to be.
 function ns.ResetScale(target)
 	local m = Me(target)
 	local mine = m and Scales(m.class)
@@ -1519,7 +1460,7 @@ function ns.ResetScale(target)
 	ns.Refresh()
 end
 
--- How many weights of a build are yours (no target: what gear is weighed for now).
+-- No target means what gear is weighed for now.
 function ns.OwnScale(target)
 	local m = Me(target)
 	local n = 0
@@ -1527,8 +1468,7 @@ function ns.OwnScale(target)
 	return n
 end
 
--- What can be weighed, for a picker: { { target, name, kind ("build" or "role"), now (what gear is weighed for
--- now), spec (your talent group it is), own (how many weights are yours) } }. Builds first, then roles.
+-- What can be weighed, builds first: { { target, name, kind ("build" or "role"), now, spec, own } }.
 function ns.ScaleTargets()
 	local class = ns.Class()
 	local known = ns.BUILDS and ns.BUILDS[class] or EMPTY
@@ -1560,8 +1500,8 @@ function ns.ScaleTargets()
 	return out
 end
 
--- Your other talent group's build (dual spec), when gear is weighed for another: { target ("spec:2"), name, group }.
--- Asked once a bag slot: kept until the stamp moves (talents, a spec swap and settings all move it).
+-- Your other talent group's build: { target ("spec:2"), name, group }, or nil.
+-- It's asked per bag slot, so it's cached until the stamp moves.
 local other = { stamp = -1 }
 function ns.OtherSpec()
 	local stamp = T:Stamp()
@@ -1577,12 +1517,11 @@ function ns.OtherSpec()
 			break
 		end
 	end
-	-- (Not kept while your talents or stats are still being read: asked again then.)
+	-- Not cached while your talents or stats are still being read, so it's asked again then.
 	if specs and m then other.stamp, other.spec = stamp, found end
 	return found
 end
 
--- Whether any build or role of your class has weights of yours.
 function ns.OwnScales()
 	local mine = Scales(ns.Class())
 	return mine ~= nil and next(mine) ~= nil
@@ -1610,7 +1549,6 @@ if Shy.Memory and Shy.Memory.Cache then
 	end)
 end
 
--- Every input to a verdict as text, for /shy gear report.
 function ns.Report()
 	local m = Me()
 	if not m then return "Your stats are hidden right now (some fights do this). Try again out of combat." end

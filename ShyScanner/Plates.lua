@@ -1,5 +1,5 @@
--- Rare emblems on nameplates. Uses ShyPlates' :Tag interface when ShyPlates is running (yielding whenever
--- ShyQuest already owns the plate's tag), or draws a single anchored rare emblem on default nameplates.
+-- Rare emblems on nameplates. With ShyPlates it tags the plate through ShyPlates:Tag, and steps aside when ShyQuest
+-- tags it. Otherwise it draws one emblem beside the default nameplate.
 
 local _, ns = ...
 local T, D, Detect = ns.T, ns.Data, ns.Detect
@@ -12,7 +12,7 @@ local SIZE = 18
 local GAP = 4
 local RARE_COLOR = { 1.0, 0.72, 0.24 }
 local marks = setmetatable({}, { __mode = "k" })   -- default plate -> texture
-local ourPlates = setmetatable({}, { __mode = "k" }) -- plate -> true when ShyScanner gave ShyPlates its tag
+local ourPlates = setmetatable({}, { __mode = "k" }) -- plate -> true while our tag is on it in ShyPlates
 local rareTag
 
 local function RareTag()
@@ -51,7 +51,7 @@ function Plates.Paint(unit)
 	local rare = (not T.asleep and T.db and T.db.plates and id and D.Creature(id)) or nil
 	if rare and (T:Muted(id) or not D.HostileToPlayer(rare)) then rare = nil end
 
-	-- Yield to ShyQuest whenever the creature is an active quest objective or guide target.
+	-- ShyQuest's mark wins on quest objectives and guide targets.
 	local quest = Shy.addons.Quest
 	local hasQuestMark = quest ~= nil and ns.watchedById[id] ~= nil
 	if hasQuestMark or QuestOwnsPlate(unit) then rare = nil end

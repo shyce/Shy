@@ -28,6 +28,13 @@ local RULE = UI.LINE                    -- accent line under the header
 local EDGE = 3                          -- panel edge thickness
 -- Closed (the header alone): a piece folded away, UI.FOLDED tall, the base's own unit at its foot.
 local SHUT = UI.FOLDED - HEADER - 1
+-- What the deck is, for a look that dresses a piece's header by kind (UI.PieceDress), and that header's height
+-- (nil: the core's own).
+local PART = "deck"
+local function Tall()
+	local dress = UI.Dressed(PART)
+	return dress and dress.head and dress.head.tall or nil
+end
 -- The boxes whose news the header or the deck's place reads (Arrange.lua's deck and its boxes).
 local LOOKED = { shyquest = true, shyxp = true, ["shy.party"] = true }
 
@@ -133,6 +140,7 @@ function D.Stand(rise, edges, right, top)
 	end
 	if stood.open ~= open or stood.look ~= looks then
 		stood.open, stood.look = open, looks
+		column.hit:SetHeight(Tall() or HEADER)
 		UI.FoldLine(column, open)
 		Shy.HUD.Folded(base, not open)   -- nothing to size while folded: no handles to size it by
 	end
@@ -171,7 +179,10 @@ end
 -- How far the column stands over the top of what it holds (its base, and the boxes on it): the header, then
 -- the accent line while it is open (`open`: a box shows in it; left out, open) or its closing edge while it is
 -- the header alone. The same that D.Stand puts it at, so a place worked out with it is exact either way.
+-- (Dressed, the header is as tall open or alone: alone, the base's own unit is its foot.)
 function D.Head(open)
+	local tall = Tall()
+	if tall then return (open == false) and tall - 1 or tall end
 	return HEADER + ((open == false) and SHUT or RULE)
 end
 function D.Over() return stood.over end
@@ -287,7 +298,7 @@ function D.Start()
 	D.layered = Shy.Layers ~= nil and Shy.Layers.Of(base) ~= nil
 	if not D.layered then column:SetFrameStrata("LOW") end
 	column:SetPoint("BOTTOMLEFT", base, "BOTTOMLEFT", 0, 0)
-	UI.Panel(column, { cap = true, title = HEADER, facets = false, hud = true })
+	UI.Panel(column, { cap = true, title = HEADER, facets = false, hud = true, is = PART })
 	-- (What it holds opens its menu on a right-click but never drags it: the deck moves by its header alone.)
 	Shy.HUD.Menu(base, column)
 	Shy.HUD.Cover(base, column)   -- in layout mode the whole column is the handle
@@ -364,5 +375,11 @@ function D.Relook()
 	if up and D.boxes then
 		ShowHead(D.boxes)
 		if stood.rise then D.Stand(stood.rise, stood.edges, stood.right, stood.hung) end
+	end
+	-- (A header of another height: what stands in the column is placed for it.)
+	local tall = Tall()
+	if tall ~= head.tall then
+		head.tall = tall
+		ns.Arrange.Apply("deck header")
 	end
 end

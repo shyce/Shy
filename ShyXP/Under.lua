@@ -276,7 +276,10 @@ function U.Place()
 		Stand(true)
 	end
 	U.joined = joined == true
-	piece.art:SetShown(not (nested or joined))
+	-- A look's own make of the game's bars (UI.PieceDress "xp"): each bar wears it, and no frame of ours where it
+	-- says none.
+	local D = UI.Dressed("xp")
+	piece.art:SetShown(not (nested or joined or (D and D.bare)))
 	-- Nestled: the seam half way down the rim between the bars and it, as wide as the bars.
 	piece.seam:SetShown(nested == true)
 	nested = nested or joined
@@ -301,16 +304,26 @@ function U.Place()
 	local slim = bar + 1 - edge   -- a bar of two, in pixels
 	local one, two = rows[1], rows[2]
 	-- A look that lays its art over the bars (snow, moss): each bar's fill washes it in its color, its words over that.
-	local raised = not nested and UI.LookRaised(piece.art.shyLook) or nil
+	local raised = not (nested or D) and UI.LookRaised(piece.art.shyLook) or nil
+	-- (Dressed, the second bar stands over the first's shadow.)
+	two:SetFrameLevel(one:GetFrameLevel() + (D and 1 or 0))
 	for _, row in ipairs(rows) do
-		row.track:SetShown(nested)
+		row.track:SetShown(nested and not D)
 		local level = row:Wash(raised)
 		row.words:SetFrameLevel(math.max(row:GetFrameLevel() + 2, (level or 0) + 1))
+		row:Dress(D)
+		UI.DressWords(row.left, D and D.words)
+		UI.DressWords(row.right, D and D.words)
 	end
 	one.source, two.source = first, second
+	-- One bar fills the room of two. Dressed, it keeps the height its dress is drawn for, in the middle of that room.
+	local whole = 2 * slim + 1
+	local tall = whole
+	if D and not second then tall = math.min(whole, math.max(K.least, math.floor(D.tall / px + 0.5))) end
+	local drop = math.floor((whole - tall) / 2)
 	one:ClearAllPoints()
-	one:SetPoint("TOPLEFT", side * px, -edge * px)
-	one:SetPoint("TOPRIGHT", -side * px, -edge * px)
+	one:SetPoint("TOPLEFT", side * px, -(edge + drop) * px)
+	one:SetPoint("TOPRIGHT", -side * px, -(edge + drop) * px)
 	one:SetShown(first ~= nil)
 	-- The facts' row: under the bars and a hairline, or the whole piece while no bar shows.
 	local glance = piece.glance
@@ -326,7 +339,8 @@ function U.Place()
 		piece.rule:SetPoint("TOPRIGHT", -side * px, -(from - 1) * px)
 		piece.rule:SetHeight(px)
 	end
-	piece.rule:SetShown(facts and first ~= nil)
+	-- (A dressed bar's own frame parts the two.)
+	piece.rule:SetShown(facts and first ~= nil and not D)
 	if not first then
 		piece.hairline:Hide()
 		two:Hide()
@@ -336,14 +350,14 @@ function U.Place()
 		piece.hairline:SetPoint("TOPLEFT", side * px, -(edge + slim) * px)
 		piece.hairline:SetPoint("TOPRIGHT", -side * px, -(edge + slim) * px)
 		piece.hairline:SetHeight(px)
-		piece.hairline:Show()
+		piece.hairline:SetShown(not D)
 		two:ClearAllPoints()
 		two:SetPoint("TOPLEFT", side * px, -(edge + slim + 1) * px)
 		two:SetPoint("TOPRIGHT", -side * px, -(edge + slim + 1) * px)
 		two:SetHeight(slim * px)
 		two:Show()
 	else
-		one:SetHeight((2 * slim + 1) * px)
+		one:SetHeight(tall * px)
 		piece.hairline:Hide()
 		two:Hide()
 	end

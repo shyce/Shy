@@ -1822,6 +1822,7 @@ function Part.Frame()
 	-- In the game's own look, the portrait shows our mark in your color, or its bag icon on a flat ground.
 	win.shyPortrait, win.shyPortraitTint = "Interface\\AddOns\\ShyBags\\Media\\ShyBagsMark", true
 	win.shyPortraitIcon, win.shyFlatGround = "Interface\\Icons\\INV_Misc_Bag_08", true
+	win.shyIs = "bags"   -- (what it is, for a look that fills portraits by that)
 	-- On a gamepad, B puts back a held item first and leaves the box while typing (Pad.Back).
 	UI.Head(win, { size = "window", panel = { glazed = true }, close = function()
 		if not (ns.Pad and ns.Pad.Back()) then Takeover.Close() end

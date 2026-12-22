@@ -21,10 +21,13 @@
 --     opts.button  what takes the click and the hover (the fold's, the light's). Its own scripts stay (its click, its
 --                  drag); the head hooks the hover. None: the header takes no mouse of its own.
 --     opts.title   our words, made by the head
+--     opts.named   they stay its title where a dress says the header's own words
 --     opts.words   or the game's words, a font string of a frame we dress: lettered and inked as ours until
 --                  head:Release. opts.kit, the kit dressing it, keeps the game's font and color to give back.
 --                  opts.stand = false: its owner stands it (the words inside a button of ours)
---     opts.fold    a caret after the title, and a click folds (on with a button). false: the title alone
+--     opts.fold    a caret after the title, and a click folds (on with a button). false: the title alone.
+--                  "right": the caret at the header's right end, for a title with a menu's caret of its own, which
+--                  keeps its own ink under the mouse
 --     opts.fit     the title cut short to its room (on). false: its owner sizes it (a chooser's words)
 --     opts.lead    room before the title for a control at the header's left (the card's guide chevron)
 --     opts.box     the piece of the screen it folds (Shy.HUD): which way it opens, for the caret
@@ -40,6 +43,8 @@
 --     title alone, no click (held: its button keeps the mouse, for a drag or a menu). SetRoom: the title cut short to
 --     end, caret and all, that far from the header's left edge (nil: whole). Need: the room the whole title asks for,
 --     from the left edge, caret and all (nil while it can't be measured). After: past the caret, in from head:Left().
+--   head:FoldRoom()     the room a caret at the right end takes there, in from head:Right() (0 without one)
+--   head:Mark()         the fold's mark as it shows now, and whether it is a dress's button; nil with none
 --   A header's tools (UI.HeadTools, below) stand in the room its whole title leaves; the head lays them again as its
 --   title, its caret or the look changes.
 --   UI.FoldLine(house, open)   the header's accent line (and what a look lays over it) while open; none folded,
@@ -60,6 +65,9 @@ local WASH = UI.HOVER.row                           -- the strip's light under t
 
 local heads = setmetatable({}, { __mode = "k" })
 local housed = setmetatable({}, { __mode = "k" })   -- a housing -> the head standing on it (UI.HeadTools asks)
+-- A button -> { wash, caret, head }: what a head made on it, and the head wearing it now. A button that heads a piece
+-- again (a kit's repaint) makes nothing new. (The button's own hooks keep the record.)
+local kept = setmetatable({}, { __mode = "kv" })
 
 -- A font string's whole width: measured again only when its words or its font change. Kept here, not on the font
 -- string: a title may be the game's own words.
@@ -116,8 +124,80 @@ local function Fit(self)
 	title:SetWidth(math.max(1, math.min(title:GetUnboundedStringWidth(), most)))
 end
 
+-- The header its piece's dress says (UI.PieceDress), or nil: the core's own.
+local function House(house)
+	return house.shyLook or (type(house.look) == "table" and house.look) or house
+end
+local function Dressed(self)
+	local h = House(self.house)
+	local dress = h.is and h.headStripH0 and UI.Dressed(h.is)
+	if not (dress and dress.head) then return nil end
+	return dress.head, dress
+end
+
+-- Whether its fold shows as the dress's button now, at the header's right, in place of the caret.
+local function Keyed(self)
+	return self.worn ~= nil and self.worn.fold ~= nil and self.caret ~= nil
+end
+
+-- The dress's fold button: its picture for open or folded, on the header's middle at its right.
+local function Key(self)
+	if not self.button then return end
+	local head, dress = self.worn, self.dress
+	local on = Keyed(self) and self.foldable and self.shown
+	local art = UI.DressKey(self.button, dress, on and head.fold or nil, self.open and "open" or "shut")
+	self.key = art
+	if not art then return end
+	-- (Drawn pressed while the header is held. Hooked once, as it is first dressed: a dressed header's button is ours.
+	-- A frame later, after the scripts its owner sets as it builds the piece.)
+	local on = kept[self.button]
+	if on and not on.pressHooked then
+		on.pressHooked = true
+		local button = self.button
+		local function Press(down)
+			local key = on.head and on.head.key
+			if key then key:Press(down) end
+		end
+		C_Timer.After(0, function()
+			button:HookScript("OnMouseDown", function() Press(true) end)
+			button:HookScript("OnMouseUp", function() Press(false) end)
+		end)
+	end
+	local to = self.house.bounds and self.house.bounds.owner or self.house
+	art.up:ClearAllPoints()
+	art.up:SetPoint("RIGHT", to, "TOPRIGHT", head.fold.x or 0, -head.tall / 2)
+	art:Light(self.hot)
+end
+
+-- Worn as the dress says, or as it was made: its title's words and lettering, and its fold as a button.
+local function Wear(self)
+	local head, dress = Dressed(self)
+	if head == self.worn then
+		if head then Key(self) end
+		return
+	end
+	self.worn, self.dress = head, dress
+	local title = self.title
+	UI.DressWords(title, head and head.words or nil)
+	if not head then UI.Ink(title, self.ink or C.text) end
+	if self.said then title:SetText(head and dress.title and not self.named and _G[dress.title] or self.said) end
+	if self.caret then
+		self.caret:SetShown(not Keyed(self) and self.foldable and self.shown)
+		self.wash:Hide()
+		self.hot = false
+	end
+	Key(self)
+end
+
+-- Whether its caret stands at the header's right end now.
+local function Ended(self)
+	return self.atRight and self.caret ~= nil and not Keyed(self)
+end
+
 function Head:Place()
+	Wear(self)
 	if self.standTitle then self:Stand(self.title, "LEFT", "LEFT", self.lead) end
+	if self.atRight and self.caret then self:Stand(self.caret, "RIGHT", "RIGHT", 0) end
 	Fit(self)
 	if self.lay then self.lay(self) end
 	Relay(self)
@@ -127,8 +207,14 @@ function Head:SetHot(on)
 	on = on and self.foldable and self.shown or false
 	if on == self.hot then return end
 	self.hot = on
+	-- (Dressed, only its button lights.)
+	if self.worn then
+		if self.key then self.key:Light(on) end
+		return
+	end
 	self.wash:SetShown(on)
-	UI.Ink(self.title, on and C.hot or C.text)
+	-- (A title with a menu of its own is lit by that menu's button.)
+	if not self.atRight then UI.Ink(self.title, on and C.hot or self.ink or C.text) end
 	UI.Tint(self.caret, on and C.hot or C.text, 1)
 end
 
@@ -147,6 +233,7 @@ function Head:Set(open)
 	if open == self.open then return end
 	self.open = open
 	Turn(self)
+	if self.key then Key(self) end
 end
 
 function Head:SetBox(box)
@@ -162,7 +249,9 @@ function Head:SetUnder(on)
 end
 
 function Head:SetTitle(text)
-	self.title:SetText(text)
+	self.said = text
+	local says = self.worn and self.dress.title
+	self.title:SetText(says and not self.named and _G[says] or text)
 	Fit(self)
 	Relay(self)
 end
@@ -182,8 +271,30 @@ end
 
 function Head:After()
 	local after = self.lead + self.title:GetStringWidth()
-	if self.caret then after = after + GAP + SIZE.glyph end
+	if self.caret and not Keyed(self) and not self.atRight then after = after + GAP + SIZE.glyph end
 	return after
+end
+
+function Head:FoldRoom()
+	if Ended(self) and self.foldable and self.shown then return SIZE.glyph + GAP end
+	return 0
+end
+
+function Head:Mark()
+	if not (self.caret and self.foldable and self.shown) then return nil end
+	if Keyed(self) then return self.key and self.key.up or nil, true end
+	return self.caret, false
+end
+
+-- How far the fold's mark at the header's right end reaches in from the header's right edge (Head:Right), or nil:
+-- none stands there. A tool stood left of it keeps clear of that.
+function Head:MarkIn()
+	if not (self.caret and self.foldable and self.shown) then return nil end
+	if Keyed(self) then
+		local fold = self.worn and self.worn.fold
+		return fold and fold.w - (fold.x or 0) - self:Right() or nil
+	end
+	return self.atRight and SIZE.glyph or nil
 end
 
 -- Where the whole title ends, its caret with it while one shows, in from the housing's left (nil: unmeasured).
@@ -192,7 +303,7 @@ function Head:Ends()
 	local said = Said(self.title)
 	if said == nil or issecretvalue(said) then return nil end
 	local ends = self:Left() + self.lead + said
-	if self.caret and self.foldable then ends = ends + GAP + SIZE.glyph end
+	if self.caret and self.foldable and not Keyed(self) and not self.atRight then ends = ends + GAP + SIZE.glyph end
 	return ends
 end
 
@@ -207,7 +318,10 @@ function Head:SetShown(on)
 	on = on and true or false
 	self.shown = on
 	self.title:SetShown(on)
-	if self.caret then self.caret:SetShown(on and self.foldable) end
+	if self.caret then
+		self.caret:SetShown(on and self.foldable and not Keyed(self))
+		Key(self)
+	end
 	if not on and self.button then self:SetHot(false) end
 	Relay(self)
 end
@@ -217,7 +331,8 @@ function Head:SetFoldable(on, held)
 	on = on and true or false
 	local was = self.foldable
 	self.foldable = on
-	self.caret:SetShown(on and self.shown)
+	self.caret:SetShown(on and self.shown and not Keyed(self))
+	Key(self)
 	self.button:EnableMouse(on or held == true)
 	if not on then self:SetHot(false) end
 	-- (The caret is part of where the title ends: the tools are laid again only as it comes or goes.)
@@ -227,6 +342,15 @@ end
 function Head:Release()
 	heads[self] = nil
 	if housed[self.house] == self then housed[self.house] = nil end
+	-- (Its button may head the piece again: nothing of this one's is left on it.)
+	if self.caret then
+		self.foldable = false
+		self.caret:Hide()
+		self.wash:Hide()
+		Key(self)
+		local on = kept[self.button]
+		if on and on.head == self then on.head = nil end
+	end
 	if self.adopted then
 		UI.TitleRelease(self.title)
 		self.adopted = nil
@@ -254,25 +378,42 @@ function UI.PieceHead(house, opts)
 		self.standTitle = opts.stand ~= false
 	else
 		local on = button or (house.bounds and house.bounds.owner) or house
-		self.title = UI.TitleText(on, opts.title or "", UI.TITLE_SIZE, C.text)
+		-- (`ink`: a title in a color of its own, a color or a function. It comes back after the mouse leaves.)
+		self.ink = opts.ink
+		self.said = opts.title or ""
+		self.named = opts.named == true
+		self.title = UI.TitleText(on, opts.title or "", UI.TITLE_SIZE, opts.ink or C.text)
 		self.title:SetDrawLayer("OVERLAY")
 		self.standTitle = true
 	end
 	self.title:SetWordWrap(false)
+	UI.DressKeep(self.title)
 	if button then
+		local on = kept[button]
+		if not on then
+			on = { wash = button:CreateTexture(nil, "ARTWORK"), caret = button:CreateTexture(nil, "OVERLAY") }
+			kept[button] = on
+			button:HookScript("OnEnter", function() if on.head then on.head:SetHot(true) end end)
+			button:HookScript("OnLeave", function() if on.head then on.head:SetHot(false) end end)
+		end
+		on.head = self
 		-- The light over the strip, under the words.
-		self.wash = button:CreateTexture(nil, "ARTWORK")
+		self.wash = on.wash
+		self.wash:ClearAllPoints()
 		self.wash:SetAllPoints(Strip(house) or button)
 		UI.Paint(self.wash, C.hot, WASH)
 		self.wash:Hide()
-		self.caret = button:CreateTexture(nil, "OVERLAY")
+		self.caret = on.caret
 		self.caret:SetSize(SIZE.glyph, SIZE.glyph)
 		UI.Mipped(self.caret, Shy.Skin.GLYPH.caret)
+		self.caret:ClearAllPoints()
 		self.caret:SetPoint("LEFT", self.title, "RIGHT", GAP, 0)
+		self.caret:Show()
 		self.turn = OPEN
 		self.caret:SetRotation(OPEN)
 		UI.Tint(self.caret, C.text, 1)
 		self.foldable = true
+		self.atRight = opts.fold == "right"
 		if opts.box then self:SetBox(opts.box) end
 		-- (Its line is the fold's in every look: shown open, none folded. A look that put it away gives it back.)
 		local line = Line(house)
@@ -280,14 +421,22 @@ function UI.PieceHead(house, opts)
 			line.shyFold = true
 			UI.LineAway(line, false)
 		end
-		button:HookScript("OnEnter", function() self:SetHot(true) end)
-		button:HookScript("OnLeave", function() self:SetHot(false) end)
 		if opts.fold == false then self:SetFoldable(false) end
 	end
-	self:Place()
+	-- (Known to its housing before it is first laid: a dress keeps the fold button's room at the header's right.)
 	heads[self] = true
 	housed[house] = self
+	self:Place()
 	return self
+end
+
+-- The head standing on a housing, or nil.
+function UI.PieceHeadOn(house) return housed[house] end
+
+-- Whether the header on a look's housing shows a fold button now: a dress keeps the button's room at its right.
+function UI.PieceKeyed(h)
+	local head = housed[h.plateSet or h.owner]
+	return head ~= nil and head.caret ~= nil and head.foldable and head.shown
 end
 
 -- A look worn anew may have a frame of another width: every title stands in from its inner face again. A font tried
@@ -1225,6 +1374,305 @@ function UI.FoldHead(parent, width, title, onFold, opts)
 		self.rule:SetPoint("RIGHT", self, "RIGHT", right, 0)
 	end
 	return b
+end
+
+-- UI.RowFit(def): a piece of rows that stands as tall as the rows it holds, up to its most; more scroll inside it.
+--   def.box      its Shy.HUD box
+--   def.pick     function(): the player's pick, true or false; nil: it fits where it stands docked over or under a piece
+--   def.most     function(): the most rows the player lets it show
+--   def.rows     function(): the rows it holds now (a plain number)
+--   def.size     function(): the height of a piece of no rows, of a row and of the gap between two, its own units
+--   def.face     function(): the region that is the piece on the screen (its housing), for the room under it
+--   def.still    true: its frame can't be sized in a fight (the game's meter): it is sized out of one, and in a fight
+--                only the part of it in sight follows its rows (fit.shown under fit.tall)
+--   def.lay      function(fit): stand so now
+-- The fit:
+--   fit.on       whether it fits now
+--   fit.tall     the rows its frame stands at (nil: not fitting)
+--   fit.shown    the rows of it in sight: as many as it holds, one at least (an empty piece keeps one row's room)
+--   fit:Look(again)   its rows changed, or anything def reads: worked out again, and laid if it changed (`again`:
+--                laid whatever it finds: a row's height changed)
+--   fit:Height(rows), fit:Rows(height)   a piece of that many rows, and the rows a piece that tall holds
+--   fit:Hold(on) held as it stands (in your hand): nothing is worked out until let go
+-- The most is what the screen has room for under its top, what hangs under it counted.
+-- In a fight a piece the game guards can't follow it (HUD.GuardedOn). So with one docked to it, its frame stands at
+-- the rows it holds or your group with pets, whichever is more, before the fight: in the fight it shows all of that
+-- and scrolls past it. The same for a still piece standing on its foot, whose top would have to move.
+-- While Edit Mode is open it stands at its most.
+do
+	local Fit = {}
+	Fit.__index = Fit
+	local all = {}
+	local fighting = false   -- from the fight's first word (PLAYER_REGEN_DISABLED), a moment before the game's lock
+
+	-- Your group with pets: the rows a meter may need in a fight.
+	local function Has(unit)
+		local there = UnitExists(unit)
+		return not issecretvalue(there) and there == true
+	end
+	local function Crowd()
+		local n = Has("pet") and 2 or 1
+		if IsInRaid() then
+			n = 0
+			for i = 1, GetNumGroupMembers() do n = n + (Has("raidpet" .. i) and 2 or 1) end
+		elseif IsInGroup() then
+			for i = 1, GetNumSubgroupMembers() do n = n + (Has("partypet" .. i) and 2 or 1) end
+		end
+		return n
+	end
+
+	-- A region's top and foot on the screen, UIParent units (nil: unmeasured).
+	local function Span(region)
+		local top, foot, scale = region:GetTop(), region:GetBottom(), region:GetEffectiveScale()
+		if not (top and foot) or issecretvalue(top) or issecretvalue(foot) then return nil end
+		local k = scale / UIParent:GetEffectiveScale()
+		return top * k, foot * k
+	end
+
+	-- Whether `other` is docked to `box`, or to what is docked to it.
+	local function Rides(other, box)
+		local HUD, up = Shy.HUD, other
+		for _ = 1, 8 do
+			up = HUD.Docked(up) and HUD.HostOf(up) or nil
+			if not up then return false end
+			if up == box then return true end
+		end
+		return false
+	end
+
+	-- The rows the screen has room for: from the piece's top to the screen's foot, less what hangs under the piece.
+	local function Room(self)
+		local def, HUD = self.def, Shy.HUD
+		local face = def.face and def.face() or def.box
+		local top, foot = Span(face)
+		if not top then return nil end
+		local low = foot
+		HUD.Each(function(other)
+			if other ~= def.box and other:IsShown() and Rides(other, def.box) then
+				local _, b = Span(HUD.HousingOf(other.foreign) or other)
+				if b and b < low then low = b end
+			end
+		end)
+		local k = def.box:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		return self:Rows((top - (foot - low)) / k)
+	end
+
+	-- Whether the piece hangs by its top, so it grows downward.
+	local function Hangs(box)
+		local point = box:GetPoint(1)
+		return type(point) == "string" and not issecretvalue(point) and point:find("TOP", 1, true) ~= nil
+	end
+
+	function Fit:Height(rows)
+		local none, row, gap = self.def.size()
+		return none + rows * row + math.max(0, rows - 1) * gap
+	end
+
+	function Fit:Rows(height)
+		local none, row, gap = self.def.size()
+		return math.max(1, math.floor((height - none + gap) / (row + gap) + 0.001))
+	end
+
+	local function Clamp(n, most) return math.max(1, math.min(n, most)) end
+
+	function Fit:Look(again)
+		if self.hand then return end
+		local def, HUD = self.def, Shy.HUD
+		local box = def.box
+		local on = def.pick()
+		if on == nil then
+			local side = HUD.Docked(box)
+			on = side == "TOP" or side == "BOTTOM"
+		end
+		local tall, shown
+		if on then
+			local most = math.max(1, def.most())
+			local fight = fighting or InCombatLockdown()
+			local hangs = Hangs(box)
+			-- (The room is measured out of a fight, and kept through one. Only under a piece that hangs by its top.)
+			if not fight then self.room = hangs and Room(self) or nil end
+			if self.room then most = Clamp(most, self.room) end
+			local rows = def.rows()
+			if type(rows) ~= "number" or issecretvalue(rows) then rows = self.rows or 0 end
+			self.rows = rows
+			local ready = HUD.GuardedOn(box) or (def.still and not hangs)
+			if HUD.IsUnlocked() then
+				tall, shown = most, most
+			elseif ready then
+				-- (As much as the fight may need, stood before it. In it, all of that shows.)
+				if not fight or not self.held then self.held = Clamp(math.max(rows, Crowd()), most) end
+				tall = self.held
+				shown = (fight or (def.still and not hangs)) and tall or Clamp(rows, tall)
+			else
+				self.held = nil
+				shown = Clamp(rows, most)
+				tall = def.still and most or shown
+			end
+		else
+			self.held, self.room = nil, nil
+		end
+		if not again and self.on == on and self.tall == tall and self.shown == shown then return end
+		self.on, self.tall, self.shown = on, tall, shown
+		def.lay(self)
+	end
+
+	function Fit:Hold(on)
+		on = on and true or nil
+		if self.hand == on then return end
+		self.hand = on
+		if not on then self:Look() end
+	end
+
+	function UI.RowFit(def)
+		local fit = setmetatable({ def = def, on = false }, Fit)
+		all[#all + 1] = fit
+		return fit
+	end
+
+	local function LookAll()
+		for i = 1, #all do all[i]:Look() end
+	end
+	-- (One function for every wait: a piece moved makes nothing new.)
+	local soon = false
+	local function Due()
+		soon = false
+		LookAll()
+	end
+	local function LookSoon()
+		if soon or #all == 0 then return end
+		soon = true
+		C_Timer.After(0, Due)
+	end
+
+	-- What changes where a piece stands, what hangs under it or how many may fight beside you.
+	-- (SHY_HUD_PLACES: another layout's places put on.)
+	for _, name in ipairs({ "SHY_HUD_MOVED", "SHY_HUD_RELAID", "SHY_HUD_PLACES", "SHY_HUD_LAYOUT", "SHY_HUD_FOLDED", "SHY_HUD_RESIZED" }) do
+		Shy:On(name, LookSoon)
+	end
+	local events = CreateFrame("Frame")
+	for _, name in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE", "UNIT_PET",
+		"PLAYER_ENTERING_WORLD", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
+		events:RegisterEvent(name)
+	end
+	events:SetScript("OnEvent", function(_, event)
+		-- (A fight's start is acted on at once: the game still lets a guarded piece be moved in this call.)
+		if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+			fighting = event == "PLAYER_REGEN_DISABLED"
+			LookAll()
+		else
+			LookSoon()
+		end
+	end)
+end
+
+-- UI.InColumn(box): whether a piece stands in a column of pieces: docked over or under one with a header, or with
+-- one docked so to it. (What has no header, an info bar, only passes the column on.)
+-- UI.ColumnDress(house, box): a housing told where its piece stands: alone, it wears what its look says for that
+-- (`alone`, Looks/Native.lua). It follows as the piece is let go of, never while it is in your hand. box nil: alone.
+do
+	local UPRIGHT = { TOP = true, BOTTOM = true }
+	local told = setmetatable({}, { __mode = "k" })   -- housing -> its piece (false: none)
+
+	-- Whether a header stands on `box`: the head's own piece, or a frame its housing is part of.
+	local function Headed(box)
+		for head in pairs(heads) do
+			if head.box == box then return true end
+			local house = head.house
+			local f = house.GetParent and house or (house.bounds and house.bounds.owner) or nil
+			for _ = 1, 8 do
+				if not f then break end
+				if f == box or f == box.foreign then return true end
+				f = f:GetParent()
+			end
+		end
+		return false
+	end
+	-- The piece `box` is docked over or under.
+	local function Up(box)
+		local HUD = Shy.HUD
+		return UPRIGHT[HUD.Docked(box)] and HUD.HostOf(box) or nil
+	end
+
+	function UI.InColumn(box)
+		local up = Up(box)
+		for _ = 1, 8 do
+			if not up then break end
+			if Headed(up) then return true end
+			up = Up(up)
+		end
+		local found = false
+		Shy.HUD.Each(function(other)
+			if found or other == box or not other:IsShown() then return end
+			local host = Up(other)
+			for _ = 1, 8 do
+				if not host then return end
+				if host == box then
+					found = Headed(other)
+					return
+				end
+				host = Up(host)
+			end
+		end)
+		return found
+	end
+
+	local function Tell(house, box)
+		if box and Shy.HUD.IsDragging(box) then return end
+		local h = house.shyLook or house.look
+		if type(h) ~= "table" then return end
+		local alone = not (box and UI.InColumn(box))
+		if (h.alone or false) == alone then return end
+		h.alone = alone
+		UI.LookFit(h, true)
+	end
+	function UI.ColumnDress(house, box)
+		told[house] = box or false
+		Tell(house, box)
+	end
+
+	local soon = false
+	local function Due()
+		soon = false
+		for house, box in pairs(told) do Tell(house, box) end
+	end
+	for _, name in ipairs({ "SHY_HUD_MOVED", "SHY_HUD_RELAID", "SHY_HUD_LAYOUT", "SHY_HUD_PLACES", "SHY_THEME" }) do
+		Shy:On(name, function()
+			if soon or next(told) == nil then return end
+			soon = true
+			C_Timer.After(0, Due)
+		end)
+	end
+end
+
+-- UI.CoverRiders(box, on): a piece opened in a fight over the guarded pieces docked under it, which the game holds
+-- where they stood: they go out of sight until it is folded again (on false) or the fight ends, then are as they
+-- were. Only their alpha is set, which the game allows on a guarded piece in a fight.
+do
+	local faded = {}   -- piece -> the alpha it had
+	local function Back()
+		for other, alpha in pairs(faded) do
+			faded[other] = nil
+			-- (One that set its own alpha meanwhile keeps it.)
+			local now = other:GetAlpha()
+			if not issecretvalue(now) and now == 0 then other:SetAlpha(alpha) end
+		end
+	end
+	local function Fade(other)
+		if faded[other] then return end
+		local alpha = other:GetAlpha()
+		if type(alpha) ~= "number" or issecretvalue(alpha) then alpha = 1 end
+		faded[other] = alpha
+		other:SetAlpha(0)
+	end
+	local events = CreateFrame("Frame")
+	events:SetScript("OnEvent", function(self, event)
+		self:UnregisterEvent(event)
+		Back()
+	end)
+	function UI.CoverRiders(box, on)
+		if not on or not InCombatLockdown() then return Back() end
+		if Shy.HUD.GuardedOn(box, Fade) then events:RegisterEvent("PLAYER_REGEN_ENABLED") end
+	end
 end
 
 -- A new screen size: room under a header changes with it.

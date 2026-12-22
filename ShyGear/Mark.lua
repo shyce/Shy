@@ -1,21 +1,19 @@
--- The corner mark on an icon: arrow (upgrade), outlined arrow (upgrade at a later level), two arrows (upgrade for
--- your other spec), coin (sells for most).
--- Each is one of the slot's pins (Shy.Slot.Pin): a texture on the host, never a frame, as bag slots are protected
--- buttons and regions are safe on them in combat.
+-- The corner mark on an icon: upgrade, later upgrade, other-spec upgrade or best seller.
+-- It's a slot pin (Shy.Slot.Pin), a texture and never a frame. Bag slots are protected, and regions are safe in combat.
 
 local ADDON, ns = ...
 local Slot = Shy.Slot
 
 ns.MARK_SIZE = Slot.PIN
 
--- A pin on `anchor`'s top left corner (the host's own); `low` puts it on the bottom left (the coin).
--- mark:Set(kind): "upgrade", "later", "sell", or nil for none.
+-- A pin on the top left of `anchor` (the host by default). `low` puts it bottom left, for the coin.
+-- Set it with mark:Set(kind): "upgrade", "later", "spec", "sell", or nil for none.
 function ns.CreateMark(host, anchor, size, low)
 	return Slot.Pin(host, anchor, low and "BOTTOMLEFT" or "TOPLEFT", size)
 end
 
--- "upgrade", "later" (only when the level is near), "spec" (two arrows: with link given, an upgrade for your other
--- talent group only, dual spec) or nil. The spec you play comes first: its arrow wins.
+-- Returns "upgrade", "later" (only when the level is near), "spec" or nil. "spec" needs `link` and means an upgrade
+-- for your other talent group only. The spec you play wins.
 function ns.MarkFor(verdict, link)
 	if verdict then
 		if verdict.kind == "upgrade" then return "upgrade" end

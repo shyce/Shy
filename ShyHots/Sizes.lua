@@ -1,6 +1,6 @@
--- How much each of your heals heals: the client's tables at your level with your healing power, times what
--- your talents add. That last part is learned from the game's own estimate of a heal you are casting, which
--- can be read out of a fight, and kept (db.heals; db.healFamily stands in for a rank not cast yet).
+-- How much each of your heals heals: the client's tables at your level and healing power, times what talents add.
+-- That share is learned out of combat from the game's estimate of a heal you're casting. It's kept in db.heals.
+-- db.healFamily stands in for a rank not cast yet.
 -- Bus: SHY_HEAL_SIZES when any size may have changed (a share learned, your healing power, your level).
 
 local ADDON, ns = ...
@@ -12,11 +12,11 @@ ns.Sizes = Z
 
 -- Columns of a Data/Heals.lua entry.
 local BASE, PER_LEVEL, LEVEL, MOST, POWER, FAMILY = 2, 3, 4, 5, 6, 7
-local LOW, HIGH = 0.5, 2.5   -- an estimate this share of the tables' is believed; any other is some other heal
+local LOW, HIGH = 0.5, 2.5   -- an estimate outside this share of the tables' size is some other heal
 
-local casting       -- the heal you are casting, while its estimate is listened for
+local casting       -- the heal you're casting, while UNIT_HEAL_PREDICTION is registered
 local events
-local said = {}     -- what sizes were last told from: power, level
+local said = {}     -- the power and level SHY_HEAL_SIZES last fired for
 
 -- The tables' size at your level with your healing power, before your talents.
 local function Table(d)
@@ -31,7 +31,6 @@ function Z.Size(spell)
 	return Table(d) * (T.db.heals[spell] or T.db.healFamily[d[FAMILY]] or 1)
 end
 
--- Your heal on its way, as the game reckons it, against the tables'.
 local function Learn(unit)
 	local d = ns.heals[casting]
 	local mine = UnitGetIncomingHeals(unit, "player")
@@ -73,7 +72,7 @@ local HANDLERS = {
 	end,
 	PLAYER_EQUIPMENT_CHANGED = Told,
 	PLAYER_REGEN_ENABLED = Told,
-	-- (the game says your new level a moment before it gives it)
+	-- PLAYER_LEVEL_UP fires a moment before UnitLevel returns the new level.
 	PLAYER_LEVEL_UP = function() C_Timer.After(0, Told) end,
 }
 
@@ -83,7 +82,7 @@ function Z.Start()
 	for event in pairs(HANDLERS) do
 		if event:sub(1, 15) == "UNIT_SPELLCAST_" then
 			events:RegisterUnitEvent(event, "player")
-		elseif event ~= "UNIT_HEAL_PREDICTION" then   -- only while casting
+		elseif event ~= "UNIT_HEAL_PREDICTION" then   -- registered only while casting
 			events:RegisterEvent(event)
 		end
 	end
@@ -91,7 +90,6 @@ function Z.Start()
 	said.power, said.level = ns.Track.Power(), UnitLevel("player")
 end
 
--- For the report.
 function Z.Learned()
 	local n = 0
 	for _ in pairs(T.db.heals) do n = n + 1 end

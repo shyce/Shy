@@ -642,8 +642,17 @@ end
 -- edge to the line's foot), and tucked it is a piece folded away, the header alone (C.PULL: UI.FOLDED, as the
 -- deck's quests folded); a rack's is a grip C.GRIP wide astride the seam beside it, which is exactly the gap
 -- between the dock's buttons and the rack's (a pad, the seam, a pad).
+-- Where a look dresses the drawer's header (UI.PieceDress "drawer"), both are as tall as its dress says. Read again
+-- as the column is planned (C.Heads): the look may have changed.
 C.HEAD = Shy.UI.HEAD_STRIP + Shy.UI.LINE
 C.PULL = Shy.UI.FOLDED
+function C.Heads()
+	local UI = Shy.UI
+	local dress = UI.Dressed("drawer")
+	local tall = dress and dress.head and dress.head.tall
+	C.HEAD = tall or (UI.HEAD_STRIP + UI.LINE)
+	C.PULL = tall or UI.FOLDED
+end
 C.GRIP = 2 * C.PAD + C.SEAM
 
 -- The housing's reach (the sides one width, so the console stays symmetric): the look's pads (Shy.Housings.Pads:
@@ -692,6 +701,7 @@ function COLUMN.Rect(spare, key, l, b, r, t)
 	return rect
 end
 function C.Column(now, under, fit, into)
+	C.Heads()
 	local half, H = now.screen / 2, now.height
 	-- (Under the bars stacked on the screen's top edge: now.topStack.)
 	local right, y = now.right or (half - C.CORNER), under or (H - C.CORNER - (now.topStack or 0) - now.map.height)

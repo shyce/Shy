@@ -1,5 +1,5 @@
--- Every view as text to paste: the to-do list first, then the view's rows, then the forms the old
--- reports had, then the client and the date.
+-- Every view as text to paste: the to-do list, the view's rows, the older report sections, then the client and
+-- the date.
 
 local _, ns = ...
 local CP = {}
@@ -14,12 +14,12 @@ end
 
 local TIMELINE = { "ShyCore", "ShyQuest", "ShyWay", "ShyBags" }
 
--- The last two minutes of samples (1 Hz), aligned with the sparklines; marks since Reset on the same clock.
+-- The last minute of samples (1 Hz), aligned with the sparklines. Marks since Reset use the same clock.
 local function Timeline(lines)
 	local game = S.frame.game
 	local n = game.count
 	if n < 2 then return end
-	lines[#lines + 1] = format("Timeline (last %d s, 1 Hz; seconds since Reset):", n)
+	lines[#lines + 1] = format("Timeline (last %d s, 1 Hz; seconds since Reset):", math.min(n, 60))
 	lines[#lines + 1] = format("%5s %7s %7s %7s  %s", "s", "game", "addons", "heap", table.concat(TIMELINE, " "))
 	local start = n - math.min(n, 60) + 1
 	for j = start, n do
@@ -43,8 +43,7 @@ local function Stamp(what)
 	return format("ShyMonitor: %s, %s%s", what, date("%Y-%m-%d %H:%M:%S"), UnitIsDeadOrGhost("player") and "  (dead)" or "")
 end
 
--- What should be looked at, numbered: the fresh errors, and every flag a view raised (ns.Flags, a
--- list of sentences, kept by the views).
+-- Numbered items to look at: fresh errors, and every flag a view raised (ns.Flags, a list of sentences).
 local function ToDo(lines)
 	local n = 0
 	lines[#lines + 1] = "To do:"
@@ -66,7 +65,6 @@ local function ToDo(lines)
 	lines[#lines + 1] = ""
 end
 
--- The clocks, the costliest first: as the old clock report had them, with the owner.
 local function Clocks(lines, addonOnly)
 	local seconds = math.max(GetTime() - Shy.ClocksSince(), 1)
 	local list = {}
@@ -74,7 +72,7 @@ local function Clocks(lines, addonOnly)
 		if clock.calls > 0 and (not addonOnly or clock.addon == addonOnly) then list[#list + 1] = clock end
 	end
 	table.sort(list, function(a, b) return a.ms > b.ms end)
-	-- (KB/s beside KB a run: a few bytes a frame are nothing a run, and kilobytes a second.)
+	-- KB/s beside KB a run, because a few bytes a frame look like nothing a run but add up to KB a second.
 	lines[#lines + 1] = format("Clocks over %.0f seconds (calls/s, ms/s, ms most, KB a run, KB/s):", seconds)
 	lines[#lines + 1] = format("%-44s %-10s %9s %9s %9s %8s %8s", "", "addon", "calls/s", "ms/s", "ms most", "KB", "KB/s")
 	for _, c in ipairs(list) do
@@ -85,8 +83,6 @@ local function Clocks(lines, addonOnly)
 	end
 end
 
--- Memory as the old report had it: what each addon holds, and once a clean-up has run, what it held
--- after; then each cache's size and what emptying it freed; then what was weighed.
 local function Memory(lines, addonOnly)
 	local M = ns.Memory
 	local held = M and M.heapKept
@@ -146,8 +142,7 @@ local function Counters(lines, addonOnly)
 	end
 end
 
--- The hitches written down (Shy.Spike), newest first: a call or a frame that took too long, with what was
--- found of its cause.
+-- Recorded hitches (Shy.Spike), newest first: a call or frame that took too long, with any cause found.
 local function Hitches(lines)
 	local list, total = Shy.Spikes()
 	lines[#lines + 1] = format("Hitches written down (%d in all; calls over %d ms, frames over %d ms), newest first:", total, Shy.HITCH.item, Shy.HITCH.frame)
@@ -159,7 +154,7 @@ local function Hitches(lines)
 end
 
 function CP.Addon(name)
-	S.Tick(GetTime())   -- (every number as it stands now: the beats read the slow ones in turns)
+	S.Tick(GetTime())   -- beats read the slow numbers in turns, so read them all now
 	local lines = { Stamp(name or "an addon"), "" }
 	ToDo(lines)
 	local a = S.by[name]

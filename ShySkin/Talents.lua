@@ -13,7 +13,7 @@
 -- Blizzard frame or table.
 --
 --   Talents.Hook(m)          once
---   Talents.Paint(m, kit)    while on
+--   Talents.Paint(m, kit, look)   while on
 --   Talents.Clear(m)         after the module is switched off
 --   Talents.Width(), Talents.Height()   the talents' size while on (PlayerSpellsFrame is this plus its rim)
 
@@ -613,7 +613,10 @@ local function UninkTabs()
 	end
 end
 
+local gameTabs = false   -- the window wears a game look with its own tab art: the game's tabs stand whole, in its fonts
+
 local function DressTabs(kit, window)
+	if gameTabs then return UninkTabs() end
 	local tabs = window.TabSystem and window.TabSystem.tabs or {}
 	for _, tab in ipairs(tabs) do
 		for _, key in ipairs({ "Left", "Middle", "Right", "LeftActive", "MiddleActive", "RightActive", "LeftHighlight", "MiddleHighlight", "RightHighlight" }) do
@@ -893,9 +896,11 @@ local function Resize(window, w, h)
 	window:SetSize(w, h)
 end
 
-function Talents.Paint(m, kit)
+-- look: the game look whose frame the window wears (ns.Window's `gameLook`), nil in your theme.
+function Talents.Paint(m, kit, look)
 	local window = Window()
 	painted = true
+	gameTabs = look ~= nil and UI.GameFrameOf ~= nil and UI.GameFrameOf(look).own == true
 	if not was.window then was.window = { window:GetSize() } end
 	Resize(window, WIDTH, HEIGHT)
 	-- The game's background is 20 taller than the window, from its foot; the painting, its border, the tabs and

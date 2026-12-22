@@ -1,11 +1,9 @@
--- Seal twisting on ShyDock's swing bar, with Unsealed Wrath: each main-hand swing stores the seal in place
--- (one the talent echoes) as an Echo for a while; the first swing under another seal, or none, spends it.
--- While the next swing would spend one (an Echo stored, another seal in place), a light in your color
--- breathes at the main-hand bar's right end; the swing that spends it flashes the bar and rings
--- (T.db.twist: "off", "light", or the sound's key).
--- The seal in place is Seal.lua's (S.Watch tells of a change); the Echo auras are read wherever the game
--- lets them be, Echo by Echo, and followed by the swings where it doesn't (Seals.lua: the talent, its
--- Echoes and how long one lasts).
+-- Seal twisting on ShyDock's swing bar, with Unsealed Wrath. Each main-hand swing stores the seal in place as an
+-- Echo for a while, if the talent echoes it. The first swing under another seal, or none, spends it.
+-- While the next swing would spend one, a light breathes at the main-hand bar's right end. The swing that spends
+-- it flashes the bar and plays the sound in T.db.twist.
+-- The seal in place comes from Seal.lua (S.Watch). Echo auras are read where the game allows, and tracked from
+-- your swings where it doesn't.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -14,7 +12,7 @@ local Theme = Shy.Theme
 local TW = {}
 ns.Twist = TW
 
--- The family's sounds (Shy.Alerts), as this choice words them.
+-- Shy.Alerts sound keys, worded for this choice.
 TW.SOUNDS = {
 	{ key = "ding", text = "Light and a ding" },
 	{ key = "chime", text = "Light and a chime" },
@@ -28,11 +26,11 @@ local MAIN = Enum.PlayerSwingType.MainHand
 local ECHOED = {}             -- kind -> true for the seals Unsealed Wrath echoes
 for kind in pairs(ns.twist.echoes) do ECHOED[kind] = true end
 
-local stored, ends            -- the kind the swings have stored, and when it runs out (GetTime)
-local echo                    -- the kind the next swing spends: stored, while another seal is in place
-local asked = 0               -- the last expiry timer asked for (an older one finds itself stale)
-local up = false              -- the swing row shows
-local on = false              -- the talent known, the setting on and the row showing
+local stored, ends            -- the kind your swings stored, and when it runs out (GetTime)
+local echo                    -- the kind the next swing spends, set while another seal is in place
+local asked = 0               -- the last expiry timer. An older one finds itself stale.
+local up = false
+local on = false              -- talent known, setting on and the row showing
 local pip, breath, lands, flash, events
 
 local function Talent()
@@ -51,7 +49,7 @@ local function Show()
 	if now then breath:Play() else breath:Stop() end
 end
 
--- What the next swing spends, from what is stored and the seal in place now; the light follows.
+-- Works out what the next swing spends, then updates the light.
 local Settle
 local function Expire(mine)
 	if mine == asked then Settle() end
@@ -70,7 +68,6 @@ function Settle()
 	Show()
 end
 
--- Stored for the talent's time from now.
 local function Store(kind)
 	if kind and ECHOED[kind] then
 		stored, ends = kind, GetTime() + ns.twist.seconds
@@ -79,9 +76,8 @@ local function Store(kind)
 	end
 end
 
--- The Echo auras, where the game lets them be read (C_Secrets.ShouldSpellAuraBeSecret, each; a secret
--- one reads as nil): a "none" counts only when every one could be read. An aura's own end is taken when it
--- can be read; else the time the swings gave it stands.
+-- A secret aura reads as nil, so "none" counts only when every Echo could be read.
+-- An aura's own end time wins when it can be read. Otherwise the time from your swings stays.
 local function Read()
 	local found, at, sure = nil, nil, true
 	for kind, spell in pairs(ns.twist.echoes) do
@@ -106,7 +102,7 @@ local function Read()
 	Settle()
 end
 
--- The seal in place changed (Seal.lua): what is stored now waits for the next swing, or is its own again.
+-- What's stored now waits for the next swing, or matches the seal again.
 local function Replaced()
 	Settle()
 end
@@ -161,7 +157,7 @@ function TW.Apply()
 	Show()
 end
 
--- The swing bar's main-hand bar (Seal.lua's module hands it on): the light and the flash are its.
+-- Seal.lua's module hands on the main-hand bar. The light and the flash go on it.
 function TW.Attach(bar)
 	local clip = CreateFrame("Frame", nil, bar)
 	clip:SetAllPoints(bar)
@@ -200,15 +196,15 @@ function TW.Shown(shown)
 	TW.Apply()
 end
 
--- What the twist follows, for the copy box.
+-- For the copy box.
 function TW.Report()
 	local lines = {
 		ns.Seal and ns.Seal.Report() or "",
 		("Twist: talent known: %s  setting: %s  watching: %s  stored: %s for %s s  echo waiting: %s"):format(tostring(Talent()),
 			tostring(T.db.twist), tostring(on), tostring(stored), ends and ("%.1f"):format(ends - GetTime()) or "-", tostring(echo)),
 	}
-	-- Secrecy: 0 never, 1 always, 2 in restricted situations (a fight); the aura's is what the color and
-	-- the Echo can read, the cast's what the following falls back on.
+	-- Secrecy is 0 never, 1 always, 2 in restricted situations like combat. The aura's secrecy is what the color and
+	-- the Echo can read. The cast's is what tracking falls back on.
 	for spell, kind in pairs(ns.seals) do
 		if C_SpellBook.IsSpellKnown(spell) then
 			lines[#lines + 1] = ("%s %d: aura %s, secret now %s; casts %s"):format(kind, spell,
@@ -226,9 +222,9 @@ end
 function TW.Start()
 	events = CreateFrame("Frame")
 	events:SetScript("OnEvent", OnEvent)
-	-- Always: a talent learned or a respec turns the twist on or off (the spellbook, from ShyCore).
+	-- Registered always, so learning the talent or a respec turns the twist on or off.
 	Shy:On("SHY_SPELLS", TW.Apply)
 	Shy:On("SHY_THEME", OnTheme)
-	if ns.Seal then ns.Seal.Watch(Replaced) end   -- guarded: a newly added file isn't loaded until the client restarts
+	if ns.Seal then ns.Seal.Watch(Replaced) end   -- a newly added file only loads after the client restarts
 	TW.Apply()
 end

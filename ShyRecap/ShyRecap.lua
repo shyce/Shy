@@ -1,13 +1,12 @@
--- ShyRecap: a death recap that persists after release. Settings, text helpers and the death history.
--- Settings are in ShyRecapDB (per profile); deaths in ShyRecapCharDB (per character, last 20).
+-- ShyRecap: a death recap that stays after you release. Settings, text helpers and the death history.
+-- Settings are in ShyRecapDB (per profile). Deaths are in ShyRecapCharDB (per character, the last 20).
 --
 -- API, as Shy.addons.Recap:
---   :IsOn()       recording deaths
---   :Latest()     newest death record or nil (fields: Death.lua)
---   :ShareText(death, spot)   the line said in chat for a death; `spot` ("45, 62") follows the place
---                 (the record's own spot when not given)
---   :Open()       show the last death's line; false when there is none
---   :Test()       show a sample death
+--   :IsOn()                   true while deaths are recorded
+--   :Latest()                 the newest death record or nil (fields in Death.lua)
+--   :ShareText(death, spot)   the chat line for a death. `spot` ("45, 62") defaults to the record's own.
+--   :Open()                   shows the last death's line. Returns false when there is none.
+--   :Test()                   shows a sample death
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyRecap\\Media\\"
@@ -17,26 +16,25 @@ local C = UI.colors
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Recap",
 	category = "combat",
-	rest = { on = false },   -- off with no reload: no line when you die
+	rest = { on = false },   -- off without a reload, so no line comes up when you die
 	icon = MEDIA .. "ShyRecap",
 	smallIcon = MEDIA .. "ShyRecapSmall",
 	savedVariables = "ShyRecapDB",
-	share = { settings = "creatures on stay" },   -- what a code of your setup carries
+	share = { settings = "creatures on stay" },   -- what a setup code carries
 	defaults = {
 		on = true,
 		stay = "closed",     -- "closed" (until closed) | "alive" (until alive again)
-		creatures = true,    -- show PvE and environmental deaths too
+		creatures = true,
 	},
 })
 ns.T = T
 
-ns.KEEP = 20   -- deaths kept for a character
+ns.KEEP = 20   -- deaths kept per character
 
 function T:IsOn()
 	return self.db ~= nil and self.db.on == true
 end
 
--- A settings change reruns every function registered with ns.OnApply.
 local appliers = {}
 function ns.OnApply(fn)
 	appliers[#appliers + 1] = fn
@@ -45,10 +43,8 @@ end
 function ns.Apply()
 	for _, fn in ipairs(appliers) do fn() end
 	if ns.RefreshOptions then ns.RefreshOptions() end
-	Shy:Fire("SHY_SWITCH", "shyrecap")   -- its piece's switch in layout mode follows its setting
+	Shy:Fire("SHY_SWITCH", "shyrecap")   -- the piece's switch in layout mode follows the setting
 end
-
--- Text
 
 -- "just now", "12 min ago", "1 h 20 min ago", "7 h ago", "3 days ago"
 function ns.Ago(at, now)
@@ -94,7 +90,6 @@ local WORLD = {
 	SLIME = { "You died in slime", "Died in slime" },
 }
 
--- Class color for a player, hostile red for a creature.
 local classColors = {}
 function ns.NameColor(a)
 	if a.class then
@@ -132,7 +127,7 @@ function ns.Killer(death)
 	if death.killed then return death.who[1] end
 end
 
--- Returns text, color, number of other attackers, and the verb after a name (nil after a sentence).
+-- Returns text, color, the count of other attackers, and the verb after a name (nil after a sentence).
 function ns.Headline(death)
 	local killer = ns.Killer(death)
 	if killer then return killer.name, ns.NameColor(killer), #death.who - 1, "killed you" end
@@ -140,7 +135,6 @@ function ns.Headline(death)
 	return world and world[1] or "You died", C.text, 0, nil
 end
 
--- Short name for a death in a list: the killer, or the environmental damage type.
 function ns.Short(death)
 	local killer = ns.Killer(death)
 	if killer then return killer.name, ns.NameColor(killer) end
@@ -153,14 +147,14 @@ function ns.Place(death)
 	if death.zone and death.zone ~= "" then return death.zone, "in" end
 end
 
--- Where it happened, for a map pin: map, x, y as shares of it (nil for an older record, or a dungeon).
+-- Map, x, y as shares of the map, for a pin. Nil for an older record or inside a dungeon.
 function ns.Where(death)
 	if death.map and death.x and death.y then return death.map, death.x, death.y end
 end
 
--- Who a told death names, in order: the players among them, the highest level first (a skull above all), then the
--- rest as the record keeps them (the last blow's, then by damage).
-local TOLD = { players = 3, skull = 1000 }   -- players named at most; a skull's level, as the order counts it
+-- The order a shared death names attackers. Players first, highest level first, a skull above all.
+-- Then the rest in the record's order (the killer, then by damage).
+local TOLD = { players = 3, skull = 1000 }   -- most players named; the rank a skull-level player sorts at
 
 local function Told(death)
 	local order, at = {}, {}
@@ -180,14 +174,12 @@ local function Told(death)
 	return order
 end
 
--- A name, and who they are where that's known: "Zugg (14 Orc Rogue)".
 local function Named(a)
 	local line = ns.Describe(a)
 	return line ~= "" and (a.name .. " (" .. line .. ")") or a.name
 end
 
--- `spot` ("45, 62") follows the place; the record's own when not given. Players lead, even among a crowd of
--- creatures: each named with who they are, then the rest counted.
+-- `spot` ("45, 62") defaults to the record's own. Players come first, each with who they are. The rest are counted.
 function ns.ShareText(death, spot)
 	if not spot and death.x and death.y then spot = ("%.0f, %.0f"):format(death.x * 100, death.y * 100) end
 	local killer = ns.Killer(death)
@@ -231,8 +223,6 @@ function ns.Share(death)
 	Shy.UI.ChatSay(text)
 end
 
--- History
-
 function ns.Latest()
 	return ns.char.deaths[1]
 end
@@ -250,8 +240,8 @@ local function KillerKey(death)
 	return killer.player and killer.guid or killer.name
 end
 
--- { death, again, earlier }: `again` is the killer's kill count that day (nil for the first),
--- `earlier` the day's previous deaths, newest first, two at most.
+-- Returns { death, again, earlier }. `again` is the killer's kill count that day (nil for the first).
+-- `earlier` is the day's previous deaths, newest first, two at most.
 function ns.View(death)
 	local day, key = ns.Day(death.at), KillerKey(death)
 	local again, earlier = 1, {}
@@ -272,8 +262,6 @@ function ns.Wanted(death)
 	return not killer or killer.player ~= false
 end
 
--- Loading
-
 function T:Latest() return ns.Latest() end
 function T:ShareText(death, spot) return ns.ShareText(death, spot) end
 function T:Open() return ns.Open() end
@@ -292,11 +280,10 @@ function T:OnLogin()
 	ns.Death.Start()
 end
 
--- Alone: your last death again. With none to show, or a word it doesn't know: its settings.
 T:Command("", "show your last death again", function(rest)
 	if rest ~= "" or not ns.Open() then T:OpenOptions() end
 end)
--- For finding faults: a sample death, and what the game said of the last one. Not listed.
+-- For debugging: a sample death, and the game's raw data for the last one. Not listed.
 T:Command("test", nil, function() ns.Test() end)
 T:Command("raw", nil, function()
 	UI.ShowCopyBox("ShyRecap: raw data for your last death", ns.Death.RawText())

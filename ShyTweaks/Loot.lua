@@ -1,20 +1,20 @@
--- The loot record: what you looted and what your group won, kept for this character after the notices are gone.
--- A row is plain values, never a secret one. In the order they came:
+-- The loot record: what you looted and what your group won, kept per character after the notices go.
+-- Rows hold plain values, never secret ones, in the order they came:
 --   { t = time(), k = "mine" | "group", id = item, link = "item:...", name, q = quality, n = count,
---     f = when it was first looted (a row counted up since),
+--     f = when it was first looted (the row counted up since),
 --     place = the zone or dungeon, from = what it came off (a creature, a boss, "Fishing"),
 --     who, class = who won it (group), roll, how = "need" | "greed" }
---   { t, k = "coin", n = copper, place }   coin looted: one row a stay
--- What you loot of one item during one stay is one row, counted up. A stay is a place until you leave it or
--- loot nothing for a while.
+--   { t, k = "coin", n = copper, place }   coin looted, one row per stay
+-- One item looted during one stay is one row, counted up. A stay is a place until you leave it or loot
+-- nothing for a while.
 --
---   ns.Loot.On()                  whether it is kept now
---   ns.Loot.Rows()                every row, the oldest first
---   ns.Loot.Stays(filter, words)  the stays, the newest first: { place, first, last, rows (newest first), items,
---                                 worth, coin }. filter: "all", "mine", "group". words: what was typed
---   ns.Loot.Worth(row)            copper it fetches now (a vendor's, the auction house's where that pays more), how
---   ns.Loot.Clear()               all of it forgotten
--- Bus SHY_LOOT_RECORD: a row came or changed.
+--   ns.Loot.On()                  whether it's recording now
+--   ns.Loot.Rows()                every row, oldest first
+--   ns.Loot.Stays(filter, words)  the stays, newest first: { place, first, last, rows (newest first), items,
+--                                 worth, coin }. filter is "all", "mine" or "group". words is what was typed
+--   ns.Loot.Worth(row)            returns copper it fetches now, and "vendor", "auction" (if more) or "coin"
+--   ns.Loot.Clear()               forgets all of it
+-- Bus SHY_LOOT_RECORD fires when a row comes or changes.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -25,20 +25,20 @@ ns.Loot = Loot
 
 local K = {
 	KEEP = 600,        -- rows kept, the oldest let go first
-	TRIM = 50,         -- let go at once, so it isn't done at every row
+	TRIM = 50,         -- dropped at once, so trimming isn't done every row
 	GAP = 1800,        -- seconds with nothing looted that end a stay
-	SAME = 20,         -- seconds within which the game's two words of one win are one row
+	SAME = 20,         -- seconds within which the game's two reports of one win make one row
 	COIN = 1,          -- seconds after the loot window shuts that coin still counts as looted
 }
 Loot.K = K
 
-local pending = {}            -- loot slot -> what stands in it, yours once the game clears it
+local pending = {}            -- loot slot -> what's in it, yours once the game clears it
 local open, shut = false, 0   -- the loot window, and when it last shut
 local purse                   -- the copper you had when it opened
 local source                  -- what is being looted
-local bosses = {}             -- encounter -> its name, as the kill said it
+local bosses = {}             -- encounter -> its name, from the kill
 local drops = {}              -- a group roll already written: "encounter:key"
-local told = setmetatable({}, { __mode = "k" })   -- a row the game told by a roll or a boss, its pick-up still to come
+local told = setmetatable({}, { __mode = "k" })   -- rows the game reported by a roll or a boss, pick-up to come
 
 local function Plain(v)
 	if v == nil or issecretvalue(v) then return nil end
@@ -63,11 +63,18 @@ local function Place()
 	return Plain(GetRealZoneText()) or ""
 end
 
+local held   -- whether the record held anything when it last changed
 local function Said()
 	Shy:Fire("SHY_LOOT_RECORD")
+	-- The settings' Clear row shows only while the record holds something.
+	local any = #Book() > 0
+	if any ~= held then
+		held = any
+		Shy.Settings.Refresh()
+	end
 end
 
--- The row of this stay that a new one joins: the same item, yours, looted the plain way.
+-- The row a new loot joins in this stay: same item, yours, looted the plain way.
 local function Standing(rows, id, place, now)
 	local last = now
 	for i = #rows, 1, -1 do
@@ -78,7 +85,7 @@ local function Standing(rows, id, place, now)
 	end
 end
 
--- The row the game has already said, in other words: the same item for the same one, a moment ago.
+-- The row the game already reported another way: the same item for the same person, a moment ago.
 local function Twin(rows, id, who, now)
 	for i = #rows, 1, -1 do
 		local row = rows[i]
@@ -95,7 +102,7 @@ local function Trim(rows)
 	for i, row in ipairs(keep) do rows[i] = row end
 end
 
--- An item's link read once: its id, the string the tooltip takes, its name and quality.
+-- Reads an item link once. Returns its id, the tooltip's link string, its name and quality.
 local function Read(link)
 	link = Plain(link)
 	if type(link) ~= "string" then return nil end
@@ -105,7 +112,7 @@ local function Read(link)
 	return id, item, link:match("%[(.-)%]"), Plain(C_Item.GetItemQualityByID(link))
 end
 
--- Something you looted. said: the game told it by a roll or a boss's loot, so a twin of it may stand already.
+-- Something you looted. said means a roll or boss loot reported it, so a twin row may exist already.
 local function Mine(link, count, from, roll, how, said)
 	local id, item, name, quality = Read(link)
 	if not id then return end
@@ -117,11 +124,11 @@ local function Mine(link, count, from, roll, how, said)
 	else
 		row = not said and Standing(rows, id, place, now) or nil
 		if row and told[row] and now - row.t <= K.SAME then
-			-- (The pick-up of what a boss's loot already told: the same thing, counted once.)
+			-- The pick-up of what boss loot already reported, counted once.
 			told[row] = nil
 			row.from = row.from or from
 		elseif row then
-			row.f = row.f or row.t   -- (when it was first looted: a stay runs from there)
+			row.f = row.f or row.t   -- when it was first looted, where a stay starts
 			row.n, row.t = row.n + count, now
 			if row.from ~= from then row.from = nil end
 		else
@@ -135,7 +142,6 @@ local function Mine(link, count, from, roll, how, said)
 	Said()
 end
 
--- Something another of your group won.
 local function Theirs(link, count, who, class, from, roll, how)
 	local feature = ns.Get("lootRecord")
 	if not (feature and feature.opt.group) then return end
@@ -155,7 +161,6 @@ local function Theirs(link, count, who, class, from, roll, how)
 	Said()
 end
 
--- Coin: one row a stay, counted up.
 local function Coin(copper)
 	local rows, now, place = Book(), time(), Place()
 	local last = now
@@ -174,9 +179,7 @@ local function Coin(copper)
 	Said()
 end
 
--- The loot window
-
--- What is being looted: "Fishing", or the dead creature you have targeted or point at.
+-- What's being looted: "Fishing", or the dead creature you target or point at.
 local CORPSE = { "target", "mouseover", "softinteract" }
 local function Source()
 	if IsFishingLoot() then return PROFESSIONS_FISHING end
@@ -189,7 +192,7 @@ local function Source()
 	end
 end
 
--- Each slot noted, yours once the game clears it. One the group rolls for is no pick-up of yours.
+-- Notes each slot, yours once the game clears it. A slot the group rolls for isn't your pick-up.
 local function Ready()
 	wipe(pending)
 	if not open then
@@ -217,14 +220,12 @@ local function Closed()
 	wipe(pending)
 end
 
--- (Coin comes a moment after the window shuts when everything is taken at once.)
+-- Coin comes a moment after the window shuts when everything's taken at once.
 local function Money(now, was)
 	if not Loot.On() or not (now and was) or now <= was then return end
 	if open or GetTime() - shut <= K.COIN then Coin(now - was) end
 end
 Shy:On("SHY_MONEY", Money)
-
--- Rolls and bosses
 
 local HOW = { [LOOT_ROLL_TYPE_NEED or 1] = "need", [LOOT_ROLL_TYPE_GREED or 2] = "greed" }
 
@@ -270,8 +271,6 @@ local function Rolled(_, _, encounter, key)
 		Theirs(drop.itemHyperlink, 1, winner.playerName, winner.playerClass, from, Plain(winner.roll), how)
 	end
 end
-
--- Reading it back
 
 function Loot.Worth(row)
 	if row.k == "coin" then return row.n, "coin" end
@@ -328,7 +327,7 @@ function Loot.Stays(filter, typed)
 			end
 		end
 	end
-	-- (A stay with nothing of what is looked for is left out.)
+	-- A stay with nothing that matches is left out.
 	local out = {}
 	for _, s in ipairs(stays) do
 		if #s.rows > 0 or (s.coin > 0 and not words and filter ~= "group") then
@@ -345,7 +344,7 @@ function Loot.Clear()
 	Said()
 end
 
--- The words after an item: how it was won and off what.
+-- How an item was won: need or greed, and the roll.
 function Loot.How(row)
 	local how = row.how == "need" and NEED or row.how == "greed" and GREED or nil
 	if how and row.roll then return how .. " " .. row.roll end
@@ -363,10 +362,10 @@ ns.Feature({
 	options = {
 		{ key = "group", kind = "checkbox", label = "Your group's wins", default = true,
 			desc = "Also keeps what others in your group won, and their roll." },
-		{ kind = "button", label = "What you looted", button = "Open",
+		{ kind = "button", id = "openLootRecord", label = "What you looted", button = "Open",
 			desc = "Opens the record.",
 			run = function() if ns.LootWindow then ns.LootWindow.Open() end end },
-		{ kind = "button", label = "Forget it all", button = "Clear", confirm = true,
+		{ kind = "button", id = "clearLootRecord", label = "Forget it all", button = "Clear", confirm = true,
 			shown = function() return #Book() > 0 end,
 			desc = "Empties the record for this character.",
 			run = function() Loot.Clear() end },

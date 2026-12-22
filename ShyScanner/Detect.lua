@@ -1,5 +1,5 @@
--- Passive detection across nameplates, mouseover, targets, party targets, monster yells, vignettes and ShyUI
--- group messages. Every read guards against secret values and costs one O(1) lookup per event.
+-- Spots rares and watched spawns from nameplates, mouseover, targets, group targets, monster chat, vignettes and
+-- group messages. Every read checks for secret values first.
 
 local _, ns = ...
 local T, D = ns.T, ns.Data
@@ -48,8 +48,8 @@ local function DefaultMarker(c)
 	if c.marker then return c.marker end
 	local wanted = ns.WantedMarker(c.id, c.name)
 	if wanted then return wanted end
-	if c.kind == "quest" or c.kind == "starter" then return 5 end   -- Moon for elusive quest spawns
-	return 8                                                        -- Skull for rare creatures
+	if c.kind == "quest" or c.kind == "starter" then return 5 end   -- Moon for quest spawns
+	return 8                                                        -- Skull for rares
 end
 
 function Detect.Trigger(c, opts)
@@ -138,8 +138,8 @@ local function InspectUnit(unit, source)
 	end
 end
 
--- One record per nameplate token, filled in place. A plate the sweep macro can't use (neither rare nor quest)
--- stays out of activePlates, so plates of players and town creatures never rebuild the macro.
+-- One record per nameplate token, reused. Plates that are neither rare nor quest stay out of activePlates,
+-- so players and town creatures never rebuild the sweep macro.
 local plateRecords = {}
 
 local function PlateAdded(unit)
@@ -272,7 +272,7 @@ frame:SetScript("OnEvent", Shy.Clocked("scanner: detect", function(_, event, arg
 		InspectUnit("mouseover", "mouseover")
 	elseif event == "PLAYER_TARGET_CHANGED" then
 		InspectUnit("target", "target")
-		-- (The target only changes the sweep macro's mark line, which needs a pocket.)
+		-- The target only changes the sweep macro's mark line, and that needs a pocket.
 		if ns.ArmDirty and ns.Grid and #ns.Grid.Pocket() > 0 then ns.ArmDirty() end
 	elseif event == "UNIT_TARGET" then
 		if arg1 and not issecretvalue(arg1) and arg1 ~= "player" then

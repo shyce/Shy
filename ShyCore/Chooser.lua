@@ -302,6 +302,7 @@ function Chooser.Summary(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	-- (The brand's words in the theme's font, not a header's: a look's header lettering is for its own strip.)
 	f.title = UI.Text(f, "", UI.TYPE.heading, true, C.head)
+	UI.HeadInk(f.title, "lead")
 	f.title:SetPoint("TOPLEFT")
 	f.words = UI.Text(f, "", UI.TYPE.body, false, C.dim)
 	f.words:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -5)
@@ -356,7 +357,8 @@ function Chooser.Snapshot()
 	return { look = look, bar = Skin.Bar(), slot = Slot.Style(), ground = Slot.Ground(), pick = Theme.Pick(), hue = hue, sat = sat, light = light,
 		health = Skin.HealthColor(), healthHSL = { Skin.HealthHSL() }, strength = floor(Theme.Strength() * 100 + 0.5), wells = floor(Slot.WellArt() * 100 + 0.5),
 		gradient = Theme.Gradient(), font = Theme.Font and Theme.Font() or nil, options = options,
-		text = Theme.TextChosen() or false, textStrength = Theme.TextStrength() }   -- (text false: the look's own)
+		text = Theme.TextChosen() or false, textStrength = Theme.TextStrength(),   -- (text false: the look's own)
+		frames = Theme.StyleKey("frames") or false, plates = Theme.StyleKey("plates") or false }   -- (false: no unit style)
 end
 
 -- Two parts alike, tables by what they hold (a ramp's stops, a color's three numbers).
@@ -404,6 +406,9 @@ local function Put(t)
 	if t.font and Theme.SetFont then Theme.SetFont(t.font) end
 	if t.textStrength and t.textStrength ~= now.textStrength then Theme.SetTextStrength(t.textStrength) end
 	if t.text ~= nil and t.text ~= now.text then Theme.SetTextEffect(t.text or nil) end
+	for _, kind in ipairs(Theme.STYLE_KINDS) do
+		if t[kind] ~= nil and t[kind] ~= now[kind] then Theme.SetStyle(kind, t[kind] or nil) end
+	end
 end
 function Chooser.Wear(t)
 	Theme.Batch(Put, t)
@@ -502,7 +507,7 @@ local CARD_TURN, CARD_LIMIT = 2, 2
 -- The presets' kinds, in order, each by the looks it holds. Your own card and the house's lead.
 local GROUPS = {
 	{ title = "Yours", house = true },
-	{ title = "The game's own", looks = { native = true, heritage = true } },
+	{ title = "Default", looks = { native = true, retail = true, heritage = true } },
 	{ title = "Metal and leather", looks = { forged = true, riveted = true, stitched = true } },
 	{ title = "Scrap and fire", looks = { salvage = true, charred = true } },
 	{ title = "Glass and light", looks = { eclipse = true, clear = true, steel = true, terminal = true } },
@@ -1332,7 +1337,8 @@ local function Lines(plan)
 	local t = plan.theme
 	local lines = { { text = "The " .. UI.LOOK_NAMES[t.look] .. " look", sub = (UI.LOOK_WORDS[t.look]:gsub("%.$", ""):gsub("^%u", string.lower)) } }
 	local worn = Theme.PresetWorn({ look = t.look, accent = t.pick, bar = t.bar, slot = t.slot, ground = t.ground, health = t.health,
-		gradient = Theme.GradientKey(t.gradient), font = t.font, options = t.options })
+		gradient = Theme.GradientKey(t.gradient), font = t.font, options = t.options,
+			frames = t.frames, plates = t.plates })
 	local desc = Named(Theme.PRESETS, worn, "desc")
 	if desc then table.insert(lines, 1, { text = "The " .. Named(Theme.PRESETS, worn) .. " preset", sub = (desc:gsub("%.$", ""):gsub("^%u", string.lower)) }) end
 	if t.pick == "custom" then
@@ -1389,7 +1395,8 @@ S.Step({
 	brief = function(plan)
 		local t = plan.theme
 		local worn = Theme.PresetWorn({ look = t.look, accent = t.pick, bar = t.bar, slot = t.slot, ground = t.ground, health = t.health,
-			gradient = Theme.GradientKey(t.gradient), font = t.font, options = t.options })
+			gradient = Theme.GradientKey(t.gradient), font = t.font, options = t.options,
+			frames = t.frames, plates = t.plates })
 		local preset, look = Named(Theme.PRESETS, worn), UI.LOOK_NAMES[t.look]
 		-- (A preset named for its look says it once: "Native Silver", not "Native Silver, Native".)
 		if preset and look and not preset:find(look, 1, true) then return preset .. ", " .. look end

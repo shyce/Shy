@@ -676,6 +676,8 @@ local function AsideHead()
 	head.rule = body:CreateTexture(nil, "ARTWORK")
 	head.rule:SetHeight(1)
 	UI.Paint(head.rule, C.rowEdge, 0.8)
+	-- (Lettered as the card's headings are.)
+	if ns.CardHeading then ns.CardHeading.Letter(head, "section") end
 	asides.head = head
 	return head
 end
@@ -689,25 +691,33 @@ function GL.Asides(owner, y, hide)
 	for i = n + 1, asides.shown do asides.rows[i]:Hide() end
 	asides.shown = n
 	local head = asides.head
+	local heading = ns.CardHeading
 	if n == 0 then
 		if head then
 			head:Hide()
 			head.rule:Hide()
+			if head.band then head.band:Hide() end
 		end
 		return 0
 	end
 	head = head or AsideHead()
 	local width = owner:GetWidth()
+	if heading then head:SetText(heading.Said("SET ASIDE")) end
 	head:ClearAllPoints()
 	head:SetPoint("TOPLEFT", K.PAD, -y - K.LIP)
 	head:Show()
-	head.rule:ClearAllPoints()
-	head.rule:SetPoint("TOPLEFT", owner.body.content, "TOPLEFT", K.PAD + head:GetStringWidth() + 6, -y - K.LIP - 5)
-	head.rule:SetPoint("TOPRIGHT", owner.body.content, "TOPRIGHT", -K.PAD, -y - K.LIP - 5)
-	head.rule:Show()
+	-- (In a look that dresses the card's headings: a section's header, its band in place of the hairline.)
+	local tall = heading and heading.Section(head, owner.body.content, y, width)
+	if not tall then
+		tall = K.HEADING
+		head.rule:ClearAllPoints()
+		head.rule:SetPoint("TOPLEFT", owner.body.content, "TOPLEFT", K.PAD + head:GetStringWidth() + 6, -y - K.LIP - 5)
+		head.rule:SetPoint("TOPRIGHT", owner.body.content, "TOPRIGHT", -K.PAD, -y - K.LIP - 5)
+		head.rule:Show()
+	end
 	for i, each in ipairs(rows) do
 		local row = asides.rows[i] or AsideRow(i)
-		local at = y + K.HEADING + (i - 1) * K.ROW
+		local at = y + tall + (i - 1) * K.ROW
 		row.quest = each.quest
 		row:ClearAllPoints()
 		row:SetPoint("TOPLEFT", 0, -at)
@@ -721,7 +731,7 @@ function GL.Asides(owner, y, hide)
 		row.mark:SetMood("aside")
 		row:Show()
 	end
-	return K.HEADING + n * K.ROW
+	return tall + n * K.ROW
 end
 
 -- Where the step at the top of the body stands now: { index, off } to keep it there (GL.Kept), or nil when the body

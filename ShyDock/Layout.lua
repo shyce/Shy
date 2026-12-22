@@ -2381,7 +2381,7 @@ function L.Over(c, written, ceiling, into)
 	if not written and box and (c.partyRow or ceiling and foot + 2 * half + Console.SEAM > ceiling) then
 		local left = c.barsSide ~= "right"
 		x = left and box[1] - K.EXTRA_GAP - half or box[3] + K.EXTRA_GAP + half
-		foot = box[2]
+		foot = ns.Parts.PlateFoot(c)
 	end
 	local out = into or {}
 	local button = out.button or {}
@@ -3056,7 +3056,7 @@ function L.Move(leaving, coming, take)
 	end
 	L.KeepPlaces(leaving)
 	if take then ns.Arrange.TakeIn() end
-	L.Recall(coming)
+	if not L.Recall(coming) and take then Shy:Fire("SHY_HUD_PLACES") end
 end
 
 -- A size slider's value as the console's layout keeps it while it is the one in use, in percent (Stored's way
@@ -4204,9 +4204,11 @@ function L.PlateUp(opts)
 	end
 	if opts.preset and not opts.live then owed = nil end   -- (its reload is asked below, in its own words)
 	Forget()
-	-- (A game layout picked under the plate: your places in it come back, as they do going to it alone.)
+	-- (A game layout picked under the plate: your places in it come back, as they do going to it alone. It shares its
+	-- table of places with the layout left, so that one's docks and sizes are cleared first.)
 	if opts.preset then
-		L.Move(leaving, "game:" .. (opts.preset + 1))
+		local coming = "game:" .. (opts.preset + 1)
+		L.Move(leaving, coming, leaving ~= coming)
 		if ns.Bars then ns.Bars.Game() end
 	end
 	T:Apply()

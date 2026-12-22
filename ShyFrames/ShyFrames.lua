@@ -11,8 +11,8 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = MEDIA .. "ShyFramesSmall",
 	savedVariables = "ShyFramesDB",
 	-- `mine` is personal: where the game's layout had your frames.
-	share = { settings = "barAlign border cell control decimals doom druidText fade fill glow grid healthHover healthInk healthText height hideBlizzard hoverScope hurtOnly mend mood nameSize "
-		.. "numberOutline numberSize numberStyle partyShape partyYou portrait powerHover powerIdle powerInk powerText press raid rest separator units", places = "size", mine = "gameAt" },
+	share = { settings = "barAlign border cell control decimals doom druidText fade fill glow grid hawks healthHover healthInk healthText height hideBlizzard hoverScope hurtOnly mend mood nameSize "
+		.. "numberOutline numberSize numberStyle partyShape partyYou portrait powerHover powerIdle powerInk powerText press raid rest separator totems units", places = "size", mine = "gameAt" },
 	-- Off without a reload. Every frame's switch goes off and the game's frames come back, out of combat.
 	rest = { ["units.player"] = false, ["units.target"] = false, ["units.targettarget"] = false, ["units.pet"] = false,
 		["units.focus"] = false, ["units.party"] = false, ["units.partypet"] = false, ["raid.on"] = "game" },
@@ -42,9 +42,12 @@ local T = Shy:NewAddon(ADDON, {
 		-- fill: "class", or "dark" (dark while full, missing health in class color).
 		cell = { text = "missing", hover = "exact", power = "auto", fill = "class" },
 		-- Per kind: "none", "class", "face" (2D) or "head" (3D). style: "ours" (inset square) or "blizzard" (round).
+		-- "look" on any of those follows the unit style worn (Portrait.Pick).
 		-- ring: "look", "accent" or "class" (Portrait.lua). level: a level badge on the round picture, you and target.
-		portrait = { pair = "head", small = "head", party = "face", style = "blizzard", ring = "look", level = true },
+		portrait = { pair = "look", small = "look", party = "look", style = "look", ring = "look", level = true },
 		mood = true,           -- a hunter pet's mood on its frame (Mood.lua)
+		hawks = true,          -- a hunter's hawks by the pet's frame (Totems.lua)
+		totems = true,         -- a shaman's totems by your frame (Totems.lua)
 		rest = true,           -- the game's zzz on your frame while resting (Rest.lua)
 		glow = true,           -- gold while resting, red while attacking, on you and your pet (Glow.lua)
 		hurtOnly = false,      -- health numbers hide until someone takes damage or you hover the bar (Plate:HurtOnly)
@@ -69,7 +72,7 @@ local T = Shy:NewAddon(ADDON, {
 		-- [class][input] = "target", "menu", a spell name or a spell ID (Clicks.lua).
 		clicks = {},
 	},
-	keep = { clicks = true, portraitsMoved = true, numbersMoved = true, alignMoved = true },   -- a reset keeps these
+	keep = { clicks = true, portraitsMoved = true, portraitsFollow = true, numbersMoved = true, alignMoved = true },   -- a reset keeps these
 })
 ns.T = T
 
@@ -185,22 +188,34 @@ function T:Apply()
 	end
 	ns.Fader.Apply()
 	ns.Blizzard.Apply()
+	if ns.Totems then ns.AfterCombat("totems", ns.Totems.Apply) end   -- once the game's player frame is ours or not
 	if ns.Clicks then ns.Clicks.Apply() end
 	-- ShyDock and ShyBuffs listen for this (T:IconStart).
 	Shy:Fire("SHY_FRAMES")
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
+-- What a portrait setting kept as "look" stands for when the unit style worn says nothing.
+ns.PORTRAIT_OURS = { pair = "head", small = "head", party = "face", style = "blizzard" }
+
 -- One-time migration. If all portraits are still off and inset, they take today's defaults. Any pick keeps them.
 -- A "steel" ring becomes "look", since every look has its own ring.
+-- Portraits kept as they shipped before they followed the look follow it now. They show the same until a look says.
 function ns.NewPortraits(db)
-	if db.portrait and db.portrait.ring == "steel" then db.portrait.ring = "look" end
-	if db.portraitsMoved then return end
-	db.portraitsMoved = true
 	local p = db.portrait
-	if p.pair == "none" and p.small == "none" and p.party == "none" and p.style == "ours" then
-		local d = T.defaults.portrait
-		p.pair, p.small, p.party, p.style = d.pair, d.small, d.party, d.style
+	if p and p.ring == "steel" then p.ring = "look" end
+	if not db.portraitsMoved then
+		db.portraitsMoved = true
+		if p.pair == "none" and p.small == "none" and p.party == "none" and p.style == "ours" then
+			local d = T.defaults.portrait
+			p.pair, p.small, p.party, p.style = d.pair, d.small, d.party, d.style
+		end
+	end
+	if not db.portraitsFollow then
+		db.portraitsFollow = true
+		if p.pair == "head" and p.small == "head" and p.party == "face" and p.style == "blizzard" then
+			p.pair, p.small, p.party, p.style = "look", "look", "look", "look"
+		end
 	end
 end
 
@@ -233,6 +248,7 @@ function T:OnLogin()
 	started = true
 	ns.Frames.Start()
 	ns.Place.Start()
+	if ns.Totems then ns.Totems.Start() end
 	if ns.Raid then ns.Raid.Start() end
 	ns.Fader.Start()
 	if ns.Clicks then ns.Clicks.Listen() end
@@ -336,14 +352,21 @@ function T:Sizes()
 	local k = self.db.size * (box and box:GetScale() or 1)
 	out.cell = { make.width * k, make.height * k }
 	-- A row cell as made. A row is never narrower than four.
-	local squad = ns.Layout.CELL.squad
+	-- (A style's art may make a smaller cell: the one the layouts plan for is told, which the art's stands in.)
+	local L = ns.Layout
+	local squad = L.CELL_ROOM.squad or L.CELL.squad
 	out.squad = { squad[1] * k, squad[2] * k }
 	-- The party as a column (its seats, with the rise over each and the seams) and as one row.
 	local cells = ns.Place.SeatCount()
-	local w, h = ns.Layout.Size("party")
+	local w, h = L.Size("party")
+	-- (With a pet's frame under each cell, where the party's art has one.)
+	h = h + (ns.Grid() and 0 or ns.Plate.PetFoot())
+	local room = L.CELL_ROOM[L.UNITS.party.layout]
+	if room then w, h = math.max(w, room[1]), math.max(h, room[2]) end
+	local tall = ns.CellRise() + h
 	out.seats = cells
-	out.column = { w * k, cells * (ns.CellRise() + h) * k + (cells - 1) * ns.Place.SEAM * (box and box:GetScale() or 1) }
-	out.row = { cells * w * k, (ns.CellRise() + h) * k }
+	out.column = { w * k, cells * tall * k + (cells - 1) * ns.Place.SEAM * (box and box:GetScale() or 1) }
+	out.row = { cells * w * k, tall * k }
 	return out
 end
 

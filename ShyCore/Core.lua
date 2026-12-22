@@ -2081,8 +2081,7 @@ do
 	end
 end
 
--- Your threat on a unit, in a group only. Shy.Threat(unit, mode) returns `margin, fighting, tanking, flip`
--- (Shy.Holds(who, unit): the margin for someone else, your pet, read as a tank's):
+-- Your threat on a unit, in a group only. Shy.Threat(unit, mode) returns `margin, fighting, tanking, flip`:
 --   mode      "tank", "dps", "auto" (as Shy.ThreatRole reads you) or "off"
 --   margin    1 as it should be with room to spare (a tank holds it with a lead no one can pull through;
 --             a damage dealer or healer is far from pulling), down through 0.5 (slipping) to 0 (a tank has
@@ -2156,40 +2155,6 @@ do
 		local _, _, share = UnitDetailedThreatSituation("player", unit)
 		if share ~= nil and not issecretvalue(share) then return Clamp((PULL - share) / (PULL - PULL_FAR)), true end
 		return 1, true
-	end
-
-	-- How someone else stands with a unit (your pet, what it fights), in a group or out of one: the same margin.
-	-- Read as a tank is, from its lead over whoever is next (you); or with `pulls`, as a damage dealer is (a tank
-	-- is there to hold it: the pet taking it is the trouble), from its share of the pull. nil when it isn't
-	-- fighting the unit. In a fight the game keeps the standing to itself and says only whether it has the unit: a
-	-- boolean, itself kept, second, for a setter that takes one (as Shy.Threat's `tanking`); nil when even that is.
-	function Shy.Holds(who, unit, pulls)
-		local status = UnitThreatSituation(who, unit)
-		if status == nil then return nil end
-		if issecretvalue(status) then
-			local tanking = UnitDetailedThreatSituation(who, unit)
-			if not issecretvalue(tanking) and tanking == nil then return nil end
-			return nil, tanking
-		end
-		if pulls then
-			if status >= 2 then return 0 end
-			if status == 1 then return 0.1 end
-			local _, _, share = UnitDetailedThreatSituation(who, unit)
-			if share ~= nil and not issecretvalue(share) then return Clamp((PULL - share) / (PULL - PULL_FAR)) end
-			return 1
-		end
-		if status >= 2 then
-			local lead = UnitThreatPercentageOfLead(who, unit)
-			-- (No one else on its list: there is no lead to give, and nothing to lose it to.)
-			if lead ~= nil and not issecretvalue(lead) and lead > 0 then
-				return Clamp((lead - LEAD_LEVEL) / (LEAD_SAFE - LEAD_LEVEL))
-			end
-			local step = UnitThreatLeadSituation(who, unit)
-			if step ~= nil and not issecretvalue(step) and LEAD_STEPS[step] then return LEAD_STEPS[step] end
-			return status == 3 and 1 or 0.4
-		end
-		if status == 1 then return 0.15 end
-		return 0
 	end
 end
 
@@ -2713,8 +2678,7 @@ function Carried.Met(names, wanted, guid)
 			kept[#kept + 1] = name
 		elseif Carried.Held(mine, name) then
 			kept[#kept + 1] = name
-			mine.added = mine.added or {}
-			mine.added[name] = true   -- (on for you as it came: the change card's notice says so, Shy.Added)
+			Carried.Add(mine, name)   -- (on for you as it came: the change card says so, Shy.Added)
 		else
 			wanted[name], dropped = nil, true
 			C_AddOns.DisableAddOn(name, guid)
@@ -2735,32 +2699,47 @@ function Carried.Meet(mine)
 	end
 end
 
--- A part the character hasn't said yes or no to yet, off: new to it and left off by its start, or recommended since
--- it was set up (Carried.Rounds). Home marks it and the change card offers it (Features). Turning it on or off
--- anywhere, answering the card, or saving setup is its answer, and it is never asked about again.
+-- A part the character hasn't said yes or no to yet, off: new to it and left off by its start. Home marks it and the
+-- change card offers it (Features). Turning it on or off anywhere, answering the card, or saving setup is its answer,
+-- and it is never asked about again.
 --   Shy.IsNew(name)    whether a part waits for an answer on this character
---   Shy.NewKind(name)  why: "new", or "recommended" (recommended since you set up); nil when it doesn't wait
 --   Shy.NewParts()     -> { name, ... } those still installed and still off
 --   Shy.Unnew(name)    one answered; nil: all of them
--- And one new to it that its start switched on as it came (Carried.Met): told once in the card's notice.
+-- And one its start switched on (new to it, Carried.Met; or recommended since, Carried.Rounds): told once on
+-- the card.
 --   Shy.Added()        -> { name, ... } those still installed and on      Shy.Unadd()   told: forgotten
-function Carried.Mark(mine, name, kind)
+-- A part the player switched off by hand (mine.off): its start never switches it on. Bringing it in forgets that.
+--   Shy.Refuse(name)   switched off by hand; nil: a start picked, all forgotten
+function Carried.Mark(mine, name)
 	mine.new = mine.new or {}
-	mine.new[name] = kind or "new"
+	mine.new[name] = true
+end
+
+function Carried.Add(mine, name)
+	mine.added = mine.added or {}
+	mine.added[name] = true
 end
 
 local function Mine()
 	return ShyCoreDB and ShyCoreDB.setup and ShyCoreDB.setup.chars and ShyCoreDB.setup.chars[P.Character()]
 end
 
-function Shy.NewKind(name)
+function Shy.IsNew(name)
 	local mine = Mine()
-	local kind = mine and mine.new and mine.new[name]
-	if not kind or C_AddOns.GetAddOnEnableState(name, UnitGUID("player")) ~= Enum.AddOnEnableState.None then return nil end
-	return kind == true and "new" or kind
+	return mine ~= nil and mine.new ~= nil and mine.new[name] ~= nil
+		and C_AddOns.GetAddOnEnableState(name, UnitGUID("player")) == Enum.AddOnEnableState.None
 end
 
-function Shy.IsNew(name) return Shy.NewKind(name) ~= nil end
+function Shy.Refuse(name)
+	local mine = Mine()
+	if not mine then return end
+	if not name then
+		mine.off = nil
+		return
+	end
+	mine.off = mine.off or {}
+	mine.off[name] = true
+end
 
 function Shy.NewParts()
 	local mine = ShyCoreDB and Records().chars[P.Character()]
@@ -2805,29 +2784,64 @@ function Shy.Unadd()
 	if mine then mine.added = nil end
 end
 
--- Recommended since the character was set up: a part that became recommended (X-Shy-Default) after it. One on
--- Recommended (or a start from before starts were kept) that has it off is offered it once (Carried.Mark,
--- "recommended"); Everything has it on and Choose your own picks its own. Each character keeps the recommended
--- parts it has had offered or set up with (mine.defaults), so a part is asked about once. A character with no list
--- yet has those that were recommended when it was set up. RECOMMENDED: when each part became recommended, for
--- those that did after parts were first counted (as a time()); one not listed always was.
-Carried.RECOMMENDED = { ShyPanel = 1797567906, ShyTip = 1797567906, ShyGear = 1797786000 }
+-- Recommended since the character was set up: a part that became recommended (X-Shy-Default) after it. On Recommended
+-- (or a start from before starts were kept) it comes on by itself, once, and the card says so (Shy.Added).
+-- One switched off by hand (Shy.Refuse) stays off. Everything has it on and Choose your own picks its own. Each
+-- character keeps the recommended parts it has had (mine.defaults), so turned off after, it stays off. A character
+-- with no list yet has those that were recommended when it was set up. RECOMMENDED: when each part became
+-- recommended, for those that did after parts were first counted (as a time()); one not listed always was.
+-- (Such a part was once offered on the card, marked "recommended". One never answered comes on too.)
+-- NAMED: in the start before its TOC said so. A list without it says nothing: every character has had it.
+Carried.RECOMMENDED = { ShyPanel = 1797567906, ShyTip = 1797567906, ShyGear = 1797786000,
+	ShyRecap = 1797887400, ShyDots = 1797887400, ShyHots = 1797887400 }
+Carried.NAMED = { ShyQuest = true }
+
+-- Choose your own was once saved as Recommended. A record from then says Recommended or nothing, and isn't marked
+-- `sure`. With most of the parts recommended when it was set up off, the character picked its own. Looked at once.
+-- FEW: with fewer parts than this to go by, the record stands.
+Carried.FEW = 3
+function Carried.Own(guid)
+	local mine = Records().chars[P.Character()]
+	if not (mine and Carried.SetUp(mine)) or mine.sure or Carried.on then return end
+	mine.sure = true
+	if mine.start ~= nil and mine.start ~= "default" then return end
+	local since, all, off = mine.done or 0, 0, 0
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local name = C_AddOns.GetAddOnInfo(i)
+		if name and GetMeta(name, "X-Shy-Load") == "setup" and GetMeta(name, "X-Shy-Default") == "1"
+			and GetMeta(name, "X-Shy-Always") ~= "1" and (Carried.RECOMMENDED[name] or 0) <= since
+			and (not mine.parts or mine.parts[name]) then
+			all = all + 1
+			if C_AddOns.GetAddOnEnableState(name, guid) == Enum.AddOnEnableState.None then off = off + 1 end
+		end
+	end
+	if all >= Carried.FEW and off * 2 > all then mine.start = "game" end
+end
+
 function Carried.Rounds(guid)
 	local mine = Records().chars[P.Character()]
 	if not (mine and Carried.SetUp(mine)) then return end
 	local fresh = mine.defaults == nil
 	mine.defaults = mine.defaults or {}
-	local since, offers = mine.done or 0, mine.start ~= "game" and mine.start ~= "all" and not Carried.on
+	local since, brings = mine.done or 0, mine.start ~= "game" and mine.start ~= "all" and not Carried.on
+	local brought = false
 	for i = 1, C_AddOns.GetNumAddOns() do
 		local name = C_AddOns.GetAddOnInfo(i)
-		if name and GetMeta(name, "X-Shy-Load") == "setup" and GetMeta(name, "X-Shy-Default") == "1" and not mine.defaults[name] then
+		if name and GetMeta(name, "X-Shy-Load") == "setup" and GetMeta(name, "X-Shy-Default") == "1" then
+			local waited = mine.new ~= nil and mine.new[name] == "recommended"
+			local newer = not mine.defaults[name] and not Carried.NAMED[name]
+				and (not fresh or (Carried.RECOMMENDED[name] or 0) > since)
 			mine.defaults[name] = true
-			local newer = not fresh or (Carried.RECOMMENDED[name] or 0) > since
-			if newer and offers and C_AddOns.GetAddOnEnableState(name, guid) == Enum.AddOnEnableState.None then
-				Carried.Mark(mine, name, "recommended")
+			if waited then Shy.Unnew(name) end
+			if (newer or waited) and brings and not (mine.off and mine.off[name])
+				and C_AddOns.GetAddOnEnableState(name, guid) == Enum.AddOnEnableState.None then
+				C_AddOns.EnableAddOn(name, guid)
+				Carried.Add(mine, name)
+				brought = true
 			end
 		end
 	end
+	if brought then C_AddOns.SaveAddOns() end
 end
 
 -- A setup just saved: every part was there to pick, and is answered.
@@ -2842,7 +2856,7 @@ end)
 -- window. One its start leaves out waits as a new part (Carried.Mark). A list the character has had since
 -- (Carried.Meet) means nothing was taken from it.
 Carried.COUNTED = 1797297640   -- (when parts were first counted, as a time())
-Carried.TAKEN = { ShyWay = true, ShyBars = true }
+Carried.TAKEN = { ShyWay = true }
 function Carried.Mend(guid)
 	local mine = Records().chars[P.Character()]
 	if not (mine and mine.parts) or mine.mended then return end
@@ -2861,6 +2875,32 @@ function Carried.Mend(guid)
 		end
 	end
 	if back then C_AddOns.SaveAddOns() end
+end
+
+-- A part always there (X-Shy-Always) that is off for a character that has started: switched on as it logs in, once,
+-- with nothing asked or told. mine.ours keeps the ones seen to. One switched off in the game's addon list after
+-- stays off.
+function Carried.Ours(guid)
+	local mine = Records().chars[P.Character()]
+	if not (mine and Started()) then return end
+	local brought = false
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local name = C_AddOns.GetAddOnInfo(i)
+		if name and GetMeta(name, "X-Shy-Load") == "setup" and GetMeta(name, "X-Shy-Always") == "1"
+			and not (mine.ours and mine.ours[name]) then
+			mine.ours = mine.ours or {}
+			mine.ours[name] = true
+			-- (Never a question and never news: what the card held of it is let go.)
+			Shy.Unnew(name)
+			if mine.added then mine.added[name] = nil end
+			if mine.off then mine.off[name] = nil end
+			if C_AddOns.GetAddOnEnableState(name, guid) == Enum.AddOnEnableState.None then
+				C_AddOns.EnableAddOn(name, guid)
+				brought = true
+			end
+		end
+	end
+	if brought then C_AddOns.SaveAddOns() end
 end
 
 function Shy.Begin()
@@ -2885,6 +2925,8 @@ local function Family(login)
 	Carried.Carry()
 	local guid = UnitGUID("player")
 	if login then
+		Carried.Ours(guid)
+		Carried.Own(guid)
 		Carried.Mend(guid)
 		Carried.Rounds(guid)
 	end
@@ -3128,8 +3170,8 @@ end
 --   live           turns off with no reload (not loaded, or it can sleep). False: off at the next reload
 --   with           the parts it comes with (X-Shy-With), turned on beside it
 --   default        on in setup's recommended start (X-Shy-Default: 1)
---   always         there whatever is picked, with no switch of its own (X-Shy-Always: 1): it changes nothing until
---                  its own page is used (the console: your layout, until you pick one)
+--   always         ours: there whatever is picked, never a choice and never told of (X-Shy-Always: 1). Switched on
+--                  once for a character that has started (Carried.Ours): the console, our action bars
 --   addon          its addon, while loaded
 -- A pick for a part that isn't in yet (a start on the first page, a part switched on that loads at the next reload):
 -- kept, and handed to it as it logs in. Shy.Pend(name, value) keeps it (nil lets it go); Shy.Pended(name) hands it
@@ -3229,6 +3271,8 @@ end
 
 function Shy.Bring(name)
 	Shy.Unnew(name)
+	local mine = Mine()
+	if mine and mine.off then mine.off[name] = nil end
 	if Shy.Unreload then Shy.Unreload("part:" .. name) end   -- (one asked for as it went: it's back)
 	local guid = UnitGUID("player")
 	C_AddOns.EnableAddOn(name, guid)

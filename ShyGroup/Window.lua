@@ -97,7 +97,7 @@ end
 
 function Build()
 	box = UI.Window({
-		id = "shygroup", portrait = "Interface\\Icons\\INV_Misc_GroupNeedMore",
+		id = "shygroup", portrait = "Interface\\Icons\\INV_Misc_GroupNeedMore", is = "group",
 		name = "ShyGroupWindow",
 		title = "ShyGroup window",
 		width = Win.WIDTH,
